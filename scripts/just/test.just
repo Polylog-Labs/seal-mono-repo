@@ -197,6 +197,11 @@ check-generated: generate-verifiers build-contracts
       seal-pool/packages/contracts/src/contracts/seal/verifiers/ConsolidateVerifierP100T.sol \
       seal-pool/packages/contracts/src/contracts/seal/verifiers/ConsolidateConstraintsP100T.sol
 
+# Reconstruct p3-recursion from Cargo's pinned Git objects and compare all vendored files.
+[group('prover')]
+check-recursion-vendor:
+    python3 -B scripts/hash-based/test_recursion_vendor.py
+
 # Compare all six root interpreter programs to scalar arithmetic. Use SEAL_TEST_SEED to replay.
 [group('prover')]
 test-root-arithmetic:
