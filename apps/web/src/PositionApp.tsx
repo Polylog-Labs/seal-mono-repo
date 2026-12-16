@@ -462,6 +462,7 @@ import { BackupReminder } from "./components/BackupReminder";
 import { PaymentFileButton } from "./components/PaymentFileButton";
 import { PaymentDocument } from "./components/PaymentDocument";
 import { appShell } from "./platform/shell";
+import { useMacApp } from "./platform/use-mac-app";
 import {
   useMobileLayout,
   usePhoneLayout,
@@ -7710,7 +7711,9 @@ export function PositionApp({
     !accountOpening &&
     (access.accounts.length > 0 || (appShell && !!appCopies));
   const firstVisit = !access.session && !accountOpening && !savedLocked;
-  const desktopSetup = firstVisit && desktop;
+  // A narrowed Mac still has the desktop signup action, even at phone width.
+  const mac = useMacApp();
+  const desktopSetup = firstVisit && (desktop || mac === true);
   /** Nothing saved to show yet: its first sync is still reading them. */
   const balancesLoading = !!access.session && !balancesShown && syncing;
   const splitTotals = idleAaveTotals(split, { hidden, shown: balancesShown });
