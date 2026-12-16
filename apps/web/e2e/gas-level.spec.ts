@@ -267,11 +267,42 @@ test("sandbox gas prices a measured send from the network tip and ETH price", as
   );
   const fee = send.locator(".gas-fee strong");
   const usdc = Number.parseFloat(await fee.innerText());
-  expect(usdc).toBeGreaterThan(cents / 100);
+  // Each relayed send pays for its own gas and one share of claiming
+  // the relayer's fee note, with the allowance applied to both receipts.
+  const claim = gasReport.measurements.find(
+    (row) => row.id === "consolidate-8",
+  )!.gas;
+  const relayedUnits =
+    Math.ceil((units * 115) / 100) +
+    Math.ceil((claim * 115) / 100) / gasReport.claimBatch;
+  const expectedCents = Math.ceil((relayedUnits * 9 * 2500 * 110) / 1e9);
+  expect(usdc).toBe(expectedCents / 100);
+  await expect(gas).toContainText("15% gas allowance");
+  await expect(gas).toContainText("10% markup");
   await gas.getByRole("radio", { name: "WETH" }).click();
   await expect(fee).toContainText("WETH");
   // The table rounds token costs up to three significant figures below one.
   expect(Number.parseFloat(await fee.innerText())).toBeCloseTo(usdc / 2500, 3);
+});
+
+test("a missed gas poll labels the saved block and reverts to demo fees when it expires", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await ethereum(page, 2500);
+  await page.goto("/sandbox?network=ethereum#gas");
+  const card = page.locator(".gas-station .status-card").filter({
+    has: page.getByRole("heading", { name: "Ethereum", exact: true }),
+  });
+  await expect(card).toContainText("Block 24,000,000");
+  await page.route(`${MAINNET}/**`, (route) => route.abort());
+  await page.clock.fastForward(121_000);
+  await expect(card).toContainText("Saved block 24,000,000");
+  await expect(card).toContainText("$2,500.00");
+  await page.clock.fastForward(180_000);
+  await expect(card).toContainText("Demo");
+  await expect(card).toContainText("0.14 gwei");
+  await expect(card).not.toContainText("$2,500.00");
 });
 
 test("a relayed review says when gas is more than 20% over the relayer's 30-day median", async ({

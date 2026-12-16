@@ -1,5 +1,5 @@
 import { say, t } from "../../../../shared/i18n/core";
-import type { Reading } from "./use-gas-station-market";
+import type { Reading } from "../../gas-station/fee-reading";
 
 export function FeeCard({
   icon,
@@ -14,7 +14,9 @@ export function FeeCard({
 }) {
   const tone =
     reading.state === "ok"
-      ? "good"
+      ? reading.cached
+        ? "unknown"
+        : "good"
       : reading.state === "loading"
         ? "unknown"
         : "bad";
@@ -28,9 +30,13 @@ export function FeeCard({
         <span className="status-state">
           <span className="status-dot" />
           {reading.state === "ok"
-            ? t("As of block {block}", {
-                block: reading.value.block.toLocaleString("en-US"),
-              })
+            ? reading.cached
+              ? t("Saved block {block}", {
+                  block: reading.value.block.toLocaleString("en-US"),
+                })
+              : t("As of block {block}", {
+                  block: reading.value.block.toLocaleString("en-US"),
+                })
             : reading.state === "loading"
               ? t("Checking")
               : t("Unavailable")}

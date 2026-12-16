@@ -21,7 +21,8 @@ import { useGasLevel, type GasLevel } from "../../gas-level";
 import { FeeCard } from "./FeeCard";
 import { GasPriceTable, type GasTokenSelection } from "./GasPriceTable";
 import { GasLevelNotice } from "../GasLevelNotice";
-import { type Reading, useGasStationMarket } from "./use-gas-station-market";
+import { useGasStationMarket } from "./use-gas-station-market";
+import type { Reading } from "../../gas-station/fee-reading";
 import type { PriceSource } from "../../price-preferences";
 import type { Config } from "../../types";
 import { dateLocale, en, say, t } from "../../../../shared/i18n/core";
@@ -59,7 +60,7 @@ export function GasStationPage({ config }: { config: Config }) {
     <GasStationView
       ethereum={
         reads.ethereum.state === "ok"
-          ? { state: "ok", value: reads.ethereum.value.fees }
+          ? { ...reads.ethereum, value: reads.ethereum.value.fees }
           : reads.ethereum
       }
       base={reads.base}
@@ -191,7 +192,7 @@ export function GasStationView(props: GasStationViewProps) {
               [
                 t("ETH price"),
                 ethUsd
-                  ? `${formatUsd(ethUsd)} · ${priceLabel}`
+                  ? `${formatUsd(ethUsd, "price")} · ${priceLabel}`
                   : t("Unavailable"),
               ],
             ]

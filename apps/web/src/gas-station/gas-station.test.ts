@@ -11,6 +11,7 @@ import {
   ethereumCost,
   ethereumUsdFeeds,
   formatToken,
+  formatUsd,
   gasRows,
   hashBasedMeasurements,
   measurement,
@@ -28,6 +29,13 @@ import {
   type BaseFees,
   type EthereumFees,
 } from "./gas-station";
+
+it("distinguishes displayed market prices from an upward-rounded fee", () => {
+  expect(formatUsd(1.0001, "price")).toBe("$1.0001");
+  expect(formatUsd(1.0001)).toBe("$1.01");
+  expect(formatUsd(1316.581, "price")).toBe("$1,316.58");
+  expect(formatUsd(0.002)).toBe("< $0.01");
+});
 
 const GWEI = 10n ** 9n;
 const NOW = 1_800_000_000_000;
@@ -428,7 +436,8 @@ describe("relayer fee", () => {
     expect(conversion.row.gas.method).toBe("ConvertAdapter.convert");
     expect(conversion.row.relay?.gas.gas).toBe(receipt);
     expect(conversion.relay!.ethereum!.claimWei).toBe(0n);
-    const cost = BigInt(Math.ceil(receipt * 11_500 / 10_000)) * ethereum.price;
+    const cost =
+      BigInt(Math.ceil((receipt * 11_500) / 10_000)) * ethereum.price;
     expect(conversion.relay!.ethereum!.totalWei).toBe(
       (cost * 11_000n + 9_999n) / 10_000n,
     );
