@@ -307,7 +307,12 @@ export function UnlockAccount({
         className={`button full-width ${!phone && passkey ? "secondary" : "primary"}`}
         disabled={!password || !!working}
       >
-        <KeyRound size={16} /> {t("Unlock")}
+        {phone && working ? (
+          <span className="spinner" aria-hidden="true" />
+        ) : (
+          <KeyRound size={16} />
+        )}{" "}
+        {t("Unlock")}
       </button>
     </form>
   );
@@ -358,15 +363,19 @@ export function UnlockAccount({
         </p>
       )}
       {passkeyOnly ? (
-        known &&
-        (passkey ? (
+        !known || passkey ? (
           <button
             type="button"
-            className="button primary full-width"
-            disabled={!!working}
+            className={`button primary full-width${known ? "" : " unlock-pending"}`}
+            disabled={!known || !!working}
             onClick={() => void unlockWithPasskey()}
           >
-            <PasskeyIcon size={22} /> {unlockWithPasskeyLabel()}
+            {phone && working ? (
+              <span className="spinner" aria-hidden="true" />
+            ) : (
+              <PasskeyIcon size={22} />
+            )}{" "}
+            {unlockWithPasskeyLabel()}
           </button>
         ) : (
           <p role="alert">
@@ -378,7 +387,7 @@ export function UnlockAccount({
                   "Try your passkey again or restore with your 24 recovery words.",
                 )}
           </p>
-        ))
+        )
       ) : phone ? (
         <MobileUnlockMethods
           ready={known}
@@ -408,7 +417,13 @@ export function UnlockAccount({
           {passwordForm}
         </>
       )}
-      {working && <Working label={working} />}
+      {phone ? (
+        <span className="visually-hidden" role="status">
+          {working && say(working)}
+        </span>
+      ) : (
+        working && <Working label={working} />
+      )}
       {error && (
         <p className="form-error" role="alert">
           {say(error)}

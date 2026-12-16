@@ -34,7 +34,12 @@ export function MobileUnlockMethods({
           disabled={busy}
           onClick={onPasskey}
         >
-          <PasskeyIcon size={primary ? 24 : 19} /> {unlockWithPasskeyLabel()}
+          {busy && primary ? (
+            <span className="spinner" aria-hidden="true" />
+          ) : (
+            <PasskeyIcon size={primary ? 24 : 19} />
+          )}{" "}
+          {unlockWithPasskeyLabel()}
         </button>
       )}
       {ready && primary && (

@@ -199,6 +199,15 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
+  .overview-top > .peace-card .peace-text > .button.primary {
+    margin-top: 2px;
+    min-height: 46px;
+    max-width: 100%;
+    border-radius: 14px;
+    font-size: 15px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   :root .overview-top > .peace-card .privacy-mascot {
     position: static;
     width: 84px;

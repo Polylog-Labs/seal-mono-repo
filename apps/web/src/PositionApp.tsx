@@ -85,6 +85,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -458,7 +459,7 @@ import { RecoveryNotice } from "./components/account/RecoveryNotice";
 import { BackupReminder } from "./components/BackupReminder";
 import { FileExportButton } from "./components/FileExportButton";
 import { appShell } from "./platform/shell";
-import { useMobileLayout } from "../../shared/use-phone-layout";
+import { useMobileLayout, usePhoneLayout } from "../../shared/use-phone-layout";
 import { useAutoBackup } from "./account-auto-backup";
 import { CombineNotesCard } from "./components/CombineNotesCard";
 import {
@@ -2029,7 +2030,9 @@ export function PositionApp({
     clearSyncError();
     startBalanceSync(next);
   }
-  useEffect(() => {
+  // Paint the new session in its loading state immediately. Otherwise the
+  // first frame after unlock shows the retry panel before a sync has begun.
+  useLayoutEffect(() => {
     const next = access.session;
     if (syncAttempt.current !== next) clearSyncError();
     if (!next) {
@@ -7671,9 +7674,12 @@ export function PositionApp({
    */
   const accountOpening =
     !access.session &&
-    (access.state === "opening-local" || (appShell && appCopies === undefined));
+    (access.state === "opening-local" ||
+      // A folder copy matters here only if device storage has no account.
+      (appShell && !savedCount && appCopies === undefined));
   // There are no positions to list or project until the account is open.
   const mobile = useMobileLayout();
+  const phoneOverview = usePhoneLayout() && page === "overview";
   const signedOutOverview = !access.session && (mobile || appShell);
   const savedLocked =
     !access.session &&
@@ -8039,7 +8045,7 @@ export function PositionApp({
     ready: overviewReady,
     show:
       page !== "overview" ||
-      (!access.session && access.state !== "opening-local") ||
+      (!access.session && !accountOpening) ||
       Boolean(error) ||
       accountPanel !== undefined ||
       actionDialog !== undefined,
@@ -9459,7 +9465,7 @@ export function PositionApp({
           />
         )}
         {session && <HistoryNotice openSettings={() => navigate("settings")} />}
-        {protectFunds && recoveryNotice}
+        {protectFunds && !phoneOverview && recoveryNotice}
         {page === "overview" && (
           <>
             <AccountOverview
@@ -9476,7 +9482,16 @@ export function PositionApp({
                   }}
                 />
               }
-              welcome={statusCard}
+              welcome={
+                <>
+                  {/* Keep the phone's balance and actions in place when the
+                      first sync resolves whether this reminder is needed. */}
+                  {phoneOverview && protectFunds && recoveryNotice}
+                  {/* The balance already shows sync progress. Avoid briefly
+                      inserting a second card above the phone's asset list. */}
+                  {!(phoneOverview && status.kind === "syncing") && statusCard}
+                </>
+              }
               orders={
                 intentsAvailable && (session || ordersLoading)
                   ? intentBook(ordersLoading)

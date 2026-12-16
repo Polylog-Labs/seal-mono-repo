@@ -70,6 +70,14 @@
   gap: 8px;
   min-height: 142px;
 }
+/* Keep the action's place while the saved credential and device support load. */
+.account-dock .unlock-pending {
+  visibility: hidden;
+}
+.mobile-unlock .button .spinner {
+  border-color: currentColor;
+  border-top-color: transparent;
+}
 .mobile-unlock-methods form {
   display: grid;
   min-width: 0;
@@ -211,6 +219,8 @@
 
 /* Keep focus and the last option in the visible, scrollable part of a short dock. */
 :root .side-dock:has(> .dock-panel:not([hidden]) > .mobile-unlock) {
+  /* A full phone page has no desktop side panel to slide in. */
+  animation: none;
   bottom: var(--keyboard-inset, var(--mobile-nav-space, 76px));
   padding-bottom: 12px;
 }

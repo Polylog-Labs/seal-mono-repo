@@ -228,6 +228,104 @@ test("recovery stays available when the first network sync fails", async ({
   await expect(details).toHaveCount(0);
 });
 
+// Measure the first visible frame too. A screenshot after the dialog settles
+// misses both the initial slide and the second jump as Face ID becomes ready.
+for (const method of ["Face ID", "password"]) {
+  test(
+    `the unlock panel and overview actions stay put during ${method} unlock`,
+    { tag: "@ios" },
+    async ({ page }) => {
+      const biometric = method === "Face ID";
+      if (biometric)
+        await page.addInitScript(() => {
+          document.addEventListener(
+            "readystatechange",
+            () => {
+              document.documentElement.dataset.biometry = "Face ID";
+            },
+            { once: true },
+          );
+        });
+      await installPool(page, mock);
+      const dock = accountDock(page);
+      if (biometric) {
+        await page
+          .getByRole("button", { name: "Get started", exact: true })
+          .click();
+        await dock
+          .getByRole("button", { name: "Continue with Face ID" })
+          .click();
+      } else {
+        await createAccount(page);
+      }
+      await dock.getByRole("button", { name: "Do this later" }).click();
+      await expect(dock).toBeHidden();
+      await page.addInitScript(() => {
+        const frames = new Map<string, Set<string>>();
+        const measure = (name: string, selector: string) => {
+          const element = document.querySelector(selector);
+          if (!element?.checkVisibility({ checkVisibilityCSS: true })) return;
+          const { x, y, width, height } = element.getBoundingClientRect();
+          const values = frames.get(name) ?? new Set();
+          values.add([x, y, width, height].join(","));
+          frames.set(name, values);
+          document.documentElement.dataset[name] = String(values.size);
+        };
+        function frame() {
+          measure(
+            "lockedCard",
+            ".overview-top:has(.balance-locked) .peace-card",
+          );
+          measure("unlockPanel", ".mobile-unlock");
+          measure("unlockTitle", ".mobile-unlock h2");
+          measure("unlockOptions", ".mobile-unlock-options");
+          measure(
+            "openActions",
+            ".overview-top:has(.live-balance) .quick-actions",
+          );
+          requestAnimationFrame(frame);
+        }
+        requestAnimationFrame(frame);
+      });
+      await page.reload();
+      const html = page.locator("html");
+      await expect(html).toHaveAttribute("data-locked-card", "1");
+      await page.evaluate(() => {
+        document.documentElement.dataset.waitForBiometry = "1";
+      });
+      await page
+        .getByRole("button", { name: "Unlock account", exact: true })
+        .click();
+      await expect(html).toHaveAttribute("data-unlock-options", "1");
+      await page.evaluate(() => window.dispatchEvent(new Event("mock-ready")));
+      if (biometric) {
+        await expect(html).toHaveAttribute("data-prompts", "1");
+        await expect(
+          dock.getByRole("button", { name: "Unlock with Face ID" }),
+        ).toBeDisabled();
+        await page.evaluate(() =>
+          window.dispatchEvent(new Event("mock-confirm")),
+        );
+      } else {
+        await dock
+          .getByLabel("Device password", { exact: true })
+          .fill(DEVICE_PASSWORD);
+        await dock.getByRole("button", { name: "Unlock", exact: true }).click();
+      }
+      await expect(dock).toBeHidden();
+      await expect(page.getByTestId("private-balance")).toContainText("$0");
+      await expect(html).toHaveAttribute("data-open-actions", "1");
+      for (const key of [
+        "locked-card",
+        "unlock-panel",
+        "unlock-title",
+        "unlock-options",
+      ])
+        expect(await html.getAttribute("data-" + key), key).toBe("1");
+    },
+  );
+}
+
 test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
   test("a cancelled export preserves the reminder and the relayer waits for consent", async ({
     page,

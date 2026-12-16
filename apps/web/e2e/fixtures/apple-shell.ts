@@ -30,7 +30,7 @@ window.addEventListener("mock-menu", (event) => {
   actions.get(id)?.onmessage(id);
 });
 mockIPC(
-  (command, payload) => {
+  async (command, payload) => {
     switch (command) {
       case "plugin:opener|open_url":
         device.external = (payload as { url: string }).url;
@@ -76,6 +76,10 @@ mockIPC(
           version: "0.1.0",
         };
       case "biometric_status":
+        if (device.waitForBiometry)
+          await new Promise((resolve) =>
+            window.addEventListener("mock-ready", resolve, { once: true }),
+          );
         return {
           method: device.biometry ?? null,
           ready: Boolean(device.biometry),
@@ -85,6 +89,10 @@ mockIPC(
       case "biometric_unlock": {
         const { id, salt } = payload as { id: string; salt: number[] };
         device.prompts = String(Number(device.prompts ?? 0) + 1);
+        if (device.waitForBiometry)
+          await new Promise((resolve) =>
+            window.addEventListener("mock-confirm", resolve, { once: true }),
+          );
         if (device.cancelBiometry) throw new Error("cancelled");
         // Only an opaque test ID survives a reload. Echo the test salt as
         // deterministic PRF output to exercise local wrapping and unwrapping.
