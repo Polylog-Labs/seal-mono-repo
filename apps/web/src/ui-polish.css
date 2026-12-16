@@ -192,16 +192,18 @@ summary:focus-visible {
   flex: 0 0 32px;
   object-fit: contain;
 }
-.x-link {
+.social-links {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.social-links a {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   padding: 8px;
   color: var(--muted);
   font-size: 13px;
-}
-.x-link > span {
-  font-size: 20px;
 }
 @keyframes proof-travel {
   from {

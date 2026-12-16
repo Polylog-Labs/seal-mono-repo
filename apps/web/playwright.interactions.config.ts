@@ -5,6 +5,7 @@ export default defineConfig({
   testDir: "./e2e",
   testMatch: [
     "sandbox-ui-parity.spec.ts",
+    "desktop-navigation.spec.ts",
     "action-card.spec.ts",
     "portfolio-pricing.spec.ts",
     "account-file.spec.ts",

@@ -29,6 +29,8 @@ import { fitNav, fullNav, sameFit, type NavFit } from "./nav-fit";
 import type { Config } from "../types";
 import { useOnlineStatus } from "../use-online-status";
 import { registerDock } from "../dock";
+import { SidebarDocs } from "./SidebarDocs";
+import { GitHubLink } from "./GitHubLink";
 import { DOCS } from "./DocumentationLink";
 import { appShell } from "../platform/shell";
 import { XMark, X_URL } from "./XLink";
@@ -319,7 +321,12 @@ export function AppShell({
         <nav className="mac-sidebar" aria-label={t("Main navigation")}>
           <header className="sidebar-header">{brand}</header>
           <div>{tabs.map(itemButton)}</div>
-          {!!secondary.length && <div>{secondary.map(itemButton)}</div>}
+          {(secondary.length > 0 || !appShell) && (
+            <div>
+              {secondary.map(itemButton)}
+              {!appShell && <SidebarDocs />}
+            </div>
+          )}
           <div className="mac-settings">
             {settings && itemButton(settings)}
             <button
@@ -556,7 +563,7 @@ export function AppShell({
                 ) : (
                   <a href="/?page=gas">{t("Gas")}</a>
                 )}
-                {!appShell && (
+                {!appShell && !sidebar && (
                   <a href={DOCS} target="_blank" rel="noopener noreferrer">
                     {t("Docs")} <ArrowUpRight size={12} aria-hidden="true" />
                   </a>
@@ -570,6 +577,7 @@ export function AppShell({
                   <XMark size={11} /> {"@sealpoolapp"}{" "}
                   <ArrowUpRight size={12} aria-hidden="true" />
                 </a>
+                {!appShell && <GitHubLink />}
               </nav>
             </footer>
           </main>

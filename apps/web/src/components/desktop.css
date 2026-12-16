@@ -77,6 +77,17 @@
     overflow-wrap: anywhere;
     box-shadow: none;
   }
+  .mac-sidebar .sidebar-docs {
+    text-decoration: none;
+  }
+  .sidebar-docs span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .sidebar-docs span svg {
+    color: var(--muted);
+  }
   .mac-sidebar .nav-item > svg {
     flex: none;
     color: var(--blue);
