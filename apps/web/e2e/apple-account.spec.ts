@@ -83,6 +83,36 @@ async function startPasswordSetup(page: Page) {
   return dock;
 }
 
+test(
+  "Safari panning the password field into view keeps the tab bar out of the way",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 488 });
+    await installPool(page, mock);
+    const dock = await startPasswordSetup(page);
+    const tabs = page.locator(".mobile-tabs");
+    await expect(tabs).toBeVisible();
+    await dock.getByLabel("Device password", { exact: true }).focus();
+    // iPhone SE with Larger Text. The visible area remains short while
+    // WebKit scrolls all the way to the bottom of the layout viewport.
+    const pan = (offsetTop: number) =>
+      page.evaluate((offsetTop) => {
+        const visual = window.visualViewport!;
+        Object.defineProperties(visual, {
+          height: { configurable: true, value: 257 },
+          offsetTop: { configurable: true, value: offsetTop },
+        });
+        visual.dispatchEvent(new Event("scroll"));
+      }, offsetTop);
+    await pan(194);
+    await expect(tabs).toBeHidden();
+    await pan(231);
+    await expect(tabs).toBeHidden();
+    await dock.getByLabel("Device password", { exact: true }).blur();
+    await expect(tabs).toBeVisible();
+  },
+);
+
 test("Next focuses password confirmation and leaving the app hides both fields", async ({
   page,
 }, info) => {

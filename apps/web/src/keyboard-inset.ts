@@ -10,8 +10,9 @@
 const KEYBOARD_MIN = 120;
 
 /**
- * How many CSS pixels at the bottom of the layout viewport the keyboard covers; 0 without one.
- * Nothing while the page is pinch-zoomed: the visual viewport is small then for another reason.
+ * How many CSS pixels the keyboard covers at the bottom of the layout viewport,
+ * or null without a keyboard. Safari can pan a focused field up far enough
+ * to leave zero overlap while the keyboard still occupies most of the screen.
  */
 export function keyboardInset(
   layoutHeight: number,
@@ -21,9 +22,10 @@ export function keyboardInset(
     | undefined,
   editing: boolean,
 ) {
-  if (!visual || !editing || visual.scale > 1.05) return 0;
-  const covered = Math.round(layoutHeight - visual.height - visual.offsetTop);
-  return covered >= KEYBOARD_MIN ? covered : 0;
+  if (!visual || !editing || visual.scale > 1.05) return null;
+  const lost = layoutHeight - visual.height;
+  if (lost < KEYBOARD_MIN) return null;
+  return Math.max(0, Math.round(lost - visual.offsetTop));
 }
 
 /** A field that brings up the keyboard. */
@@ -57,7 +59,7 @@ export function watchKeyboard(view: Window = window) {
       visual,
       editable(view.document.activeElement),
     );
-    if (inset > 0) {
+    if (inset !== null) {
       root.style.setProperty("--keyboard-inset", `${inset}px`);
       root.dataset.keyboard = "open";
     } else if (root.dataset.keyboard) {
