@@ -12,6 +12,8 @@ export default defineConfig({
     "passkey-unlock.spec.ts",
     "activity-detail.spec.ts",
     "order-history.spec.ts",
+    "swap-review.spec.ts",
+    "gas-level.spec.ts",
     "swap-dock-layout.spec.ts",
     "navigation-performance.spec.ts",
     "initial-page-loading.spec.ts",

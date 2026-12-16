@@ -28,7 +28,7 @@ const usdc = mock.walletDeployment!.positions.find(
 const GWEI = 1_000_000_000n;
 /** The relayer's 30-day median of hourly median base fees: 9.1 gwei. */
 const MEDIAN = 9_100_000_000n;
-const HIGH = "Gas is high: 36% above its 30-day median (12 gwei vs 9.1 gwei).";
+const HIGH = /Gas is high\s*12 gwei\s*36% above the 30-day median of 9\.1 gwei/;
 
 /** Ethereum mainnet's next block for the Gas page's own reading; it serves no fee history. */
 async function ethereum(page: Page) {
@@ -261,15 +261,21 @@ test("nothing is said within 20% of the median", async ({ page }) => {
   await expect(page.locator(".gas-level-notice")).toHaveCount(0);
 });
 
-test("the Gas page shows the more expensive of both ETH conversion receipts", async ({ page }) => {
+test("the Gas page shows the more expensive of both ETH conversion receipts", async ({
+  page,
+}) => {
   await relayer(page, { base: 10n * GWEI });
   await gasPage(page);
-  const receipts = gasReport.measurements.filter((row) => row.operation === "convert");
+  const receipts = gasReport.measurements.filter(
+    (row) => row.operation === "convert",
+  );
   expect(receipts).toHaveLength(2);
   const gas = Math.max(...receipts.map((row) => row.gas));
   const row = page.getByRole("row").filter({ hasText: "Switch idle ↔ Aave" });
   await expect(row).toBeVisible();
-  await expect(row.locator('td[data-label="Gas"]')).toHaveText(gas.toLocaleString("en-US"));
+  await expect(row.locator('td[data-label="Gas"]')).toHaveText(
+    gas.toLocaleString("en-US"),
+  );
 });
 
 test("the Gas page says so too", async ({ page }) => {

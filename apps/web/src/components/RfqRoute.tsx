@@ -202,7 +202,6 @@ export function RfqMakersPanel({
       title={t("Makers")}
       compact
       close={close}
-
       className="rfq-makers-panel"
     >
       <div className="rfq-makers">
@@ -725,7 +724,7 @@ export function DarkPoolQuotes({
                         <span className="dark-pool-maker" title={offer.maker}>
                           {shortAddress(offer.maker)}
                         </span>
-                        {offer.costs && (
+                        {offer.costs && offer.costs.network > 0n && (
                           <>
                             {" · "}
                             {t("Network cost")}{" "}
@@ -736,6 +735,10 @@ export function DarkPoolQuotes({
                               "up",
                             )}{" "}
                             {into.symbol}
+                          </>
+                        )}
+                        {offer.costs && offer.costs.spread > 0n && (
+                          <>
                             {" · "}
                             {t("Spread")}{" "}
                             {amount(
@@ -747,12 +750,10 @@ export function DarkPoolQuotes({
                             {into.symbol}
                           </>
                         )}
-                        {(!offer.costs || offer.feeShares > 0n) && (
+                        {offer.feeShares > 0n && (
                           <>
                             {" · "}
-                            {t("Relayer fee {fee}", {
-                              fee: view.fee(offer.feeShares),
-                            })}
+                            {t("Fee")} {view.fee(offer.feeShares)}
                           </>
                         )}
                       </small>

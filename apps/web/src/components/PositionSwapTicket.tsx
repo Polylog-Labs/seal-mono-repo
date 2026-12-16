@@ -7,7 +7,7 @@ import {
 } from "../swap-amount";
 import { useIntentFeeBps } from "../fee-policy";
 import { marketReceive, quoteNet } from "../trade-receive";
-import { feeTerm, reviewAmount } from "../order-terms";
+import { feeTerms, reviewAmount } from "../order-terms";
 import { SwapDetail } from "./SwapDetail";
 import { SwapTicket } from "./SwapTicket";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -977,8 +977,7 @@ export function PositionSwapTicket({
         </p>
       )}
       {quoting && current?.amount && minimum && market ? (
-        // Top to bottom: what the market pays for the sale, each fee in the token it is charged
-        // in, where the swap opens after them, then the least it receives at max slippage.
+        // Keep the ticket and its review on the same quote and fee presentation.
         <dl className="swap-breakdown" aria-label={t("How your swap adds up")}>
           <SwapDetail
             label={en`Market quote for ${formatSwapAmount(sellAmount, sell.decimals, sell.symbol, "nearest")} ${sell.symbol}`}
@@ -992,14 +991,11 @@ export function PositionSwapTicket({
                 .text
             }
           </SwapDetail>
-          {market.fees.map((fee) => {
-            const term = feeTerm(fee, "market");
-            return (
-              <SwapDetail key={fee.label} label={term.label} title={term.title}>
-                {term.value}
-              </SwapDetail>
-            );
-          })}
+          {feeTerms(market).map((term) => (
+            <SwapDetail key={term.label} label={term.label} title={term.title}>
+              {term.value}
+            </SwapDetail>
+          ))}
           <SwapDetail
             label={en("Expected")}
             title={

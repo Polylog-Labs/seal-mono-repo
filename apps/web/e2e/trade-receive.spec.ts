@@ -42,7 +42,6 @@ const shown = (units: bigint, rounding: "down" | "up" | "nearest") => {
 };
 // What lands to the nearest, fees up, the minimum down; the exact fee in its tooltip.
 const expectedSwap = shown(netUnits, "nearest");
-const solverGas = shown(gasUnits, "up");
 const protocolFeeUnits = quotedUnits - gasUnits - netUnits;
 const protocolFee = shown(protocolFeeUnits, "up");
 const exactProtocolFee = formatUnits(protocolFeeUnits, 6);
@@ -175,9 +174,7 @@ for (const [name, viewport] of VIEWPORTS) {
       )
       .toEqual([
         "Market quote for 10 USDC 9.99 USDT",
-        `Solver gas −${solverGas} USDT`,
         `Protocol fee −${protocolFee} USDT`,
-        "Relayer fee None",
         `Expected ${expectedSwap} USDT`,
       ]);
     await expect(ticket.locator(".swap-receive-least")).toHaveText(
@@ -217,11 +214,9 @@ for (const [name, viewport] of VIEWPORTS) {
     const review = page.getByRole("dialog", { name: "Review swap" });
     const { rows, bold } = await terms(review);
     // A swap of a whole note pays the relayer nothing.
-    expect(rows.slice(0, 7)).toEqual([
+    expect(rows.slice(0, 5)).toEqual([
       "Market quote 9.99 USDT",
-      `Solver gas −${solverGas} USDT`,
       `Protocol fee −${protocolFee} USDT`,
-      "Relayer fee None",
       `Expected ${expectedSwap} USDT`,
       `You receive at least ${leastSwap} USDT`,
       `Auction ${expectedSwap} → ${leastSwap} USDT over 60 s`,
@@ -292,7 +287,7 @@ for (const [name, viewport] of VIEWPORTS) {
     const { rows, bold } = await terms(review);
     expect(rows.slice(0, 3)).toEqual([
       "At your limit 9.9 USDT",
-      "Relayer fee 0.25 USDC · on top of your sale",
+      "Fee 0.25 USDC · on top of your sale",
       "You receive exactly 9.9 USDT",
     ]);
     expect(bold).toEqual(["You receive exactly"]);
