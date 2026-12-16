@@ -1,33 +1,84 @@
 import { expect, test } from "./fixtures/test";
 
-/**
- * The Swap page's status panel glides to a new height when what it shows changes size, as the
- * landing page's action card does, rather than jumping. See src/smooth-height.ts.
- */
-test("the swap status panel glides between heights", async ({ page }) => {
-  await page.goto(
-    `/e2e/fixtures/market-swap-status.html?t0=${Date.UTC(2026, 10, 26, 12, 0, 0)}`,
-  );
-  const modal = page.locator(".modal.swap-status-panel");
-  await expect(modal).toBeVisible();
-  // Settled in its dock beside the ticket first.
-  await page.waitForTimeout(800);
-  // Grow what the panel shows: its height animates instead of snapping.
-  const animated = await modal.evaluate(async (element) => {
-    const content = element.querySelector(".modal-content")!;
-    const extra = document.createElement("div");
-    extra.style.height = "120px";
-    content.append(extra);
-    await new Promise((done) =>
-      requestAnimationFrame(() => requestAnimationFrame(done)),
-    );
-    return element
-      .getAnimations()
-      .some((animation) =>
-        (animation.effect as KeyframeEffect)
-          .getKeyframes()
-          .some((frame) => "height" in frame),
-      );
+for (const width of [390, 1280]) {
+  test(`the swap panel changes height without resizing its contents at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.addInitScript(() => {
+      window.addEventListener("error", (event) => {
+        if (event.message.includes("ResizeObserver loop"))
+          document.documentElement.dataset.resizeLoop = "true";
+      });
+    });
+    // Keep the countdown from changing stages while measuring the panel.
+    await page.clock.setFixedTime(new Date(Date.UTC(2026, 10, 26, 12)));
+    await page.goto("/e2e/fixtures/market-swap-status.html");
+    const modal = page.locator(".modal.swap-status-panel");
+    await expect(modal).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const result = await modal.evaluate(async (element) => {
+      const content = element.querySelector(".modal-content")!;
+      const frame = () =>
+        new Promise<void>((done) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => done())),
+        );
+      const height = () => element.getBoundingClientRect().height;
+      const glide = () =>
+        element
+          .getAnimations()
+          .find((animation) =>
+            (animation.effect as KeyframeEffect)
+              .getKeyframes()
+              .some((frame) => "height" in frame),
+          );
+      await frame();
+      await glide()?.finished.catch(() => {});
+      const before = height();
+      const extra = document.createElement("div");
+      extra.dataset.resizeProbe = "";
+      extra.style.cssText = "height: 120px; flex: none";
+      content.append(extra);
+      await Promise.resolve();
+      // A height animation can exist even when a CSS rule overrides it.
+      if (!glide()) await frame();
+      const animation = glide();
+      if (!animation)
+        throw new Error("No height animation after the size changed");
+      animation.pause();
+      animation.currentTime =
+        Number(animation.effect!.getComputedTiming().endTime) / 4;
+      const during = height();
+      animation.finish();
+      await frame();
+      const after = height();
+      return { before, during, after };
+    });
+    expect(result.during).toBeGreaterThan(result.before);
+    expect(result.during).toBeLessThan(result.after);
+    expect(result.after - result.before).toBeCloseTo(120, 0);
+    // The next change must snap to its natural height on the very first
+    // frame, even when Reduce Motion is enabled while the panel is open.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const reduced = await modal.evaluate(async (node) => {
+      node.querySelector("[data-resize-probe]")!.remove();
+      await new Promise(requestAnimationFrame);
+      return {
+        height: node.getBoundingClientRect().height,
+        moving: node
+          .getAnimations()
+          .some((animation) =>
+            (animation.effect as KeyframeEffect)
+              .getKeyframes()
+              .some((frame) => "height" in frame),
+          ),
+      };
+    });
+    expect(reduced.moving).toBe(false);
+    expect(reduced.height).toBeCloseTo(result.before, 0);
+    expect(
+      await page.locator("html").getAttribute("data-resize-loop"),
+    ).toBeNull();
   });
-  expect(animated).toBe(true);
-});
+}

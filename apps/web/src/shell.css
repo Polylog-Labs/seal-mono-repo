@@ -603,10 +603,14 @@ body > .dock-panel {
   width: 100% !important;
   max-width: 100% !important;
   min-width: 0 !important;
-  height: auto !important;
   min-height: 0 !important;
   max-height: none !important;
   box-sizing: border-box;
+}
+/* The swap panel animates its height. An important rule would pin it to
+   its final size for the entire animation. */
+.side-dock > .dock-panel > .modal:not(.swap-status-panel) {
+  height: auto !important;
 }
 .side-dock > .dock-panel > .modal > .modal-content,
 .side-dock > .dock-panel > .modal > .modal-content > * {

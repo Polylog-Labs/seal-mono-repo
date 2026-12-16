@@ -705,22 +705,26 @@
   inset: 0;
 }
 .swap-page > .swap-page-dock > .dock-panel > .modal {
-  height: auto !important;
+  height: auto;
   min-height: 0 !important;
   max-height: none !important;
-  overflow: visible !important;
   display: flex;
   flex-direction: column;
+}
+.swap-page > .swap-page-dock > .dock-panel > .modal:not(.swap-status-panel) {
+  overflow: visible !important;
 }
 .swap-page:has(> .swap-page-dock > .dock-panel:not([hidden])) {
   padding-bottom: var(--dock-overflow, 0px);
 }
 /* The swap in progress, sent and filled: gliding between sizes (useSmoothHeight), with a plain
    edge. */
-.swap-page > .swap-page-dock > .dock-panel > .modal.swap-status-panel {
+.dock-panel > .modal.swap-status-panel {
   overflow: clip !important;
 }
-.swap-page-dock .modal.swap-status-panel > .modal-content {
+/* Keep the observed content at its natural height even in the phone dock.
+   Stretching it to the moving edge would restart the animation each frame. */
+.dock-panel > .modal.swap-status-panel > .modal-content {
   flex: none;
 }
 /* A stage's actions sit at its end. */
