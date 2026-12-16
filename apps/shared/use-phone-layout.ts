@@ -18,6 +18,8 @@ function layout(query: string) {
 }
 
 export const usePhoneLayout = layout(PHONE_QUERY);
+/** A full sidebar fits beside the main content at this breakpoint. */
+export const useSidebarLayout = layout("(min-width: 1021px)");
 /** Keep the same content when a phone rotates to the wider toolbar. */
 export const useMobileLayout = layout(`${PHONE_QUERY}, (pointer: coarse)`);
 /** The shell dock takes over the page up to 1020px, including a rotated iPhone. */
