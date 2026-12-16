@@ -17,7 +17,8 @@ import { en, say, t } from "../../shared/i18n/core";
 
 type AnimatedBalanceProps = BalanceQuote & {
   enabled: boolean;
-  compact?: boolean;
+  /** Only the personal estimate needs to show changes smaller than a cent. */
+  compact?: "estimate" | "cents";
   hidden: boolean;
   /** A sync is confirming the balance: a figure that would hold still creeps, then rolls to the
    * confirmed one (balance-motion.ts). */
@@ -54,7 +55,7 @@ export const AnimatedBalance = memo(function AnimatedBalance({
   fetchedAt,
   holdingsKey,
   enabled,
-  compact = false,
+  compact,
   hidden,
   syncing = false,
   simulated = false,
@@ -65,7 +66,7 @@ export const AnimatedBalance = memo(function AnimatedBalance({
   // Render known principal even before effects run.
   const accrue = enabled && balance > 0 && apr !== 0;
   const digits = compact
-    ? compactDigits(balance, accrue)
+    ? compactDigits(balance, compact === "estimate" && accrue)
     : balanceDigits(balance);
   const model = useRef<Pick<BalanceDisplay, "value"> | null>(null);
   /** What the figure shows over time; the loop paints it. */
@@ -91,7 +92,7 @@ export const AnimatedBalance = memo(function AnimatedBalance({
     if (compact) {
       const next = compactDigits(
         model.current?.value(at.wall) ?? displayed.current.balance,
-        displayed.current.accrue,
+        compact === "estimate" && displayed.current.accrue,
       );
       if (main.current && main.current.textContent !== next.main) {
         main.current.textContent = next.main;
@@ -205,7 +206,7 @@ export const AnimatedBalance = memo(function AnimatedBalance({
         if (displayed.current.accrue)
           timer = window.setInterval(
             () => paint(moment()),
-            reduced.matches ? 1000 : 250,
+            reduced.matches || compact === "cents" ? 1000 : 250,
           );
       } else if (!reduced.matches) request = requestAnimationFrame(tick);
     };
