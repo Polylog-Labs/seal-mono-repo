@@ -139,7 +139,10 @@ for (const width of [1440, 390]) {
       ),
     ).toEqual(account);
     await dialog
-      .getByRole("button", { name: width <= 760 ? "Back" : "Close dialog", exact: true })
+      .getByRole("button", {
+        name: width <= 760 ? "Back" : "Close dialog",
+        exact: true,
+      })
       .click();
     await expect(dialog).toHaveCount(0);
     await expect(

@@ -2,11 +2,6 @@
   position: relative;
   display: inline-flex;
 }
-/* Only tighten the pair when Settings and language share the compact bar.
-   The sidebar layout uses the same gap for every toolbar control. */
-.topnav-fold > .topnav-icon + .language-picker {
-  margin-left: -10px;
-}
 .language-menu {
   --menu-line: var(--border);
   --menu-panel: var(--surface);

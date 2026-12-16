@@ -28,7 +28,7 @@ async function sandbox(page: Page) {
   await expect(page.getByTestId("private-balance")).toContainText("$31,415.92");
 }
 
-test("the Mac toolbar is evenly spaced and the yield section stays at the bottom @mac", async ({
+test("the Mac toolbar groups language and notifications and keeps yield at the bottom @mac", async ({
   page,
 }) => {
   await sandbox(page);
