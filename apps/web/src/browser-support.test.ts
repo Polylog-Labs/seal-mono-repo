@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   appleWebKit,
   browserNotice,
+  dialogPopup,
   persistStorage,
   resetPersistStorage,
   standaloneApp,
@@ -28,6 +29,14 @@ const OTHER_ENGINES = [
 ];
 
 afterEach(() => resetPersistStorage());
+
+it("keeps the accessible button role for dialog openers on iOS", () => {
+  expect(dialogPopup(nav(IPHONE_SAFARI, "iPhone", 5))).toBeUndefined();
+  expect(dialogPopup(nav(IPHONE_CHROME, "iPhone", 5))).toBeUndefined();
+  expect(dialogPopup(nav(MAC_SAFARI, "MacIntel", 5))).toBeUndefined();
+  expect(dialogPopup(nav(MAC_SAFARI))).toBe("dialog");
+  for (const ua of OTHER_ENGINES) expect(dialogPopup(nav(ua))).toBe("dialog");
+});
 
 describe("browser notice", () => {
   it("tells iPhone Safari in a tab about the 7-day limit and the Home Screen, not that it is unsupported", () => {

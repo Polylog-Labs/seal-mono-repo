@@ -59,6 +59,16 @@ export function appleWebKit(
   return webkitOnly ? { device: "mac", safari: true } : undefined;
 }
 
+/**
+ * On iOS, WebKit exposes a button with aria-haspopup="dialog" as an
+ * untyped element in the system accessibility tree. Keep the button and
+ * its expanded state there. Other platforms can announce the dialog too.
+ */
+export function dialogPopup(nav?: NavigatorLike) {
+  const device = appleWebKit(nav)?.device;
+  return device === "iphone" || device === "ipad" ? undefined : "dialog";
+}
+
 /** Opened from the Home Screen or the Dock, not in a browser tab. */
 export function standaloneApp(
   win:

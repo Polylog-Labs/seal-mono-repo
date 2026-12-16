@@ -1,3 +1,4 @@
+import { dialogPopup } from "../../browser-support";
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowDownLeft,
@@ -115,7 +116,7 @@ export function NotificationsMenu({
             : t("Notifications")
         }
         aria-expanded={open}
-        aria-haspopup="dialog"
+        aria-haspopup={dialogPopup()}
         onClick={() => setOpen(!open)}
       >
         <Bell size={19} aria-hidden="true" />

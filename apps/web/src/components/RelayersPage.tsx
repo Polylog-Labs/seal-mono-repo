@@ -1,3 +1,4 @@
+import { dialogPopup } from "../browser-support";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   ArrowUpRight,
@@ -264,7 +265,7 @@ function StatsCells({
           <button
             type="button"
             className="relay-fill-count"
-            aria-haspopup="dialog"
+            aria-haspopup={dialogPopup()}
             aria-label={plural(
               fills.count,
               "{count} fill in the latest {blocks} finalized blocks, view onchain evidence",

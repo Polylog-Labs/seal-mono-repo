@@ -52,6 +52,17 @@ final class SEALUITests: XCTestCase {
       }
       capture("Welcome")
 
+      // WKWebView must expose dialog openers as buttons to assistive technology.
+      let swap = page.buttons["Swap"].firstMatch
+      XCTAssertTrue(swap.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      swap.tap()
+      for name in ["Swap settings", "Swap from", "Swap to"] {
+        XCTAssertTrue(page.buttons[name].firstMatch.waitForExistence(timeout: 10), name)
+      }
+      capture("Swap")
+      page.buttons["Overview"].firstMatch.tap()
+      XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 5))
+
       // WKWebView uses a tauri://localhost origin. Only bundled networks
       // belong here. No developer links, credentials or funding are needed.
       let controls = page.descendants(matching: .any)
@@ -77,6 +88,13 @@ final class SEALUITests: XCTestCase {
       let show = page.switches["Show balance"].firstMatch
       XCTAssertTrue(show.waitForExistence(timeout: 5))
       show.tap()
+      XCTAssertTrue(amount.waitForExistence(timeout: 5))
+      // The privacy cover must leave the wallet usable after returning.
+      device.press(.home)
+      XCTAssertTrue(
+        app.wait(for: .runningBackground, timeout: 5) || app.state == .runningBackgroundSuspended)
+      app.activate()
+      XCTAssertTrue(hide.wait(for: \.isHittable, toEqual: true, timeout: 10))
       XCTAssertTrue(amount.waitForExistence(timeout: 5))
       demo.tap()
       let testnet = controls.matching(NSPredicate(format: "label CONTAINS 'Test funds'")).firstMatch
