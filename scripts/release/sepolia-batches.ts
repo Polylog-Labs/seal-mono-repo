@@ -304,8 +304,10 @@ async function scan(rpc: Reader, from: number, to: number) {
   );
   const batches = [];
   const seen = new Set<string>();
-  for (let lo = from; lo <= to; lo += 10_000) {
-    const hi = Math.min(lo + 9_999, to);
+  // Keep eth_getLogs within the configured Sepolia fallback's range limit.
+  const pageSize = 1_000;
+  for (let lo = from; lo <= to; lo += pageSize) {
+    const hi = Math.min(lo + pageSize - 1, to);
     const logs = await read("settlement logs", () =>
       rpc.getLogs({
         address: pool,

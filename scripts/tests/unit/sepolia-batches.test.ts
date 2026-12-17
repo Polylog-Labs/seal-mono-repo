@@ -166,7 +166,7 @@ const blockHash = toBeHex(999, 32);
 const chainId = 11155111n;
 type Reader = Parameters<typeof compareBatches>[0];
 
-async function evidence() {
+async function evidence(blockNumber = height) {
   const { data, logs } = fixture();
   const signed = await Wallet.createRandom().signTransaction({
     type: 2,
@@ -179,7 +179,7 @@ async function evidence() {
   });
   const decoded = Transaction.from(signed);
   const hash = decoded.hash!;
-  const at = { blockNumber: height, blockHash };
+  const at = { blockNumber, blockHash };
   const entries = logs.map((l, index) => ({
     ...l,
     ...at,
@@ -212,7 +212,7 @@ async function evidence() {
     gasUsed: 450000n,
     logs: entries,
   };
-  const block = { number: height, hash: blockHash, transactions: [hash] };
+  const block = { number: blockNumber, hash: blockHash, transactions: [hash] };
   const reader = {
     getNetwork: async () => ({ chainId }),
     getBlock: async () => block,
@@ -249,6 +249,30 @@ test("require matching finalized calls and print only range totals", async () =>
     signedBytes: dataLength(signed),
     gasUsed: receipt.gasUsed.toString(),
   });
+});
+
+test("scan consecutive Sepolia log ranges and count the last block once", async () => {
+  const end = height + 2_000;
+  const { rpc } = await evidence(end);
+  const ranges: number[][] = [];
+  const first = rpc();
+  const second = rpc();
+  for (const client of [first, second]) {
+    const read = client.getLogs;
+    client.getLogs = async (filter) => {
+      assert.ok("fromBlock" in filter);
+      ranges.push([Number(filter.fromBlock), Number(filter.toBlock)]);
+      return filter.toBlock === end ? read(filter) : [];
+    };
+  }
+  const report = await compareBatches(first, second, height, end);
+  assert.equal(report.batches, 1);
+  const expected = [
+    [height, height + 999],
+    [height + 1_000, end - 1],
+    [end, end],
+  ];
+  assert.deepEqual(ranges, [...expected, ...expected]);
 });
 
 test("reject a provider disagreement, reorg, duplicate, missing or foreign receipt log", async () => {
