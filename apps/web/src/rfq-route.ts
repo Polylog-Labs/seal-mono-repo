@@ -179,7 +179,7 @@ export function mergeRfqRefusals(
 
 export interface ListedMaker {
   maker: string;
-  pairs: { sellPosition: string; buyPosition: string }[];
+  pairs: { sellPosition: string; buyPosition: string; maxShares?: string }[];
   minShares: bigint;
   maxShares: bigint;
 }
@@ -232,11 +232,15 @@ export function makerPair<T extends ListedMaker>(
     const makers = listings.filter(
       (l) =>
         sellShares >= l.minShares &&
-        sellShares <= l.maxShares &&
         l.pairs.some(
           (p) =>
             same(p.sellPosition, sellPosition) &&
-            same(p.buyPosition, buyPosition),
+            same(p.buyPosition, buyPosition) &&
+            (p.maxShares === undefined
+              ? sellShares <= l.maxShares
+              : typeof p.maxShares === "string" &&
+                /^[1-9][0-9]{0,38}$/.test(p.maxShares) &&
+                sellShares <= BigInt(p.maxShares)),
         ),
     );
     if (makers.length) return { buyPosition, makers };

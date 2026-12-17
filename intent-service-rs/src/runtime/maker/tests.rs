@@ -383,6 +383,62 @@ async fn the_last_look_refuses_a_price_that_moved_and_frees_everything() {
 }
 
 #[tokio::test]
+async fn sepolia_quotes_the_whole_position_once_and_releases_both_notes_at_expiry() {
+    const FULL: u64 = 50_000_000_000;
+    let setup = setup(false, |c| {
+        c["minShares"] = json!("1000000");
+        c["maxShares"] = json!(FULL.to_string());
+        c["prices"] = json!({"source": testnet::PARITY});
+        c["spreadBps"] = json!(0);
+        c["minEdgeBps"] = json!(0);
+        c["lastLookBps"] = json!(0);
+        c["quoteValiditySecs"] = json!(90);
+        c["deadlineSecs"] = json!(420);
+    })
+    .await;
+    let position = U256::from(BUY);
+    {
+        let mut state = setup.desk.lock();
+        let inventory = state.inventory.as_mut().unwrap();
+        inventory.balances.insert(position, U256::from(FULL));
+        inventory.notes.truncate(2);
+        for note in &mut inventory.notes {
+            note.shares = U256::from(FULL / 2);
+        }
+    }
+    assert_eq!(
+        setup
+            .request_quote(request(FULL + 1))
+            .await
+            .unwrap_err()
+            .code,
+        "size_out_of_range"
+    );
+    let full = setup.request_quote(request(FULL)).await.unwrap();
+    assert_eq!(full.sell_shares, full.buy_shares);
+    assert_eq!(full.buy_shares, FULL.to_string());
+    let cost = full.costs.unwrap();
+    assert_eq!(
+        (cost.network_shares.as_str(), cost.spread_shares.as_str()),
+        ("0", "0")
+    );
+    assert_eq!(setup.desk.lock().quotes[&full.quote_id].notes.len(), 2);
+    assert_eq!(
+        setup
+            .request_quote(request(1_000_000))
+            .await
+            .unwrap_err()
+            .code,
+        "insufficient_inventory"
+    );
+    setup.clock.store(START + 91, Ordering::SeqCst);
+    assert_eq!(
+        setup.request_quote(request(FULL)).await.unwrap().buy_shares,
+        FULL.to_string()
+    );
+}
+
+#[tokio::test]
 async fn an_expired_quote_is_refused_and_forgotten() {
     let setup = setup(false, |_| {}).await;
     let (quote, _, taker) = setup.quote("taker").await;

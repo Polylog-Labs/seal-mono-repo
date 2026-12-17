@@ -415,6 +415,10 @@ impl MakerConfig {
             toml::from_str(&text)
                 .map_err(|e| anyhow!("Invalid maker configuration: {}", e.message()))?
         };
+        ensure!(
+            config.prices.source != testnet::PARITY,
+            "Sepolia parity is reserved for the built-in maker"
+        );
         config.validate()?;
         Ok(config)
     }
@@ -476,6 +480,7 @@ impl MakerConfig {
             ensure!(pair.sell_position != pair.buy_position, "Invalid pair");
         }
         match self.prices.source.as_str() {
+            testnet::PARITY => {}
             "fixed" => {
                 for pair in &self.pairs {
                     let rate = self
@@ -577,6 +582,17 @@ impl MakerConfig {
             uint(&self.min_shares).unwrap_or_default(),
             uint(&self.max_shares).unwrap_or_default(),
         )
+    }
+
+    /// The built-in maker accepts Aave shares as well as idle units. Its asset
+    /// limit is checked again after previewRedeem at the quote block.
+    fn pair_max_shares(&self, sell: U256) -> Option<U256> {
+        if self.prices.source == testnet::PARITY && sell.bit(160) {
+            // SealPool.VIRTUAL_SHARES per underlying unit at initial deposit.
+            Some(self.bounds().1 * U256::from(1_000_000))
+        } else {
+            None
+        }
     }
 
     /// The positions the maker is paid in: one precommitment pool each.
@@ -971,6 +987,10 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                 .map(|p| rfq::Pair {
                     sell_position: rfq::position_word(p.sell_position),
                     buy_position: rfq::position_word(p.buy_position),
+                    max_shares: self
+                        .config
+                        .pair_max_shares(p.sell_position)
+                        .map(|n| n.to_string()),
                 })
                 .collect(),
             min_shares: self.config.min_shares.clone(),
@@ -999,7 +1019,10 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
         let sell_shares = uint(&request.sell_shares).map_err(|_| {
             Refusal::new(400, "invalid_request", "sellShares is a decimal integer.")
         })?;
-        let (min, max) = config.bounds();
+        let (min, default_max) = config.bounds();
+        let max = config
+            .pair_max_shares(pair.sell_position)
+            .unwrap_or(default_max);
         if sell_shares < min || sell_shares > max {
             return Err(Refusal::new(
                 422,
@@ -1049,6 +1072,16 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
             )
             .await
             .map_err(|error| self.unpriced(&error))?;
+        if config.prices.source == testnet::PARITY {
+            let (min, max) = config.bounds();
+            if !(min..=max).contains(&reference.buy_assets) {
+                return Err(Refusal::new(
+                    422,
+                    "size_out_of_range",
+                    "Sell between 1 and 50,000 test tokens.",
+                ));
+            }
+        }
         let network_shares = self
             .network_shares(pair.buy_position, &reference)
             .await
@@ -2756,6 +2789,12 @@ impl Chain for RpcChain {
         let (token_in, _) = stark::position_parts(sell)?;
         let (token_out, _) = stark::position_parts(buy)?;
         let buy_assets = match prices.source.as_str() {
+            // Aave shares and idle token units have different scales. Redeem at the same
+            // pinned head as the buy preview before applying the test tokens’ 1:1 rate.
+            testnet::PARITY => {
+                ensure!(self.chain_id == 11155111, "Sepolia parity requires Sepolia");
+                self.assets(sell, shares, &head).await?
+            }
             "fixed" => {
                 let rate = prices
                     .fixed
@@ -3093,6 +3132,10 @@ pub(crate) fn host_config(
     ensure!(
         maker.paper || direct.is_some(),
         "A live maker settles through the executor: run the relayer with signing"
+    );
+    ensure!(
+        maker.prices.source != testnet::PARITY || config.chain_id == 11155111,
+        "Sepolia parity requires Sepolia"
     );
     if config.chain_id == 1 && maker.min_edge_bps > 0 {
         ensure!(

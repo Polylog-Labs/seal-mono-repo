@@ -68,7 +68,8 @@ export interface BookIntent {
 /** `GET /relay/rfq/makers`. */
 export interface RfqMaker {
   id: string;
-  pairs: { sellPosition: string; buyPosition: string }[];
+  /** A pair can override the desk maximum when sell shares use another scale. */
+  pairs: { sellPosition: string; buyPosition: string; maxShares?: string }[];
   minShares: string;
   maxShares: string;
   quoteSeconds: number;
