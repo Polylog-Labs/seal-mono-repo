@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Plus, X } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import {
   FRESH_ROOT_BATCH_WINDOW,
   type BatchTier,
@@ -28,8 +28,11 @@ import {
   type GroupRowState,
   type GroupSlot,
 } from "../../group-send";
-import { useRelayBatch, type RelayBatchConfig } from "../../relay-batch";
-import { REVIEW_QUEUE_MS } from "../SettlementPicker";
+import {
+  REVIEW_QUEUE_MS,
+  useRelayBatch,
+  type RelayBatchConfig,
+} from "../../relay-batch";
 import {
   SealAddressChip,
   addressName,
@@ -227,7 +230,7 @@ export function GroupSend({
                       )
                     }
                   >
-                    <X size={18} aria-hidden="true" />
+                    <Trash2 size={18} aria-hidden="true" />
                   </button>
                 )}
               </div>

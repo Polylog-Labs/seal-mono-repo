@@ -6,7 +6,10 @@ import {
   PoolOverview,
   ViewActivity,
 } from "../components/AccountSurfaces";
+import { PaymentDocument } from "../components/PaymentDocument";
+import { AssetPage, useAssetPage } from "../components/AssetPage";
 import { QuickActions, useQuickActionPages } from "../components/QuickActions";
+import { DemoNotifications } from "./DemoNotifications";
 import { DemoLimitOrders, DemoLimitOrderDialog } from "./DemoLimitOrders";
 import { readLandingDraft } from "../landing-draft";
 import {
@@ -49,8 +52,9 @@ import { AppShell } from "../components/AppShell";
 import { BalanceCard } from "../components/BalanceCard";
 import { portfolioYield as valueTotalPortfolio } from "../portfolio-yield";
 import { blendedAssetApy } from "../asset-yield";
-import { AssetList } from "../components/AssetList";
-import { AssetYieldDialog } from "../components/AssetYield";
+import { appShell } from "../platform/shell";
+import { AccountAvatar } from "../components/account/AccountAvatar";
+import { AssetList, RefreshBalances } from "../components/AssetList";
 import { DemoAssetYieldConversion } from "./DemoAssetYieldConversion";
 import { DemoDepositAddress } from "./DemoDepositAddress";
 import { deferred } from "../components/deferred";
@@ -129,6 +133,10 @@ const PreviewDialog = deferred<
     })),
   en("Opening action…"),
 );
+const SandboxServices = deferred<
+  ComponentProps<typeof import("./SandboxServices").default>
+>(() => import("./SandboxServices"), en("Loading…"));
+const sandboxPages = navigation.map(({ page }) => page);
 const PreviewTransfers = deferred<
   ComponentProps<typeof import("./PreviewTransfers").PreviewTransfers>
 >(
@@ -175,6 +183,10 @@ export default function PreviewApp({
   const [page, setPage] = useState<Page>(pageFromHash);
   const accrualScope = `${config.chainId}:${config.deploymentId}:${demoTokens.map((token) => token.symbol).join(",")}`;
   const symbols = demoTokens.map((token) => token.symbol);
+  const detail = useAssetPage(page === "overview" ? accrualScope : undefined);
+  const detailToken =
+    detail.symbol && demoTokens.find((token) => token.symbol === detail.symbol);
+  const [assetSwap, setAssetSwap] = useState<SwapDraft>();
   const [snapshot, setSnapshot] = useState(
     () => readDemoAccount(accrualScope, symbols) ?? newDemoAccount(symbols),
   );
@@ -257,7 +269,7 @@ export default function PreviewApp({
   );
   const [assetYield, setAssetYield] = useState<{
     token: TokenSymbol;
-    earn?: boolean;
+    earn: boolean;
     /** Opened from the nudge: start with all idle funds. */
     all?: boolean;
   }>();
@@ -346,6 +358,10 @@ export default function PreviewApp({
   // Each visit opens as a real account's overview does: the balance as last seen, syncing, then
   // rolling to today's figure.
   const demoSync = useDemoSync(`${accrualScope}:account`, loading);
+  function refreshDemo() {
+    retry();
+    return demoSync.resync();
+  }
   const poolSimulation = useDemoBalance(`${accrualScope}:pool`, {
     balance: totalValue(account.pool),
     apr: poolYield.apr,
@@ -505,6 +521,7 @@ export default function PreviewApp({
   // there, with its proof still running, while other pages are open.
   const swapPanel = dialog?.kind === "swap" && Boolean(swapDraft);
   function navigate(next: Page) {
+    if (next !== "swap") setAssetSwap(undefined);
     if (!swapPanel) proving.cancel();
     if (page !== next) history.pushState(null, "", "#" + next);
     setPage(next);
@@ -558,8 +575,7 @@ export default function PreviewApp({
       await navigator.locks.request(`seal-demo:${accrualScope}`, commit);
     else commit();
     setCelebration(Date.now());
-    if (operation.kind === "send") playPaymentSound("sent");
-    if (operation.kind === "receive") playPaymentSound("received");
+    if (operation.kind !== "cancel") playPaymentSound();
     return true;
   }
   function combineDemoPosition(key: DemoPositionKey) {
@@ -571,6 +587,7 @@ export default function PreviewApp({
         key,
       ),
     });
+    playPaymentSound();
     notify(
       key.endsWith(":aave")
         ? en`Sandbox ${key.replace(":aave", "")} · Aave notes combined`
@@ -592,14 +609,19 @@ export default function PreviewApp({
       idleBalances: { ...current.idleBalances, [token]: next },
     });
     setAssetYield(undefined);
+    playPaymentSound();
     notify(
       earn
         ? en`Sandbox ${token} is earning through Aave`
         : en`Sandbox ${token} returned to your private balance`,
     );
   }
+  const heldTokens = demoTokens.filter(
+    ({ symbol }) => account.balances[symbol] > 0n,
+  );
+  const earning = (apr ?? 0) > 0;
   const assets = () =>
-    demoTokens.map((token) => ({
+    heldTokens.map((token) => ({
       symbol: token.symbol,
       balance: demoUnits(account.balances[token.symbol], token.symbol),
       rate:
@@ -640,7 +662,6 @@ export default function PreviewApp({
           : accountPrincipal
       }
       paused={demoSync.syncing}
-      loading={demoSync.loading}
       interactiveHighlight={page === "overview"}
       apr={apr}
       netApy={accountPortfolio?.apy}
@@ -652,27 +673,34 @@ export default function PreviewApp({
       simulation={accountSimulation}
       hidden={hidden}
       onToggle={() => setHidden(!hidden)}
-      assetLabel={plural(demoTokens.length, "# asset", "# assets")}
+      account={
+        <>
+          <AccountAvatar
+            size={39}
+            account={{ avatar: sandboxAddress("You") }}
+          />
+          <div>
+            <h2>{t("Demo account")}</h2>
+            <span>
+              {plural(heldTokens.length, "# asset", "# assets")} ·{" "}
+              {t("Sandbox")}
+            </span>
+          </div>
+        </>
+      }
       rateSource={
         accountYield.fallback
           ? t("Includes example Aave rates")
           : `Aave V3 · ${config.chainName}`
       }
       demo
-      valuationNote={t(
-        "Demo prices are fixed. Earnings while away use your last saved net rate.",
-      )}
-      sync={
-        demoSync.syncing
-          ? "syncing"
-          : apr !== undefined && apr !== 0
-            ? "synced"
-            : "none"
-      }
+      sync={demoSync.syncing ? "syncing" : earning ? "synced" : "none"}
       status={
-        accountYield.fallback
-          ? t("Demo assets · using an example yield")
-          : t("Demo assets · earning an illustrative yield")
+        !earning
+          ? t("Demo funds only.")
+          : accountYield.fallback
+            ? t("Demo assets · using an example yield")
+            : t("Demo assets · earning an illustrative yield")
       }
     />
   );
@@ -701,8 +729,14 @@ export default function PreviewApp({
       <AppShell
         config={config}
         page={page}
+        pages={sandboxPages}
+        asset={
+          detailToken
+            ? { symbol: detailToken.symbol, back: detail.back }
+            : undefined
+        }
         onNavigate={navigate}
-        onRefresh={demoSync.resync}
+        onRefresh={refreshDemo}
         onNavigateIntent={(next) => {
           const pane =
             next === "swap"
@@ -713,7 +747,12 @@ export default function PreviewApp({
                   ? PreviewTransfers
                   : next === "settings"
                     ? PreviewSettingsPage
-                    : undefined;
+                    : next === "gas" ||
+                        next === "aml" ||
+                        next === "status" ||
+                        next === "relayers"
+                      ? SandboxServices
+                      : undefined;
           if (pane) void pane.preload().catch(() => {});
         }}
         onDeposit={() =>
@@ -723,19 +762,20 @@ export default function PreviewApp({
           })
         }
         incoming={incoming.length}
-        celebration={celebration}
-        walletButton={<ConnectWalletButton onClick={() => open("connect")} />}
-      >
-        {page === "overview" && (
-          <SandboxRateNotice
-            rates={rates}
-            expected={config.tokens.length}
-            loading={loading}
-            online={online}
-            now={ratesNow}
-            retry={retry}
+        notifications={
+          <DemoNotifications
+            incoming={incoming.length}
+            view={() => open("receive")}
           />
-        )}
+        }
+        celebration={celebration}
+        walletButton={
+          appShell ? null : (
+            <ConnectWalletButton onClick={() => open("connect")} />
+          )
+        }
+      >
+        <PaymentDocument />
         {requestError && (
           <div className="form-error" role="alert">
             {say(requestError)}
@@ -750,10 +790,57 @@ export default function PreviewApp({
             </button>
           </div>
         )}
+        {detailToken && (
+          <AssetPage
+            symbol={detailToken.symbol}
+            decimals={detailToken.decimals}
+            total={account.balances[detailToken.symbol]}
+            earning={
+              detailToken.mode === "aave"
+                ? earningBalance(detailToken.symbol)
+                : 0n
+            }
+            apy={aaveApy(detailToken.symbol)}
+            rate={
+              detailToken.mode === "aave"
+                ? rateText(detailToken.symbol)
+                : undefined
+            }
+            network={t("Sandbox")}
+            hidden={hidden}
+            toggle={() => setHidden(!hidden)}
+            busy={proving.running}
+            canSwap={symbols.length > 1 && !swapPanel}
+            action={(kind) => {
+              if (kind === "send")
+                return quickPages.go("send", detailToken.symbol);
+              if (kind === "swap") {
+                const destination = symbols.find(
+                  (symbol) => symbol !== detailToken.symbol,
+                );
+                if (!destination) return;
+                setAssetSwap({
+                  source: detailToken.symbol,
+                  destination,
+                  amount: "",
+                });
+                navigate("swap");
+              } else {
+                delete actionDrafts.current[kind];
+                open(kind, detailToken.symbol);
+              }
+            }}
+            convert={
+              detailToken.mode === "aave"
+                ? (earn) => setAssetYield({ token: detailToken.symbol, earn })
+                : undefined
+            }
+          />
+        )}
         {page === "swap" && (
           <>
             <SwapPage
-              initialDraft={swapPanel ? swapDraft : undefined}
+              initialDraft={swapPanel ? swapDraft : assetSwap}
               config={config}
               balances={Object.fromEntries(
                 demoTokens.map((t) => [
@@ -827,7 +914,7 @@ export default function PreviewApp({
             />
           </>
         )}
-        {page === "overview" && (
+        {page === "overview" && !detailToken && (
           <AccountOverview
             balance={accountBalanceCard}
             quickActions={
@@ -845,6 +932,7 @@ export default function PreviewApp({
             }
             welcome={
               <AccountWelcome
+                allClear
                 badge={incoming.length ? t("TRY IT OUT") : t("PRIVATE SAVINGS")}
                 title={
                   incoming.length
@@ -885,30 +973,42 @@ export default function PreviewApp({
                 }
               />
             }
+            insights={
+              <SandboxRateNotice
+                rates={rates}
+                expected={config.tokens.length}
+                loading={loading}
+                online={online}
+                now={ratesNow}
+                retry={retry}
+              />
+            }
             growth={growth}
             assets={(growthToggle) => (
               <AssetList
                 table
-                headerAction={growthToggle}
+                heading={t("Your assets")}
+                headerAction={
+                  <>
+                    <RefreshBalances
+                      busy={proving.running}
+                      refreshing={demoSync.syncing}
+                      onRefresh={refreshDemo}
+                    />
+                    {growthToggle}
+                  </>
+                }
                 onAction={(kind, symbol) => open(kind, symbol)}
                 assets={assets()}
                 holdingsOnly
                 compact
                 hidden={hidden}
-                loading={demoSync.loading}
                 rateSource={config.chainName}
                 demo
                 onEarn={(symbol) =>
                   setAssetYield({ token: symbol, earn: true, all: true })
                 }
-                onSelect={(symbol) => {
-                  const token = demoTokens.find(
-                    (item) => item.symbol === symbol,
-                  );
-                  if (token?.mode === "aave")
-                    setAssetYield({ token: token.symbol });
-                  else if (token) open("withdraw", token.symbol);
-                }}
+                onSelect={detail.open}
               />
             )}
             activity={
@@ -931,7 +1031,7 @@ export default function PreviewApp({
             }
           />
         )}
-        {page === "overview" && (
+        {page === "overview" && !detailToken && (
           <DemoPositionsSection
             positions={demoPositions(account, demoTokens)}
             notes={followDemoNotes(
@@ -987,7 +1087,7 @@ export default function PreviewApp({
                   );
                   setAccount(next);
                   setCelebration(Date.now());
-                  playPaymentSound("received");
+                  playPaymentSound();
                 }}
               />
             )}
@@ -1006,6 +1106,7 @@ export default function PreviewApp({
         {page === "notes" && (
           <PreviewTransfers
             initialTab={quickPages.transfersTab}
+            initialAsset={quickPages.transferAsset}
             chainId={config.chainId}
             account={account}
             tokens={demoTokens.map((token) => token.symbol)}
@@ -1139,11 +1240,25 @@ export default function PreviewApp({
             )}
           />
         )}
+        {(page === "gas" ||
+          page === "aml" ||
+          page === "status" ||
+          page === "relayers") && (
+          <SandboxServices
+            page={page}
+            symbols={symbols}
+            account={account}
+            hidden={hidden}
+            onDeposit={() => open("deposit")}
+          />
+        )}
         {page === "settings" && (
           <PreviewSettingsPage
             key={demoStartedAt}
             config={config}
             preferences={{
+              sandbox: true,
+              switchDisabled: proving.running,
               theme,
               setTheme,
               celebration,
@@ -1215,59 +1330,35 @@ export default function PreviewApp({
           />
         </Suspense>
       )}
-      {assetYield &&
-        yieldToken &&
-        (assetYield.earn === undefined ? (
-          <AssetYieldDialog
-            symbol={yieldToken.symbol}
-            decimals={yieldToken.decimals}
-            idle={idleBalance(yieldToken.symbol)}
-            earning={earningBalance(yieldToken.symbol)}
-            aaveRate={rateText(yieldToken.symbol)}
-            aaveApy={aaveApy(yieldToken.symbol)}
-            hidden={hidden}
-            close={() => setAssetYield(undefined)}
-            deposit={() => {
-              delete actionDrafts.current.deposit;
-              open("deposit", yieldToken.symbol);
-            }}
-            withdraw={() => {
-              delete actionDrafts.current.withdraw;
-              open("withdraw", yieldToken.symbol);
-            }}
-            convert={(earn) =>
-              setAssetYield({ token: yieldToken.symbol, earn })
-            }
-          />
-        ) : (
-          <DemoAssetYieldConversion
-            symbol={yieldToken.symbol}
-            decimals={yieldToken.decimals}
-            earn={assetYield.earn}
-            balance={
-              assetYield.earn
-                ? idleBalance(yieldToken.symbol)
-                : earningBalance(yieldToken.symbol)
-            }
-            hidden={hidden}
-            proving={proving}
-            initialAmount={
-              assetYield.all
-                ? decimalUnits(
-                    idleBalance(yieldToken.symbol),
-                    yieldToken.decimals,
-                  )
-                : undefined
-            }
-            close={() => {
-              proving.cancel();
-              setAssetYield(undefined);
-            }}
-            confirm={(value) =>
-              finishYieldConversion(yieldToken.symbol, assetYield.earn!, value)
-            }
-          />
-        ))}
+      {assetYield && yieldToken && (
+        <DemoAssetYieldConversion
+          symbol={yieldToken.symbol}
+          decimals={yieldToken.decimals}
+          earn={assetYield.earn}
+          balance={
+            assetYield.earn
+              ? idleBalance(yieldToken.symbol)
+              : earningBalance(yieldToken.symbol)
+          }
+          hidden={hidden}
+          proving={proving}
+          initialAmount={
+            assetYield.all
+              ? decimalUnits(
+                  idleBalance(yieldToken.symbol),
+                  yieldToken.decimals,
+                )
+              : undefined
+          }
+          close={() => {
+            proving.cancel();
+            setAssetYield(undefined);
+          }}
+          confirm={(value) =>
+            finishYieldConversion(yieldToken.symbol, assetYield.earn, value)
+          }
+        />
+      )}
       {dialog?.kind === "swap" && swapDraft?.kind === "limit" && (
         <DemoLimitOrderDialog
           active={page === "swap"}

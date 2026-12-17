@@ -147,11 +147,11 @@ def agrees (cs : Claims) (shape : Shape cs) (α : Ext5) : Prop :=
       (fun i => reduce (domain t) α i 0 (cs t)) P).card →
     HasExactPowerAgreement (domain t) (columns cs shape t) (RingHom.id Ext5) (degree t) α P
 
-/-- Outside one exceptional set of density at most 2^-102, agreement with
+/-- Outside one exceptional set of density at most 2^-107, agreement with
 the grouped DEEP sum in any of the six tables lifts to its original reduction
 words on the same positions. Each group's lane count is fixed by the key. -/
 theorem settlement (cs : Claims) (shape : Shape cs) :
-    ∃ bad : Finset Ext5, (bad.card : ℝ) / Fintype.card Ext5 ≤ 1/2^102 ∧
+    ∃ bad : Finset Ext5, (bad.card : ℝ) / Fintype.card Ext5 ≤ 1/2^107 ∧
       ∀ α ∉ bad, agrees cs shape α := by
   obtain ⟨bad,h,all⟩ := shared_challenge domain (columns cs shape)
   refine ⟨bad,h,?_⟩
@@ -164,7 +164,7 @@ fresh root batching challenge with fixed claims and the given cache bound. -/
 theorem keccak (cs : Claims) (shape : Shape cs) (cache : KeccakSampling.Digest → Option KeccakSampling.Digest)
     (seen : Finset KeccakSampling.Digest) (fresh : ∀ x ∉ seen, cache x = none) :
     KeccakChallenge.failure cache (agrees cs shape) ≤
-      1/(2:ℝ)^102 + 1/(2:ℝ)^126 + (2*seen.card+1)/(2:ℝ)^256 :=
+      1/(2:ℝ)^107 + 1/(2:ℝ)^126 + (2*seen.card+1)/(2:ℝ)^256 :=
   KeccakChallenge.transfer _ _ (settlement cs shape) cache seen fresh
 
 end SealStark.RootReductions

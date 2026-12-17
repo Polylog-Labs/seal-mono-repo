@@ -128,8 +128,10 @@ for (const [width, preview] of [
       if (preview) {
         // Check the destination before checking the draft in its dialog or swap ticket.
         await expect(
-          app.locator(".sandbox-shell .environment-mode-pill"),
-        ).toHaveText("Sandbox", { timeout: 30_000 });
+          app
+            .locator(".sandbox-shell")
+            .getByRole("button", { name: "Network: Sandbox", exact: true }),
+        ).toBeVisible({ timeout: 30_000 });
       } else {
         // The real app opens on its own network and reads the draft once.
         await expect(
@@ -171,7 +173,7 @@ for (const [width, preview] of [
               ? "Deposit amount"
               : action === "Send"
                 ? "Amount to send"
-                : "Amount in position shares",
+                : "Amount to receive",
           ),
         ).toHaveValue("25.123456");
         await expect(
@@ -190,9 +192,6 @@ for (const [width, preview] of [
         return;
       }
       expect(new URL(app.url()).hash).toBe(action === "Swap" ? "#swap" : "");
-      await expect(
-        app.getByRole("button", { name: "Network: Sandbox", exact: true }),
-      ).toBeVisible();
     });
 }
 test("ordinary visits and invalid order links keep the real-account overview", async ({

@@ -5,6 +5,7 @@ import {
   LoaderCircle,
   ShieldAlert,
 } from "lucide-react";
+import { InfoTooltip } from "./InfoTooltip";
 import { SwapDetail } from "./SwapDetail";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { TokenSymbol } from "../types";
@@ -49,7 +50,7 @@ export function FundsReview({
   caption,
   kicker,
   receive,
-  noteTip = false,
+  noteTip,
   details,
   note,
   summary,
@@ -69,8 +70,8 @@ export function FundsReview({
   kicker?: string;
   /** A trade: what the amount buys, shown under it. */
   receive?: ReviewReceive;
-  /** Show the note as a tooltip on the caption instead of a paragraph. */
-  noteTip?: boolean;
+  /** Background information at the price. Funding constraints stay visible below. */
+  noteTip?: string;
   details: { label: string; value: ReactNode }[];
   note: ReactNode;
   summary: ReactNode;
@@ -117,15 +118,11 @@ export function FundsReview({
             {caption && (
               <p className="review-amount-caption">
                 {inLanguage(caption)}
-                {noteTip && typeof note === "string" && (
-                  <span
-                    className="review-note-tip"
-                    role="img"
-                    tabIndex={0}
-                    title={say(note)}
-                    aria-label={say(note)}
-                  >
-                    <Info size={14} aria-hidden="true" />
+                {noteTip && (
+                  <span className="review-note-tip">
+                    <InfoTooltip label={t("How it works")}>
+                      {say(noteTip)}
+                    </InfoTooltip>
                   </span>
                 )}
               </p>
@@ -155,9 +152,7 @@ export function FundsReview({
                 </div>
               ))}
             </dl>
-            {note && !(noteTip && caption) && (
-              <p className="fine-print">{inLanguage(note)}</p>
-            )}
+            {note && <p className="fine-print">{inLanguage(note)}</p>}
           </>
         )}
       </section>
@@ -197,7 +192,7 @@ export interface ActionReviewDetails {
   caption?: ReactNode;
   kicker?: string;
   receive?: ReviewReceive;
-  noteTip?: boolean;
+  noteTip?: string;
   details: { label: string; value: ReactNode }[];
   /** `title`: the exact figure, or what the row means, on hover. */
   terms: {
@@ -254,11 +249,11 @@ export interface ReviewChoice {
         ActionReviewDetails,
         | "terms"
         | "note"
-        | "noteTip"
         | "proofNote"
         | "amount"
         | "amountTitle"
         | "caption"
+        | "recipientCheck"
       >
     >;
   }[];
@@ -307,10 +302,8 @@ export function ActionReview({
   const [recipientName, setRecipientName] = useState(
     initialRecipientName ?? "",
   );
-  const warnings = review.recipientCheck?.warnings ?? [];
-  const aboutAddress = warnings.some((warning) => warning.kind !== "privacy");
-  const aboutPrivacy = warnings.some((warning) => warning.kind === "privacy");
-  const [acknowledged, setAcknowledged] = useState(false);
+  const [acknowledged, setAcknowledged] =
+    useState<ActionReviewDetails["recipientCheck"]>();
   const progressRegion = useRef<HTMLElement>(null);
   const choiceName = useId();
   const [picked, setPicked] = useState(0);
@@ -323,6 +316,10 @@ export function ActionReview({
   const way = choice?.options[picked] ?? choice?.options[0];
   const [settled, setSettled] = useState<SettlementShown>({});
   const shown = { ...review, ...way?.review, ...settled.review };
+  // Each fee can spend a different share count and change the privacy check.
+  const warnings = shown.recipientCheck?.warnings ?? [];
+  const aboutAddress = warnings.some((warning) => warning.kind !== "privacy");
+  const aboutPrivacy = warnings.some((warning) => warning.kind === "privacy");
   // A relayed action's review says when gas is high: its fee is priced at the gas price now.
   const gasLevel = useGasLevel(Boolean(review.relayed));
   useEffect(() => {
@@ -517,8 +514,12 @@ export function ActionReview({
                 <label className="recipient-acknowledge">
                   <input
                     type="checkbox"
-                    checked={acknowledged}
-                    onChange={(event) => setAcknowledged(event.target.checked)}
+                    checked={acknowledged === shown.recipientCheck}
+                    onChange={(event) =>
+                      setAcknowledged(
+                        event.target.checked ? shown.recipientCheck : undefined,
+                      )
+                    }
                   />
                   {aboutAddress
                     ? aboutPrivacy
@@ -537,11 +538,11 @@ export function ActionReview({
                 disabled={
                   busy ||
                   Boolean(settled.pending) ||
-                  (warnings.length > 0 && !acknowledged)
+                  (warnings.length > 0 && acknowledged !== shown.recipientCheck)
                 }
                 onClick={() => {
                   if (warnings.length)
-                    void review.recipientCheck
+                    void shown.recipientCheck
                       ?.remember()
                       .catch(() => undefined);
                   if (initialRecipientName === undefined) confirm();

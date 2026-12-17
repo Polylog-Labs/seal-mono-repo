@@ -1,5 +1,6 @@
-"""Compare the Sepolia runtime pins and rebuilt candidate at a finalized block."""
+"""Compare the Sepolia runtime pins and rebuilt candidate at a finalized block or on a local fork."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -7,8 +8,10 @@ import re
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from compiled_runtime import CONTRACTS, ROOT, candidate_artifact, cast, compiled_runtime, read_json
+from sepolia_candidate import check_endpoint, check_records
 
 SEPOLIA = ROOT / "config/sepolia"
 LOCAL_EVM = "http://127.0.0.1:18545"
@@ -147,8 +150,7 @@ def is_retired(name):
     return name == "RootVerifierTransactP100" or name.startswith("RootTransactP100Data")
 
 
-def creation_preflight():
-    pins = read_json(CONTRACTS / "deployments/profiles/sepolia-create-gas.json")
+def creation_preflight(pins):
     result = []
     for name, pin in pins.items():
         entry = dict(name=name, **pin)
@@ -264,17 +266,65 @@ def snapshot_id(block, tag):
     return height, block["hash"].lower()
 
 
-def snapshot(block_tag):
-    journal = read_json(SEPOLIA / "deployment-receipts.json")
-    app = read_json(SEPOLIA / "testnet-config.json")
-    relayer = read_json(SEPOLIA / "relayer-pins.json")
-    profile = read_json(CONTRACTS / "deployments/profiles/position-sepolia.json")
+def audit_options(args):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("block", nargs="?", help="block tag for a historical comparison")
+    parser.add_argument("--run", type=Path, help="directory with the three public deployment records")
+    parser.add_argument("--rehearsal", action="store_true", help="use the latest local Anvil block")
+    options = parser.parse_args(args)
+    if options.block and (options.run or options.rehearsal):
+        parser.error("an explicit run selects its own snapshot block")
+    if options.rehearsal and not options.run:
+        parser.error("supply the local --run directory for a rehearsal")
+    return options
+
+
+def fork_origin():
+    info, = rpc([("anvil_nodeInfo", [])])
+    fork = info.get("forkConfig", {}) if isinstance(info, dict) else {}
+    if not fork.get("forkUrl") or not fork.get("forkBlockNumber"):
+        raise ValueError("expected an Anvil fork of Sepolia")
+    tag = hex(int(fork["forkBlockNumber"]))
+    block, = rpc([("eth_getBlockByNumber", [tag, False])])
+    height, digest = snapshot_id(block, tag)
+    return dict(number=height, hash=digest)
+
+
+def snapshot(block_tag, *, run=SEPOLIA, rehearsal=False):
+    if rehearsal and block_tag != "latest":
+        raise ValueError("a rehearsal uses the latest local block")
+    if not rehearsal and run != SEPOLIA and block_tag != "finalized":
+        raise ValueError("a public deployment requires a finalized snapshot")
+    check_endpoint(os.environ["ETHEREUM_SEPOLIA_RPC"], rehearsal)
+    evm = LOCAL_EVM
+    hashes = {}
+
+    def record(path):
+        raw = path.read_bytes()
+        hashes[path.name] = hashlib.sha256(raw).hexdigest()
+        return json.loads(raw)
+
+    journal = record(run / "deployment-receipts.json")
+    app = record(run / "testnet-config.json")
+    relayer = record(run / "relayer-pins.json")
+    profiles = CONTRACTS / "deployments/profiles"
+    profile = record(profiles / "position-sepolia.json")
+    pins = record(profiles / "sepolia-create-gas.json")
+    check_records(journal, app, relayer, profile, pins)
+    metadata = dict(profile="default", input_sha256=hashes, pool=journal["pool"],
+                    environment="sepolia-fork" if rehearsal else "sepolia",
+                    finalized=block_tag == "finalized" and not rehearsal)
+    if rehearsal:
+        metadata["origin"] = fork_origin()
+        evm = os.environ["ETHEREUM_SEPOLIA_RPC"]
     config = app["sealPool"]
     chain_id, block = rpc([("eth_chainId", []), ("eth_getBlockByNumber", [block_tag, False])])
     chain = int(chain_id, 16)
     if chain != 11155111 or any(doc["chainId"] != chain for doc in (journal, app, relayer, profile)):
         raise ValueError(f"unexpected chain ID {chain}")
     selected = snapshot_id(block, block_tag)
+    if rehearsal and any(tx["block"] <= metadata["origin"]["number"] for tx in journal["transactions"]):
+        raise ValueError("rehearsal transactions must follow the fork origin")
     tag = block["number"]
     entries = registry(journal, app, relayer, profile)
     immutables = staging_immutables(journal, config, profile)
@@ -299,7 +349,9 @@ def snapshot(block_tag):
                 entry["candidate_status"] = "external dependency"
             else:
                 try:
-                    expected, settings = compiled_runtime(name, immutables.get(name, {}), LOCAL_EVM)
+                    expected, settings = compiled_runtime(
+                        name, immutables.get(name, {}), evm, verify_sources=True,
+                    )
                     entry["candidate_hash"] = cast("keccak", expected)
                     entry["compiler"] = settings
                     entry["candidate_status"] = (
@@ -327,8 +379,8 @@ def snapshot(block_tag):
     if snapshot_id(confirmed, tag) != selected:
         raise RuntimeError("block hash changed while collecting the snapshot")
     return dict(chain_id=chain, block=selected[0], block_hash=selected[1],
-                runtimes=entries, configuration=configuration, creation_pins=creation_preflight(),
-                transactions=transactions)
+                runtimes=entries, configuration=configuration, creation_pins=creation_preflight(pins),
+                transactions=transactions, **metadata)
 
 
 def audit_passed(report):
@@ -346,6 +398,8 @@ def audit_passed(report):
 
 
 if __name__ == "__main__":
-    report = snapshot(sys.argv[1] if len(sys.argv) == 2 else "finalized")
+    options = audit_options(sys.argv[1:])
+    report = snapshot("latest" if options.rehearsal else options.block or "finalized",
+                      run=options.run or SEPOLIA, rehearsal=options.rehearsal)
     print(json.dumps(report, indent=2))
     sys.exit(0 if audit_passed(report) else 1)

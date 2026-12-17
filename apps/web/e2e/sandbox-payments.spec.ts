@@ -171,6 +171,12 @@ test("Private quotes ask the demo makers and review the chosen quote", async ({
   await page
     .getByRole("button", { name: "Private quotes", exact: true })
     .click();
+  await expect(
+    page.getByRole("button", { name: "Review quote", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Get best quote", exact: true }),
+  ).toBeDisabled();
   await page.getByLabel("Swap amount").fill("100");
   await page
     .getByRole("button", { name: "Get best quote", exact: true })

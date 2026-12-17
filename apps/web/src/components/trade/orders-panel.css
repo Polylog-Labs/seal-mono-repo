@@ -1,0 +1,272 @@
+/* ---------- orders table ---------- */
+.orders-panel {
+  /* Both tabs reserve room for the longer list, up to five complete rows.
+     The header stays visible as the remaining orders scroll beneath it. */
+  --orders-header: 34px;
+  --order-height: 36px;
+  --orders-body: max(
+    112px,
+    calc(var(--orders-header) + var(--visible-orders) * var(--order-height))
+  );
+  container: orders / inline-size;
+  width: 100%;
+  max-width: 1100px;
+  margin: 24px auto 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  overflow: hidden;
+  outline: none;
+}
+.orders-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 40px;
+  padding: 0 14px 0 6px;
+  border-bottom: 1px solid var(--border);
+}
+.orders-tabs [role="tablist"] {
+  display: flex;
+  align-self: stretch;
+}
+.orders-tabs [role="tab"] {
+  position: relative;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.orders-tabs [role="tab"]:hover {
+  color: var(--text);
+}
+.orders-tabs [role="tab"][aria-selected="true"] {
+  color: var(--text);
+  font-weight: 650;
+}
+.orders-tabs [role="tab"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 10px -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--blue);
+}
+.orders-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.orders-tools:empty {
+  display: none;
+}
+.orders-tools .orders-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.orders-tools .orders-action svg {
+  flex: none;
+}
+/* The same card can also sit beside an open dock. Size it by its own available space. */
+@container orders (max-width: 580px) {
+  .orders-tabs {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    padding: 12px;
+  }
+  .orders-tabs:has(.orders-tools > *) {
+    padding-bottom: 4px;
+  }
+  .orders-tabs [role="tablist"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-radius: 15px;
+    padding: 3px;
+    background: var(--input);
+  }
+  .orders-tabs [role="tab"] {
+    min-height: 44px;
+    padding: 6px;
+    border-radius: 12px;
+    font-size: 14px;
+    line-height: 1.25;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
+  }
+  .orders-tabs [role="tab"][aria-selected="true"] {
+    background: var(--surface);
+    box-shadow:
+      0 1px 4px rgb(0 0 0 / 12%),
+      inset 0 0 0 1px var(--border);
+  }
+  .orders-tabs [role="tab"][aria-selected="true"]::after {
+    display: none;
+  }
+  .orders-tools {
+    justify-content: space-between;
+    padding-inline: 6px;
+    font-size: 13px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  .orders-tools .orders-action {
+    margin-inline-start: auto;
+    min-height: 44px;
+    font-size: 14px;
+  }
+}
+.orders-panel > :is(.orders-empty, .orders-loading, .orders-table) {
+  height: var(--orders-body);
+  overflow: auto;
+  scroll-padding-block-start: var(--orders-header);
+}
+.orders-table thead {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  z-index: 1;
+}
+.orders-table thead tr {
+  height: var(--orders-header);
+}
+.orders-table tbody tr {
+  height: var(--order-height);
+}
+.orders-table table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+.orders-table th,
+.orders-table td {
+  padding: 4px 14px;
+  text-align: left;
+  white-space: nowrap;
+}
+.orders-table th {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 550;
+  background: color-mix(in srgb, var(--surface-soft) 55%, transparent);
+}
+.orders-table td {
+  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.orders-table tbody tr:hover {
+  background: color-mix(in srgb, var(--surface-soft) 45%, transparent);
+}
+.orders-table .num {
+  font-weight: 600;
+}
+/* " · from Aave": which balance, quieter than the amount. */
+.orders-table .order-balance {
+  color: var(--muted);
+  font-weight: 500;
+  cursor: help;
+}
+.orders-sort {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.orders-table .orders-actions {
+  text-align: right;
+}
+.orders-row-actions {
+  display: inline-flex;
+  gap: 14px;
+}
+.orders-action,
+.orders-cancel-all {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--blue);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.orders-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.orders-action:not(:disabled):hover,
+.orders-cancel-all:hover {
+  text-decoration: underline;
+}
+.orders-cancel,
+.orders-cancel-all {
+  color: var(--sell);
+}
+.order-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.order-status::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.order-open {
+  color: var(--blue);
+}
+.order-done {
+  color: var(--buy);
+}
+.order-warn {
+  color: #b7791f;
+}
+.order-muted {
+  color: var(--muted);
+}
+.orders-loading {
+  display: grid;
+  gap: 12px;
+  padding: 26px 20px;
+}
+.orders-loading .balance-skeleton {
+  width: 100%;
+  height: 18px;
+}
+.orders-loading .balance-skeleton + .balance-skeleton {
+  width: 62%;
+}
+.orders-empty {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  align-content: safe center;
+  padding: 12px 20px;
+  text-align: center;
+}
+.orders-empty strong {
+  font-size: 14px;
+}
+.orders-empty span {
+  max-width: 360px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.orders-panel > .form-error {
+  margin: 10px 14px;
+}

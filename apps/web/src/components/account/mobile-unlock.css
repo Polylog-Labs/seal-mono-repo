@@ -1,26 +1,3 @@
-/* The phone's account dock already owns the scroll area above the bottom navigation. */
-.dock-panel > .modal.mobile-unlock {
-  padding: 18px 16px;
-}
-.dock-panel > .mobile-unlock > .close-modal {
-  top: 10px;
-  right: 8px;
-  width: 44px;
-  height: 44px;
-  background: radial-gradient(circle, var(--input) 50%, transparent 52%);
-}
-.dock-panel .mobile-unlock .modal-header {
-  margin-bottom: 20px;
-  text-align: center;
-}
-.dock-panel .mobile-unlock .modal-header h2 {
-  max-width: none;
-  margin: 0;
-  padding-inline: 32px;
-  line-height: 28px;
-  font-size: clamp(19px, 5vw, 22px);
-  text-wrap: balance;
-}
 .mobile-unlock .account-flow {
   gap: 18px;
 }
@@ -69,6 +46,14 @@
   align-content: center;
   gap: 8px;
   min-height: 142px;
+}
+/* Keep the action's place while the saved credential and device support load. */
+.account-dock .unlock-pending {
+  visibility: hidden;
+}
+.mobile-unlock .button .spinner {
+  border-color: currentColor;
+  border-top-color: transparent;
 }
 .mobile-unlock-methods form {
   display: grid;
@@ -163,15 +148,6 @@
 
 /* Safari's address and tab bars leave less room than a Home Screen launch. */
 @media (max-height: 740px) {
-  .dock-panel > .modal.mobile-unlock {
-    padding-block: 12px;
-  }
-  .dock-panel > .mobile-unlock > .close-modal {
-    top: 4px;
-  }
-  .dock-panel .mobile-unlock .modal-header {
-    margin-bottom: 6px;
-  }
   .mobile-unlock .account-flow {
     gap: 10px;
   }
@@ -211,6 +187,8 @@
 
 /* Keep focus and the last option in the visible, scrollable part of a short dock. */
 :root .side-dock:has(> .dock-panel:not([hidden]) > .mobile-unlock) {
+  /* A full phone page has no desktop side panel to slide in. */
+  animation: none;
   bottom: var(--keyboard-inset, var(--mobile-nav-space, 76px));
   padding-bottom: 12px;
 }

@@ -6,6 +6,31 @@
   gap: 2px;
   margin-inline-start: auto;
 }
+.swap-ticket-controls .swap-settings-toggle {
+  justify-content: center;
+}
+.quotes-abbreviation {
+  display: none;
+}
+/* Leave both touch targets on the tab row, including for longer translations. */
+@media (max-width: 480px) {
+  .swap-order-tabs:is(:lang(ru), :lang(es), :lang(pt), :lang(ja))
+    .quotes-label {
+    display: none;
+  }
+  .swap-order-tabs:is(:lang(ru), :lang(es), :lang(pt), :lang(ja))
+    .quotes-abbreviation {
+    display: inline;
+  }
+}
+@media (max-width: 374px) {
+  .quotes-label {
+    display: none;
+  }
+  .quotes-abbreviation {
+    display: inline;
+  }
+}
 /* A swap's arithmetic under the amounts, top to bottom: the quote, each fee, the expected. */
 .swap-breakdown {
   display: grid;
@@ -34,4 +59,28 @@
   .swap-ticket-header .swap-order-tabs button {
     padding: 6px 8px;
   }
+  /* Give the longer Private quotes label a second line before
+     breaking short words in the Swap and Limit tabs. */
+  .swap-ticket-header .swap-order-tabs button:nth-child(3) {
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+}
+
+/* Keep the same rhythm above and below quotes as a request changes state. */
+.dark-pool-details,
+.private-quotes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 12px;
+}
+.private-quotes > .private-quote-list,
+.private-quotes > .fine-print {
+  margin: 0;
+  min-width: 0;
+}
+.private-quotes > .fine-print {
+  font-size: 12px;
+  line-height: 1.5;
 }

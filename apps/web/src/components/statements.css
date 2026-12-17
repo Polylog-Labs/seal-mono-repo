@@ -1012,3 +1012,97 @@
     font-size: 16px;
   }
 }
+
+/* Make the date choice a single inset list and leave room for both
+   descriptions, including longer translations and large text. */
+@media (max-width: 760px) {
+  .aml-page {
+    margin-top: 0;
+    gap: 16px;
+  }
+  .aml-page .aml-page-header h2 {
+    font-size: 26px;
+    letter-spacing: -0.025em;
+  }
+  .aml-page .aml-page-header p {
+    font-size: 15px;
+    line-height: 1.4;
+  }
+  .aml-page .panel {
+    padding: 16px;
+    border: 0;
+    border-radius: 18px;
+    box-shadow: 0 1px 3px #00000008;
+  }
+  .aml-page .aml-card-head p {
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .aml-page .aml-generate {
+    gap: 16px;
+  }
+  .aml-page .report-scope legend {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .aml-page .report-choices {
+    grid-template-columns: minmax(0, 1fr);
+    border-radius: 14px;
+    background: var(--bg);
+    gap: 0;
+  }
+  .aml-page .report-choice {
+    border: 0;
+    border-radius: 0;
+    background: none;
+    min-height: 52px;
+    align-items: center;
+    padding: 12px 14px;
+    gap: 10px;
+  }
+  .aml-page .report-choice + .report-choice {
+    border-top: 1px solid var(--border);
+  }
+  .aml-page .report-choice > input {
+    order: 1;
+    margin: 0;
+    margin-inline-start: auto;
+    width: 18px;
+    height: 18px;
+    accent-color: var(--blue);
+  }
+  .aml-page .report-choice strong {
+    font-size: 15px;
+    font-weight: 550;
+  }
+  .aml-page .report-choice small {
+    font-size: 13px;
+    line-height: 1.35;
+  }
+  .aml-page .report-more > summary {
+    min-height: 44px;
+    font-size: 15px;
+    font-weight: 500;
+  }
+  .aml-page .aml-generate .button {
+    min-height: 48px;
+    border-radius: 14px;
+    font-size: 16px;
+  }
+  .aml-page .report-result {
+    scroll-margin-block: 90px calc(var(--mobile-nav-space) + 16px);
+  }
+  .aml-page .report-result .button {
+    width: 100%;
+  }
+  .aml-page .statement-drop {
+    min-height: 54px;
+    padding: 14px;
+    border: 0;
+    background: var(--blue-soft);
+  }
+  .aml-page .statement-drop > small {
+    display: none;
+  }
+}

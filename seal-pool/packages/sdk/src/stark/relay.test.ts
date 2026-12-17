@@ -91,6 +91,47 @@ describe("Retry-After", () => {
   });
 });
 
+it.each(["info", "direct", "batch"] as const)(
+  "bounds a stuck %s response body even if the transport ignores abort",
+  async (phase) => {
+    const stop = new AbortController();
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(stop.signal);
+    try {
+      let reading!: () => void;
+      const started = new Promise<void>((resolve) => (reading = resolve));
+      const client = relayClient({
+        url: "http://relayer.test",
+        chainId: CHAIN,
+        pool: POOL,
+        quoteTimeoutMs: 6000,
+        fetch: async (_, init) => {
+          expect(init?.signal).toBe(stop.signal);
+          const response = ok({});
+          response.json = () => {
+            reading();
+            return new Promise(() => {});
+          };
+          return response;
+        },
+      });
+      const pending =
+        phase === "info"
+          ? client.info()
+          : phase === "batch"
+            ? client.batchQuotes("transfer", FEE_POSITION)
+            : client.quote("transfer", FEE_POSITION);
+      await started;
+      expect(timeout).toHaveBeenCalledWith(6000);
+      stop.abort(new DOMException("Fee read expired", "TimeoutError"));
+      await expect(pending).rejects.toMatchObject({ name: "TimeoutError" });
+    } finally {
+      timeout.mockRestore();
+    }
+  },
+);
+
 it("rejects an unsupported operation before requesting a quote", async () => {
   const { request, calls } = scripted([]);
   const client = relayClient({
@@ -135,6 +176,39 @@ describe("a relay client on a 429", () => {
     expect(calls[1].url).toBe(calls[0].url);
     expect(calls[1].init?.body).toBe(calls[0].init?.body);
     expect(calls[1].init?.method).toBe("POST");
+  });
+
+  it("cancels a fee retry while leaving status reads untouched", async () => {
+    const { request, calls } = scripted([
+      () => tooMany("15"),
+      () => ok({ state: "broadcast" }),
+    ]);
+    const stop = new AbortController();
+    const timeout = vi
+      .spyOn(AbortSignal, "timeout")
+      .mockReturnValue(stop.signal);
+    try {
+      const client = relayClient({
+        url: "http://relayer.test",
+        chainId: CHAIN,
+        pool: POOL,
+        quoteTimeoutMs: 6000,
+        fetch: request,
+      });
+      const quoted = client.quote("transfer", FEE_POSITION);
+      await vi.advanceTimersByTimeAsync(6000);
+      stop.abort(new DOMException("Expired", "TimeoutError"));
+      await expect(quoted).rejects.toMatchObject({ name: "TimeoutError" });
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(calls).toHaveLength(1);
+      await expect(client.status("q1")).resolves.toMatchObject({
+        state: "broadcast",
+      });
+      expect(calls[1].init?.signal).toBeUndefined();
+      expect(timeout).toHaveBeenCalledTimes(1);
+    } finally {
+      timeout.mockRestore();
+    }
   });
 
   it("reads an HTTP date", async () => {

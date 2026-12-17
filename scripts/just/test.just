@@ -215,6 +215,11 @@ check-generated: generate-verifiers build-contracts
 check-recursion-vendor:
     python3 -B scripts/hash-based/test_recursion_vendor.py
 
+# Check all three vendor patches and the native and browser dependency graphs.
+[group('prover')]
+check-prover-vendor: check-recursion-vendor
+    python3 -B scripts/hash-based/test_prover_vendor.py
+
 # Compare all six root interpreter programs to scalar arithmetic. Use SEAL_TEST_SEED to replay.
 [group('prover')]
 test-root-arithmetic:
@@ -314,6 +319,12 @@ test-seal-fork *args: build-sdk build-contracts
 [group('fork')]
 test-sepolia-fork *args: build-sdk build-contracts
     {{node}} scripts/tests/integration/sepolia-aave-fork.ts "$@"
+
+# Replay the completed Sepolia rehearsal offline with Geth's evm t8n and a read-only Sepolia origin.
+[group('fork')]
+test-sepolia-amsterdam:
+    @just --quiet build-sdk >&2
+    @{{node}} scripts/tests/integration/sepolia-amsterdam.ts
 
 # The relayer on the hash-based pool, as `just dev-fork --maker off` starts it: relayed transfer,
 # claim, withdrawal and consolidation with real proofs, the keeper, the memo store, and a recovery

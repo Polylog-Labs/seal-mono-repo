@@ -1,5 +1,6 @@
 import { importVaultKey, type AccountKdf } from "./account-file";
 import { scopeAccountKeyCache } from "./account-key-cache";
+import { appShell } from "./platform/shell";
 
 /**
  * The unlocked account, kept until the person stops using SEAL, and only ever in memory.
@@ -537,6 +538,9 @@ export async function askForUnlock(): Promise<boolean> {
   const tabs = watchTabs();
   prune();
   if (unlocked) return true;
+  // The app has one window. A new web view must start locked, including
+  // when WebKit restarts while a previous page or worker is still alive.
+  if (appShell) return false;
   if (handoverClosed || !readNumber(SHARED) || idleExpired()) return false;
   const want = readTabAccount()?.toLowerCase();
   const wanted = (offer: Handover) => !want || offer.id.toLowerCase() === want;
@@ -603,6 +607,7 @@ type Message =
   | ({ type: "entry"; request: string; build: string } & Handover);
 let channel: BroadcastChannel | null | undefined;
 function watchTabs(): BroadcastChannel | null {
+  if (appShell) return null;
   if (channel !== undefined) return channel;
   if (typeof BroadcastChannel === "undefined") return (channel = null);
   channel = new BroadcastChannel(CHANNEL);
@@ -655,6 +660,7 @@ let container: ServiceWorkerContainer | null | undefined;
 const userAgent = () =>
   (typeof navigator !== "undefined" && navigator.userAgent) || "unknown";
 function serviceWorkers(): ServiceWorkerContainer | null {
+  if (appShell) return null;
   if (container !== undefined) return container;
   try {
     container =

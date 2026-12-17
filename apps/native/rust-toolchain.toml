@@ -1,0 +1,5 @@
+[toolchain]
+# The repository's stable Rust (the Makefile's RELAYER_RUST_VERSION, seal-cli's rust-version). The
+# prover crates build on it; only their threaded WASM build needs crates/'s nightly.
+channel = "1.94.1"
+targets = ["aarch64-apple-darwin", "aarch64-apple-ios", "aarch64-apple-ios-sim"]

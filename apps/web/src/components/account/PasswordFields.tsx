@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { appShell } from "../../platform/shell";
+import { useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
 import { Eye, EyeOff, Sparkles } from "lucide-react";
 import { normalizePassword } from "../../account-argon2";
 import {
@@ -7,6 +8,7 @@ import {
   suggestPassphrase,
 } from "../../password-strength";
 import { t } from "../../../../shared/i18n/core";
+import { useHideOnBackground } from "./use-hide-on-background";
 
 /** Fields that must never be autocorrected, capitalized or spell-checked. */
 export const secretInput = {
@@ -28,39 +30,61 @@ export function SecretField({
   autoFocus,
   name,
   reveal,
+  ref,
+  onNext,
 }: {
   label: string;
   show: string;
   hide: string;
   value: string;
   onChange: (value: string) => void;
-  autoComplete: "new-password" | "current-password";
+  autoComplete: "new-password" | "current-password" | "off";
   disabled?: boolean;
   describedBy?: string;
   autoFocus?: boolean;
   name?: string;
   /** Shows the value each time this count goes up: a suggested passphrase is read, not typed. */
   reveal?: number;
+  ref?: Ref<HTMLInputElement>;
+  onNext?: () => void;
 }) {
   const id = useId();
   const [shown, setShown] = useState(false);
   useEffect(() => {
     if (reveal) setShown(true);
   }, [reveal]);
+  useHideOnBackground(() => setShown(false));
   return (
     <div className="secret-field">
       <label htmlFor={id}>{label}</label>
       <div className="secret-input">
         <input
+          ref={ref}
           id={id}
           name={name}
           type={shown ? "text" : "password"}
           value={value}
           disabled={disabled}
           autoComplete={autoComplete}
+          placeholder={
+            autoComplete === "current-password"
+              ? t("Your SEAL password")
+              : undefined
+          }
           aria-describedby={describedBy}
           autoFocus={autoFocus}
           onChange={(event) => onChange(event.target.value)}
+          enterKeyHint={onNext ? "next" : undefined}
+          onKeyDown={(event) => {
+            if (
+              onNext &&
+              event.key === "Enter" &&
+              !event.nativeEvent.isComposing
+            ) {
+              event.preventDefault();
+              onNext();
+            }
+          }}
           {...secretInput}
         />
         <button
@@ -99,6 +123,7 @@ export function DevicePasswordFields({
 }) {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const confirmation = useRef<HTMLInputElement>(null);
   const [suggested, setSuggested] = useState<string>();
   /** How many passphrases were suggested: each one shows both fields. */
   const [suggestions, setSuggestions] = useState(0);
@@ -130,6 +155,7 @@ export function DevicePasswordFields({
         autoComplete="new-password"
         disabled={disabled}
         name="new-password"
+        onNext={() => confirmation.current?.focus()}
         describedBy={hint}
         reveal={suggestions}
       />
@@ -164,16 +190,22 @@ export function DevicePasswordFields({
         </div>
       ) : (
         <p id={hint} className="field-note">
-          {t(
-            "Anyone with a copy of this browser’s data can try passwords offline. Five random words are strong and easy to type.",
-          )}
+          {appShell
+            ? t(
+                "Someone with a copy of your data can try passwords offline. Five random words make a strong password.",
+              )
+            : t(
+                "Anyone with a copy of this browser’s data can try passwords offline. Five random words are strong and easy to type.",
+              )}
         </p>
       )}
       {suggested && password === suggested && (
         <p className="field-note" role="status">
-          {t(
-            "Write it down or save it in your password manager, then type it again below. You need it to unlock this browser.",
-          )}
+          {appShell
+            ? t("Save this password somewhere safe, then type it again below.")
+            : t(
+                "Write it down or save it in your password manager, then type it again below. You need it to unlock this browser.",
+              )}
         </p>
       )}
       <button
@@ -192,6 +224,7 @@ export function DevicePasswordFields({
         <Sparkles size={15} aria-hidden="true" /> {t("Suggest a passphrase")}
       </button>
       <SecretField
+        ref={confirmation}
         label={t("Confirm device password")}
         show={t("Show confirm device password")}
         hide={t("Hide confirm device password")}
@@ -204,9 +237,13 @@ export function DevicePasswordFields({
       />
       {!strength.strong && matches && (
         <p className="field-note password-weak-warning" role="status">
-          {t(
-            "You can use this password, but it is easy to guess: anyone with a copy of this browser’s data could unlock your account. You can change it later in Settings.",
-          )}
+          {appShell
+            ? t(
+                "This password is easy to guess. Choose a stronger one to protect your recovery words.",
+              )
+            : t(
+                "You can use this password, but it is easy to guess: anyone with a copy of this browser’s data could unlock your account. You can change it later in Settings.",
+              )}
         </p>
       )}
       {confirm && !matches && (

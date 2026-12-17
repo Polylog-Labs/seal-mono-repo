@@ -5,8 +5,8 @@ public import SealStark.RootSplit
 /-!
 # Common transcript indices of the 16-slot verifier
 
-The last twenty raw 32-bit draws are masked to 24 bits and stored at M_IDX.
-Stage 6 copies those 640 bytes into two Keccak preimages. The destination
+The last twenty-two raw 32-bit draws are masked to 24 bits and stored at M_IDX.
+Stage 6 copies those 704 bytes into two Keccak preimages. The destination
 in the input claim is byte 96, while the FRI claim starts its indices at byte
 256. The path checker loads a full big-endian word at either destination.
 -/
@@ -45,7 +45,7 @@ def copy {fri : Bool} (raw : Draws) (h : Head fri) : Head fri :=
 
 theorem destinations :
     32 * rootCount false = 96 ∧ 32 * rootCount true = 256 ∧
-    32 * VerifierMul.rootQueries = 640 ∧
+    32 * VerifierMul.rootQueries = 704 ∧
     VerifierMul.rootIndexBase + 32 * VerifierMul.rootQueries =
       VerifierMul.rootPermutationBase := by decide
 

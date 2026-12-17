@@ -1,3 +1,4 @@
+import { popupType } from "../../../shared/apple-webkit";
 import { useEffect, useId, useRef, useState } from "react";
 import { isAddress } from "ethers";
 import { Check, ChevronDown, Plus } from "lucide-react";
@@ -77,7 +78,7 @@ export function WithdrawDestination({
       <button
         type="button"
         className="withdraw-destination-trigger"
-        aria-haspopup="listbox"
+        aria-haspopup={popupType("listbox")}
         aria-expanded={open}
         aria-labelledby={`${id}-label ${id}-value`}
         disabled={disabled}

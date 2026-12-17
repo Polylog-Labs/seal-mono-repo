@@ -495,6 +495,9 @@ fn lagging(message: &str) -> bool {
 pub(crate) fn retryable_rpc_error(method: &str, code: i64, message: &str) -> bool {
     match code {
         -32005 => method != "eth_getLogs",
+        // A load-balanced Sepolia endpoint can alternate between pruned and full
+        // history nodes. Retry the identical log query within the usual deadline.
+        4444 => method == "eth_getLogs",
         -32603 | 429 => true,
         _ => lagging(message),
     }
@@ -1593,6 +1596,45 @@ mod tests {
             -32005,
             "query returned more than 10000 results"
         ));
+    }
+
+    #[tokio::test]
+    async fn a_pruned_node_does_not_make_the_pool_skip_or_shrink_a_range() {
+        let script = Arc::new(Script::default());
+        let pruned = || Reply::Error(4444, "pruned history unavailable");
+        let log = json!({"blockNumber": "0x12"});
+        script
+            .replies
+            .lock()
+            .unwrap()
+            .extend([pruned(), Reply::Result(json!([log]))]);
+        let (url, server) = serve(script.clone()).await;
+        let rpc = client(url, RPC_DEADLINE);
+        let filter = json!({"address": Address::ZERO});
+        assert_eq!(rpc.logs(&filter, 10, 100).await.unwrap(), [log]);
+        let seen = script.seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0]["params"], seen[1]["params"]);
+        let accepted = rpc.log_span();
+        assert_eq!(accepted.span, MAX_LOG_SPAN);
+        assert_eq!(accepted.refused, None);
+
+        // A consistently pruned endpoint must fail, never return an empty page.
+        script
+            .replies
+            .lock()
+            .unwrap()
+            .extend((0..=RPC_RETRIES.len()).map(|_| pruned()));
+        let error = rpc.logs(&filter, 101, 200).await.unwrap_err();
+        assert_eq!(error.downcast_ref::<RpcError>().unwrap().kind, "rejected");
+        assert_eq!(script.seen.lock().unwrap().len(), 3 + RPC_RETRIES.len());
+        assert_eq!(rpc.log_span(), accepted);
+        assert!(!retryable_rpc_error(
+            "eth_call",
+            4444,
+            "pruned history unavailable"
+        ));
+        server.abort();
     }
 
     #[tokio::test]

@@ -104,6 +104,29 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+it("cancels a proof waiting for helpers without cancelling other callers", async () => {
+  const { loadHelpers } = await prover();
+  let finish!: (response: Response) => void;
+  const download = new Promise<Response>((resolve) => {
+    finish = resolve;
+  });
+  const fetch = vi.fn().mockReturnValue(download);
+  vi.stubGlobal("fetch", fetch);
+  const warm = loadHelpers();
+  const controller = new AbortController();
+  const preparing = loadHelpers(controller.signal);
+  controller.abort();
+  await expect(preparing).rejects.toMatchObject({ name: "AbortError" });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(loadHelpers()).toBe(warm);
+  finish(new Response(null, { status: 503 }));
+  await expect(warm).rejects.toThrow("The prover runtime is unavailable");
+  await expect(loadHelpers()).rejects.toThrow(
+    "The prover runtime is unavailable",
+  );
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
 it("says why a proof runs on one thread", async () => {
   const { starkProverThreading } = await prover();
   page({ isolated: false });

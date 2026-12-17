@@ -1,6 +1,6 @@
-.clear-account-start {
+.button.clear-account-start {
   flex: none;
-  color: var(--red, #f87171);
+  color: var(--danger-text);
 }
 .clear-account-confirm {
   display: grid;
@@ -12,26 +12,26 @@
   border-top: 1px solid var(--border);
 }
 .clear-account .clear-account-confirm {
-  scroll-margin-block-start: calc(var(--nav-height, 64px) + 12px);
-  scroll-margin-block-end: calc(
-    var(--mobile-nav-space, 0px) + var(--storage-reminder-space, 0px) + 12px
+  scroll-margin-block-start: calc(
+    var(--nav-height, 64px) + var(--safe-top, 0px) + 12px
   );
+  scroll-margin-block-end: calc(var(--mobile-nav-space, 0px) + 12px);
 }
 .clear-account-warning {
   display: flex;
   gap: 10px;
   margin: 0;
   padding: 12px 14px;
-  border: 1px solid color-mix(in srgb, var(--red, #f87171) 45%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--danger-text) 45%, var(--border));
   border-radius: 12px;
-  background: color-mix(in srgb, var(--red, #f87171) 9%, var(--surface));
+  background: color-mix(in srgb, var(--danger-text) 9%, var(--surface));
   font-size: 13px;
   line-height: 1.5;
 }
 .clear-account-warning > svg {
   flex: none;
   margin-top: 2px;
-  color: var(--red, #f87171);
+  color: var(--danger-text);
 }
 .clear-account-check {
   display: flex;
@@ -39,12 +39,13 @@
   gap: 8px;
   font-size: 13px;
   cursor: pointer;
+  min-height: 44px;
 }
 .clear-account-check input {
   flex: none;
   width: 16px;
   height: 16px;
-  accent-color: var(--red, #f87171);
+  accent-color: var(--danger-text);
 }
 .removal-auth {
   display: grid;
@@ -102,7 +103,7 @@
 }
 .clear-account-error {
   margin: 0;
-  color: var(--red, #f87171);
+  color: var(--danger-text);
   font-size: 12.5px;
 }
 .clear-account-actions {
@@ -117,8 +118,8 @@
   white-space: normal;
 }
 .button.danger {
-  border: 1px solid color-mix(in srgb, var(--red, #f87171) 60%, transparent);
-  background: color-mix(in srgb, var(--red, #f87171) 85%, #000);
+  border: 1px solid #b42318;
+  background: #b42318;
   color: #fff;
 }
 .button.danger:disabled {

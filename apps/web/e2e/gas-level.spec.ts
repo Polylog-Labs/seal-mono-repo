@@ -1,10 +1,17 @@
+import { AbiCoder } from "ethers";
+import ethereumOracles from "../../../config/relay-oracles.ethereum.json" with { type: "json" };
 import { xwingPublicKey } from "@seal-pool/sdk";
 import gasReport from "../../../config/measured-gas.json" with { type: "json" };
 import { paymentAddress } from "../src/files";
 import { expect, test, type Page } from "./fixtures/test";
 import mock from "../test-support/fork-deployment.ts";
-import { installPool, rpcUrl, type PoolConfig } from "./fixtures/seal-pool";
-import { unlockAccount } from "./fixtures/account-setup";
+import {
+  installPool,
+  rpcUrl,
+  servePool,
+  type PoolConfig,
+} from "./fixtures/seal-pool";
+import { openPage, unlockAccount } from "./fixtures/account-setup";
 import { FIXTURE_PASSWORD } from "./fixtures/account-access";
 import { fundedSealPool } from "./fixtures/funded-pool";
 import { testXWingKey } from "../test-support/xwing-key";
@@ -28,10 +35,11 @@ const usdc = mock.walletDeployment!.positions.find(
 const GWEI = 1_000_000_000n;
 /** The relayer's 30-day median of hourly median base fees: 9.1 gwei. */
 const MEDIAN = 9_100_000_000n;
-const HIGH = "Gas is high: 36% above its 30-day median (12 gwei vs 9.1 gwei).";
+const HIGH =
+  /Ethereum gas is high\s*12\.4 gwei\s*1\.36× the 30-day median of 9\.1 gwei/;
 
-/** Ethereum mainnet's next block for the Gas page's own reading; it serves no fee history. */
-async function ethereum(page: Page) {
+/** Ethereum fee history and optional Chainlink ETH price, independent of the relayer. */
+async function ethereum(page: Page, ethUsd?: number) {
   const hex = (value: bigint | number) => `0x${value.toString(16)}`;
   const answer = (call: { id: number; method: string; params: unknown[] }) => {
     const result = (value: unknown) => ({
@@ -40,6 +48,20 @@ async function ethereum(page: Page) {
       result: value,
     });
     if (call.method === "eth_chainId") return result("0x1");
+    const feed = ethereumOracles.nativeUsd;
+    if (
+      ethUsd &&
+      call.method === "eth_call" &&
+      (call.params[0] as { to: string }).to === feed.address.toLowerCase()
+    ) {
+      const now = Math.floor(Date.now() / 1000);
+      return result(
+        AbiCoder.defaultAbiCoder().encode(
+          ["uint80", "int256", "uint256", "uint256", "uint80"],
+          [1, BigInt(ethUsd) * 10n ** BigInt(feed.decimals), now, now, 1],
+        ),
+      );
+    }
     if (call.method === "eth_getBlockByNumber")
       return result({
         number: hex(24_000_000),
@@ -89,7 +111,7 @@ async function relayer(
     off?: boolean;
   } = {},
 ) {
-  const reads = { batch: 0 };
+  const reads = { batch: 0, base, median };
   const common = {
     chainId: String(mock.chainId),
     pool: mock.pool,
@@ -101,6 +123,7 @@ async function relayer(
       return route.fulfill({ json: { ...relayInfo.body, ...common } });
     if (path === "/relay/batch") {
       reads.batch++;
+      const { base, median } = reads;
       if (down) return route.fulfill({ status: 503, json: {} });
       if (off)
         return route.fulfill({ json: { enabled: false, reason: "off" } });
@@ -185,11 +208,7 @@ async function reviewTransfer(page: Page) {
     committed: true,
   });
   await page.reload();
-  const unlock = page
-    .getByRole("banner")
-    .getByRole("button", { name: "Unlock", exact: true });
-  await expect(unlock).toBeVisible({ timeout: 60_000 });
-  await unlockAccount(page, FIXTURE_PASSWORD, unlock);
+  await unlockAccount(page, FIXTURE_PASSWORD);
   await expect(page.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
   await page
     .getByRole("navigation", { name: "Main navigation" })
@@ -215,22 +234,72 @@ async function reviewTransfer(page: Page) {
 
 async function gasPage(page: Page) {
   await ethereum(page);
-  await installPool(page, deployment);
-  await page.goto("/");
-  await page
-    .getByRole("banner")
-    .getByRole("button", { name: "More", exact: true })
-    .click();
-  await page
-    .getByRole("navigation", { name: "More pages" })
-    .getByRole("button", { name: "Gas" })
-    .click();
+  await servePool(page, deployment);
+  await page.goto("/?page=status");
+  await openPage(page, "Gas");
   await expect(
     page.getByRole("heading", { name: "Gas station" }),
   ).toBeVisible();
 }
 
 const shots = process.env.SEAL_GAS_LEVEL_SHOTS;
+
+test("sandbox gas prices a measured send from the network tip and ETH price", async ({
+  page,
+}) => {
+  await ethereum(page, 2500);
+  await page.goto("/sandbox?network=ethereum#gas");
+  const gas = page.locator(".gas-station");
+  await expect(gas).toContainText("Block 24,000,000");
+  await expect(gas).toContainText("9 gwei");
+  await expect(gas).toContainText("$2,500.00");
+  const send = gas.getByRole("row").filter({ hasText: "Send (reclaimable)" });
+  const units = gasReport.measurements.find(
+    (row) => row.id === "transfer-2-relayed",
+  )!.gas;
+  const cents = Math.ceil((units * 9 * 2500 * 100) / 1e9);
+  await expect(send.locator('td[data-label="Ethereum"]')).toContainText(
+    `$${(cents / 100).toFixed(2)}`,
+  );
+  const fee = send.locator(".gas-fee strong");
+  const usdc = Number.parseFloat(await fee.innerText());
+  // Each relayed send pays for its own gas and one share of claiming
+  // the relayer's fee note, with the allowance applied to both receipts.
+  const claim = gasReport.measurements.find(
+    (row) => row.id === "consolidate-8",
+  )!.gas;
+  const relayedUnits =
+    Math.ceil((units * 115) / 100) +
+    Math.ceil((claim * 115) / 100) / gasReport.claimBatch;
+  const expectedCents = Math.ceil((relayedUnits * 9 * 2500 * 110) / 1e9);
+  expect(usdc).toBe(expectedCents / 100);
+  await expect(gas).toContainText("15% gas allowance");
+  await expect(gas).toContainText("10% markup");
+  await gas.getByRole("radio", { name: "WETH" }).click();
+  await expect(fee).toContainText("WETH");
+  // The table rounds token costs up to three significant figures below one.
+  expect(Number.parseFloat(await fee.innerText())).toBeCloseTo(usdc / 2500, 3);
+});
+
+test("a missed gas poll labels the saved block and reverts to demo fees when it expires", async ({
+  page,
+}) => {
+  await page.clock.install();
+  await ethereum(page, 2500);
+  await page.goto("/sandbox?network=ethereum#gas");
+  const card = page.locator(".gas-station .status-card").filter({
+    has: page.getByRole("heading", { name: "Ethereum", exact: true }),
+  });
+  await expect(card).toContainText("Block 24,000,000");
+  await page.route(`${MAINNET}/**`, (route) => route.abort());
+  await page.clock.fastForward(121_000);
+  await expect(card).toContainText("Saved block 24,000,000");
+  await expect(card).toContainText("$2,500.00");
+  await page.clock.fastForward(180_000);
+  await expect(card).toContainText("Demo");
+  await expect(card).toContainText("0.14 gwei");
+  await expect(card).not.toContainText("$2,500.00");
+});
 
 test("a relayed review says when gas is more than 20% over the relayer's 30-day median", async ({
   page,
@@ -239,7 +308,9 @@ test("a relayed review says when gas is more than 20% over the relayer's 30-day 
   // Next base fee 12.4 gwei against a 9.1 gwei median.
   const reads = await relayer(page, { base: 12_400_000_000n });
   const terms = await reviewTransfer(page);
-  const note = terms.getByRole("note").filter({ hasText: "Gas is high" });
+  const note = terms
+    .getByRole("note")
+    .filter({ hasText: "Ethereum gas is high" });
   await expect(note).toHaveText(HIGH);
   expect(reads.batch).toBeGreaterThan(0);
   // The browser keeps no fee history of its own.
@@ -261,22 +332,48 @@ test("nothing is said within 20% of the median", async ({ page }) => {
   await expect(page.locator(".gas-level-notice")).toHaveCount(0);
 });
 
-test("the Gas page shows the more expensive of both ETH conversion receipts", async ({ page }) => {
+test("the Gas page shows the more expensive of both ETH conversion receipts", async ({
+  page,
+}) => {
   await relayer(page, { base: 10n * GWEI });
   await gasPage(page);
-  const receipts = gasReport.measurements.filter((row) => row.operation === "convert");
+  const receipts = gasReport.measurements.filter(
+    (row) => row.operation === "convert",
+  );
   expect(receipts).toHaveLength(2);
   const gas = Math.max(...receipts.map((row) => row.gas));
   const row = page.getByRole("row").filter({ hasText: "Switch idle ↔ Aave" });
   await expect(row).toBeVisible();
-  await expect(row.locator('td[data-label="Gas"]')).toHaveText(gas.toLocaleString("en-US"));
+  await expect(row.locator('td[data-label="Gas"]')).toHaveText(
+    gas.toLocaleString("en-US"),
+  );
+});
+
+test("an open gas page follows new base fees and the rolling median without a reload", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const readings = await relayer(page, {
+    base: 778_134_762n,
+    median: 124_501_562n,
+  });
+  await gasPage(page);
+  const notice = page.locator(".gas-level-notice");
+  await expect(notice).toContainText("6.25× the 30-day median of 0.1245 gwei");
+  readings.base = 500_000_000n;
+  readings.median = 125_000_000n;
+  await page.clock.fastForward(12_100);
+  await expect(notice).toContainText("4× the 30-day median of 0.125 gwei");
+  readings.base = 150_000_000n;
+  await page.clock.fastForward(12_100);
+  await expect(notice).toHaveCount(0);
 });
 
 test("the Gas page says so too", async ({ page }) => {
   await relayer(page, { base: 12_400_000_000n });
   await gasPage(page);
   await expect(
-    page.getByRole("note").filter({ hasText: "Gas is high" }),
+    page.getByRole("note").filter({ hasText: "Ethereum gas is high" }),
   ).toHaveText(HIGH);
   if (shots) await page.screenshot({ path: `${shots}/gas-page-high.png` });
 });

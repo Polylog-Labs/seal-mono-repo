@@ -1,0 +1,159 @@
+.pin-setup,
+.pin-pad {
+  display: grid;
+  justify-items: center;
+  width: 100%;
+  min-width: 0;
+  gap: 14px;
+  text-align: center;
+}
+.pin-options {
+  grid-row: 3;
+  min-height: 44px;
+  max-width: 100%;
+}
+.pin-words-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 8px 12px;
+  gap: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--blue);
+  font:
+    500 15px/1.3 system-ui,
+    sans-serif;
+}
+.pin-words-link svg {
+  flex: none;
+}
+.pin-pad {
+  --key-size: clamp(46px, min(8.2dvh, 18vw), 72px);
+  padding-top: clamp(4px, 2dvh, 20px);
+}
+.mobile-unlock .account-flow:has(.pin-pad) {
+  gap: clamp(6px, 1.3dvh, 14px);
+}
+.mobile-unlock .account-flow:has(.pin-pad) .account-picker-one {
+  grid-template-columns: auto minmax(0, auto);
+  justify-content: center;
+  align-items: center;
+  text-align: start;
+}
+.mobile-unlock .pin-pad {
+  gap: 9px;
+  padding-top: 0;
+}
+.mobile-unlock .pin-detail {
+  /* Keep the first row of keys still when the PIN is incorrect. */
+  min-height: 1.35em;
+}
+.mobile-unlock .pin-setup {
+  gap: 6px;
+}
+.pin-pad h3 {
+  margin: 0;
+  font: 650 21px/1.25 var(--sans);
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+.pin-dots {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 22px;
+}
+.pin-dots > span {
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--muted);
+  border-radius: 50%;
+}
+.pin-dots [data-filled] {
+  background: var(--blue);
+  border-color: var(--blue);
+}
+.pin-detail {
+  min-height: 2.7em;
+  max-width: 32ch;
+  color: var(--muted);
+  font: 400 14px/1.35 var(--sans);
+  text-wrap: balance;
+}
+.pin-detail [role="alert"] {
+  color: var(--danger-text);
+}
+.pin-keys {
+  display: grid;
+  grid-template-columns: repeat(3, var(--key-size));
+  gap: clamp(8px, 1.35dvh, 15px) clamp(20px, 7vw, 34px);
+  direction: ltr;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.pin-keys > button {
+  display: grid;
+  place-items: center;
+  width: var(--key-size);
+  height: var(--key-size);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text) 9%, transparent);
+  color: var(--text);
+  font: 450 clamp(23px, 3.6dvh, 31px) / 1 var(--sans);
+  font-variant-numeric: tabular-nums;
+  transition: background 0.13s ease;
+}
+.pin-keys > button:is(:nth-child(10), :last-child) {
+  background: transparent;
+  color: var(--blue);
+}
+.pin-keys > button:active:not(:disabled) {
+  background: color-mix(in srgb, var(--blue) 28%, transparent);
+}
+.pin-setup .text-button,
+.pin-biometric {
+  min-height: 48px;
+  font-size: 15px;
+}
+.pin-biometric {
+  display: flex;
+  width: min(100%, 300px);
+  gap: 10px;
+  align-items: center;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+}
+.pin-biometric > span {
+  flex: none;
+  width: 44px;
+  padding: 3px;
+  border-radius: 99px;
+  margin-inline-start: auto;
+  background: var(--muted);
+}
+.pin-biometric > span::after {
+  content: "";
+  display: block;
+  width: 21px;
+  height: 21px;
+  background: white;
+  border-radius: 50%;
+}
+.pin-biometric[aria-checked="true"] > span {
+  background: var(--button);
+}
+.pin-biometric[aria-checked="true"] > span::after {
+  margin-inline-start: auto;
+}
+@media (max-height: 730px) {
+  .pin-setup,
+  .pin-pad {
+    gap: 8px;
+  }
+}

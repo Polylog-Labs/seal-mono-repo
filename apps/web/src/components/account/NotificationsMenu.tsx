@@ -1,9 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { NotificationBell } from "./NotificationBell";
+import { useState } from "react";
 import {
   ArrowDownLeft,
-  Bell,
-  BellRing,
-  Check,
   CloudUpload,
   Download,
   FolderOpen,
@@ -24,8 +22,9 @@ import {
 } from "../../payment-arrivals";
 import { accountLabel, useSavedAccounts } from "../../saved-accounts";
 import { useWeakDevicePassword } from "../../weak-device-password";
-import { plural, say, t } from "../../../../shared/i18n/core";
-import "./notifications.css";
+import { say, t } from "../../../../shared/i18n/core";
+import { recoveryKept } from "../../account-root";
+import { appShell } from "../../platform/shell";
 import "./auto-backup.css";
 
 /**
@@ -58,42 +57,21 @@ export function NotificationsMenu({
   dismissPayments?: () => void;
 }) {
   const { backup, covered, auto, automaticOff } = useBackupNeed(session);
-  const [open, setOpen] = useState(false);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
   const { accounts } = useSavedAccounts();
   const name = accountLabel(accounts, session?.address);
   const password = accounts.some(
-    (a) => a.id === session?.address && !a.passkeyOnly,
+    (a) => a.id === session?.address && !a.passkeyOnly && !a.hasPin,
   );
   const weak = useWeakDevicePassword() && password;
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event: PointerEvent) => {
-      if (!root.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const key = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      setOpen(false);
-      trigger.current?.focus();
-    };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", key);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", key);
-    };
-  }, [open]);
   if (!session?.vault.access) return null;
   const folder =
     auto.folder.state === "needs-permission" ? auto.folder : undefined;
   // Backup keys derive from the recovery words, so automatic backup works on every SEAL site.
   const offerAutomatic = openBackup && automaticOff;
   const due = password && passwordCheckDue(session.address);
-  const recovery = !session.vault.recoveryVerifiedAt && openRecovery;
+  const recovery = !recoveryKept(session.vault) && openRecovery;
   const count =
     (recovery ? 1 : 0) +
     (payments.length ? 1 : 0) +
@@ -102,43 +80,9 @@ export function NotificationsMenu({
     (due ? 1 : 0) +
     (weak ? 1 : 0);
   return (
-    <div className="notifications" ref={root}>
-      <button
-        ref={trigger}
-        type="button"
-        className="icon-button topnav-icon notifications-button"
-        aria-label={
-          count
-            ? plural(count, "Notifications, # new", "Notifications, # new")
-            : t("Notifications")
-        }
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        onClick={() => setOpen(!open)}
-      >
-        <Bell size={19} aria-hidden="true" />
-        {count > 0 && <span className="notifications-dot" aria-hidden="true" />}
-      </button>
-      {open && (
-        <div
-          className="notifications-menu"
-          role="dialog"
-          aria-label={t("Notifications")}
-        >
-          <div className="notifications-heading">
-            <strong>{t("Notifications")}</strong>
-            {name && <span>{name}</span>}
-          </div>
-          {!count && !folder && (
-            <div className="notifications-empty">
-              <span className="notifications-empty-mark" aria-hidden="true">
-                <BellRing size={20} />
-                <Check size={11} strokeWidth={3} />
-              </span>
-              <strong>{t("You’re all caught up.")}</strong>
-              <p>{t("Payments and account reminders appear here.")}</p>
-            </div>
-          )}
+    <NotificationBell count={count} name={name} hasReminder={!!folder}>
+      {(close) => (
+        <>
           {recovery && (
             <div className="notification-item">
               <ShieldAlert
@@ -147,7 +91,11 @@ export function NotificationsMenu({
                 aria-hidden="true"
               />
               <div>
-                <strong>{t("Save your recovery file")}</strong>
+                <strong>
+                  {appShell
+                    ? t("Back up your recovery words")
+                    : t("Save your recovery file")}
+                </strong>
                 <p>
                   {t(
                     "Keep your 24 recovery words. You’ll need them if you lose this device.",
@@ -157,11 +105,11 @@ export function NotificationsMenu({
                   type="button"
                   className="button secondary small-button"
                   onClick={() => {
-                    setOpen(false);
+                    close();
                     recovery();
                   }}
                 >
-                  {t("Save and check")}
+                  {appShell ? t("Back up") : t("Save and check")}
                 </button>
               </div>
             </div>
@@ -181,7 +129,7 @@ export function NotificationsMenu({
                     type="button"
                     className="button secondary small-button"
                     onClick={() => {
-                      setOpen(false);
+                      close();
                       viewPayments?.(payments);
                     }}
                   >
@@ -283,7 +231,7 @@ export function NotificationsMenu({
                       type="button"
                       className="button secondary small-button"
                       onClick={() => {
-                        setOpen(false);
+                        close();
                         openBackup?.();
                       }}
                     >
@@ -305,16 +253,20 @@ export function NotificationsMenu({
               <div>
                 <strong>{t("Your device password is easy to guess")}</strong>
                 <p>
-                  {t(
-                    "Anyone who copies this browser’s data can try passwords until one opens your accounts and their recovery words. Choose a stronger one.",
-                  )}
+                  {appShell
+                    ? t(
+                        "This password is easy to guess. Choose a stronger one to protect your recovery words.",
+                      )
+                    : t(
+                        "Anyone who copies this browser’s data can try passwords until one opens your accounts and their recovery words. Choose a stronger one.",
+                      )}
                 </p>
                 {changePassword && (
                   <button
                     type="button"
                     className="button secondary small-button"
                     onClick={() => {
-                      setOpen(false);
+                      close();
                       changePassword();
                     }}
                   >
@@ -336,10 +288,10 @@ export function NotificationsMenu({
                 <p>
                   {name === undefined
                     ? t(
-                        "It unlocks this account in this browser. Its recovery words open it anywhere. Checked on this device only.",
+                        "This password unlocks SEAL here. Keep your 24 recovery words to restore it on another device.",
                       )
                     : t(
-                        "It unlocks {account} in this browser. Its recovery words open it anywhere. Checked on this device only.",
+                        "It unlocks {account} here. Recovery words restore it on other devices.",
                         { account: name },
                       )}
                 </p>
@@ -347,7 +299,7 @@ export function NotificationsMenu({
                   type="button"
                   className="button secondary small-button"
                   onClick={() => {
-                    setOpen(false);
+                    close();
                     checkPassword();
                   }}
                 >
@@ -356,8 +308,8 @@ export function NotificationsMenu({
               </div>
             </div>
           )}
-        </div>
+        </>
       )}
-    </div>
+    </NotificationBell>
   );
 }

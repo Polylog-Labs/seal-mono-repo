@@ -1,11 +1,13 @@
+import { appShell } from "./platform/shell";
 import { readAccountStorage, writeAccountStorage } from "./account-storage";
 import { deriveBackupKeys, type BackupKeys } from "./account-backup-crypto";
 import type { Session } from "./types";
 
 /**
  * Relayer backup keys derive from the recovery words (`seal.root|backup`, docs/protocol/KEYS.md):
- * any device that has the words finds the backup slot and opens it, and nothing else can. Backup is
- * on by default; this device remembers only whether the person turned it off.
+ * any device that has the words finds the backup slot and opens it, and nothing else can. An
+ * installed app keeps local encrypted copies without sending them to a relayer
+ * until the person enables remote backup for this account on this device.
  */
 const RECORD = "seal:backup-choice:";
 const recordKey = (id: string) => `${RECORD}${id.toLowerCase()}`;
@@ -29,7 +31,9 @@ async function readRecord(id: string): Promise<ChoiceRecord | null> {
   try {
     const stored = await readAccountStorage(recordKey(id));
     const value = stored ? (JSON.parse(stored) as ChoiceRecord) : null;
-    return value?.format === "seal-backup-choice" && value.version === 1
+    return value?.format === "seal-backup-choice" &&
+      value.version === 1 &&
+      typeof value.enabled === "boolean"
       ? value
       : null;
   } catch {
@@ -48,11 +52,12 @@ async function writeChoice(session: Session, enabled: boolean) {
 }
 
 export type BackupChoice = "on" | "off" | "unset";
-/** Whether this device writes relayer backups for the account: on unless turned off here. */
+/** Whether this device writes relayer backups for the account. */
 export async function backupChoice(session: Session): Promise<BackupChoice> {
   if (!session.vault.keys.backupSecret) return "off";
   const record = await readRecord(session.address);
-  return record && !record.enabled ? "off" : "on";
+  if (record) return record.enabled ? "on" : "off";
+  return appShell ? "unset" : "on";
 }
 
 /** Turns automatic backup on here. */
@@ -72,7 +77,7 @@ export function backupKeys(session: Session): Promise<BackupKeys | null> {
   if (!keys) {
     keys = (async () => {
       const secret = session.vault.keys.backupSecret;
-      if (!secret || (await backupChoice(session)) === "off") return null;
+      if (!secret || (await backupChoice(session)) !== "on") return null;
       return deriveBackupKeys(secret);
     })();
     cache.set(session, keys);

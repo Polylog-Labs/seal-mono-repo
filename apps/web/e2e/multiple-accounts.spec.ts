@@ -215,18 +215,28 @@ for (const width of [1440, 390])
     );
     await settings.locator(".account-identity").scrollIntoViewIfNeeded();
     await shot(page, "accounts-6-settings");
-    // Locked: the header's Unlock and the unlock screen name it too.
+    // The balance identifies the account. Desktop has one action in the unlock card.
     await settings.getByRole("button", { name: "Lock", exact: true }).click();
     await expect(settings).toContainText("Account locked");
     await go(page, "Overview");
     await expect(header(page)).toHaveText("Rainy day");
-    await expect(page.locator(".topnav-deposit")).toHaveAttribute(
-      "title",
-      "Unlock Rainy day",
-    );
     await expect(
-      page.locator(".topnav-deposit .account-avatar svg.address-avatar"),
+      page.getByRole("button", { name: "Unlock account", exact: true }),
     ).toBeVisible();
+    if (width > 760) {
+      await expect(page.locator(".topnav-deposit")).toHaveCount(0);
+      await expect(
+        page.locator(".balance-card .card-account-avatar svg.address-avatar"),
+      ).toBeVisible();
+    } else {
+      await expect(page.locator(".topnav-deposit")).toHaveAttribute(
+        "title",
+        "Unlock Rainy day",
+      );
+      await expect(
+        page.locator(".topnav-deposit .account-avatar svg.address-avatar"),
+      ).toBeVisible();
+    }
     // Locked, the switcher opens the unlock for the account picked.
     panel = await openSwitcher(page);
     await expect(rows(page).first()).not.toHaveAttribute("aria-current");

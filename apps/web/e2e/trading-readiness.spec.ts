@@ -24,7 +24,9 @@ for (const width of [1440, 390, 320]) {
         banner.getByRole("button", { name: "Network: Sandbox", exact: true }),
       ).toBeVisible();
     else {
-      await banner.getByRole("button", { name: "More", exact: true }).click();
+      await banner
+        .getByRole("button", { name: "Quick settings", exact: true })
+        .click();
       await expect(
         page.getByRole("button", { name: "Network: Sandbox", exact: true }),
       ).toBeVisible();

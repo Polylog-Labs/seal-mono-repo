@@ -1,0 +1,74 @@
+{
+  "Poseidon1KB16": {
+    "creationSha256": "41b6b1ffad1939f9a1eb0ee197965a0106faac1cccf44ce9e19b3e032fb75c83",
+    "gasLimit": 28996918
+  },
+  "TransactP100TData": {
+    "creationSha256": "991717e795f2a4a97d2b8e0a5c5901d0656442c131f6ceb2fb8a5983bd27e3be",
+    "gasLimit": 38449899
+  },
+  "TransactVerifierP100T": {
+    "creationSha256": "564d5b742e2efc5c9eb150e7a40161af7bbf15e73db332583d297868dbbe9b58",
+    "gasLimit": 70839976
+  },
+  "ConsolidateP100TData": {
+    "creationSha256": "d2140509155809d92fd741185e33becd83a4034d6ccb3e2c799535d032effcf1",
+    "gasLimit": 35689552
+  },
+  "ConsolidateVerifierP100T": {
+    "creationSha256": "7430f7c7511c7d9ba8d9598e262c278479271302aa426eeb9bed5bd68006c1a1",
+    "gasLimit": 69961056
+  },
+  "RootTransact16P100Data0": {
+    "creationSha256": "ed454dc573a8aaffab9b1687da821611955a660171cba72d6dd6e36da1ad8e5e",
+    "gasLimit": 28310945
+  },
+  "RootTransact16P100Data1": {
+    "creationSha256": "d97841e8d6007ed1ee10f979b77e63940f263f1bce134ac1c47e957b1d3150f3",
+    "gasLimit": 28292936
+  },
+  "RootTransact16P100Data2": {
+    "creationSha256": "32309d152762aa501871a438115f7faf54ba0443ad991adee84c107558d277dc",
+    "gasLimit": 26874316
+  },
+  "RootVerifierTransact16P100": {
+    "creationSha256": "d56117c8ae38a2c1087808155aaa1f9601846485f4dc81b6155a64d03a7af3bb",
+    "gasLimit": 37141777
+  },
+  "BatchSettlement": {
+    "creationSha256": "f5c016a537e06069137cdfa4daffc744d1329a8d641157140f8aa17982ac691a",
+    "gasLimit": 6466153
+  },
+  "SealPool": {
+    "creationSha256": "c2d8f41cd3717a18439663ab1be13638eaa408bf1982c719ba0e6d1dda21c623",
+    "gasLimit": 36514865
+  },
+  "IntentAdapter": {
+    "creationSha256": "04f23982a85689201fff260462d42777cde273b83acb85fd6d691216074d2cdf",
+    "gasLimit": 13878360
+  },
+  "RfqAdapter": {
+    "creationSha256": "69c4bd8d3f378321155ef7c2e1f76e45d486c607d85431ed57259f82de4d41b2",
+    "gasLimit": 3644275
+  },
+  "DepositAdapter": {
+    "creationSha256": "4506f259455c07352cdf1dad0c314d753e48f7fa7b68ec15722b6d8f5d586fe0",
+    "gasLimit": 6705581
+  },
+  "CallAdapter": {
+    "creationSha256": "f6fa5f310d1a7d72f4fb33660a361bba692014770ed21a7fc31ab2d52555fb17",
+    "gasLimit": 6189123
+  },
+  "ConvertAdapter": {
+    "creationSha256": "ae97d41490ba6c5d932090955897f19fe61b37c684eb9db0f7cfba872d2120cd",
+    "gasLimit": 4374142
+  },
+  "SealRouteSolver": {
+    "creationSha256": "aa162a5230719813e42216b75e529ba01a9b7458ddbe5f021bd8360d512491b2",
+    "gasLimit": 8348180
+  },
+  "SealDepositAddressFactory": {
+    "creationSha256": "6bd2dcb5d47cd0bfc5ba54a4f88e9f69d869641b5213c5e56debc94bdbbc2792",
+    "gasLimit": 13716651
+  }
+}

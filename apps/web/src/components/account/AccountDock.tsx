@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { usePhoneLayout } from "../../../../shared/use-phone-layout";
 import { Modal } from "../Modal";
 import { selectedAccount } from "../../account-access";
@@ -6,6 +6,8 @@ import type { AccountAccess } from "../../use-account-access";
 import type { Config, Session } from "../../types";
 import { nextAccountName } from "../../account-names";
 import { touchDevice } from "./AccountFlowParts";
+import { ChangePin } from "./ChangePin";
+import { appShell, iPhoneApp } from "../../platform/shell";
 import { CreateAccountFlow, RecoveryFileSteps } from "./CreateAccountFlow";
 import { RestoreAccountFlow } from "./RestoreAccountFlow";
 import { AccountWelcomeChoices, UnlockAccount } from "./UnlockAccount";
@@ -24,17 +26,29 @@ import { heldDeviceKey, type DeviceKey } from "../../account-session";
 import { en, say, t } from "../../../../shared/i18n/core";
 import "./account-dock.css";
 
+/** The SEAL app's account transfer by QR codes (AccountTransfer.tsx); never in the website. */
+const ShareAccountFlow =
+  import.meta.env.VITE_SHELL === "app"
+    ? lazy(() =>
+        import("./AccountTransfer").then((module) => ({
+          default: module.ShareAccountFlow,
+        })),
+      )
+    : undefined;
+
 export type AccountPanel =
   | "open"
   | "create"
   | "restore"
   | "change-password"
+  | "pin"
   | "check-password"
   | "backup"
   | "restore-backup"
   | "recovery-file"
   | "passkey"
-  | "passkey-offer";
+  | "passkey-offer"
+  | "share";
 
 const titles: Record<AccountPanel, [string, string?]> = {
   open: [en("Your private account")],
@@ -43,6 +57,7 @@ const titles: Record<AccountPanel, [string, string?]> = {
     en("Restore your account"),
     en("Your recovery words, on any device or SEAL site."),
   ],
+  pin: [en("Account PIN")],
   "change-password": [en("Change device password")],
   "check-password": [en("Do you still know your device password?")],
   backup: [
@@ -57,6 +72,7 @@ const titles: Record<AccountPanel, [string, string?]> = {
   // Named for the platform where it is known ("Unlock with Face ID").
   passkey: [en("Unlock with passkey")],
   "passkey-offer": [en("Unlock with passkey")],
+  share: [en("Share to another device"), en("By QR codes, with no network.")],
 };
 
 /**
@@ -81,26 +97,44 @@ export function AccountDock({
 }) {
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState(false);
+  const [editingWords, setEditingWords] = useState(false);
   useEffect(() => {
-    if (panel !== "create") setCreated(false);
+    if (panel !== "create") {
+      setCreated(false);
+      setEditingWords(false);
+    }
   }, [panel]);
   const phone = usePhoneLayout();
   const passkeys = usePasskeySupport();
   /** A file picked on the unlock screen, carried into the restore steps. */
   const [restoreFile, setRestoreFile] = useState<File>();
+  const [restoreWords, setRestoreWords] = useState<string>();
   // Used once: a restore opened later (from Settings, say) starts empty.
   useEffect(() => {
-    if (panel !== "restore") setRestoreFile(undefined);
+    if (panel !== "restore") {
+      setRestoreFile(undefined);
+      setRestoreWords(undefined);
+    }
   }, [panel]);
   // An account picked in the switcher is for this unlock only.
-  const { prefer } = access;
+  const { prefer, pinOnLaunch, setPinOnLaunch, state } = access;
   useEffect(() => {
+    if (pinOnLaunch && state === "locked") {
+      if (!panel) {
+        prefer(pinOnLaunch);
+        setPanel("open");
+        return;
+      }
+      setPinOnLaunch(undefined);
+    }
     if (panel !== "open") prefer(undefined);
-  }, [panel, prefer]);
+  }, [panel, prefer, pinOnLaunch, setPinOnLaunch, setPanel, state]);
   if (!panel) return null;
   const session = access.session;
   const close = () => {
-    if (!busy) setPanel(undefined);
+    if (busy) return;
+    if (panel === "create" && editingWords) setEditingWords(false);
+    else setPanel(undefined);
   };
   /**
    * The end of creating or restoring an account: where this browser can, passkey unlock is offered
@@ -108,7 +142,12 @@ export function AccountDock({
    */
   const finish = () => {
     const open = access.session;
-    if (!passkeys || !open?.vault.access || passkeyOffered(open.address))
+    if (
+      iPhoneApp() ||
+      !passkeys ||
+      !open?.vault.access ||
+      passkeyOffered(open.address)
+    )
       return setPanel(undefined);
     notePasskeyOffered(open.address);
     void readAccessRecord(open.address)
@@ -130,6 +169,7 @@ export function AccountDock({
   const needsSession =
     panel === "change-password" ||
     panel === "check-password" ||
+    panel === "pin" ||
     panel === "backup" ||
     panel === "recovery-file" ||
     panel === "passkey" ||
@@ -142,54 +182,67 @@ export function AccountDock({
   );
   const openName = accountLabel(access.accounts, switching);
   const mobileUnlock = phone && panel === "open" && unlockable.length > 0;
-  // Keep the same options when a phone rotates. A narrow desktop window is still a desktop.
+  // Keep the same options when a phone rotates. A narrow desktop window is still a desktop. The
+  // SEAL app, on a Mac too, leads with Face ID or Touch ID; a password is the person's choice.
   const mobileSignup =
     panel === "create" &&
-    touchDevice() &&
-    /iPhone|iPod|Android.*Mobile/.test(navigator.userAgent);
-  const passkeyOnly = unlockable.some((account) => account.passkeyOnly);
+    (appShell ||
+      (touchDevice() &&
+        /iPhone|iPod|Android.*Mobile/.test(navigator.userAgent)));
+  const noPassword = unlockable.some(
+    (account) => account.passkeyOnly || account.hasPin,
+  );
   const [title, subtitle] =
     panel === "open" && !unlockable.length
       ? [
           t("Your private account"),
           t("Create one, or restore a file you saved."),
         ]
-      : panel === "open" && switching
-        ? [
-            t("Switch account"),
-            openName === undefined
-              ? t(
-                  "It still has a password of its own. Enter it once; from then on your device password opens it. The open account stays one click away.",
-                )
-              : t(
-                  "It still has a password of its own. Enter it once; from then on your device password opens it. {account} stays one click away.",
-                  { account: openName },
-                ),
-          ]
-        : panel === "passkey" || panel === "passkey-offer"
-          ? [unlockWithPasskeyLabel(), ""]
-          : panel === "open"
-            ? [
-                t("Unlock your account"),
-                t(
-                  "Your account is saved on this device. Enter your device password to decrypt it.",
-                ),
-              ]
-            : [say(titles[panel][0]), say(titles[panel][1] ?? "")];
+      : panel === "open" && switching && noPassword
+        ? [t("Switch account"), ""]
+        : panel === "open" && switching
+          ? [
+              t("Switch account"),
+              openName === undefined
+                ? t(
+                    "It still has a password of its own. Enter it once; from then on your device password opens it. The open account stays one click away.",
+                  )
+                : t(
+                    "It still has a password of its own. Enter it once; from then on your device password opens it. {account} stays one click away.",
+                    { account: openName },
+                  ),
+            ]
+          : panel === "passkey" || panel === "passkey-offer"
+            ? [unlockWithPasskeyLabel(), ""]
+            : panel === "open"
+              ? [
+                  t("Unlock your account"),
+                  t(
+                    "Your account is saved on this device. Enter your device password to decrypt it.",
+                  ),
+                ]
+              : [say(titles[panel][0]), say(titles[panel][1] ?? "")];
   const saved = selectedAccount(config);
   const preferred =
     access.preferred ?? (saved?.kind === "private" ? saved.address : undefined);
   return (
     <Modal
       key={panel}
-      title={panel === "create" && created ? t("Your account is ready") : title}
+      title={
+        panel === "create" && editingWords
+          ? t("Recovery words")
+          : panel === "create" && created
+            ? t("Your account is ready")
+            : title
+      }
       subtitle={
-        panel === "open" && ((mobileUnlock && !switching) || passkeyOnly)
+        panel === "open" && ((mobileUnlock && !switching) || noPassword)
           ? undefined
           : subtitle
       }
       close={close}
       locked={busy}
+      pointerHighlight={panel === "create" || panel === "restore"}
       compact
       stable
       className={mobileUnlock ? "account-dock mobile-unlock" : "account-dock"}
@@ -202,6 +255,7 @@ export function AccountDock({
             config={config}
             accounts={unlockable}
             preferred={preferred}
+            skipPrompt={!!pinOnLaunch}
             onBusy={setBusy}
             claim={access.claim}
             onUnlocked={async (next, key, unlockedWith) => {
@@ -225,13 +279,19 @@ export function AccountDock({
       {panel === "create" && (
         <CreateAccountFlow
           config={config}
+          editingWords={editingWords}
+          setEditingWords={setEditingWords}
           device={device}
           hasDevicePassword={access.accounts.some(
-            (account) => !account.passkeyOnly,
+            (account) => !account.passkeyOnly && !account.hasPin,
           )}
           mobilePasskeys={mobileSignup ? passkeys : false}
           nextName={nextAccountName(access.accounts)}
           open={session}
+          restore={(words) => {
+            setRestoreWords(words);
+            setPanel("restore");
+          }}
           onBusy={setBusy}
           onCreated={async (...args) => {
             await opened(...args);
@@ -261,8 +321,18 @@ export function AccountDock({
           beforeMerge={beforeMerge}
           onRestored={opened}
           initialFile={panel === "restore" ? restoreFile : undefined}
+          initialWords={panel === "restore" ? restoreWords : undefined}
           done={finish}
         />
+      )}
+      {panel === "share" && session && ShareAccountFlow && (
+        <Suspense fallback={null}>
+          <ShareAccountFlow
+            session={session}
+            onBusy={setBusy}
+            done={() => setPanel(undefined)}
+          />
+        </Suspense>
       )}
       {panel === "backup" && session && (
         <AutoBackupFlow
@@ -284,6 +354,17 @@ export function AccountDock({
           offer={panel === "passkey-offer"}
           onBusy={setBusy}
           done={() => setPanel(undefined)}
+        />
+      )}
+      {panel === "pin" && session && (
+        <ChangePin
+          session={session}
+          key={session.address}
+          onBusy={setBusy}
+          done={() => {
+            void access.refreshAccounts();
+            setPanel(undefined);
+          }}
         />
       )}
       {panel === "check-password" && session && (

@@ -1,6 +1,7 @@
 /** Builds files only. Never signs transactions or publishes the website. */
 import assert from "node:assert/strict";
 import { readFile, rename, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -18,8 +19,13 @@ const { values } = parseArgs({
     rehearsal: { type: "string" },
     "fork-evidence": { type: "boolean" },
     binary: { type: "string", multiple: true },
+    // "app": the copy of the site the SEAL app ships inside itself (apps/native), in
+    // apps/web/dist-app. It proves natively and never loads the website.
+    shell: { type: "string" },
   },
 });
+const shell = values.shell ?? "web";
+assert.ok(["web", "app"].includes(shell), "Select the web or app shell.");
 const target = values.target ?? process.env.SEAL_WEB_TARGET ?? "preview";
 const configUrl =
   target === "mainnet"
@@ -31,17 +37,32 @@ assert.ok(
   ["preview", "testnet", "mainnet"].includes(target),
   "Select preview, testnet or mainnet.",
 );
-if (process.env.VERCEL_ENV === "production") {
+const releaseApp = shell === "app" && target === "mainnet" && !values.rehearsal;
+if (releaseApp) {
+  const missing = walletInputs("mainnet").filter(
+    (file) => !existsSync(resolve(root, file)),
+  );
+  assert.ok(
+    !missing.length,
+    "Missing reviewed release inputs: " + missing.join(", "),
+  );
+}
+if (process.env.VERCEL_ENV === "production" || releaseApp) {
   for (const key of Object.keys(process.env)) {
     // The frontend operator can opt into screening. Network and contract inputs stay pinned.
-    if (key === "VITE_DEPOSIT_SCREENING") continue;
+    if (!releaseApp && key === "VITE_DEPOSIT_SCREENING") continue;
     if (key.startsWith("VITE_") || key.startsWith("SEAL_")) {
       throw new Error(
-        `Hosted deployment inputs must come from the repository: ${key}`,
+        `${releaseApp ? "App" : "Hosted"} deployment inputs must come from the repository: ${key}`,
       );
     }
   }
 }
+assert.ok(
+  !(process.env.VERCEL_ENV && shell === "app"),
+  "The app's site is built locally, never by a hosted deployment.",
+);
+if (shell === "app") process.env.VITE_SHELL = "app";
 if (process.env.VERCEL_ENV === "production" && target === "preview") {
   throw new Error(
     "A reviewed SealPool deployment is required for a production site.",
@@ -73,6 +94,12 @@ const production = process.env.VERCEL_ENV === "production";
 const git = (...args: string[]) =>
   execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
 if (production) git("diff", "--quiet", "HEAD", "--", ".");
+if (releaseApp)
+  assert.equal(
+    git("status", "--porcelain"),
+    "",
+    "Use a clean release checkout",
+  );
 const source = values["fork-evidence"] ? forkSource(git) : null;
 const verified =
   target === "mainnet"
@@ -114,7 +141,10 @@ function buildWorkspace(workspace: string) {
   if (child.status !== 0) throw new Error(`Build failed for ${workspace}`);
 }
 buildWorkspace("@seal-pool/sdk");
-const output = resolve(root, "apps/web/dist");
+const output = resolve(
+  root,
+  shell === "app" ? "apps/web/dist-app" : "apps/web/dist",
+);
 buildWorkspace("@seal/web");
 await cleanHostedOutput(output, configUrl.slice(1));
 if (verified) {
@@ -218,11 +248,16 @@ if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
   );
   const inputManifest = {
     version: 1,
+    // The entry page includes the build identity and the final SRI hashes.
+    ...(shell === "app"
+      ? { shell, entry: createHash("sha256").update(html).digest("hex") }
+      : {}),
     target,
     configUrl,
     commit: git("rev-parse", "HEAD"),
     sourceTree: git("rev-parse", "HEAD^{tree}"),
-    depositScreening: screening.VITE_DEPOSIT_SCREENING === "true",
+    depositScreening:
+      shell === "web" && screening.VITE_DEPOSIT_SCREENING === "true",
     sourceModified:
       git("status", "--porcelain", "--untracked-files=no").length > 0,
     node: process.version,
@@ -231,7 +266,7 @@ if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
     architecture: process.arch,
     files: hashes,
   };
-  if (production)
+  if (production || releaseApp)
     assert.equal(
       inputManifest.sourceModified,
       false,

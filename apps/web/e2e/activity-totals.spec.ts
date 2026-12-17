@@ -105,8 +105,7 @@ for (const [name, viewport] of [
     await page.route(`${config.relayerUrl}/**`, (route) =>
       route.fulfill({ status: 503, json: { error: "Offline fixture" } }),
     );
-    await page.goto("/");
-    await expect(page.locator(".overview-top")).toBeVisible();
+    await page.goto("/?page=status");
     const mobile = page.getByRole("navigation", { name: "Mobile navigation" });
     if (await mobile.isVisible()) {
       await mobile

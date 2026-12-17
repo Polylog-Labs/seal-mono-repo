@@ -68,13 +68,23 @@ function selectionCopy(text: string) {
   }
 }
 
+const EMPTY = "The clipboard is empty. Copy an address or note first.";
+
 export async function pasteText() {
+  // The SEAL app reads it natively: one tap, no second Paste prompt from the web view.
+  if (import.meta.env.VITE_SHELL === "app") {
+    const native = await import("./platform/native");
+    const text = await native.readClipboardText().catch(() => undefined);
+    if (typeof text === "string") {
+      if (!text.trim()) throw new Error(EMPTY);
+      return text;
+    }
+  }
   if (!navigator.clipboard?.readText)
     throw new Error("Press and hold the field, then choose Paste.");
   try {
     const text = await navigator.clipboard.readText();
-    if (!text.trim())
-      throw new Error("The clipboard is empty. Copy an address or note first.");
+    if (!text.trim()) throw new Error(EMPTY);
     return text;
   } catch (error) {
     if ((error as Error).message.includes("clipboard is empty")) throw error;

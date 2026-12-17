@@ -162,37 +162,6 @@ summary:focus-visible {
     align-self: center;
     font-size: 11px;
   }
-  /* The bottom navigation's height: what it covers of the page's bottom edge. Whatever sits
-     above the bar (the footer's padding, toasts, notices, sticky actions) is measured from it. */
-  :root {
-    --mobile-nav-space: calc(70px + env(safe-area-inset-bottom, 0px));
-  }
-  .mobile-nav {
-    height: var(--mobile-nav-space);
-    padding: 6px 6px calc(6px + env(safe-area-inset-bottom, 0px));
-  }
-  .mobile-nav button {
-    position: relative;
-    flex: 1;
-    min-width: 0;
-    min-height: var(--control-target);
-  }
-  .mobile-nav button > span:not(.nav-count) {
-    font-size: 11px;
-  }
-  .mobile-nav .nav-count {
-    position: absolute;
-    top: 0;
-    left: calc(50% + 7px);
-    min-width: 16px;
-    height: 16px;
-    margin: 0;
-    padding: 0 4px;
-    display: grid;
-    place-items: center;
-    font-size: 9px;
-    border-radius: 5px;
-  }
   .app-shell footer {
     padding-bottom: calc(var(--mobile-nav-space) + 24px);
   }
@@ -223,16 +192,18 @@ summary:focus-visible {
   flex: 0 0 32px;
   object-fit: contain;
 }
-.x-link {
+.social-links {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.social-links a {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   padding: 8px;
   color: var(--muted);
   font-size: 13px;
-}
-.x-link > span {
-  font-size: 20px;
 }
 @keyframes proof-travel {
   from {
@@ -321,7 +292,8 @@ summary:focus-visible {
 }
 .app-shell main > footer {
   margin-top: auto;
-  padding-top: 40px;
+  /* Center the 44px links on the sidebar's Settings row, 32px from the edge. */
+  padding-block: 40px 10px;
 }
 
 /* Offline: a symbol in the top bar, and no broken-image icons. */

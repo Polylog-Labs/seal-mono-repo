@@ -8,7 +8,9 @@ import "../../src/account-polish.css";
 import "../../src/shell.css";
 
 const mode = new URLSearchParams(location.search).get("mode");
-const paymentLink = `${location.origin}/?deployment=sepolia#${mode}=${"Aa9_-".repeat(900)}`;
+const paymentLink = new URLSearchParams(location.search).has("compact")
+  ? `https://app.sealpool.app/#${mode}=Ew${"A".repeat(224)}`
+  : `${location.origin}/?deployment=sepolia#${mode}=${"Aa9_-".repeat(900)}`;
 const quote = (usd: number) => ({ usd, updatedAt: Date.now() });
 
 const receipt = (
@@ -24,10 +26,14 @@ const receipt = (
       description="Share the link with your recipient."
       // `file`: a payment no link carries, offered as its file instead.
       paymentLink={mode === "file" ? undefined : paymentLink}
-      paymentFile={{
-        name: "seal-transfer-Payment-2026-12-04.json",
-        text: JSON.stringify({ version: 1, payload: "0x01" }),
-      }}
+      paymentFile={
+        mode === "claim"
+          ? undefined
+          : {
+              name: "seal-transfer-Payment-2026-12-04.sealpayment",
+              text: JSON.stringify({ version: 1, payload: "0x01" }),
+            }
+      }
       autoCloseMs={0}
       close={() => {}}
     />

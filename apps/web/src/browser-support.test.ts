@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { appleWebKit, popupType } from "../../shared/apple-webkit";
 import {
-  appleWebKit,
   browserNotice,
   persistStorage,
   resetPersistStorage,
@@ -28,6 +28,16 @@ const OTHER_ENGINES = [
 ];
 
 afterEach(() => resetPersistStorage());
+
+it("keeps the native button role for popup controls on iOS", () => {
+  for (const kind of ["dialog", "menu", "listbox"] as const) {
+    expect(popupType(kind, nav(IPHONE_SAFARI, "iPhone", 5))).toBeUndefined();
+    expect(popupType(kind, nav(IPHONE_CHROME, "iPhone", 5))).toBeUndefined();
+    expect(popupType(kind, nav(MAC_SAFARI, "MacIntel", 5))).toBeUndefined();
+    expect(popupType(kind, nav(MAC_SAFARI))).toBe(kind);
+    for (const ua of OTHER_ENGINES) expect(popupType(kind, nav(ua))).toBe(kind);
+  }
+});
 
 describe("browser notice", () => {
   it("tells iPhone Safari in a tab about the 7-day limit and the Home Screen, not that it is unsupported", () => {

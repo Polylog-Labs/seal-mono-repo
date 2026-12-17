@@ -561,6 +561,7 @@ try {
   const env = await startForkEnvironment(directory, {
     web: false,
     traceBatchTiming: true,
+    releaseRelayer: true,
     maker: "off",
     upstream,
     batchRehearsal: qualification,

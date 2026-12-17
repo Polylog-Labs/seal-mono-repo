@@ -65,8 +65,30 @@ derives each L1 and pair export from the local sponge and Statement sink
 equations. The circuit tests read the committed Poseidon and Statement
 selectors from L1 through the last pair at both recursion depths, and check
 their witness addresses against the selected child verifier targets.
-`production_l1_pair_and_k_statements_follow_slot_order` runs the same
-checks with the P100 parameters.
+The P100 test continues from the same K trace through W and R. It checks
+the two client inputs and pair order at each depth, the digest observed by
+each verifier and the statement wires in the committed tables. It verifies
+the 16-slot proof at 22 root queries and 24 bits of query grinding.
+
+```sh
+just check-recursion-vendor
+(cd crates && cargo test --release --locked -p seal-agg --lib \
+  batch::tests::production_l1_pair_and_k_statements_follow_slot_order -- --ignored --exact)
+```
+
+The test compares the regenerated key byte for byte with
+[`root16.key`](../seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key)
+(SHA-256 `2075d140297262e3a91f3087c68ba8fbdd9b81089a857e382a53201ea521bb00`).
+In instance order, the fixed root tables have heights and widths
+2048 × 7, 128 × 2, 65536 × 33, 16384 × 62, 4096 × 12 and 1 × 17.
+Their row-major canonical field elements, each encoded as a little-endian
+32-bit word, occupy 12,969,028 bytes. The Keccak-256 digest is
+`d6a92350b7ae7fcdfb86739cac01d8c1a7c621d5a7cb3c8abb07a9cc2593e973`.
+Only public preprocessing enters this digest. Reproduce it from the selected
+revision and compare the [vendor and adapter review scope](../scripts/release/README.md#reproduce-the-recursive-verifier-dependency).
+The example uses repeated subtrees to check the compiled layout at each depth.
+It does not prove the constraints for all witnesses or establish soundness
+of the pinned recursion dependency.
 
 [`PackedSettlementDecode.decoded`](hash-based/arklib/SealStark/PackedSettlementDecode.lean)
 proves the four-at-a-time Yul load, byte swap and Montgomery reduction

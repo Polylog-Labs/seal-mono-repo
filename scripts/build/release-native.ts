@@ -18,12 +18,38 @@ import { join, resolve } from "node:path";
 const root = resolve(import.meta.dirname, "../..");
 export const nativeTarget = "x86_64-unknown-linux-gnu";
 const builds = [
-  ["seal-cli", "seal", "x86-64"],
-  ["intent-service-rs", "seal-intent-service", "x86-64"],
-  ["crates", "seal-stark", "x86-64-v3"],
+  ["seal-cli", "seal", "x86-64", "seal-cli"],
+  ["intent-service-rs", "seal-intent-service", "x86-64", "seal-intent-service"],
+  ["crates", "seal-stark", "x86-64-v3", "seal-stark-cli"],
 ] as const;
 export const nativeNames = builds.map(([, name]) => name);
 const output = join(root, ".local/release-native");
+
+// The crates manifest is a virtual workspace. Selecting only --bin lets
+// Cargo unify seal-core's native features with those of seal-wasm.
+export function nativeCargoArgs(
+  name: (typeof nativeNames)[number],
+  target: string,
+) {
+  const build = builds.find(([, binary]) => binary === name);
+  assert.ok(build, "Unknown native release binary");
+  const [workspace, , , pkg] = build;
+  return [
+    "build",
+    "--release",
+    "--locked",
+    "--target",
+    nativeTarget,
+    "--manifest-path",
+    `${workspace}/Cargo.toml`,
+    "--package",
+    pkg,
+    "--bin",
+    name,
+    "--target-dir",
+    target,
+  ];
+}
 
 // rustc applies the last matching prefix. Handle a cache inside the checkout
 // and both spellings of symlinked directories.
@@ -163,50 +189,34 @@ function build() {
           `'-ffile-prefix-map=${from.replaceAll("'", "'\\''")}=${to}'`,
       )
       .join(" ");
-    for (const [workspace, name, cpu] of builds) {
+    for (const [, name, cpu] of builds) {
       const flags = [
         `-Ctarget-cpu=${cpu}`,
         "-Clinker=/usr/bin/gcc-13",
         "-Clink-arg=-fuse-ld=bfd",
         ...paths.map(([from, to]) => `--remap-path-prefix=${from}=${to}`),
       ];
-      execFileSync(
-        cargoBin,
-        [
-          "build",
-          "--release",
-          "--locked",
-          "--target",
-          nativeTarget,
-          "--manifest-path",
-          `${workspace}/Cargo.toml`,
-          "--bin",
-          name,
-          "--target-dir",
-          target,
-        ],
-        {
-          cwd: checkout,
-          stdio: ["ignore", "inherit", "inherit"],
-          // Keep ambient operator compiler, linker and profile overrides out of this build.
-          env: {
-            HOME: homedir(),
-            PATH: "/usr/bin:/bin",
-            RUSTC: rustc,
-            CARGO_HOME: cargo,
-            RUSTUP_HOME: rustup,
-            CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS || "2",
-            SOURCE_DATE_EPOCH: epoch,
-            TZ: "UTC",
-            LC_ALL: "C",
-            CARGO_INCREMENTAL: "0",
-            CARGO_ENCODED_RUSTFLAGS: flags.join("\x1f"),
-            CC: "/usr/bin/gcc-13",
-            CC_SHELL_ESCAPED_FLAGS: "1",
-            CFLAGS: cflags,
-          },
+      execFileSync(cargoBin, nativeCargoArgs(name, target), {
+        cwd: checkout,
+        stdio: ["ignore", "inherit", "inherit"],
+        // Keep ambient operator compiler, linker and profile overrides out of this build.
+        env: {
+          HOME: homedir(),
+          PATH: "/usr/bin:/bin",
+          RUSTC: rustc,
+          CARGO_HOME: cargo,
+          RUSTUP_HOME: rustup,
+          CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS || "2",
+          SOURCE_DATE_EPOCH: epoch,
+          TZ: "UTC",
+          LC_ALL: "C",
+          CARGO_INCREMENTAL: "0",
+          CARGO_ENCODED_RUSTFLAGS: flags.join("\x1f"),
+          CC: "/usr/bin/gcc-13",
+          CC_SHELL_ESCAPED_FLAGS: "1",
+          CFLAGS: cflags,
         },
-      );
+      });
     }
     const dir = join(target, nativeTarget, "release");
     const binaries = nativeInventory(dir, paths);

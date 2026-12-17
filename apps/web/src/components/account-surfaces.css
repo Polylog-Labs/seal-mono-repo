@@ -96,6 +96,9 @@
   background: var(--blue-soft);
   border-color: var(--blue);
 }
+.account-activity-list {
+  container: activity-rows / inline-size;
+}
 .account-activity-list .activity-row {
   display: grid;
   /* The status column fits its text: "Not published · no proof" never runs
@@ -338,54 +341,6 @@ a.activity-explorer-link:focus-visible {
   .activity-totals-tiles button strong {
     font-size: 18px;
   }
-  .account-activity-list .activity-row,
-  .account-activity-list.without-status .activity-row {
-    grid-template-columns: 31px minmax(0, 1fr) minmax(85px, auto);
-    grid-template-areas:
-      "icon description amount"
-      ". date status";
-    gap: 8px 10px;
-  }
-  .account-activity-list.with-open .activity-row,
-  .account-activity-list.with-open.without-status .activity-row {
-    grid-template-columns: 31px minmax(0, 1fr) minmax(85px, auto) 14px;
-    grid-template-areas:
-      "icon description amount chevron"
-      ". date status chevron";
-  }
-  .account-activity-list .activity-chevron {
-    grid-area: chevron;
-  }
-  .account-activity-list.with-links .activity-row-linked {
-    grid-template-columns: minmax(0, 1fr) 40px;
-    gap: 4px;
-  }
-  .activity-explorer-link {
-    width: 40px;
-    height: 40px;
-  }
-  .account-activity-list .activity-icon {
-    grid-area: icon;
-  }
-  .account-activity-list .activity-description {
-    grid-area: description;
-  }
-  .account-activity-list .activity-amount {
-    grid-area: amount;
-  }
-  .account-activity-list .activity-date {
-    grid-area: date;
-    display: block;
-    text-align: left;
-  }
-  /* Pool rows already say "4 min ago": the date line adds nothing on a phone. */
-  .account-activity-list.without-status .activity-date {
-    display: none;
-  }
-  .account-activity-status {
-    grid-area: status;
-    font-size: 10px;
-  }
   .account-pool-table {
     grid-template-columns: 38px 1fr fit-content(50%);
     column-gap: 12px;
@@ -522,7 +477,7 @@ a.activity-explorer-link:focus-visible {
 .account-activity-list .activity-swap-amounts .activity-swap-min {
   font-size: 0.85em;
 }
-@media (max-width: 1100px) and (min-width: 761px) {
+@container activity-rows (700px < width <= 1100px) {
   .account-activity-list.with-swaps .activity-row {
     grid-template-columns: 33px minmax(0, 1fr) 64px 200px minmax(88px, auto);
   }
@@ -530,16 +485,42 @@ a.activity-explorer-link:focus-visible {
     grid-template-columns: 33px minmax(0, 1fr) 64px 200px minmax(88px, auto) 16px;
   }
 }
-/* A phone: "−3,000 DAI" over "+2,998.71 USDC", in the row's amount column. */
-@media (max-width: 760px) {
-  .account-activity-list.with-swaps .activity-row,
-  .account-activity-list.with-swaps.without-status .activity-row {
-    grid-template-columns: 31px minmax(0, 1fr) minmax(85px, auto);
+/* A narrow activity list can appear beside a dock as well as on a phone. */
+@container activity-rows (max-width: 700px) {
+  .account-activity-list .activity-chevron {
+    grid-area: chevron;
   }
-  .account-activity-list.with-swaps.with-open .activity-row,
-  .account-activity-list.with-swaps.with-open.without-status .activity-row {
-    grid-template-columns: 31px minmax(0, 1fr) minmax(85px, auto) 14px;
+  .account-activity-list.with-links .activity-row-linked {
+    grid-template-columns: minmax(0, 1fr) 40px;
+    gap: 4px;
   }
+  .activity-explorer-link {
+    width: 40px;
+    height: 40px;
+  }
+  .account-activity-list .activity-icon {
+    grid-area: icon;
+  }
+  .account-activity-list .activity-description {
+    grid-area: description;
+  }
+  .account-activity-list .activity-amount {
+    grid-area: amount;
+  }
+  .account-activity-list .activity-date {
+    grid-area: date;
+    display: block;
+    text-align: left;
+  }
+  /* Pool rows already say "4 min ago": the date line adds nothing on a phone. */
+  .account-activity-list.without-status .activity-date {
+    display: none;
+  }
+  .account-activity-status {
+    grid-area: status;
+    font-size: 10px;
+  }
+  /* Put the two swap amounts on separate lines. */
   .activity-swap-amounts strong {
     display: flex;
     flex-direction: column;
@@ -559,10 +540,6 @@ a.activity-explorer-link:focus-visible {
   .activity-swap-sold.is-unknown::before {
     content: none;
   }
-}
-
-/* ----- Phones ----- */
-@media (max-width: 760px) {
   /* An activity row: what happened and with whom on the left, the amount and the day on the
      right. Settled rows say nothing more; a pending one shows its status in place of the day. */
   :root .account-activity-list .activity-row,
@@ -634,7 +611,9 @@ a.activity-explorer-link:focus-visible {
     justify-self: end;
     font-size: 13px;
   }
+}
 
+@media (max-width: 760px) {
   /* Activity's filters: every one in view as wrapping pills, none hidden past the edge. */
   :root .account-activity-filters {
     flex-wrap: wrap;

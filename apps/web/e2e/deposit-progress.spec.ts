@@ -12,8 +12,10 @@ test("a sponsored deposit lists its stages, and the running one says what is hap
   page,
 }) => {
   await page.goto(fixture("stage=send"));
-  const steps = page
-    .getByRole("dialog", { name: "Depositing funds" })
+  const panel = page.getByRole("dialog", { name: "Depositing funds" });
+  await expect(panel).toHaveCSS("background-image", "none");
+  await expect(panel).toHaveCSS("box-shadow", "none");
+  const steps = panel
     .getByRole("list", { name: "Steps" })
     .getByRole("listitem");
   await expect(steps).toHaveText([

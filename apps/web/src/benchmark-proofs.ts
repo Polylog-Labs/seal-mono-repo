@@ -39,7 +39,8 @@ export async function runBenchmarkProof(
 ) {
   if (count > (action === "Combine" ? 8 : 2))
     throw new Error("Too many notes for this proof");
-  const helpers = await loadHelpers();
+  signal.throwIfAborted();
+  const helpers = await loadHelpers(signal);
   signal.throwIfAborted();
   const owner = helpers.depositNote(words, BigInt(chainId), pool);
   const pk = helpers.accountPk(words);

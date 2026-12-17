@@ -7,16 +7,13 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { Page } from "./navigation";
+import type { TokenSymbol } from "../types";
 import { t } from "../../../shared/i18n/core";
 import "./quick-actions.css";
 
 export type QuickAction = "deposit" | "swap" | "send" | "receive" | "withdraw";
 
-/**
- * The phone's row of account actions under the balance: one tap to each, as a wallet app has
- * them. Wide screens reach the same actions from the top bar and the asset rows, so the row
- * shows on phones only (quick-actions.css).
- */
+/** The phone's shortcut row below the balance. */
 export function QuickActions({
   onAction,
   disabled = false,
@@ -33,8 +30,6 @@ export function QuickActions({
   ] as const;
   return (
     <nav className="quick-actions" aria-label={t("Account actions")}>
-      {/* One row of equal tiles, each as wide as the longest label in this language: they fill
-          the screen when they fit, and the row scrolls sideways when they don't. */}
       <div className="quick-actions-row">
         {actions.map(({ action, label, icon: Icon }) => (
           <button
@@ -45,7 +40,7 @@ export function QuickActions({
             onClick={() => onAction(action)}
           >
             <span className="quick-action-icon" aria-hidden="true">
-              <Icon size={20} strokeWidth={2.25} />
+              <Icon size={22} strokeWidth={2} />
             </span>
             <span>{label}</span>
           </button>
@@ -64,23 +59,31 @@ export function useQuickActionPages(
   page: Page,
   navigate: (page: Page) => void,
 ) {
-  const [tab, setTab] = useState<QuickAction>();
+  const [shortcut, setShortcut] = useState<{
+    page: Page;
+    action: QuickAction;
+    asset?: TokenSymbol;
+  }>();
   useEffect(() => {
-    if (page !== "notes" && page !== "shield") setTab(undefined);
-  }, [page]);
+    if (shortcut && page !== shortcut.page) setShortcut(undefined);
+  }, [page, shortcut]);
   return {
-    go(action: QuickAction) {
-      setTab(action);
-      navigate(
+    go(action: QuickAction, asset?: TokenSymbol) {
+      const destination =
         action === "swap"
           ? "swap"
           : action === "send" || action === "receive"
             ? "notes"
-            : "shield",
-      );
+            : "shield";
+      setShortcut({ page: destination, action, asset });
+      navigate(destination);
     },
-    transfersTab: tab === "receive" ? ("receive" as const) : ("send" as const),
+    transfersTab:
+      shortcut?.action === "receive" ? ("receive" as const) : ("send" as const),
+    transferAsset: shortcut?.action === "send" ? shortcut.asset : undefined,
     shieldAction:
-      tab === "withdraw" ? ("withdraw" as const) : ("deposit" as const),
+      shortcut?.action === "withdraw"
+        ? ("withdraw" as const)
+        : ("deposit" as const),
   };
 }

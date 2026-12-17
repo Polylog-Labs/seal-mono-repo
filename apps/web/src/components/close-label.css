@@ -1,0 +1,33 @@
+button > .phone-close {
+  display: none;
+}
+
+@media (max-width: 760px), (pointer: coarse) {
+  button > .desktop-close {
+    display: none;
+  }
+  button > .phone-close {
+    display: inline;
+    white-space: nowrap;
+    font: 550 15px/1.18 var(--sans);
+    letter-spacing: -0.015em;
+    text-align: center;
+    color: var(--blue);
+  }
+  :root button:is(.icon-button, .webkit-notice-close):has(> .phone-close) {
+    flex: none;
+    min-width: 44px;
+    min-height: 44px;
+    width: max-content;
+    max-width: none;
+    padding-inline: 4px;
+    border-radius: 10px;
+    background: transparent;
+  }
+  :root
+    button:is(.icon-button, .webkit-notice-close):has(
+      > .phone-close
+    ):active:not(:disabled) {
+    opacity: 0.6;
+  }
+}

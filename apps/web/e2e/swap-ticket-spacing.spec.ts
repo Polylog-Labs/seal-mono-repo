@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./fixtures/test";
 import mock from "../test-support/fork-deployment.ts";
-import { installPool } from "./fixtures/seal-pool";
+import { servePool } from "./fixtures/seal-pool";
 import { openPage } from "./fixtures/account-setup";
 
 /** The space between the swap ticket's button and the card above it (the Buy card). */
@@ -25,8 +25,8 @@ for (const [label, width, height] of [
   }) => {
     await page.setViewportSize({ width, height });
     await page.route("https://**/*", (route) => route.abort());
-    await installPool(page, mock);
-    await page.goto("/");
+    await servePool(page, mock);
+    await page.goto("/?page=status");
     await openPage(page, "Swap");
     const button = page.locator(".swap-page-ticket .swap-page-review");
     await expect(button).toBeVisible();

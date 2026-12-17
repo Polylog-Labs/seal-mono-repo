@@ -487,10 +487,6 @@
   .demo-time-control .button {
     width: 100%;
   }
-  .account-dialog {
-    padding: 24px 20px !important;
-    max-width: 100% !important;
-  }
   .account-dialog .modal-subtitle {
     font-size: 13px;
     padding-right: 0;

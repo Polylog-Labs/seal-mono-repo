@@ -24,3 +24,5 @@ open SealStark SealStark.PathSchedule.Schedule
 #print axioms RecursiveExtraction.joint_bound
 #print axioms RecursiveExtraction.adaptive_bound
 #print axioms NonceSearch.root22
+#print axioms NonceSearch.reviewRoot22
+#print axioms NonceSearch.ethereumThreshold

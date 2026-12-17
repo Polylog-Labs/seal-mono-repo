@@ -1,3 +1,4 @@
+import { appShell } from "../platform/shell";
 import { useEffect, useRef, useState } from "react";
 import type { Config } from "../types";
 import {
@@ -226,9 +227,13 @@ export function RelayerList({
         </p>
       )}
       <p className="fine-print">
-        {t(
-          "Each relayer is checked against this deployment before it’s used. A relayer sees what you ask it to submit, when, and your IP address; it can’t move your funds. Saved only in this browser, for this network.",
-        )}
+        {appShell
+          ? t(
+              "SEAL checks each relayer for this network. Relayers see your requests, timing and IP address but can’t move your funds. This list stays on this device.",
+            )
+          : t(
+              "Each relayer is checked against this deployment before it’s used. A relayer sees what you ask it to submit, when, and your IP address; it can’t move your funds. Saved only in this browser, for this network.",
+            )}
       </p>
     </section>
   );

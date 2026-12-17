@@ -1,0 +1,133 @@
+name: seal-app
+options:
+  bundleIdPrefix: app.sealpool.wallet
+  deploymentTarget:
+    iOS: 17.0
+fileGroups: [../../src]
+configs:
+  debug: debug
+  release: release
+settingGroups:
+  app:
+    base:
+      PRODUCT_NAME: SEAL
+      PRODUCT_BUNDLE_IDENTIFIER: app.sealpool.wallet
+targetTemplates:
+  app:
+    type: application
+    sources:
+      - path: Sources
+    scheme:
+      environmentVariables:
+        RUST_BACKTRACE: full
+        RUST_LOG: info
+    settings:
+      groups: [app]
+targets:
+  seal-app_iOS:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Assets.xcassets
+      # Externals contains only per-configuration Rust archives. Link them via
+      # LIBRARY_SEARCH_PATHS. Never include them in the resources phase.
+      - path: seal-app_iOS
+      - path: assets
+        buildPhase: resources
+        type: folder
+      - path: LaunchScreen.storyboard
+      - path: ../../PrivacyInfo.xcprivacy
+        buildPhase: resources
+      - path: ../../../../web/dist-app/.well-known/seal-build-inputs.json
+        buildPhase: resources
+    info:
+      path: seal-app_iOS/Info.plist
+      properties:
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: SEAL payment
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [app.sealpool.payment]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: app.sealpool.payment
+            UTTypeDescription: SEAL payment
+            UTTypeConformsTo: [public.json, public.data, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [sealpayment]
+              public.mime-type: [application/vnd.sealpool.payment+json]
+        LSRequiresIPhoneOS: true
+        NSCameraUsageDescription: "Scan a QR code to receive an address, a payment link, or an account from another device. Camera images stay on this device."
+        NSFaceIDUsageDescription: "Use Face ID to unlock your SEAL account on this device. SEAL never receives your facial data."
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UILaunchStoryboardName: LaunchScreen
+        UIRequiredDeviceCapabilities: [arm64, metal]
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        CFBundleShortVersionString: 0.1.0
+        CFBundleVersion: "1"
+    entitlements:
+      path: seal-app_iOS/seal-app_iOS.entitlements
+    scheme:
+      testTargets: [SEALUITests]
+      environmentVariables:
+        RUST_BACKTRACE: full
+        RUST_LOG: info
+    settings:
+      base:
+        ENABLE_BITCODE: false
+        ARCHS: [arm64]
+        VALID_ARCHS: arm64
+        LIBRARY_SEARCH_PATHS[arch=x86_64]: $(inherited) $(PROJECT_DIR)/Externals/x86_64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)
+        LIBRARY_SEARCH_PATHS[arch=arm64]: $(inherited) $(PROJECT_DIR)/Externals/arm64/$(CONFIGURATION) $(SDKROOT)/usr/lib/swift $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/$(PLATFORM_NAME) $(DEVELOPER_DIR)/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift-5.0/$(PLATFORM_NAME)
+        ALWAYS_EMBED_SWIFT_STANDARD_LIBRARIES: true
+        EXCLUDED_ARCHS[sdk=iphoneos*]: x86_64
+      groups: [app]
+    dependencies:
+      - framework: libapp.a
+        embed: false
+      - sdk: CoreGraphics.framework
+      - sdk: Metal.framework
+      - sdk: MetalKit.framework
+      - sdk: QuartzCore.framework
+      - sdk: Security.framework
+      - sdk: UIKit.framework
+      - sdk: WebKit.framework
+    preBuildScripts:
+      - script: |
+          # Only local simulators and unsigned checks can skip Tauri's CLI build server.
+          if { [ "$PLATFORM_NAME" = iphonesimulator ] || [ "$CODE_SIGNING_ALLOWED" = NO ]; } && [ -n "${SEAL_UNSIGNED_RUST_LIBRARY:-}" ]; then
+            set -eu
+            directory="$SRCROOT/Externals/arm64/$CONFIGURATION"
+            mkdir -p "$directory"
+            install -m 644 "$SEAL_UNSIGNED_RUST_LIBRARY" "$directory/libapp.a"
+            exit 0
+          fi
+          node ../../../../../node_modules/.bin/tauri ios xcode-script -v --platform "${PLATFORM_DISPLAY_NAME:?}" --sdk-root "${SDKROOT:?}" --framework-search-paths "${FRAMEWORK_SEARCH_PATHS:?}" --header-search-paths "${HEADER_SEARCH_PATHS:?}" --gcc-preprocessor-definitions "${GCC_PREPROCESSOR_DEFINITIONS:-}" --configuration "${CONFIGURATION:?}" ${ARCHS:?}
+        name: Build Rust Code
+        basedOnDependencyAnalysis: false
+        outputFiles:
+          - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
+          - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
+  SEALUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: seal-app_iOS
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: true
+        PRODUCT_BUNDLE_IDENTIFIER: app.sealpool.wallet.uitests
+        TEST_TARGET_NAME: seal-app_iOS
+        SWIFT_VERSION: "5.0"

@@ -616,7 +616,7 @@ export function StatusPage({ config }: { config: Config }) {
   );
 }
 
-function StatusCard({
+export function StatusCard({
   icon,
   title,
   tone,

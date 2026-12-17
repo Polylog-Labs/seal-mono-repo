@@ -381,20 +381,22 @@ fn free_bytes(dir: &Path) -> Result<u64> {
             "statvfs {}",
             dir.display()
         );
-        Ok(s.f_bavail as u64 * s.f_frsize as u64)
+        // statvfs counter widths differ across macOS and Linux. Multiply before narrowing.
+        let bytes = u128::from(s.f_bavail) * u128::from(s.f_frsize);
+        u64::try_from(bytes).context("scratch filesystem size exceeds u64 bytes")
     }
 }
 
 #[cfg(target_os = "linux")]
 fn in_memory(dir: &Path) -> bool {
-    const TMPFS_MAGIC: i64 = 0x0102_1994;
+    let tmpfs_magic = 0x0102_1994;
     let Ok(c) = CString::new(dir.as_os_str().as_bytes()) else {
         return false;
     };
     // SAFETY: `s` is written by statfs before it is read.
     unsafe {
         let mut s: libc::statfs = std::mem::zeroed();
-        libc::statfs(c.as_ptr(), &mut s) == 0 && s.f_type as i64 == TMPFS_MAGIC
+        libc::statfs(c.as_ptr(), &mut s) == 0 && s.f_type == tmpfs_magic
     }
 }
 

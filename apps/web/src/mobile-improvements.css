@@ -56,6 +56,8 @@
   color: var(--blue);
 }
 .address-scanner {
+  grid-column: 1 / -1;
+  min-width: 0;
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -67,6 +69,17 @@
   display: flex;
   align-items: center;
   gap: 10px;
+}
+.seal-address-field > .address-scanner {
+  margin: 0;
+  border: 0;
+}
+.scanner-heading strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.scanner-heading strong svg {
+  flex: none;
 }
 .scanner-heading {
   justify-content: space-between;

@@ -56,17 +56,14 @@ sol! {
 
 /// `SEAL_TESTNET_MAKER=0` in the private environment turns this maker off.
 pub const SWITCH: &str = "SEAL_TESTNET_MAKER";
-/// Whole tokens of each stablecoin the maker's account is filled up to.
-const TARGET_TOKENS: u64 = 10_000;
-/// Notes one refill is deposited as. A quote holds whole notes until it expires, and open quotes
-/// may hold half of a position's notes, so one large note could back no quote at all.
-const NOTES: u64 = 5;
+/// Whole tokens held in each idle position and the largest order it can pay.
+const TARGET_TOKENS: u64 = 50_000;
+/// A maker leg spends at most two notes. Keep a full refill spendable in one trade.
+const NOTES: usize = 2;
 /// The smallest amount, in whole tokens, worth an executor transfer or a deposit.
 const MIN_TOKENS: u64 = 100;
-/// The largest request quoted, in whole tokens: one note of a full refill.
-const MAX_REQUEST_TOKENS: u64 = TARGET_TOKENS / NOTES;
-/// Under Binance's USDC/USDT price.
-const SPREAD_BPS: u32 = 2;
+/// Internal price source for the two six-decimal test assets. No external price feed.
+pub(super) const PARITY: &str = "sepolia-parity";
 /// Free memory `seal` needs to prove a leg. A host with less runs no maker.
 const PROOF_MEMORY_BYTES: u64 = 500 << 20;
 /// The blocks `seal` asks one log query for, and how often an RPC must answer the first of them.
@@ -84,8 +81,6 @@ const WALLET_SECONDS: u64 = 600;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stable {
     pub symbol: &'static str,
-    /// The token's price on Binance in USDT; `USDT` is exactly 1.
-    pub binance: &'static str,
     pub token: Address,
     pub decimals: u8,
     /// The position the maker pays from and deposits into.
@@ -134,21 +129,20 @@ pub fn plan(
             .iter()
             .find(|p| p["symbol"] == symbol && p["mode"] == mode)
     };
-    let stable = |symbol: &'static str, binance: &'static str| {
+    let stable = |symbol: &'static str| {
         let idle = position(symbol, "idle")?;
         let id = |value: &Value| serde_json::from_value::<U256>(value["id"].clone()).ok();
         Some(Stable {
             symbol,
-            binance,
             token: serde_json::from_value(idle["token"].clone()).ok()?,
             decimals: u8::try_from(idle["decimals"].as_u64()?)
                 .ok()
-                .filter(|d| *d <= 18)?,
+                .filter(|d| *d == 6)?,
             idle: id(idle)?,
             aave: position(symbol, "aave").and_then(id),
         })
     };
-    let stables = [stable("USDC", "USDCUSDT"), stable("USDT", "USDT")];
+    let stables = [stable("USDC"), stable("USDT")];
     let [Some(usdc), Some(usdt)] = stables else {
         return Err("no_stable_pair");
     };
@@ -192,11 +186,6 @@ fn pairs(plan: &Plan) -> Vec<Value> {
 fn maker_config(plan: &Plan, directory: &Path, program: &Path, rpc: &str) -> Result<MakerConfig> {
     let [first, _] = &plan.stables;
     let shares_per_token = first.tokens(1);
-    let feeds: Vec<Value> = plan
-        .stables
-        .iter()
-        .map(|stable| json!({"token":stable.token,"binance":stable.binance}))
-        .collect();
     let maker: MakerConfig = serde_json::from_value(json!({
         "paper": false,
         "id": "sepolia",
@@ -205,31 +194,34 @@ fn maker_config(plan: &Plan, directory: &Path, program: &Path, rpc: &str) -> Res
         "deployment": directory.join("deployment.json"),
         "db": directory.join("wallet.json"),
         "keyFile": directory.join("account.key"),
-        "spreadBps": SPREAD_BPS,
-        "minEdgeBps": 1,
-        "lastLookBps": 1,
+        // The Sepolia executor sponsors gas. A full-size quote may reserve both notes
+        // of its payout position until expiry. Other makers retain their normal rails.
+        "spreadBps": 0,
+        "minEdgeBps": 0,
+        "lastLookBps": 0,
+        "rails": {"maxQuotedShareBps": 10_000},
         "minShares": shares_per_token.to_string(),
-        "maxShares": (shares_per_token * U256::from(MAX_REQUEST_TOKENS)).to_string(),
+        "maxShares": (shares_per_token * U256::from(TARGET_TOKENS)).to_string(),
         "quoteValiditySecs": 90,
         "deadlineSecs": 420,
         "pairs": pairs(plan),
-        "prices": {"source":"binance","feeds":feeds},
+        "prices": {"source": PARITY},
     }))?;
     maker.validate()?;
     Ok(maker)
 }
 
-/// Splits a refill into the amounts deposited, each one note: `NOTES` equal ones, fewer when the
-/// refill is small, never one under `minimum`.
-fn parts(amount: U256, minimum: U256) -> Vec<U256> {
+/// Split a fresh position in two so smaller orders can coexist. When adding to
+/// an existing position, keep the refill in one note.
+fn parts(amount: U256, minimum: U256, existing: usize) -> Vec<U256> {
     if amount.is_zero() || minimum.is_zero() {
         return Vec::new();
     }
-    let count = (amount / minimum).min(U256::from(NOTES)).max(U256::from(1));
-    let each = amount / count;
-    let mut parts = vec![each; count.to::<usize>()];
-    parts[0] += amount - each * count;
-    parts
+    if existing > 0 || amount / minimum < U256::from(NOTES) {
+        return vec![amount];
+    }
+    let half = amount / U256::from(2);
+    vec![amount - half, half]
 }
 
 /// What a refill moves from the executor: up to the target, when both that and what the executor
@@ -448,8 +440,9 @@ impl Host {
 
     /// Keeps the maker's address able to pay for its deposits, from the executor, with the
     /// solver's amounts.
-    async fn gas(&self, account: Address) -> Result<()> {
+    async fn gas(&self, account: Address, minimum: U256) -> Result<()> {
         let funding = Funding::sepolia();
+        ensure!(minimum <= funding.target, "Maker funding exceeds target");
         let balance = |account: Address| async move {
             quantity(
                 &self
@@ -459,7 +452,7 @@ impl Host {
             )
         };
         let held = balance(account).await?;
-        if held >= funding.floor {
+        if held >= minimum {
             return Ok(());
         }
         let amount = funding.target - held;
@@ -484,7 +477,12 @@ impl Host {
     /// Moves the executor's test stablecoins to the maker and deposits them. Returns what the
     /// maker's account holds of each, in tokens, or `None` when nothing had to move and the
     /// wallet was not read.
-    async fn fund(&self, plan: &Plan, ready: &Ready, read: bool) -> Result<Option<[U256; 2]>> {
+    async fn fund(
+        &self,
+        plan: &Plan,
+        ready: &Ready,
+        before_quoting: bool,
+    ) -> Result<Option<[U256; 2]>> {
         let account = ready.account;
         let mut balances = Vec::new();
         for stable in &plan.stables {
@@ -509,7 +507,7 @@ impl Host {
             .all(|(stable, (loose, executor))| {
                 *loose < minimum(stable) && *executor < minimum(stable)
             });
-        if idle && !read {
+        if idle && !before_quoting {
             return Ok(None);
         }
         // A read a leg interrupts is tried again on the next pass.
@@ -524,7 +522,8 @@ impl Host {
         for (index, (stable, (loose, executor))) in plan.stables.iter().zip(balances).enumerate() {
             for row in rows {
                 let position = field_number(&row["position"], "id")?;
-                if position == stable.idle || Some(position) == stable.aave {
+                // Only idle notes can pay a quote. Received Aave shares cannot fund a refill.
+                if position == stable.idle {
                     held[index] += field_number(row, "assets")?;
                 }
             }
@@ -556,11 +555,43 @@ impl Host {
                         "to":account,"hash":hash}),
                 );
             }
-            if loose < minimum(stable) {
+            let mut existing = 0;
+            let mut reserved = false;
+            for note in wallet["notes"]
+                .as_array()
+                .context("seal returned no notes")?
+            {
+                if field_number(note, "position")? == stable.idle {
+                    existing += 1;
+                    reserved |= note["reserved"] != false;
+                }
+            }
+            // Before hosting the desk, combine the previous release's five notes if
+            // needed. Never consolidate while the desk may have an open quote.
+            let depositing = loose >= minimum(stable);
+            if before_quoting && !reserved && existing + usize::from(depositing) > NOTES {
+                // The CLI may commit a root before proving. Its consolidation gas
+                // limit at the fee cap can exceed the normal deposit funding floor.
+                self.gas(account, Funding::sepolia().target).await?;
+                let position = position_word(stable.idle).to_string();
+                let sent = ready
+                    .wallet
+                    .run(
+                        &["consolidate".into(), position, "--execute".into()],
+                        WALLET_SECONDS,
+                        Turn::Whole,
+                    )
+                    .await?;
+                log(
+                    "maker_inventory_consolidated",
+                    json!({"token":stable.symbol, "hash":sent["txHash"]}),
+                );
+            }
+            if !depositing {
                 continue;
             }
-            for part in parts(loose, minimum(stable)) {
-                self.gas(account).await?;
+            for part in parts(loose, minimum(stable), existing) {
+                self.gas(account, Funding::sepolia().floor).await?;
                 let position = position_word(stable.idle).to_string();
                 let amount = part.to_string();
                 let review = ready
@@ -706,7 +737,7 @@ async fn run(host: &Host, plan: &Plan) {
     let quoting = AtomicBool::new(false);
     tokio::join!(
         keep_stocked(host, plan, &ready, &notes, &stocked, &quoting),
-        keep_quoting(host, desk, &notes, has_stock, &quoting),
+        keep_quoting(host, plan, desk, &notes, has_stock, &quoting),
     );
 }
 
@@ -763,6 +794,7 @@ async fn keep_stocked(
 /// Hosts the maker on this relayer's routes once its account holds inventory.
 async fn keep_quoting(
     host: &Host,
+    plan: &Plan,
     desk: Arc<Hosted>,
     notes: &Mutex<Notes>,
     mut has_stock: watch::Receiver<bool>,
@@ -776,13 +808,25 @@ async fn keep_quoting(
     quoting.store(true, Ordering::Relaxed);
     let _ = host.api.rfq.set(desk.clone());
     super::run(
-        desk,
+        desk.clone(),
         |status| {
             let mut report = status;
             if let Some(report) = report.as_object_mut() {
                 let details = notes.lock().expect("notes").details.clone();
                 if let Some(details) = details.as_object() {
                     report.extend(details.clone());
+                }
+                // Fills change the wallet between funding checks. Use the same
+                // idle balances the desk uses for quotes, including an empty side.
+                if let Some(inventory) = &desk.lock().inventory {
+                    let idle = plan.stables.each_ref().map(|stable| {
+                        inventory
+                            .balances
+                            .get(&stable.idle)
+                            .copied()
+                            .unwrap_or_default()
+                    });
+                    report.insert("inventory".into(), amounts(plan, &idle));
                 }
             }
             host.api.health.maker(report);
@@ -834,8 +878,8 @@ mod tests {
     fn a_sepolia_run_with_both_stablecoins_gets_a_maker() {
         let plan = plan(&sepolia(), &deployment(), None, false).unwrap();
         let [usdc, usdt] = &plan.stables;
-        assert_eq!((usdc.symbol, usdc.binance), ("USDC", "USDCUSDT"));
-        assert_eq!((usdt.symbol, usdt.binance), ("USDT", "USDT"));
+        assert_eq!(usdc.symbol, "USDC");
+        assert_eq!(usdt.symbol, "USDT");
         assert_eq!(usdc.idle, U256::from(0xc1));
         assert_eq!(usdc.aave, Some(U256::from(0xc1) | (U256::from(1) << 160)));
         assert!(usdt.aave.is_none());
@@ -893,8 +937,14 @@ mod tests {
         .unwrap();
         assert!(!maker.paper);
         assert_eq!(maker.min_shares, "1000000");
-        // One note of a full refill.
-        assert_eq!(maker.max_shares, "2000000000");
+        assert_eq!(maker.max_shares, "50000000000");
+        assert_eq!(maker.prices.source, PARITY);
+        assert_eq!(
+            (maker.spread_bps, maker.min_edge_bps, maker.last_look_bps),
+            (0, 0, 0)
+        );
+        assert_eq!(maker.rails.max_quoted_share_bps, 10_000);
+        assert!(maker.gas.is_none());
         assert_eq!(
             maker.db.as_deref(),
             Some(Path::new("/state/maker/wallet.json"))
@@ -905,31 +955,46 @@ mod tests {
         );
         assert_eq!(maker.pairs[0].sell_position, U256::from(0xc1));
         assert_eq!(maker.pairs[0].buy_position, U256::from(0xc2));
+        assert_eq!(maker.pair_max_shares(plan.stables[0].idle), None);
+        assert_eq!(
+            maker.pair_max_shares(plan.stables[0].aave.unwrap()),
+            Some(U256::from(50_000_000_000_000_000u64))
+        );
     }
 
     #[test]
-    fn a_refill_is_deposited_as_several_notes() {
+    fn a_full_order_fits_two_notes_even_after_a_partial_refill() {
         let token = U256::from(1_000_000u64);
         let minimum = token * U256::from(MIN_TOKENS);
-        let full = parts(token * U256::from(10_000u64), minimum);
-        assert_eq!(full, vec![token * U256::from(2_000u64); 5]);
-        // Fewer notes when five would each be under the minimum, and the remainder is kept.
-        let small = parts(token * U256::from(250u64) + U256::from(1), minimum);
+        let full = parts(token * U256::from(TARGET_TOKENS), minimum, 0);
+        assert_eq!(full, vec![token * U256::from(25_000u64); 2]);
+        let remainder = token * U256::from(40_000);
+        assert_eq!(parts(remainder, minimum, 1), vec![remainder]);
+        let odd = token * U256::from(250u64) + U256::from(1);
+        let small = parts(odd, minimum, 0);
         assert_eq!(small.len(), 2);
-        assert_eq!(
-            small.iter().copied().sum::<U256>(),
-            token * U256::from(250u64) + U256::from(1)
-        );
-        assert_eq!(parts(minimum - U256::from(1), minimum).len(), 1);
-        assert!(parts(U256::ZERO, minimum).is_empty());
+        assert_eq!(small.iter().copied().sum::<U256>(), odd);
+        assert_eq!(parts(minimum, minimum, 0), vec![minimum]);
+        assert!(parts(U256::ZERO, minimum, 0).is_empty());
+    }
+
+    #[test]
+    fn parity_requires_two_six_decimal_test_tokens() {
+        let mut run = deployment();
+        run["sealPool"]["positions"][2]["decimals"] = json!(18);
+        assert_eq!(plan(&sepolia(), &run, None, false), Err("no_stable_pair"));
     }
 
     #[test]
     fn the_executor_refills_up_to_the_target_only() {
         let token = |whole: u64| U256::from(whole) * U256::from(1_000_000u64);
-        let (target, minimum) = (token(10_000), token(100));
+        let (target, minimum) = (token(TARGET_TOKENS), token(100));
         assert_eq!(
-            refill(target, U256::ZERO, U256::ZERO, token(25_000), minimum),
+            refill(target, token(10_000), U256::ZERO, token(50_015), minimum),
+            token(40_000)
+        );
+        assert_eq!(
+            refill(target, U256::ZERO, U256::ZERO, token(55_000), minimum),
             target
         );
         assert_eq!(
@@ -937,11 +1002,11 @@ mod tests {
             token(4_000)
         );
         assert_eq!(
-            refill(target, token(6_000), token(1_000), token(25_000), minimum),
+            refill(target, token(46_000), token(1_000), token(55_000), minimum),
             token(3_000)
         );
         assert_eq!(
-            refill(target, token(9_950), U256::ZERO, token(25_000), minimum),
+            refill(target, token(49_950), U256::ZERO, token(55_000), minimum),
             U256::ZERO
         );
         assert_eq!(
@@ -949,7 +1014,7 @@ mod tests {
             U256::ZERO
         );
         assert_eq!(
-            refill(target, token(12_000), U256::ZERO, token(25_000), minimum),
+            refill(target, token(52_000), U256::ZERO, token(55_000), minimum),
             U256::ZERO
         );
     }

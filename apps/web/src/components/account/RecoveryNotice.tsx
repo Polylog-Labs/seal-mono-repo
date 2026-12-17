@@ -1,5 +1,6 @@
 import { ShieldAlert } from "lucide-react";
 import { t } from "../../../../shared/i18n/core";
+import { appShell } from "../../platform/shell";
 
 /** The recovery words unlock automatic backups too. A successful upload cannot dismiss this. */
 export function RecoveryNotice({
@@ -20,9 +21,13 @@ export function RecoveryNotice({
         </strong>
         <p>
           {urgent
-            ? t(
-                "Without your recovery words, losing access to this browser could cost you your funds.",
-              )
+            ? appShell
+              ? t(
+                  "Without your recovery words, losing this device could cost you your funds.",
+                )
+              : t(
+                  "Without your recovery words, losing access to this browser could cost you your funds.",
+                )
             : t(
                 "Keep your 24 recovery words. You’ll need them if you lose this device.",
               )}
@@ -34,7 +39,7 @@ export function RecoveryNotice({
         onClick={open}
         disabled={disabled}
       >
-        {t("Save and check")}
+        {appShell ? t("Back up") : t("Save and check")}
       </button>
     </aside>
   );

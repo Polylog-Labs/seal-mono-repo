@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Plus, X } from "lucide-react";
+import { Minus, Plus } from "lucide-react";
 import { t } from "../../../shared/i18n/core";
 
 /** Keep full review details available without letting them crowd out the next step. */
@@ -24,7 +24,7 @@ export function TransactionReview({
         <span>{summary}</span>
         <span className="fine-print">
           {expanded ? (
-            <X size={16} aria-hidden="true" />
+            <Minus size={16} aria-hidden="true" />
           ) : (
             <Plus size={16} aria-hidden="true" />
           )}

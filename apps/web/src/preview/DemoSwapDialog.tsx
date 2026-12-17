@@ -263,6 +263,7 @@ export function DemoSwapDialog({
           : undefined
       }
       active={active}
+      pointerHighlight={stage === "edit" || stage === "review"}
       title={fromTicket ? t("Review swap") : t("Private swap")}
       subtitle={
         stage === "complete"

@@ -52,7 +52,8 @@
  */
 .shield-main {
   display: grid;
-  grid-template-columns: minmax(0, 470px) minmax(0, 1fr);
+  /* A desktop wallet side panel can leave less than 900px for both columns. */
+  grid-template-columns: minmax(0, min(470px, 48%)) minmax(0, 1fr);
   align-items: stretch;
   gap: 20px;
 }
@@ -143,6 +144,13 @@
 }
 
 /* ---------- the card ---------- */
+.shield-account:not([data-pointer-highlight]) {
+  --card-edge-gradient: none;
+  --edge-shadow: none;
+}
+.shield-account:not([data-pointer-highlight]) .shield-card {
+  border-color: var(--border);
+}
 .shield-account {
   --card-edge-gradient: conic-gradient(
     from var(--card-edge-angle, 315deg),
@@ -296,6 +304,11 @@
   color: var(--muted);
   font-size: 13px;
 }
+.shield-amount-label > span {
+  text-align: end;
+  font-size: 12px;
+  text-wrap: balance;
+}
 .shield-max {
   padding: 0;
   border: 0;
@@ -339,7 +352,7 @@
   color: var(--text);
 }
 .shield-route strong svg {
-  color: #16a34a;
+  color: var(--status-good);
 }
 .shield-timing-inline {
   display: flex;
@@ -374,7 +387,7 @@
   margin: 0;
   padding: 0 4px;
   list-style: none;
-  color: #b7791f;
+  color: var(--status-warn);
   font-size: 12px;
 }
 .shield-funding-status {
@@ -387,9 +400,6 @@
 .shield-funding-status p {
   margin: 0;
 }
-[data-theme="blue"] .shield-warnings {
-  color: #fbbf24;
-}
 .shield-cta {
   width: 100%;
   min-height: 52px;
@@ -401,21 +411,6 @@
   color: var(--muted);
   font-size: 12px;
   text-align: center;
-}
-.is-wait {
-  --tone: #d97706;
-}
-.is-soon {
-  --tone: var(--blue);
-}
-.is-good {
-  --tone: #16a34a;
-}
-[data-theme="blue"] .is-good {
-  --tone: #4ade80;
-}
-[data-theme="blue"] .is-wait {
-  --tone: #fbbf24;
 }
 /* Only a good time is said in colour. Advice to wait keeps plain text, so it never reads as a block. */
 .shield-timing-inline > svg,
@@ -532,16 +527,20 @@
   margin: 0;
   font-size: 15px;
 }
+.shield-window,
 .shield-stats {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 12px;
+  gap: 4px 12px;
   margin: 0;
   color: var(--muted);
   font-size: 12px;
 }
 .shield-stats > div {
   display: flex;
+  /* Read the term first, but display the count before its label. */
+  flex-direction: row-reverse;
   align-items: baseline;
   gap: 4px;
 }
@@ -552,7 +551,7 @@
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
-.shield-stats > span {
+.shield-window > span {
   padding: 1px 7px;
   border-radius: 999px;
   background: var(--surface-soft);
@@ -593,7 +592,7 @@
 }
 .shield-event-icon.is-deposit {
   background: color-mix(in srgb, #16a34a 14%, transparent);
-  color: #16a34a;
+  color: var(--status-good);
 }
 .shield-event-icon.is-withdraw {
   background: var(--blue-soft);
@@ -782,4 +781,182 @@
   margin-left: auto;
   width: 72px;
   height: 14px;
+}
+
+/* On phones the form is the page. Group related controls on a shared surface
+   and reserve the strongest colour for the action that advances the form. */
+@media (max-width: 760px) {
+  .app-shell .shield-page {
+    margin-top: 0;
+  }
+  .shield-page .shield-account::before {
+    content: none;
+  }
+  .shield-page .shield-account .shield-card {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .shield-card .action-tabs {
+    padding: 3px;
+    border: 0;
+    border-radius: 15px;
+    background: var(--surface-soft);
+  }
+  .shield-card .action-tabs button {
+    border-radius: 12px;
+    font-size: 15px;
+    min-height: 44px;
+    font-weight: 600;
+  }
+  .shield-card .action-tabs button[aria-selected="true"] {
+    color: var(--text);
+    background: var(--segment-selected);
+    box-shadow: 0 1px 4px #0002;
+  }
+  .shield-card .action-card-content {
+    padding-top: 18px;
+  }
+  .shield-account .shield-card-heading {
+    margin: 0;
+  }
+  .shield-account .shield-card-heading h3 {
+    font-size: 21px;
+    letter-spacing: -0.02em;
+    margin: 0 0 3px;
+  }
+  .shield-account .shield-card-heading p {
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .shield-page .shield-account .shield-card-heading img {
+    width: 60px;
+    height: 44px;
+    object-fit: contain;
+  }
+  .shield-card .transfer-mode {
+    gap: 12px;
+    background: none;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .shield-card .transfer-mode button {
+    min-height: 44px;
+    border-radius: 12px;
+    background: var(--surface);
+    font-size: 14px;
+    font-weight: 550;
+  }
+  .shield-card .transfer-mode button[aria-pressed="true"] {
+    color: var(--blue);
+    background: var(--blue-soft);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--blue) 50%, transparent);
+  }
+  .shield-card .transfer-recipient,
+  .shield-card .shield-amount-label,
+  .shield-card .submission-choice legend {
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 500;
+  }
+  .shield-card .transfer-recipient-entry :is(input, .button),
+  .shield-card .shield-amount {
+    background: var(--surface);
+    border: 1px solid transparent;
+    border-radius: 14px;
+  }
+  .shield-card .transfer-recipient-entry .button {
+    color: var(--blue);
+    font-size: 15px;
+    font-weight: 550;
+  }
+  .shield-card .shield-amount:focus-within,
+  .shield-card .transfer-recipient-entry input:focus {
+    border-color: var(--blue);
+  }
+  .shield-card .shield-amount {
+    padding: 14px 16px;
+    gap: 8px;
+    border-radius: 18px;
+  }
+  .shield-card .submission-choice {
+    margin: 0;
+  }
+  .shield-card .submission-options {
+    /* Keep the hairline outside both tappable radio labels. */
+    gap: 9px;
+    border-radius: 16px;
+    background: var(--surface);
+    -webkit-tap-highlight-color: transparent;
+  }
+  .shield-card .submission-options label {
+    position: relative;
+    min-height: 54px;
+    padding: 8px 14px;
+    gap: 10px;
+    border: 0;
+    background: var(--surface);
+    border-radius: 0;
+  }
+  .shield-card .submission-options label + label::before {
+    content: "";
+    position: absolute;
+    inset: -5px 0 auto;
+    height: 1px;
+    background: var(--border);
+    pointer-events: none;
+  }
+  .shield-card .submission-options label:first-child {
+    border-start-start-radius: inherit;
+    border-start-end-radius: inherit;
+  }
+  .shield-card .submission-options label:last-child {
+    border-end-start-radius: inherit;
+    border-end-end-radius: inherit;
+  }
+  .shield-card
+    .submission-options
+    label:focus-within:not(:has(:focus-visible)) {
+    outline: none;
+  }
+  .shield-card .submission-options label > svg {
+    color: var(--muted);
+  }
+  .shield-card .submission-options .selected > svg {
+    color: var(--blue);
+  }
+  .shield-card .submission-options strong {
+    font-size: 15px;
+    font-weight: 550;
+  }
+  .shield-card .submission-options input {
+    order: 1;
+    margin-inline-start: auto;
+    width: 18px;
+    height: 18px;
+  }
+  .shield-card .submission-options small,
+  .shield-card .shield-note,
+  .shield-card .submission-explanation {
+    font-size: 13px;
+    line-height: 1.4;
+  }
+  .shield-card .submission-explanation {
+    min-height: 0;
+    margin-top: 8px;
+  }
+  .shield-page .shield-panel {
+    border-radius: 18px;
+    box-shadow: none;
+    padding: 16px;
+  }
+  .shield-card .shield-cta {
+    min-height: 50px;
+    border-radius: 15px;
+    font-weight: 600;
+  }
 }

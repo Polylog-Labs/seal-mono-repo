@@ -1,4 +1,4 @@
-.PHONY: build setup run start reset check-config delivery-migrate postgres set-markup
+.PHONY: build setup run run-testnet start reset check-config delivery-migrate postgres set-markup
 .DEFAULT_GOAL := run
 
 # Optional host settings; keep private environment files outside Git.
@@ -16,9 +16,9 @@ build:
 
 # A relative INTENT_ENV_FILE is relative to this directory. Resolved by the shell, since make's
 # abspath splits paths that contain spaces.
-run start: build
+run run-testnet start: build
 	@env_file='$(INTENT_ENV_FILE)'; case "$$env_file" in /*) ;; *) env_file="$$PWD/$$env_file" ;; esac; \
-	cd .. && sh intent-service-rs/run.sh "$$env_file" $(INTENT_SUBSIDY_FLAG)
+	cd .. && sh intent-service-rs/run.sh "$$env_file" $(if $(filter run-testnet,$@),--testnet) $(INTENT_SUBSIDY_FLAG)
 
 # `make set-markup BPS=1000` sets the markup over network cost in the saved settings (10%).
 setup reset check-config delivery-migrate postgres set-markup:

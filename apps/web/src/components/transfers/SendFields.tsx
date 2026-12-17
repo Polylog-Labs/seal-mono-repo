@@ -2,6 +2,7 @@ import {
   lazy,
   Suspense,
   useId,
+  useRef,
   useState,
   type CSSProperties,
   type ReactNode,
@@ -57,6 +58,7 @@ export function RecipientAddress({
   disabled: boolean;
   onChange: (address: string) => void;
 }) {
+  const input = useRef<HTMLInputElement>(null);
   const errorId = useId();
   const [pasteProblem, setPasteProblem] = useState("");
   const [scanning, setScanning] = useState(false);
@@ -93,6 +95,7 @@ export function RecipientAddress({
     <>
       <div className="transfer-recipient-entry">
         <input
+          ref={input}
           className="transfer-address"
           aria-labelledby={labelledBy}
           placeholder={placeholder}
@@ -140,7 +143,10 @@ export function RecipientAddress({
           fallback={<p className="fine-print">{t("Opening camera…")}</p>}
         >
           <AddressScanner
-            close={() => setScanning(false)}
+            close={() => {
+              setScanning(false);
+              if (!document.hidden) input.current?.focus();
+            }}
             onScan={(address) => {
               setScanning(false);
               takeAddress(address);

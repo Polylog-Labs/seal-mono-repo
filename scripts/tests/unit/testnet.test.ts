@@ -1,5 +1,6 @@
 import { describe, test } from "node:test";
-import { checkRelay } from "../../release/sepolia.ts";
+import { createHash } from "node:crypto";
+import { checkRelay, matchesDefaultProver } from "../../release/sepolia.ts";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { hexlify, toBeHex } from "ethers";
@@ -592,4 +593,48 @@ describe("Sepolia release", () => {
     assert.equal(one.health.status, null);
     assert.ok(!JSON.stringify(one).includes("internal details"));
   });
+});
+
+test("Default prover release checks require the finalized deployment and all three public files", () => {
+  const inputs = Object.fromEntries(
+    [
+      "testnet-config.json",
+      "relayer-pins.json",
+      "deployment-receipts.json",
+    ].map((name) => [name, readFileSync("config/sepolia/" + name)]),
+  );
+  const pool = JSON.parse(inputs["deployment-receipts.json"].toString()).pool;
+  const report = {
+    profile: "default",
+    environment: "sepolia",
+    finalized: true,
+    pool,
+    input_sha256: Object.fromEntries(
+      Object.entries(inputs).map(([key, data]) => [
+        key,
+        createHash("sha256").update(data).digest("hex"),
+      ]),
+    ),
+  };
+  assert.equal(matchesDefaultProver(report, pool.toLowerCase(), inputs), true);
+  for (const changes of [
+    { profile: "legacy" },
+    { environment: "sepolia-fork" },
+    { finalized: false },
+    { pool: weth },
+    { input_sha256: {} },
+  ])
+    assert.equal(
+      matchesDefaultProver({ ...report, ...changes }, pool, inputs),
+      false,
+    );
+  for (const name of Object.keys(inputs)) {
+    assert.equal(
+      matchesDefaultProver(report, pool, {
+        ...inputs,
+        [name]: Buffer.from("{}"),
+      }),
+      false,
+    );
+  }
 });

@@ -6,6 +6,7 @@
   "workspaces": [
     "apps/web",
     "apps/landing",
+    "apps/native",
     "seal-pool/packages/sdk",
     "seal-pool/packages/contracts",
     "crates/seal-wasm/js"

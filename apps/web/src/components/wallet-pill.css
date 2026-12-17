@@ -53,10 +53,6 @@
   :root .topbar-actions .connect-button.wallet-pill {
     height: 44px;
     min-height: 44px;
-  }
-}
-@media (max-width: 420px) {
-  :root .topbar-actions .connect-button.wallet-pill {
     width: 44px;
     justify-content: center;
     gap: 0;
@@ -77,6 +73,12 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+.connected-wallet-menu .wallet-reconnect {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.4;
 }
 .wallet-network-switch {
   display: flex;

@@ -1191,10 +1191,12 @@ fn rfq_fixtures(v: &Vectors, out: &mut BTreeMap<String, Value>) {
             rfq::Pair {
                 sell_position: rfq::position_word(sell),
                 buy_position: rfq::position_word(buy),
+                max_shares: None,
             },
             rfq::Pair {
                 sell_position: rfq::position_word(buy),
                 buy_position: rfq::position_word(sell),
+                max_shares: None,
             },
         ],
         min_shares: "1000000".into(),

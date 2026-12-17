@@ -19,7 +19,7 @@ import { WalletForkMismatchError } from "../rpc";
 import { walletNetworkReader } from "../wallet";
 import type { WalletNetworkSwitch } from "../use-wallet-network-switch";
 import { networkName } from "../network";
-import { exitMaximum, roundDepositSuggestion } from "../exit-linkage";
+import { roundDepositSuggestion } from "../exit-linkage";
 import { normalizeAmountInput } from "../math";
 import { parsePaymentAddress } from "../files";
 import { formatSwapAmount } from "../swap-amount";
@@ -57,6 +57,7 @@ export function PositionFundsEntry({
   choose,
   amount,
   setAmount,
+  withdrawAll,
   recipient,
   setRecipient,
   recentDestinations,
@@ -103,7 +104,8 @@ export function PositionFundsEntry({
   /** `byHand`: picked in the position switch, not as the asset changed. */
   choose: (position: PoolPosition, byHand?: boolean) => void;
   amount: string;
-  setAmount: (value: string) => void;
+  setAmount: (value: string, max?: boolean) => void;
+  withdrawAll?: boolean;
   recipient: string;
   setRecipient: (value: string) => void;
   /** Wallets the account withdrew to lately, newest first: `withdraw-destinations.ts`. */
@@ -186,9 +188,9 @@ export function PositionFundsEntry({
   const paysEth =
     (ethOption && payWithEth) ||
     (deposit && BigInt(position.underlying) === 0n);
-  const decimals = deposit || assetAmount ? position.decimals : shareDecimals;
-  const unit =
-    deposit || assetAmount ? position.symbol : `${position.symbol} shares`;
+  const inTokens = action !== "send" || assetAmount;
+  const decimals = inTokens ? position.decimals : shareDecimals;
+  const unit = inTokens ? position.symbol : `${position.symbol} shares`;
   const [funding, setFunding] = useState<{
     key: string;
     balance?: bigint;
@@ -416,9 +418,13 @@ export function PositionFundsEntry({
             label={
               deposit
                 ? t("Deposit amount")
-                : assetAmount
-                  ? t("Amount to send")
-                  : t("Amount in position shares")
+                : action === "withdraw"
+                  ? withdrawAll
+                    ? t("Amount before fees")
+                    : t("Amount to receive")
+                  : assetAmount
+                    ? t("Amount to send")
+                    : t("Amount in position shares")
             }
             selectLabel={t("Select asset")}
             symbol={position.symbol as TokenSymbol}
@@ -435,7 +441,7 @@ export function PositionFundsEntry({
                 ? paysEth
                   ? t("Wallet ETH balance")
                   : t("Wallet balance")
-                : assetAmount
+                : inTokens
                   ? t("Available balance")
                   : t("Available shares")
             }
@@ -446,17 +452,7 @@ export function PositionFundsEntry({
             }
             maximum={
               available !== undefined && available > 0n
-                ? () =>
-                    setAmount(
-                      formatUnits(
-                        // A public exit of the whole balance is often one deposit's exact
-                        // shares: leave random dust, and round what is taken.
-                        action === "withdraw"
-                          ? exitMaximum(available)
-                          : available,
-                        decimals,
-                      ),
-                    )
+                ? () => setAmount(formatUnits(available, decimals), true)
                 : undefined
             }
             disabled={busy}

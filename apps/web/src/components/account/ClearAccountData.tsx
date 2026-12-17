@@ -1,3 +1,4 @@
+import { appShell } from "../../platform/shell";
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import { clearAccountData } from "../../account-clear";
@@ -31,11 +32,19 @@ export function ClearAccountData({
       </div>
       <div className="setting-row">
         <div>
-          <strong>{t("Remove accounts from this browser")}</strong>
+          <strong>
+            {appShell
+              ? t("Remove accounts from this device")
+              : t("Remove accounts from this browser")}
+          </strong>
           <p>
-            {t(
-              "Deletes every SEAL account saved here. Your funds stay in the pool, and each account’s 24 recovery words or recovery file bring it back on any device.",
-            )}
+            {appShell
+              ? t(
+                  "Removes local accounts, protected unlock keys and in-app copies. Funds, exported files and encrypted backups on relayers stay where they are.",
+                )
+              : t(
+                  "Deletes every SEAL account saved here. Your funds stay in the pool, and each account’s 24 recovery words or recovery file bring it back on any device.",
+                )}
           </p>
         </div>
         {(!open || !accounts.length) && (

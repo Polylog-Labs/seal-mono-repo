@@ -153,9 +153,11 @@ test("the private address is shareable, usable in Send, and recovered from a bac
   expect(fields(main).spendKeyHash).toBeGreaterThan(0n);
 
   const dock = await openAddresses(page);
-  await expect(
-    dock.getByRole("heading", { name: "Your address", exact: true }),
-  ).toBeVisible();
+  // With one address the share chip is enough. A selector would repeat it.
+  await expect(dock.locator(".receive-owners")).toHaveCount(0);
+  await expect(dock.locator(".receive-share-head")).toContainText(
+    "Main address",
+  );
   expect(await shownAddress(page)).toBe(main);
   await shot(page, "addresses-1-share");
   await dock.getByRole("button", { name: "Close dialog" }).click();

@@ -221,7 +221,7 @@ export function MarketSwapStatus({
         className={`button ${outcome ? "secondary" : "primary"} full-width`}
         onClick={close}
       >
-        {outcome ? t("Close") : t("Done")}
+        {t("Done")}
       </button>
     </div>
   );

@@ -42,8 +42,13 @@ type Picker = (options: {
 const picker = () =>
   (globalThis as { showDirectoryPicker?: Picker }).showDirectoryPicker;
 
-/** Only browsers with the File System Access API, in a top-level secure page. */
+/**
+ * Only browsers with the File System Access API, in a top-level secure page; and the SEAL app,
+ * which keeps every account's copies in its own data folder (platform/native.ts `appFolder`):
+ * always on, nothing to choose or download.
+ */
 export function folderBackupSupported() {
+  if (import.meta.env.VITE_SHELL === "app") return true;
   try {
     return (
       typeof picker() === "function" &&
@@ -86,7 +91,20 @@ async function run<T>(
 }
 const key = (id: string) => id.toLowerCase();
 
+/** This install's name in the app's copies: one writer per install, as one per chosen folder. */
+const APP_WRITER = "seal:app-copy-writer:v1";
+async function appBackupFolder(): Promise<FolderRecord> {
+  const { appFolder } = await import("./platform/native");
+  let writer = localStorage.getItem(APP_WRITER);
+  if (!writer) {
+    writer = crypto.randomUUID();
+    localStorage.setItem(APP_WRITER, writer);
+  }
+  return { handle: appFolder, name: appFolder.name, chosenAt: 0, writer };
+}
+
 export async function backupFolder(id: string): Promise<FolderRecord | null> {
+  if (import.meta.env.VITE_SHELL === "app") return appBackupFolder();
   try {
     const record = await run<FolderRecord | undefined>("readwrite", (store) => {
       const request: IDBRequest<FolderRecord | undefined> = store.get(key(id));
@@ -117,7 +135,12 @@ export async function rememberBackupFolder(
   await run("readwrite", (store) => store.put(record, key(id)));
   return record;
 }
+/**
+ * Stops saving `id` to its chosen web folder. The app removes its own
+ * generations only during verified account removal (account-clear.ts).
+ */
 export async function forgetBackupFolder(id: string) {
+  if (import.meta.env.VITE_SHELL === "app") return;
   await run("readwrite", (store) => store.delete(key(id)));
 }
 
@@ -175,6 +198,7 @@ export async function writeFolderBackup(
   writer: string,
   exportedAt: number,
   text: string,
+  active: () => boolean = () => true,
 ) {
   const hash = await crypto.subtle.digest(
     "SHA-256",
@@ -184,11 +208,15 @@ export async function writeFolderBackup(
     b.toString(16).padStart(2, "0"),
   ).join("");
   const time = new Date(exportedAt).toISOString().replaceAll(":", "-");
-  const name = `seal-account-${id.slice(2, 10).toLowerCase()}-${writer}-${time}-${digest}.json`;
+  // Within the private app directory, keep accounts distinct even when their first four bytes match.
+  const account = (
+    import.meta.env.VITE_SHELL === "app" ? id.slice(2) : id.slice(2, 10)
+  ).toLowerCase();
+  const name = `seal-account-${account}-${writer}-${time}-${digest}.json`;
   const file = await handle.getFileHandle(name, { create: true });
   const saved = await (await file.getFile()).text();
   if (saved === text) return;
   if (saved)
     throw new Error("The backup generation already contains different data.");
-  await writeFile(file, text);
+  if (active()) await writeFile(file, text);
 }

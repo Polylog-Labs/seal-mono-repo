@@ -699,6 +699,9 @@ export function relayClient(options: {
   pool: string;
   fetch?: typeof fetch;
   timeoutSeconds?: number;
+  /** Per info or fee read, including admission, Retry-After and the response
+   * body. Separate from quote validity and never applied to a submission. */
+  quoteTimeoutMs?: number;
   retryAfterLimitSeconds?: number;
   signal?: AbortSignal;
 }) {
@@ -721,14 +724,23 @@ export function relayClient(options: {
       );
     return body;
   }
-  const post = async <T>(path: string, body: unknown) =>
-    json<T>(
-      await admittedFetch(request, at(path), {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      }),
-    );
+  const feeRead = <T>(read: (signal?: AbortSignal) => Promise<T>) => {
+    if (options.quoteTimeoutMs === undefined) return read();
+    const signal = AbortSignal.timeout(options.quoteTimeoutMs);
+    return abortable(read(signal), signal);
+  };
+  const post = <T>(path: string, body: unknown) => {
+    const send = async (signal?: AbortSignal) =>
+      json<T>(
+        await admittedFetch(request, at(path), {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+          ...(signal && { signal }),
+        }),
+      );
+    return path === "relay/quote" ? feeRead(send) : send();
+  };
   const readStatus = async (id: string, signal?: AbortSignal) =>
     json<RelayStatus>(
       await request(
@@ -738,8 +750,10 @@ export function relayClient(options: {
     );
   const client = {
     async info(): Promise<RelayInfo> {
-      const { batch, ...info } = await json<RelayInfo>(
-        await request(at("relay/info")),
+      const { batch, ...info } = await feeRead(async (signal) =>
+        json<RelayInfo>(
+          await request(at("relay/info"), signal ? { signal } : undefined),
+        ),
       );
       if (
         info.stack !== "hash-based" ||

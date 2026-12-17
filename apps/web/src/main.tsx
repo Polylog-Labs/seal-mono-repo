@@ -1,5 +1,6 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { followTextSize } from "./text-size";
 import { Bootstrap } from "./Bootstrap";
 import { applyAppearance, readAppearance } from "./use-theme";
 import {
@@ -7,6 +8,7 @@ import {
   reloadOnStaleRelease,
 } from "./stale-release";
 import { forgetRetiredKeys } from "./account-clear";
+import { appShell } from "./platform/shell";
 import {
   followLanguage,
   showLanguage,
@@ -27,21 +29,45 @@ import "./compact-modals.css";
 import "./account-polish.css";
 import "./shell.css";
 import "./mobile-fit.css";
+import "./text-size.css";
+// Start the local balance face during boot, even when all other text uses
+// the system font. A missing font can still fall back without blocking startup.
+void document.fonts.load("600 1em Manrope", "$0").catch(() => {});
+followTextSize();
 applyAppearance(readAppearance());
 // What earlier releases kept outside the account vault, where removing an account can't reach.
 forgetRetiredKeys();
 // A tab left open across a deploy reloads instead of silently failing to open panels.
 reloadOnStaleRelease();
 // A Home Screen app resumed after a while reloads into the live release (iOS keeps old pages).
-reloadOnResumeIntoNewRelease();
+// The SEAL app has no live release: it changes only when the app is updated.
+if (!appShell) reloadOnResumeIntoNewRelease();
+// In the SEAL app, links to other sites open in the system browser.
+// (The build-time comparison itself, so a website build drops the app's code.)
+if (import.meta.env.VITE_SHELL === "app")
+  void import("./platform/native").then((native) => native.openLinksOutside());
 // /verify checks an account statement without an account (docs/guides/STATEMENTS.md).
 const VerifyStatementPage = React.lazy(
   () => import("./components/VerifyStatementPage"),
 );
 const verifying = /^\/verify\/?$/.test(location.pathname);
+// The public dispenser is a separate page. It never starts the wallet, and
+// native, sandbox-only and mainnet builds omit the page and its worker.
+const DispenserPage =
+  import.meta.env.VITE_SHELL === "web" &&
+  import.meta.env.VITE_CONFIG_URL === "/testnet-config.json" &&
+  /^\/testnet\/?$/.test(location.pathname)
+    ? React.lazy(() => import("./testnet/DispenserPage"))
+    : null;
 /** Renders everything again in a newly chosen language, keeping all state. */
 function App() {
   useLocale();
+  if (DispenserPage)
+    return (
+      <React.Suspense fallback={null}>
+        <DispenserPage />
+      </React.Suspense>
+    );
   return verifying ? (
     <React.Suspense fallback={null}>
       <VerifyStatementPage />

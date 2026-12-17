@@ -56,7 +56,8 @@
 }
 :root {
   --sans: "DM Sans", sans-serif;
-  --display: "Manrope", "DM Sans", sans-serif;
+  --balance-font: "Manrope", "DM Sans", sans-serif;
+  --display: var(--balance-font);
   font-family: var(--sans);
   color: var(--text);
   background: var(--bg);
@@ -75,6 +76,11 @@
   --blue: #1764d9;
   --blue-soft: #e8f0fc;
   --green: #087f64;
+  /* Small labels need contrast against their own tinted backgrounds. */
+  --blue-strong: #1858c1;
+  --status-good: #096b36;
+  --status-warn: #8c4b03;
+  --status-bad: #b42318;
   --shadow: 0 8px 32px #193d6b06;
   --sidebar: #fff;
   --nav-active: #e8f0fc;
@@ -87,6 +93,15 @@
   --edge: #91b6e5;
   --edge-shadow: 0 0 0 1px #4689ed0a, 0 16px 48px #193d6b12;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+.is-good {
+  --tone: var(--status-good);
+}
+.is-soon {
+  --tone: var(--blue-strong);
+}
+.is-wait {
+  --tone: var(--status-warn);
 }
 * {
   box-sizing: border-box;
@@ -388,6 +403,22 @@ main {
     linear-gradient(100deg, #0d192b24, #0d192b08 75%);
   pointer-events: none;
 }
+/* A fallback during GPU startup, with Reduce Motion, or without WebGPU. */
+:is(.signup-wave, .asset-page-summary)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: url("./components/wave-still.svg") center / 100% 100% no-repeat;
+  opacity: 0.5;
+  transition: opacity 900ms ease;
+}
+:is(.signup-wave, .asset-page-summary):has(
+    .balance-flow[data-ready="true"]
+  )::before {
+  opacity: 0;
+}
 .balance-flow {
   position: absolute;
   inset: 0;
@@ -454,10 +485,12 @@ main {
   display: flex;
 }
 .live-balance {
-  font-family: var(--display);
+  /* The same tabular face for the wheels even when the shell uses a system font. */
+  font-family: var(--balance-font);
   font-weight: 600;
   letter-spacing: -1.8px;
-  font-size: 45px;
+  --amount-size: 45px;
+  font-size: min(var(--amount-size), var(--balance-fit, var(--amount-size)));
   line-height: 1.5;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -475,7 +508,8 @@ main {
   display: inline-grid;
   width: calc(6ch - 4.8px);
   vertical-align: baseline;
-  font-size: 25px;
+  --micro-size: 25px;
+  font-size: min(var(--micro-size), var(--fraction-fit, var(--micro-size)));
   letter-spacing: -0.8px;
   color: #7ba3d2;
   font-weight: 450;
@@ -763,25 +797,6 @@ main {
 .peace-text > .button {
   margin-top: 18px;
 }
-/* A longer invitation: a smaller heading over wider lines. */
-.peace-card-long .peace-text h2 {
-  max-width: 18ch;
-  font-size: clamp(24px, 2vw, 30px);
-}
-.peace-card-long .peace-text p {
-  max-width: 42ch;
-}
-.peace-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  margin-top: 18px;
-}
-.peace-actions .text-button {
-  margin-top: 0;
-  text-align: left;
-}
 .peace-text .peace-dismiss {
   position: absolute;
   top: 18px;
@@ -1063,6 +1078,30 @@ main {
   display: flex;
   flex-direction: column;
 }
+.asset-loading {
+  grid-column: 1 / -1;
+}
+.asset-loading-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) min(30%, 112px);
+  align-items: center;
+  gap: 12px;
+  padding: 12px 4px;
+}
+.asset-loading-row + .asset-loading-row {
+  border-top: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+}
+.asset-loading-row .balance-skeleton:first-child {
+  height: 32px;
+  border-radius: 50%;
+}
+.asset-loading-row .balance-skeleton:nth-child(2) {
+  width: min(85%, 120px);
+  height: 14px;
+}
+.asset-loading-row .balance-skeleton:last-child {
+  height: 14px;
+}
 .empty-assets {
   display: flex;
   flex-direction: column;
@@ -1160,7 +1199,7 @@ main {
   flex: none;
   background: #eae7ff;
   border-radius: 5px;
-  color: #806bc4;
+  color: #674fb0;
   font-size: 14px;
   font-family: serif;
   display: flex;
@@ -1837,6 +1876,10 @@ input::placeholder {
   font-size: 10px;
   color: var(--muted);
 }
+.phone-refresh-action:not(:focus-visible) {
+  pointer-events: none;
+}
+.phone-refresh-action:not(:focus-visible),
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -1913,6 +1956,10 @@ input::placeholder {
   --blue: #69a7ff;
   --blue-soft: #142a47;
   --green: #5ac5a7;
+  --blue-strong: var(--blue);
+  --status-good: #4ade80;
+  --status-warn: #fbbf24;
+  --status-bad: #f87171;
   --shadow: 0 8px 32px #0000000d;
   --sidebar: #070e1b;
   --nav-active: #142a47;
@@ -1996,10 +2043,10 @@ input::placeholder {
     min-height: 325px;
   }
   .live-balance {
-    font-size: 55px;
+    --amount-size: 55px;
   }
   .micro-digits {
-    font-size: 31px;
+    --micro-size: 31px;
   }
   .balance-card-bottom {
     margin-top: 30px;
@@ -2093,10 +2140,10 @@ input::placeholder {
     padding: 23px 23px 0;
   }
   .live-balance {
-    font-size: 37px;
+    --amount-size: 37px;
   }
   .micro-digits {
-    font-size: 21px;
+    --micro-size: 21px;
   }
   .balance-card-bottom strong {
     font-size: 18px;
@@ -2250,10 +2297,10 @@ input::placeholder {
     font-size: 11px;
   }
   .live-balance {
-    font-size: 43px;
+    --amount-size: 43px;
   }
   .micro-digits {
-    font-size: 23px;
+    --micro-size: 23px;
   }
   .balance-card-bottom {
     padding-bottom: 22px;
@@ -2368,40 +2415,6 @@ input::placeholder {
   footer .text-button {
     font-size: 9px;
   }
-  .mobile-nav {
-    display: flex;
-    position: fixed;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    background: var(--surface);
-    border-top: 1px solid var(--border);
-    height: 72px;
-    padding: 9px 12px max(10px, env(safe-area-inset-bottom));
-    z-index: 40;
-    justify-content: space-around;
-    box-shadow: 0 -5px 30px #16375e04;
-  }
-  .mobile-nav button {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    background: none;
-    color: var(--muted);
-    gap: 6px;
-    min-width: 53px;
-    border-radius: 8px;
-  }
-  .mobile-nav button span {
-    font-size: 8px;
-  }
-  .mobile-nav button.active {
-    color: var(--blue);
-  }
-  .mobile-nav button.active svg {
-    stroke-width: 2.4;
-  }
   .modal {
     padding: 26px 23px;
     max-height: calc(100dvh - 28px);
@@ -2488,10 +2501,10 @@ input::placeholder {
     display: none;
   }
   .live-balance {
-    font-size: 37px;
+    --amount-size: 37px;
   }
   .micro-digits {
-    font-size: 20px;
+    --micro-size: 20px;
   }
   .balance-card {
     padding-left: 20px;
@@ -3436,7 +3449,7 @@ input::placeholder {
   margin: -8px -6% 4px;
 }
 .pool-balance-card .live-balance {
-  font-size: clamp(30px, 3.7vw, 60px);
+  --amount-size: clamp(30px, 3.7vw, 60px);
 }
 .pool-assets .fine-print {
   margin-top: 18px;
@@ -3555,7 +3568,7 @@ input::placeholder {
     margin: 0;
   }
   .pool-balance-card .live-balance {
-    font-size: clamp(28px, 7.5vw, 48px);
+    --amount-size: clamp(28px, 7.5vw, 48px);
   }
   .receive-tabs button {
     padding: 11px 7px;
@@ -4631,7 +4644,12 @@ input::placeholder {
   color: var(--muted);
   font-size: 12px;
 }
-.swap-settings-toggle:hover,
+@media (hover: hover) and (pointer: fine) {
+  .swap-settings-toggle:hover {
+    color: var(--blue);
+    background: var(--blue-soft);
+  }
+}
 .swap-settings-toggle[aria-expanded="true"] {
   color: var(--blue);
   background: var(--blue-soft);
@@ -4886,6 +4904,21 @@ input::placeholder {
   background: var(--blue-soft);
   color: var(--muted);
   box-shadow: none;
+}
+/* A locked swap form says what the account is busy with. */
+.swap-waiting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+.swap-waiting-spin {
+  flex: none;
+  animation: spin 900ms linear infinite;
 }
 .swap-privacy-note {
   padding-top: 16px;
@@ -5674,63 +5707,6 @@ input::placeholder {
 }
 .swap-page > .button {
   margin-top: 24px;
-}
-@media (max-width: 760px) {
-  .mobile-nav {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-  .mobile-nav > button {
-    min-width: 0;
-  }
-  .modal.mobile-navigation-dialog {
-    width: 100%;
-    max-width: 480px;
-    padding: 24px 20px calc(24px + env(safe-area-inset-bottom, 0px));
-    border-radius: 22px 22px 0 0;
-  }
-  .mobile-navigation-dialog .modal-header {
-    margin-bottom: 20px;
-  }
-  .mobile-more-pages {
-    display: grid;
-    gap: 8px;
-  }
-  .mobile-more-pages button {
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    width: 100%;
-    min-height: 56px;
-    padding: 12px 16px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    background: var(--surface-soft);
-    color: var(--text);
-    text-align: left;
-    font-size: 14px;
-  }
-  .mobile-more-pages small {
-    display: block;
-    color: var(--muted);
-    font-size: 0.75rem;
-    font-weight: 400;
-  }
-  .mobile-more-pages button > svg:first-child {
-    color: var(--muted);
-  }
-  .mobile-more-pages button > svg:last-child {
-    margin-left: auto;
-    color: var(--muted);
-  }
-  .mobile-more-pages button.active {
-    color: var(--blue);
-    border-color: var(--blue);
-    background: var(--blue-soft);
-  }
-  .mobile-more-pages button.active > svg {
-    color: var(--blue);
-  }
 }
 
 /* Trading overview and the explicit read-only position view. */

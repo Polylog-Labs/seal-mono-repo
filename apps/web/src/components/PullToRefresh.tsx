@@ -1,10 +1,17 @@
 import { PHONE_QUERY } from "../../../shared/use-phone-layout";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { t } from "../../../shared/i18n/core";
+import { useBottomBounce } from "./use-bottom-bounce";
 import "./pull-to-refresh.css";
 
 /** How far the page moves down (after resistance) for the ring to close. */
 const THRESHOLD = 116;
+/** Sixteenths of the ring. Keep the first one silent so a small tug
+ * feels like scrolling, then give fourteen rising taps and a firm finish. */
+const IMPACTS = [
+  0, 0.24, 0.29, 0.34, 0.39, 0.44, 0.48, 0.52, 0.56, 0.6, 0.64, 0.68, 0.72,
+  0.76, 0.8, 1,
+];
 /** Where the page rests, the seal spinning, while the account syncs. */
 const REST = 76;
 /** The finger travels twice as far as the page: a pull, not a scroll. */
@@ -20,6 +27,7 @@ export function PullToRefresh({
 }: {
   onRefresh: () => Promise<unknown>;
 }) {
+  useBottomBounce();
   const [pull, setPull] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [ready, setReady] = useState(false);
@@ -32,14 +40,40 @@ export function PullToRefresh({
     const root = document.documentElement;
     let start: { x: number; y: number } | undefined;
     let vertical: boolean | undefined;
-    let done = false;
+    // Dismissing the ring must not cancel a refresh or start a second one.
+    let refreshing = false;
+    let showingRing = false;
+    let swipeY: number | undefined;
     let disposed = false;
     let armed = false;
+    let furthest = 0;
+    // Resolve the bridge before the gesture. Never queue up missed bumps to
+    // play after a fast swipe, a pause, or a cancellation.
+    let impact: ((intensity: number) => Promise<void>) | undefined;
+    if (import.meta.env.VITE_SHELL === "app") {
+      void import("../platform/native")
+        .then(async (native) => {
+          if ((await native.nativeInfo()).os === "ios" && !disposed)
+            impact = native.refreshFeedback;
+        })
+        .catch(() => {});
+    }
+    const tick = (distance: number) => {
+      const step = Math.floor(
+        Math.min(1, distance / THRESHOLD) * IMPACTS.length,
+      );
+      if (step <= furthest) return;
+      furthest = step;
+      const intensity = IMPACTS[step - 1];
+      if (!intensity) return;
+      if (impact) void impact(intensity).catch(() => {});
+      else if (import.meta.env.VITE_SHELL !== "app" && step === IMPACTS.length)
+        navigator.vibrate?.(10);
+    };
     const arm = (on: boolean) => {
       if (on === armed) return;
       armed = on;
       setReady(on);
-      if (on) navigator.vibrate?.(10);
     };
     // "drag" follows the finger exactly; "settle" eases to where the page rests.
     const show = (distance: number, mode: "drag" | "settle" = "drag") => {
@@ -54,8 +88,19 @@ export function PullToRefresh({
       setPull(0);
       settle.current = setTimeout(() => delete root.dataset.pull, SETTLE);
     };
+    const dismiss = () => {
+      if (!showingRing) return;
+      showingRing = false;
+      swipeY = undefined;
+      setSyncing(false);
+      close();
+    };
+    const scroll = () => {
+      if (window.scrollY > 0) dismiss();
+    };
     const sync = () => {
-      done = true;
+      refreshing = true;
+      showingRing = true;
       setSyncing(true);
       // Held open at the seal's size while the account syncs, then the page settles back.
       show(REST, "settle");
@@ -66,19 +111,20 @@ export function PullToRefresh({
         new Promise((resolve) => setTimeout(resolve, MIN_SPIN)),
       ]).then(() => {
         if (disposed) return;
-        done = false;
-        setSyncing(false);
-        if (!start) close();
+        refreshing = false;
+        dismiss();
       });
     };
     const release = () => {
+      swipeY = undefined;
       if (!start) return;
-      const go = armed && !done;
+      const go = armed;
       start = undefined;
       vertical = undefined;
+      furthest = 0;
       arm(false);
       if (go) sync();
-      else if (!done && root.dataset.pull === "drag") close();
+      else if (root.dataset.pull === "drag") close();
     };
     const cancel = () => {
       arm(false);
@@ -86,20 +132,32 @@ export function PullToRefresh({
     };
     const down = (event: TouchEvent) => {
       if (event.touches.length !== 1) return cancel();
-      if (done || !phone.matches) return;
+      if (!phone.matches) return;
+      if (refreshing) {
+        if (showingRing) swipeY = event.touches[0].clientY;
+        return;
+      }
       if (window.scrollY > 0 || root.dataset.keyboard === "open") return;
       const target = event.target as Element | null;
       // A dialog, a field or a sideways row has its own gestures.
       if (
         target?.closest(
-          "dialog, [role=dialog], .dock-panel, input, textarea, select, .quick-actions",
+          "dialog, [role=dialog], .dock-panel, input, textarea, select, .quick-actions, .payment-toast",
         )
       )
         return;
       start = { x: event.touches[0].clientX, y: event.touches[0].clientY };
     };
     const move = (event: TouchEvent) => {
-      if (!start || done) return;
+      // A short page may have no scroll range. Follow an upward swipe there
+      // too, without intercepting the native scroll gesture.
+      if (swipeY !== undefined && event.touches.length === 1) {
+        const y = event.touches[0].clientY;
+        swipeY = Math.max(swipeY, y);
+        if (swipeY - y > 6) dismiss();
+        return;
+      }
+      if (!start) return;
       if (event.touches.length !== 1 || !phone.matches) return cancel();
       const dx = event.touches[0].clientX - start.x;
       const dy = event.touches[0].clientY - start.y;
@@ -118,7 +176,9 @@ export function PullToRefresh({
           : Math.min(THRESHOLD * 1.25, THRESHOLD + (pulled - THRESHOLD) * 0.4);
       show(distance);
       arm(distance >= THRESHOLD);
+      tick(distance);
     };
+    window.addEventListener("scroll", scroll, { passive: true });
     window.addEventListener("touchstart", down, { passive: true });
     // Not passive: a pull under way keeps the page from scrolling (above).
     window.addEventListener("touchmove", move, { passive: false });
@@ -126,6 +186,7 @@ export function PullToRefresh({
     window.addEventListener("touchcancel", cancel);
     return () => {
       disposed = true;
+      window.removeEventListener("scroll", scroll);
       window.removeEventListener("touchstart", down);
       window.removeEventListener("touchmove", move);
       window.removeEventListener("touchend", release);

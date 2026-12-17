@@ -61,7 +61,10 @@ for (const width of [390, 1440]) {
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
     await dialog
-      .getByRole("button", { name: "Close dialog", exact: true })
+      .getByRole("button", {
+        name: width <= 760 ? "Back" : "Close dialog",
+        exact: true,
+      })
       .click();
     await expect(dialog).toHaveCount(0);
     expect(
@@ -212,12 +215,61 @@ test("the sandbox top-bar Deposit opens Shield and pulses its form", async ({
   ).toHaveCount(0);
 });
 
+test("the Shield review stays beside the form when the wallet sidebar opens", async ({
+  page,
+}) => {
+  await servePublicGas(page);
+  await page.goto("/sandbox?network=ethereum#shield");
+  const card = page.getByRole("region", { name: "Private account actions" });
+  await card.getByLabel("Amount", { exact: true }).fill("100");
+  await card.getByRole("button", { name: /^Deposit/ }).click();
+  const panel = page.locator(".shield-page aside .modal");
+  await expect(panel).toBeVisible();
+  for (const width of [1440, 1071, 1021, 1440]) {
+    await page.setViewportSize({ width, height: 990 });
+    await expect
+      .poll(async () => {
+        const left = (await card.boundingBox())!;
+        const right = (await panel.boundingBox())!;
+        return (
+          left.x + left.width < right.x &&
+          Math.abs(left.y - right.y) < 1 &&
+          right.x + right.width <= width
+        );
+      })
+      .toBe(true);
+    expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(
+      0,
+    );
+  }
+});
+
 test("a Shield deposit panel never shrinks from review through the proof to success", async ({
   page,
 }) => {
   test.setTimeout(120000);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await servePublicGas(page);
+  // Let the browser fetch and decode the actual recording, without emitting sound in CI.
+  await page.addInitScript(() => {
+    const start = AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      this.disconnect();
+      document.documentElement.dataset.chimes =
+        (document.documentElement.dataset.chimes ?? "") +
+        this.buffer?.duration +
+        ",";
+      start.apply(this, args);
+    };
+  });
+  const chimes = () =>
+    page.evaluate(
+      () =>
+        document.documentElement.dataset.chimes
+          ?.split(",")
+          .filter(Boolean)
+          .map(Number) ?? [],
+    );
   await page.goto("/sandbox?network=ethereum#shield");
   const card = page.getByRole("region", {
     name: "Private account actions",
@@ -237,13 +289,20 @@ test("a Shield deposit panel never shrinks from review through the proof to succ
     await dialog
       .getByRole("button", { name: "Confirm demo deposit", exact: true })
       .click();
+    await expect(dialog).toHaveCSS("box-shadow", "none");
+    await expect(dialog).toHaveCSS("background-image", "none");
+    expect(await chimes()).toEqual([]);
     await dialog
       .getByRole("button", { name: "Simulate submission", exact: true })
       .click({ timeout: 90000 });
     await expect(
       dialog.getByRole("heading", { name: "Demo deposit complete" }),
     ).toBeVisible();
+    await expect(dialog).toHaveCSS("box-shadow", "none");
+    await expect(dialog).toHaveCSS("background-image", "none");
   });
+  await expect.poll(chimes).toHaveLength(1);
+  expect((await chimes())[0]).toBeCloseTo(2, 0);
   expectInPlace(frames);
   expectNeverShrinks(frames);
 });

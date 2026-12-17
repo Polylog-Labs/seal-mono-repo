@@ -20,7 +20,6 @@ export function XMark({ size = 12 }: { size?: number }) {
 export function XLink() {
   return (
     <a
-      className="x-link"
       href={X_URL}
       target="_blank"
       rel="noopener noreferrer"

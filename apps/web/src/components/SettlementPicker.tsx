@@ -11,10 +11,7 @@ import {
   type SettlementOffer,
 } from "../batch-settlement";
 import { batchAdvice } from "../batch-advice";
-import { useRelayBatch } from "../relay-batch";
-
-/** How often the open review reads the relayer's queue again. */
-export const REVIEW_QUEUE_MS = 12_000;
+import { REVIEW_QUEUE_MS, useRelayBatch } from "../relay-batch";
 
 type Quoted = { view?: BatchQuoteView; failed?: true };
 

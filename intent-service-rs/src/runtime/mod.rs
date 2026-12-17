@@ -17,7 +17,7 @@ pub(crate) mod mirror;
 pub(crate) mod nonce;
 pub(crate) mod order_peers;
 pub(crate) mod postgres;
-mod public_check;
+pub(crate) mod public_check;
 pub(crate) mod reset;
 pub(crate) mod restart;
 pub(crate) mod solver;

@@ -287,9 +287,10 @@ the full Fiat–Shamir reduction open.
 ## Q15. Bounds of L1–L4, K and W. **Measured at 8 and 16 slots.**
 
 For both settlement keys the weakest modeled round of the intermediate
-layers gives 108.55 bits (W). The current counts are 22 client, 48 intermediate
-and 20 root queries. The root uses 24 bits of query proof of work and has a
-102.59-bit weakest modeled round. See SPEC §A.7 and [SOUNDNESS §§8.3–8.4](SOUNDNESS.md#8-the-batch-layers)
+layers gives 108.55 bits (W). The client uses 22 queries and the intermediate
+layers use 48. Both roots use 24 bits of query proof of work. The 16-slot
+Ethereum candidate uses 22 root queries (107.11 bits in the weakest modeled round).
+The eight-slot reference uses 20 (102.59 bits). See SPEC §A.7 and [SOUNDNESS §§8.3–8.4](SOUNDNESS.md#8-the-batch-layers)
 for the individual terms, key hashes and conditional whole-tree estimates.
 Other batch shapes require their own measurement.
 

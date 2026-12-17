@@ -55,6 +55,7 @@ import {
 import { rememberAccount } from "./account-access";
 import { readSchedule } from "./auto-collect";
 import { readBatchSlots } from "./batch-settlement";
+import { readEthereumWallets } from "./ethereum-wallets";
 
 /**
  * A device vault: this browser's copy of one deployment of an account, encrypted under the vault
@@ -96,6 +97,7 @@ export const APP_FIELDS = [
   "knownRecipients",
   "transactions",
   "lastValuation",
+  "ethereumWallets",
 ] as const satisfies readonly (keyof AccountVault)[];
 /** Kept by this device only: its access, and display estimates and timestamps. */
 const DEVICE_FIELDS = [
@@ -765,6 +767,8 @@ export function checkVault(vault: AccountVault): AccountVault {
 export function validateVaultRecords(vault: AccountVault) {
   validateAccountAccess(vault);
   validateContacts(vault.contacts);
+  vault.ethereumWallets = readEthereumWallets(vault.ethereumWallets);
+  if (vault.ethereumWallets === undefined) delete vault.ethereumWallets;
   validateActivityRecipients(vault);
   validateTransferRecords(vault.transferRecords);
   validateAccountOrigin(vault);

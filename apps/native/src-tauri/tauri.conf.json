@@ -1,0 +1,62 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "SEAL",
+  "version": "0.1.0",
+  "identifier": "app.sealpool.wallet",
+  "build": {
+    "frontendDist": "../../web/dist-app"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "SEAL",
+        "dragDropEnabled": false,
+        "width": 1280,
+        "height": 860,
+        "minWidth": 380,
+        "minHeight": 600
+      }
+    ],
+    "security": {
+      "csp": "default-src 'none'; base-uri 'none'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:* http://localhost:* https:; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; worker-src 'self' blob:; frame-src 'none'; form-action 'none'; frame-ancestors 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app", "dmg"],
+    "category": "Finance",
+    "shortDescription": "SEAL private wallet",
+    "copyright": "Polylog Labs",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.png"
+    ],
+    "macOS": {
+      "bundleVersion": "1",
+      "minimumSystemVersion": "13.0",
+      "hardenedRuntime": true,
+      "entitlements": "Entitlements.plist",
+      "files": {
+        "Resources/seal-build-inputs.json": "../../web/dist-app/.well-known/seal-build-inputs.json",
+        "Resources/PrivacyInfo.xcprivacy": "PrivacyInfo.xcprivacy",
+        "Resources/en.lproj/InfoPlist.strings": "gen/apple/seal-app_iOS/en.lproj/InfoPlist.strings",
+        "Resources/es.lproj/InfoPlist.strings": "gen/apple/seal-app_iOS/es.lproj/InfoPlist.strings",
+        "Resources/ja.lproj/InfoPlist.strings": "gen/apple/seal-app_iOS/ja.lproj/InfoPlist.strings",
+        "Resources/ko.lproj/InfoPlist.strings": "gen/apple/seal-app_iOS/ko.lproj/InfoPlist.strings",
+        "Resources/pt-BR.lproj/InfoPlist.strings": "gen/apple/seal-app_iOS/pt-BR.lproj/InfoPlist.strings",
+        "Resources/ru.lproj/InfoPlist.strings": "gen/apple/seal-app_iOS/ru.lproj/InfoPlist.strings",
+        "Resources/tr.lproj/InfoPlist.strings": "gen/apple/seal-app_iOS/tr.lproj/InfoPlist.strings",
+        "Resources/zh-Hans.lproj/InfoPlist.strings": "gen/apple/seal-app_iOS/zh-Hans.lproj/InfoPlist.strings"
+      }
+    },
+    "iOS": {
+      "bundleVersion": "1",
+      "minimumSystemVersion": "17.0"
+    }
+  }
+}

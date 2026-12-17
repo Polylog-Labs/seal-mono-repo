@@ -1,10 +1,15 @@
 import { navigateMobile } from "./mobile-navigation";
-import { openSandboxDeposit, unlockAccount } from "./fixtures/account-setup";
+import {
+  openSandboxDeposit,
+  saveLockedAccount,
+  unlockAccount,
+} from "./fixtures/account-setup";
 import {
   accountCatalog,
   emptySealPool,
   installPool,
   rpcUrl,
+  servePool,
 } from "./fixtures/seal-pool";
 import { fundedSealPool } from "./fixtures/funded-pool";
 import { expect, test, type Page } from "./fixtures/test";
@@ -92,8 +97,14 @@ test("pane navigation preserves scroll positions and moves keyboard focus to the
     "Updated just now",
   );
   const nav = page.getByRole("navigation", { name: "Mobile navigation" });
-  await page.evaluate(() => window.scrollTo(0, 450));
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(450);
+  // The phone overview can be shorter than 450px of scrollable content.
+  // Restore an interior point, where a jump to the very bottom would also fail.
+  const overviewY = await page.evaluate(() =>
+    Math.floor((document.documentElement.scrollHeight - innerHeight) / 2),
+  );
+  expect(overviewY).toBeGreaterThan(0);
+  await page.evaluate((y) => window.scrollTo(0, y), overviewY);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(overviewY);
   await navigateMobile(page, "Pool");
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
   await expect(
@@ -101,7 +112,7 @@ test("pane navigation preserves scroll positions and moves keyboard focus to the
   ).toBeFocused();
   await page.evaluate(() => window.scrollTo(0, 250));
   await nav.getByRole("button", { name: "Overview", exact: true }).click();
-  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(450);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(overviewY);
   await page.goBack();
   await expect(
     page.getByRole("heading", { name: "Pool", exact: true }),
@@ -214,35 +225,28 @@ test("mobile More menu supports dismissal, keyboard focus and desktop resizing",
   await expect(dialog).toHaveAttribute("aria-modal", "false");
   await page.keyboard.press("Tab");
   await expect(
-    dialog.getByRole("button", { name: "Close dialog", exact: true }),
+    dialog.getByRole("button", { name: "Back", exact: true }),
   ).toBeFocused();
   await page.keyboard.press("Tab");
   // Pages are listed alphabetically.
   await expect(
-    dialog.getByRole("button", { name: "Pool", exact: true }),
+    dialog.getByRole("button", { name: "Gas", exact: true }),
   ).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(more).toBeFocused();
   await more.click();
-  await dialog
-    .getByRole("button", { name: "Close dialog", exact: true })
-    .click();
+  await dialog.getByRole("button", { name: "Back", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   await expect(more).toBeFocused();
   await more.click();
   await page.setViewportSize({ width: 1024, height: 844 });
   await expect(dialog).toHaveCount(0);
   await expect(page.locator(".app-shell")).not.toHaveAttribute("inert", "");
-  // Every page is in the top bar or its overflow menu.
-  const header = page.locator("header");
-  const shown = await header
-    .getByRole("navigation", { name: "Main navigation" })
-    .getByRole("button")
-    .count();
-  expect(shown).toBeGreaterThan(0);
-  expect(shown + (await header.locator(".nav-menu-page").count())).toBe(6);
-  await header.getByRole("button", { name: "Settings", exact: true }).click();
+  // Rotation to a desktop width replaces More with the complete sidebar.
+  const sidebar = page.getByRole("navigation", { name: "Main navigation" });
+  await expect(sidebar.locator("button.nav-item")).toHaveCount(11);
+  await sidebar.getByRole("button", { name: "Settings", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Settings", exact: true, level: 1 }),
   ).toBeFocused();
@@ -254,7 +258,8 @@ test("pool amounts share a starting edge and form a centered desktop column", as
   page,
 }) => {
   await serveRates(page);
-  await installPool(page, mock);
+  await servePool(page, mock);
+  await page.goto("/?page=status");
   await page
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("button", { name: "Pool", exact: true })
@@ -304,7 +309,9 @@ for (const theme of ["light", "blue"]) {
     await expect(
       header.getByRole("button", { name: "Help", exact: true }),
     ).toHaveCount(0);
-    await header.getByRole("button", { name: "More", exact: true }).click();
+    await header
+      .getByRole("button", { name: "Quick settings", exact: true })
+      .click();
     const tools = page.locator(".nav-menu-panel");
     await expect(
       tools.getByRole("button", { name: "How SEAL works" }),
@@ -350,15 +357,7 @@ for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 1000 });
     await serveRates(page);
     await serveDeployment(page);
-    await page.goto("/sandbox");
-    await expect(page.locator(".app-shell")).toBeVisible();
-    await page.evaluate(async (config) => {
-      const path = "/e2e/fixtures/account-access.ts";
-      const { accountAccessFixture } = await import(/* @vite-ignore */ path);
-      const account = await accountAccessFixture(config);
-      await account.enroll();
-      account.close();
-    }, deployed);
+    await saveLockedAccount(page, deployed);
     await page.goto("/");
     await expect(page.locator(".app-shell")).toBeVisible();
     // An unlock lives only in the page that made it: a new visit asks for the password again.
@@ -455,7 +454,7 @@ test("footer reaches the viewport bottom on short pages and follows long content
   await page.setViewportSize({ width: 1440, height: 1500 });
   await serveRates(page);
   await serveDeployment(page);
-  await page.goto("/");
+  await page.goto("/?page=status");
   await page
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("button", { name: "Shielded transfers" })
@@ -546,37 +545,81 @@ for (const mode of ["idle", "aave"] as const) {
   });
 }
 
-test("the phone Overview keeps the account card, action tiles and floating tabs together", async ({
+test("signup centers the account choices and both forms on the wave", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 440, height: 879 });
   await installPool(page, mock);
-  const top = page.locator(".overview-top");
-  const actions = top.getByRole("navigation", { name: "Account actions" });
-  const tabs = page.getByRole("navigation", { name: "Mobile navigation" });
-  await expect(top.locator(".balance-card-bottom")).toBeVisible();
-  await expect(top.locator(".peace-text p").first()).toBeVisible();
-  await expect(actions).toBeInViewport();
-  await expect(tabs).toBeInViewport();
-  const bounds = await tabs.boundingBox();
-  expect(bounds!.x).toBeGreaterThan(0);
-  expect(bounds!.y + bounds!.height).toBeLessThan(879);
-  await expect(actions.getByRole("button")).toHaveText([
-    "Deposit",
-    "Swap",
-    "Send",
-    "Receive",
-    "Withdraw",
+  const card = page.locator(".account-signup");
+  const chrome = page.locator(
+    ".mobile-tabs, .mac-sidebar, .topnav, main > footer",
+  );
+  await expect(card.getByRole("heading")).toHaveText(
+    "Save, swap, and send privately",
+  );
+  await expect(page.locator(".signup-wave canvas.balance-flow")).toHaveCount(1);
+  await expect(card.getByRole("button")).toHaveText([
+    "Create account",
+    "Restore account",
+    "Try sandbox mode",
   ]);
   await expect(
-    top.locator(".balance-card + .quick-actions + .peace-card"),
-  ).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
-    440,
-  );
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await expect(actions).toBeHidden();
-  await expect(tabs).toBeHidden();
+    card.getByRole("link", { name: "Privacy policy" }),
+  ).toHaveAttribute("href", "https://sealpool.app/privacy");
+  await expect(
+    card.getByRole("link", { name: "Terms of service" }),
+  ).toHaveAttribute("href", "https://sealpool.app/tos");
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, height] of [
+    [320, 568],
+    [440, 879],
+    [1440, 1000],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(chrome).toHaveCount(0);
+    const initial = (await card.boundingBox())!;
+    expect(initial.x + initial.width / 2).toBeCloseTo(width / 2, 0);
+    expect(initial.y + initial.height / 2).toBeCloseTo(height / 2, 0);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width);
+    for (const action of ["Create", "Restore"]) {
+      const opener = card.getByRole("button", {
+        name: action + " account",
+        exact: true,
+      });
+      await opener.click();
+      const panel = page.locator(".signup-dock .account-dock");
+      await expect(
+        panel.getByRole("heading", { name: action + " your account" }),
+      ).toBeVisible();
+      await expect(card).toBeHidden();
+      await expect(chrome).toHaveCount(0);
+      const box = (await panel.boundingBox())!;
+      expect(box.x + box.width / 2).toBeCloseTo(width / 2, 0);
+      if (width < 761)
+        await panel.getByRole("button", { name: "Back", exact: true }).click();
+      else {
+        const angle = () =>
+          panel.evaluate((node) =>
+            node.style.getPropertyValue("--card-edge-angle"),
+          );
+        await page.mouse.move(width - 10, height / 2);
+        await expect.poll(angle).not.toBe("");
+        const first = await angle();
+        await page.mouse.move(10, height / 2);
+        await expect.poll(angle).not.toBe(first);
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await expect.poll(angle).toBe("");
+        await page.keyboard.press("Escape");
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+      }
+      await expect(opener).toBeVisible();
+    }
+  }
+  await card.getByRole("button", { name: "Try sandbox mode" }).click();
+  await expect(page.locator(".sandbox-shell")).toBeVisible();
+  await page.goBack();
+  await expect(card).toBeVisible();
 });
 
 test("only a completed pull refreshes the phone Overview", async ({ page }) => {
@@ -673,7 +716,7 @@ test("the language menu stays on a phone's screen", async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page
       .getByRole("banner")
-      .getByRole("button", { name: /^More/ })
+      .getByRole("button", { name: "Quick settings" })
       .click();
     await page.getByRole("button", { name: "Language", exact: true }).click();
     const box = (await page
@@ -683,5 +726,59 @@ test("the language menu stays on a phone's screen", async ({ page }) => {
     expect(box.x + box.width).toBeLessThanOrEqual(width);
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
+  }
+});
+
+test.describe("mobile swap controls", () => {
+  test.use({ hasTouch: true, isMobile: true });
+  for (const lang of ["ru", "en"]) {
+    test(`swap and limit stay on one row without a stuck highlight in ${lang}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 393, height: 852 });
+      await serveRates(page);
+      await page.goto(`/sandbox?network=ethereum&lang=${lang}#swap`);
+      const header = page.locator(".swap-ticket-header");
+      const tabs = header.locator(".swap-order-tabs button");
+      await expect(tabs).toHaveCount(3);
+      await page.evaluate(() => document.fonts.ready);
+      if (lang === "ru") {
+        await expect(tabs.nth(2)).toHaveAccessibleName("Приватные котировки");
+        await expect(tabs.nth(2)).toHaveText("RFQ", { useInnerText: true });
+      }
+      for (const mode of [0, 1]) {
+        await tabs.nth(mode).tap();
+        for (const width of [320, 360, 375, 393, 430]) {
+          await page.setViewportSize({ width, height: 852 });
+          const centers = await header
+            .locator("button")
+            .evaluateAll((buttons) =>
+              buttons.map((button) => {
+                const rect = button.getBoundingClientRect();
+                return rect.y + rect.height / 2;
+              }),
+            );
+          expect(centers).toHaveLength(5);
+          expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1);
+          expect(
+            await header.evaluate((el) => el.scrollWidth - el.clientWidth),
+          ).toBe(0);
+        }
+      }
+      const toggle = header.locator(".swap-market-toggle");
+      for (const state of ["false", "true"]) {
+        await toggle.tap();
+        await expect(toggle).toHaveAttribute("aria-expanded", state);
+        await expect(toggle).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      }
+      if (lang === "ru") {
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        await expect(
+          page.getByRole("button", {
+            name: "Подтверждение происхождения средств",
+          }),
+        ).toHaveText("PDF-отчёт");
+      }
+    });
   }
 });

@@ -574,7 +574,7 @@ test("the review says gas is high but still recommends sending now while no batc
   await open(page);
   await expect(advice(page)).toHaveAttribute("data-advice", "gas-high");
   await expect(advice(page)).toHaveText(
-    "Recommended: Send now Only 1 other is waiting. Gas is 30% above its 30-day median, so waiting may find a cheaper batch. A batch may not form in time; settling now costs 0.40 USDC.",
+    "Recommended: Send now Only 1 other is waiting. Gas is 1.3× the median. Waiting may lower your batch fee. A batch may not form in time; settling now costs 0.40 USDC.",
   );
   await expect(
     choice(page).getByRole("radio", { name: /^Send now/ }),

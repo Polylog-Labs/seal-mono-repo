@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { usePhonePage } from "../../shared/use-phone-layout";
 import type { ArrivedPayment } from "./payment-arrivals";
 import { playArrivalSound } from "./payment-sounds";
 
@@ -20,7 +21,11 @@ export function withPayments(
  * header's bell until it is viewed or dismissed. Payments found while a notice still shows join
  * it ("3 payments received"). Local to this tab and this account.
  */
-export function usePaymentAlerts(account: string | undefined) {
+export function usePaymentAlerts(
+  account: string | undefined,
+  overview = false,
+) {
+  const stayVisible = usePhonePage() && overview;
   const [unread, setUnread] = useState<ArrivedPayment[]>([]);
   const [notice, setNotice] = useState<{
     payments: ArrivedPayment[];
@@ -31,13 +36,13 @@ export function usePaymentAlerts(account: string | undefined) {
     setNotice(undefined);
   }, [account]);
   useEffect(() => {
-    if (!notice) return;
+    if (!notice || stayVisible) return;
     const timer = setTimeout(
       () => setNotice(undefined),
       Math.max(0, notice.at + PAYMENT_NOTICE_MS - Date.now()),
     );
     return () => clearTimeout(timer);
-  }, [notice]);
+  }, [notice, stayVisible]);
   const announce = useCallback((payments: ArrivedPayment[]) => {
     if (!payments.length) return;
     playArrivalSound();

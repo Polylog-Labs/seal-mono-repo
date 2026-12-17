@@ -1,4 +1,4 @@
-import { deleteAccountStorage, readAccountStorage } from "./account-storage";
+import { accountStorageKeys, deleteAccountStorage } from "./account-storage";
 import type { RemovalVerification } from "./account-removal";
 import { forgetBackupFolder } from "./account-folder-backup";
 import { forgetDeviceUnlocks } from "./device-unlock";
@@ -113,17 +113,27 @@ export async function removeAccountFromDevice(
     );
   const lower = id.toLowerCase();
   const names = (key: string) => key.toLowerCase().includes(lower);
-  // Its passkey, if passkey unlock was on, opens nothing any more: the platform may drop it.
-  const passkey = await readAccountStorage(`seal:account-access:${id}`)
-    .then((text) =>
-      text ? JSON.parse(text)?.passkey?.credentialId : undefined,
-    )
-    .catch(() => undefined);
-  await verification.consume(id);
+  const { credentials, pins } = await verification.consume(id);
+  // Remove only the verified account. An earlier build named copies by eight
+  // digits; keep ambiguous legacy copies while another account shares them.
+  if (import.meta.env.VITE_SHELL === "app") {
+    const prefix = "seal:account-access:" + lower.slice(0, 10);
+    const sharedPrefix = accountStorageKeys().some(
+      (key) => key.toLowerCase().startsWith(prefix) && !names(key),
+    );
+    const native = await import("./platform/native");
+    await native.forgetAccountCopies(id, !sharedPrefix);
+    for (const credential of credentials)
+      await native.biometricForget(credential);
+    for (const pin of pins) await native.pinForget(pin);
+  }
   await deleteAccountStorage(names);
-  // Loaded on demand: the entry chunk reaches no account code (entry-imports.test.ts).
-  if (typeof passkey === "string")
-    await (await import("./passkey-unlock")).forgetPasskeyCredential(passkey);
+  if (import.meta.env.VITE_SHELL !== "app" && credentials.length) {
+    // WebAuthn only offers an advisory signal to the platform.
+    const { forgetPasskeyCredential } = await import("./passkey-unlock");
+    for (const credential of credentials)
+      await forgetPasskeyCredential(credential);
+  }
   await forgetDeviceUnlocks(names).catch(() => {});
   for (const storage of webStorages()) {
     const keys: string[] = [];
@@ -135,7 +145,8 @@ export async function removeAccountFromDevice(
     }
     for (const key of keys) storage.removeItem(key);
   }
-  await forgetBackupFolder(id).catch(() => {});
+  if (import.meta.env.VITE_SHELL !== "app")
+    await forgetBackupFolder(id).catch(() => {});
 }
 
 const ACTIVE = "seal:active-account:";
@@ -189,7 +200,14 @@ export function forgetRetiredKeys() {
  * password nothing can open the account again.
  */
 export async function clearAccountData(verification: RemovalVerification) {
-  await verification.consume("all");
+  const { credentials, pins } = await verification.consume("all");
+  if (import.meta.env.VITE_SHELL === "app") {
+    const native = await import("./platform/native");
+    await native.forgetAccountCopies();
+    for (const credential of credentials)
+      await native.biometricForget(credential);
+    for (const pin of pins) await native.pinForget(pin);
+  }
   // Loaded on demand: main.tsx imports this file for forgetRetiredKeys, and a static import would
   // pull the account code into the entry chunk (see stale-release.ts).
   await (await import("./account-session")).clearUnlockSession();

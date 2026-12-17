@@ -310,6 +310,7 @@ pub struct Api {
     pub config: Config,
     pub rpc: Rpc,
     pub db: deadpool_postgres::Pool,
+    pub dispenser: Option<Arc<crate::dispenser::Dispenser>>,
     pub quote_key: [u8; 32],
     pub admission_key: [u8; 32],
     /// Admission challenges may outlive a restart. Client budgets and their key never do.
@@ -365,6 +366,7 @@ impl Api {
             config,
             rpc,
             db,
+            dispenser: None,
             quote_key,
             admission_key,
             client_key: crypto::random_key(),
@@ -1513,6 +1515,7 @@ pub fn router(api: Arc<Api>) -> Router {
         .route("/archive/logs", get(archive_gone))
         .route("/archive/health", get(delivery_health))
         .merge(super::backup::routes())
+        .merge(crate::dispenser::routes(&api))
         .layer(DefaultBodyLimit::max(wire::MAX_BODY))
         .layer(middleware::from_fn_with_state(api.clone(), guard))
         .with_state(api)
@@ -1647,6 +1650,17 @@ mod tests {
             crate::storage::db::lazy_pool("postgresql://x:y@127.0.0.1:1/test?sslmode=require")
                 .unwrap();
         Arc::new(Api::new(config, rpc, pool, [7; 32], [8; 32]))
+    }
+
+    #[tokio::test]
+    async fn startup_proxy_check_accepts_the_relay_info_response() {
+        let api = test_api(|_| {});
+        let executor = api.config.executor;
+        let Json(body) = info(State(api)).await;
+        assert_eq!(
+            crate::runtime::public_check::problem("/relay/info", 200, Some(&body), executor),
+            None
+        );
     }
 
     #[test]

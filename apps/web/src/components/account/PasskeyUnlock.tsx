@@ -19,6 +19,7 @@ import {
   type NewPasskey,
   type PasskeyUnlock,
 } from "../../passkey-unlock";
+import { appShell } from "../../platform/shell";
 import { SecretField } from "./PasswordFields";
 import { accountError } from "./account-actions";
 import { Working } from "./AccountFlowParts";
@@ -26,15 +27,22 @@ import type { Session } from "../../types";
 import { en, say, t } from "../../../../shared/i18n/core";
 
 /** True where this browser can unlock with a passkey; undefined while it is asked. */
-export function usePasskeySupport() {
+export function usePasskeySupport(existing = false) {
   const [supported, setSupported] = useState<boolean>();
   useEffect(() => {
     let live = true;
-    void passkeySupported().then((value) => live && setSupported(value));
+    const refresh = () => {
+      void passkeySupported(existing).then(
+        (value) => live && setSupported(value),
+      );
+    };
+    refresh();
+    if (appShell) window.addEventListener("focus", refresh);
     return () => {
       live = false;
+      if (appShell) window.removeEventListener("focus", refresh);
     };
-  }, []);
+  }, [existing]);
   return supported;
 }
 
@@ -176,31 +184,41 @@ export function PasskeySetup({
     }
   }
   const create = () =>
-    run(en("Waiting for your passkey…"), async () => {
-      // The prompt first: nothing may be awaited before it.
-      const made = await createPasskey({
-        id: session.address,
-        name: session.name,
-      });
-      unsaved.current = made;
-      let prf: Uint8Array;
-      try {
-        prf = await newPasskeyPrf(made);
-      } catch (failure) {
-        if (!(failure instanceof PasskeyCancelledError)) {
-          unsaved.current = undefined;
-          void forgetPasskeyCredential(made.credentialId);
-          throw failure;
+    run(
+      appShell
+        ? en("Waiting for Face ID or Touch ID…")
+        : en("Waiting for your passkey…"),
+      async () => {
+        // The prompt first: nothing may be awaited before it.
+        const made = await createPasskey({
+          id: session.address,
+          name: session.name,
+        });
+        unsaved.current = made;
+        let prf: Uint8Array;
+        try {
+          prf = await newPasskeyPrf(made);
+        } catch (failure) {
+          if (!(failure instanceof PasskeyCancelledError)) {
+            unsaved.current = undefined;
+            void forgetPasskeyCredential(made.credentialId);
+            throw failure;
+          }
+          setPending(made);
+          return;
         }
-        setPending(made);
-        return;
-      }
-      await save(made, prf);
-    });
+        await save(made, prf);
+      },
+    );
   const confirm = (made: NewPasskey) =>
-    run(en("Waiting for your passkey…"), async () => {
-      await save(made, await newPasskeyPrf(made));
-    });
+    run(
+      appShell
+        ? en("Waiting for Face ID or Touch ID…")
+        : en("Waiting for your passkey…"),
+      async () => {
+        await save(made, await newPasskeyPrf(made));
+      },
+    );
   if (enabled)
     return (
       <div className="account-flow">
@@ -211,9 +229,13 @@ export function PasskeySetup({
             : t("Passkey unlock is on.")}
         </p>
         <p>
-          {t(
-            "Next time, unlock this browser’s copy with it. Your device password still works, and your 24 recovery words remain the backup.",
-          )}
+          {appShell
+            ? t(
+                "Your device password still works. Keep your 24 recovery words to restore SEAL on another device.",
+              )
+            : t(
+                "Next time, unlock this browser’s copy with it. Your device password still works, and your 24 recovery words remain the backup.",
+              )}
         </p>
         <button
           type="button"
@@ -237,19 +259,25 @@ export function PasskeySetup({
       }}
     >
       <p className="account-lede">
-        {method
-          ? t(
-              "Unlock this browser’s copy of the account with {method} instead of typing your device password. The device password keeps working.",
-              { method },
-            )
-          : t(
-              "Unlock this browser’s copy of the account with a passkey instead of typing your device password. The device password keeps working.",
-            )}
+        {appShell
+          ? t("Unlock SEAL on this device without entering your password.")
+          : method
+            ? t(
+                "Unlock this browser’s copy of the account with {method} instead of typing your device password. The device password keeps working.",
+                { method },
+              )
+            : t(
+                "Unlock this browser’s copy of the account with a passkey instead of typing your device password. The device password keeps working.",
+              )}
       </p>
       <p className="account-note" role="note">
-        {t(
-          "The passkey may sync to your other devices through your password manager or keychain; the account doesn’t. It opens this browser’s copy only. Keep your 24 recovery words: they are the real backup.",
-        )}
+        {appShell
+          ? t(
+              "Changing the faces or fingerprints enrolled on this device disables biometric unlock. Keep your 24 recovery words somewhere safe.",
+            )
+          : t(
+              "The passkey may sync to your other devices through your password manager or keychain; the account doesn’t. It opens this browser’s copy only. Keep your 24 recovery words: they are the real backup.",
+            )}
       </p>
       {!device ? (
         <>
@@ -333,12 +361,16 @@ export function PasskeySettingRow({
         <strong>{passkeyUnlockTitle()}</strong>
         <p>
           {enabled
-            ? t(
-                "On in this browser. Your device password still unlocks it, and is needed to set this up again.",
-              )
-            : t(
-                "Unlock this browser’s copy without typing your device password. Your recovery words remain the backup.",
-              )}
+            ? appShell
+              ? t("Enabled on this device. Your device password still works.")
+              : t(
+                  "On in this browser. Your device password still unlocks it, and is needed to set this up again.",
+                )
+            : appShell
+              ? t("Unlock SEAL on this device without entering your password.")
+              : t(
+                  "Unlock this browser’s copy without typing your device password. Your recovery words remain the backup.",
+                )}
         </p>
         {error && (
           <p className="form-error" role="alert">

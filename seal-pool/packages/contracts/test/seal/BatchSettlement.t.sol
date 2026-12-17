@@ -178,6 +178,35 @@ contract BatchSettlementTest is SealPoolBase {
         d = bytes32(x);
     }
 
+    /// Independent of TransactPV.encode: recompute SPEC §2.2 on the exact side data the pool receives.
+    function checkBinding(uint256[76] memory pv, SealPool.BatchSlot memory slot) private view {
+        uint256 scope = uint256(keccak256(abi.encode(bytes32("seal/scope"), block.chainid, address(pool))));
+        uint256 ctx = uint256(
+            keccak256(
+                abi.encode(
+                    bytes32("seal/transact-ctx-hint"),
+                    block.chainid,
+                    address(pool),
+                    slot.recipient,
+                    slot.relayer,
+                    slot.fee,
+                    bytes32("seal/batch"),
+                    slot.memoHash,
+                    slot.hint,
+                    slot.expiry
+                )
+            )
+        );
+        for (uint256 k; k < 8; ++k) {
+            assertEq(pv[62 + k], ctx % 2 ** 30, "payment context");
+            ctx >>= 30;
+            if (k < 5) {
+                assertEq(pv[70 + k], scope % 2 ** 30, "pool scope");
+                scope >>= 30;
+            }
+        }
+    }
+
     function test_every_count_settles_and_a_replay_is_skipped() public {
         for (uint256 n = 1; n <= 16; ++n) {
             Row[] memory rows = new Row[](n);
@@ -185,24 +214,45 @@ contract BatchSettlementTest is SealPoolBase {
                 rows[i] = withdrawal(100 * n + i);
             }
             (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
-            uint256 fees = relayer.balance;
             (bytes memory packed, bytes memory proof) = pack(pvs);
-            vm.expectEmit(true, false, false, true, address(pool));
-            emit SealPool.BatchSubmitted(abi.decode(proof, (bytes32)), n, 0);
-            settlement.settle(pool, proof, packed, slots);
-            assertEq(fresh(100 * n).balance, E / 10 - E / 1000);
-            assertEq(relayer.balance - fees, n * E / 1000, "one fee per settled slot");
+            bytes32 statement = abi.decode(proof, (bytes32));
+            uint256 fees = relayer.balance;
+            uint256 assets = address(pool).balance;
+            uint256 shares = pool.totalShares(eth);
             uint256 leaves = pool.nextIndex();
+            for (uint256 i; i < n; ++i) {
+                checkBinding(pvs[i], slots[i]);
+                assertFalse(pool.nullifierSpent(nf(pvs[i], 0)));
+                assertFalse(pool.nullifierSpent(nf(pvs[i], 1)));
+            }
+            // Both paths must pass exactly the active rows in order, excluding the padding suffix.
+            vm.expectCall(address(pool), abi.encodeCall(SealPool.settleVerified, (statement, pvs, slots)), 2);
+            vm.expectEmit(true, false, false, true, address(pool));
+            emit SealPool.BatchSubmitted(statement, n, 0);
+            settlement.settle(pool, proof, packed, slots);
+            assertEq(relayer.balance - fees, n * E / 1000, "one fee per settled slot");
+            assertEq(assets - address(pool).balance, n * E / 10, "gross payout");
+            assertEq(shares - pool.totalShares(eth), n * E / 10, "idle shares burned");
+            assertEq(pool.nextIndex(), leaves + 3 * n, "three outputs per settled row");
+            for (uint256 i; i < n; ++i) {
+                assertEq(slots[i].recipient.balance, E / 10 - E / 1000, "net payout");
+                assertTrue(pool.nullifierSpent(nf(pvs[i], 0)));
+                assertTrue(pool.nullifierSpent(nf(pvs[i], 1)));
+            }
+
+            settlement.certify(proof, statement);
             uint256 spent = pool.SKIP_SPENT();
             for (uint256 i; i < n; ++i) {
                 vm.expectEmit(true, false, false, true, address(pool));
                 emit SealPool.BatchSlotSkipped(i, spent);
             }
             vm.expectEmit(true, false, false, true, address(pool));
-            emit SealPool.BatchSubmitted(abi.decode(proof, (bytes32)), 0, n);
-            settlement.settle(pool, proof, packed, slots);
+            emit SealPool.BatchSubmitted(statement, 0, n);
+            settlement.settle(pool, "", packed, slots);
             assertEq(relayer.balance - fees, n * E / 1000, "no fee for a replay");
-            assertEq(pool.nextIndex(), leaves, "nothing appended");
+            assertEq(assets - address(pool).balance, n * E / 10, "no second payout");
+            assertEq(shares - pool.totalShares(eth), n * E / 10, "no second burn");
+            assertEq(pool.nextIndex(), leaves + 3 * n, "nothing appended on replay");
         }
     }
 

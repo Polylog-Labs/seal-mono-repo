@@ -62,6 +62,7 @@ import SealStark.SettlementInputs
 import SealStark.AcceptedStatements
 import SealStark.OrdinaryNullifier
 import SealStark.EmptyLeaf
+import SealStark.NoteBinding
 import SealStark.ProverCoins
 import SealStark.ProverSampling
 import SealStark.TraceRows
@@ -73,6 +74,7 @@ import SealStark.CompiledIndex
 import SealStark.RootInputMmcs
 import SealStark.RootLinear
 import SealStark.RootSplit
+import SealStark.RootRequestLog
 import SealStark.RootDuplicateRows
 import SealStark.RootFoldBytes
 import SealStark.RootRowWrite
@@ -81,6 +83,7 @@ import SealStark.KAbsorb
 import SealStark.BatchSettlementSoundness
 import SealStark.SettlementTree
 import SealStark.RecursiveExtraction
+import SealStark.ExtractionTraversal
 import SealStark.SettlementEffects
 import SealStark.SettlementSnapshot
 import SealStark.DirectSettlement

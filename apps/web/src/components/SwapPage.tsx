@@ -1,5 +1,6 @@
+import { popupType } from "../../../shared/apple-webkit";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { SlidersHorizontal, TrendingUp } from "lucide-react";
+import { SlidersHorizontal } from "lucide-react";
 import type { Config, TokenSymbol } from "../types";
 import { money, units, normalizeAmountInput, parseAmount } from "../math";
 import { networkName } from "../network";
@@ -15,28 +16,24 @@ import { useUsdPrices } from "../prices";
 import { readSwapEstimate } from "../swap-estimate";
 import { formatSwapAmount, maxPoolSwapAmount } from "../swap-amount";
 import { formatUnits } from "ethers/utils";
-import { SwapTicket } from "./SwapTicket";
+import { PrivateQuotesTab, SwapTicket } from "./SwapTicket";
 import { canEarn } from "../swap-asset";
 import { useEarnOnSwap } from "../use-earn-preference";
 import { LimitPricePanel } from "./trade/LimitPricePanel";
 import { ExpiryChips } from "./trade/ExpiryChips";
-import { MarketPanel, MarketToggle } from "./trade/MarketPanel";
 import { inputNumber, type Book } from "./trade/order-book";
 import "./trade/trade.css";
-// The Private quotes list uses the send card's choice rows.
-import "./receive-addresses.css";
+import {
+  DemoQuotePicker,
+  type DemoQuotes,
+  type PrivateQuoteMaker,
+} from "./rfq/DemoQuotePicker";
 import {
   SWAP_QUOTE_DEBOUNCE_MS,
   defaultSlippage,
   parseSlippageBps,
 } from "../slippage";
 import { en, say, t } from "../../../shared/i18n/core";
-
-/** A market maker's private quote: what it pays over the market swap, in basis points. */
-export interface PrivateQuoteMaker {
-  name: string;
-  improvementBps: number;
-}
 
 export interface SwapDraft {
   kind?: "market" | "limit" | "rfq";
@@ -109,11 +106,7 @@ export function SwapPage({
   const limitMode = kind === "limit";
   const rfqMode = kind === "rfq";
   /** The makers' answers to "Get best quote", for the fields they were asked about. */
-  const [offers, setOffers] = useState<{
-    fields: string;
-    list: { maker: PrivateQuoteMaker; assetsOut: bigint }[];
-    picked: string;
-  }>();
+  const [offers, setOffers] = useState<DemoQuotes & { fields: string }>();
   const [asking, setAsking] = useState(false);
   const sourceDecimals = config.tokens.find(
     (t) => t.symbol === source,
@@ -129,13 +122,6 @@ export function SwapPage({
   const [priceEdited, setPriceEdited] = useState(
     Boolean(initialDraft?.minimum),
   );
-  const [showMarket, setShowMarket] = useState(false);
-  // A newly placed order opens the panel so it can be seen and managed.
-  const seenOrders = useRef(ordersCount);
-  useEffect(() => {
-    if (ordersCount > seenOrders.current) setShowMarket(true);
-    seenOrders.current = ordersCount;
-  }, [ordersCount]);
   const [expiry, setExpiry] = useState<OrderExpiry>(
     initialDraft?.expiryMinutes
       ? orderExpiryFromMinutes(initialDraft.expiryMinutes)
@@ -369,15 +355,10 @@ export function SwapPage({
     Number.isFinite(value) && prices[symbol]
       ? money(value * prices[symbol]!.usd)
       : undefined;
-  // The book shows resting limit orders. A market swap is filled by solvers
-  // against outside liquidity, not against these, so it is a limit-only view.
-  const marketData =
-    limitMode && showMarket && book
-      ? book(source, destination, marketPrice)
-      : undefined;
   return (
     <SwapTicket
       orders={orders}
+      ordersCount={ordersCount}
       mode={
         <div
           className="swap-order-tabs"
@@ -411,38 +392,29 @@ export function SwapPage({
             {t("Limit")}
           </button>
           {privateQuotes && (
-            <button
-              type="button"
-              aria-pressed={kind === "rfq"}
+            <PrivateQuotesTab
+              active={kind === "rfq"}
               disabled={disabled}
               onClick={() => {
                 setSettings(false);
                 setKind("rfq");
               }}
-            >
-              {t("Private quotes")}
-            </button>
+            />
           )}
         </div>
       }
       market={
-        showMarket && marketData ? (
-          <MarketPanel
-            base={source}
-            quote={destination}
-            price={marketPrice}
-            book={marketData.book}
-            note={marketData.note}
-            onPrice={
-              disabled
+        limitMode && book
+          ? {
+              base: source,
+              quote: destination,
+              price: marketPrice,
+              readBook: () => book(source, destination, marketPrice),
+              onPrice: disabled
                 ? undefined
-                : (price) => {
-                    setKind("limit");
-                    changePrice(inputNumber(price, 12));
-                  }
+                : (price) => changePrice(inputNumber(price, 12)),
             }
-          />
-        ) : undefined
+          : undefined
       }
       controls={
         <>
@@ -459,7 +431,7 @@ export function SwapPage({
             type="button"
             className="swap-settings-toggle"
             aria-label={t("Swap settings")}
-            aria-haspopup="dialog"
+            aria-haspopup={popupType("dialog")}
             aria-expanded={settings}
             onClick={() => setSettings(!settings)}
           >
@@ -474,14 +446,6 @@ export function SwapPage({
               close={() => setSettings(false)}
               slippage={!limitMode}
               earn={{ value: earnYield, onChange: setEarnYield }}
-            />
-          )}
-          {book && limitMode && (
-            <MarketToggle
-              open={showMarket}
-              toggle={() => setShowMarket(!showMarket)}
-              orders={ordersCount}
-              icon={<TrendingUp size={20} />}
             />
           )}
         </>
@@ -583,54 +547,25 @@ export function SwapPage({
         </div>
       ) : rfqMode ? (
         <div className="private-quotes" aria-live="polite">
-          {rfqOffers ? (
-            <fieldset className="send-choice private-quote-list">
-              <legend>{t("Quotes")}</legend>
-              {rfqOffers.list.map((offer, index) => (
-                <label key={offer.maker.name}>
-                  <input
-                    type="radio"
-                    name="private-quote"
-                    checked={rfqOffers.picked === offer.maker.name}
-                    onChange={() =>
-                      setOffers({ ...rfqOffers, picked: offer.maker.name })
-                    }
-                    disabled={disabled}
-                  />
-                  <span>
-                    <strong>
-                      {say(offer.maker.name)}
-                      {index === 0 ? ` · ${t("Best")}` : ""}
-                    </strong>
-                    <small>
-                      {formatSwapAmount(
-                        offer.assetsOut,
-                        destinationDecimals,
-                        destination,
-                        "nearest",
-                      )}{" "}
-                      {destination} ·{" "}
-                      {t("{bps}% over the market swap", {
-                        bps: (offer.maker.improvementBps / 100).toFixed(2),
-                      })}
-                    </small>
-                  </span>
-                </label>
-              ))}
-            </fieldset>
+          {rfqOffers && pickedOffer ? (
+            <>
+              <DemoQuotePicker
+                offers={rfqOffers}
+                pick={(picked) => setOffers({ ...rfqOffers, picked })}
+                destination={destination}
+                destinationDecimals={destinationDecimals}
+                disabled={disabled || asking}
+              />
+              <button
+                type="button"
+                className="button secondary full-width"
+                disabled={disabled || !valid || asking}
+                onClick={() => void askMakers()}
+              >
+                {asking ? t("Asking makers…") : t("Ask again")}
+              </button>
+            </>
           ) : null}
-          <button
-            type="button"
-            className="button secondary full-width"
-            disabled={disabled || !valid || asking}
-            onClick={() => void askMakers()}
-          >
-            {asking
-              ? t("Asking makers…")
-              : rfqOffers
-                ? t("Ask again")
-                : t("Get best quote")}
-          </button>
           <p className="fine-print">{say(privateQuotes!.note)}</p>
         </div>
       ) : (
@@ -656,40 +591,51 @@ export function SwapPage({
           {say(quoteError)}
         </p>
       )}
-      <button
-        className="button primary swap-page-review"
-        disabled={
-          disabled ||
-          !valid ||
-          (!limitMode && !rfqMode && !marketAvailable) ||
-          (limitMode && (!limitAvailable || !limitValid)) ||
-          (rfqMode && !pickedOffer)
-        }
-        onClick={() =>
-          open({
-            kind,
-            minimum: limitMode ? minimum : undefined,
-            expiryMinutes: limitMode ? String(expiryMinutes) : undefined,
-            source,
-            destination,
-            // Sold from plain funds first; received earning unless turned off.
-            destinationEarning: earnYield && canEarn(destination),
-            amount,
-            slippage,
-            ...(rfqMode && pickedOffer ? { maker: pickedOffer.maker } : {}),
-            estimate:
-              quote?.assetsOut && quote.at
-                ? { assetsOut: quote.assetsOut, at: quote.at }
-                : undefined,
-          })
-        }
-      >
-        {limitMode
-          ? t("Review limit order")
-          : rfqMode
-            ? t("Review quote")
-            : t("Review swap")}
-      </button>
+      {rfqMode && !pickedOffer ? (
+        <button
+          type="button"
+          className="button primary swap-page-review"
+          disabled={disabled || !valid || asking}
+          onClick={() => void askMakers()}
+        >
+          {asking ? t("Asking makers…") : t("Get best quote")}
+        </button>
+      ) : (
+        <button
+          className="button primary swap-page-review"
+          disabled={
+            disabled ||
+            !valid ||
+            (!limitMode && !rfqMode && !marketAvailable) ||
+            (limitMode && (!limitAvailable || !limitValid)) ||
+            (rfqMode && asking)
+          }
+          onClick={() =>
+            open({
+              kind,
+              minimum: limitMode ? minimum : undefined,
+              expiryMinutes: limitMode ? String(expiryMinutes) : undefined,
+              source,
+              destination,
+              // Sold from plain funds first; received earning unless turned off.
+              destinationEarning: earnYield && canEarn(destination),
+              amount,
+              slippage,
+              ...(rfqMode && pickedOffer ? { maker: pickedOffer.maker } : {}),
+              estimate:
+                quote?.assetsOut && quote.at
+                  ? { assetsOut: quote.assetsOut, at: quote.at }
+                  : undefined,
+            })
+          }
+        >
+          {limitMode
+            ? t("Review limit order")
+            : rfqMode
+              ? t("Review quote")
+              : t("Review swap")}
+        </button>
+      )}
       <SwapPrivacyNote />
     </SwapTicket>
   );

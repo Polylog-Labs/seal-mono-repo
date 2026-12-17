@@ -93,7 +93,7 @@
   color: var(--muted, inherit);
 }
 .relayer-rows .is-ready {
-  color: var(--accent, #27ae60);
+  color: var(--status-good);
 }
 .relayer-list .rpc-url-row + .form-error {
   margin-top: 8px;

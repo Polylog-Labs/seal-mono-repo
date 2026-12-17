@@ -29,7 +29,7 @@ The [SDK](../../../seal-pool/packages/sdk/src/stark/memo.ts) derives separate en
 
 The [wallet](../../../seal-pool/packages/sdk/src/stark/wallet.ts) checks the memo hash, chain and pool scope, recomputes the note commitment and requires it among that event's outputs. It also checks the opening appropriate to the role. These checks constrain what the wallet credits. They do not prove that only one private key could authenticate a ciphertext. A malicious-key robustness bound, a multi-user bound for trial decryption, and a composition proof covering the visible commitment tag remain open.
 
-Run `just test-memo` and `just test-sdk` to compare the [published vectors](../../../docs/public/spec/seal-xwing-vectors.json), including rejected receivers, with the reference and SDK writers. Passing vectors establish encoding and acceptance behavior. Record independent review of the complete construction and any residual-risk decision separately.
+Run `just test-memo` and `just test-sdk` to compare the [published vectors](../../../docs/public/spec/seal-xwing-vectors.json), including rejected receivers, with the reference and SDK writers. Passing vectors establish encoding and acceptance behavior. Assess the complete construction separately and record any remaining risks with the release decision.
 
 ## Implementation check on 14 December 2026
 

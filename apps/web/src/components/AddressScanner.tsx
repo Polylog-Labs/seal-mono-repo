@@ -1,5 +1,8 @@
+import { appShell } from "../platform/shell";
 import { useEffect, useRef, useState } from "react";
-import { Camera, X } from "lucide-react";
+import { Camera } from "lucide-react";
+import { CloseLabel } from "./CloseLabel";
+
 import { scanAddress } from "../address-link";
 import { FrameReader, frameAddress, isFrame } from "../address-qr";
 import type { Config } from "../types";
@@ -50,7 +53,11 @@ export default function AddressScanner({
       try {
         if (!navigator.mediaDevices?.getUserMedia)
           throw new Error(
-            "Camera access requires HTTPS and a supported browser. Paste the address instead.",
+            appShell
+              ? en("Camera unavailable. Paste the recipient’s address instead.")
+              : en(
+                  "Camera access requires HTTPS and a supported browser. Paste the address instead.",
+                ),
           );
         // Request permission before loading the optional decoder.
         stream = await navigator.mediaDevices.getUserMedia({
@@ -75,7 +82,11 @@ export default function AddressScanner({
         const context = canvas.getContext("2d", { willReadFrequently: true });
         if (!context)
           throw new Error(
-            "This browser cannot scan video. Paste the address instead.",
+            appShell
+              ? en("Camera unavailable. Paste the recipient’s address instead.")
+              : en(
+                  "This browser cannot scan video. Paste the address instead.",
+                ),
           );
         let lastInvalid = "";
         const refuse = (content: string, failure: unknown) => {
@@ -144,9 +155,13 @@ export default function AddressScanner({
         const name = (failure as Error).name;
         setError(
           name === "NotAllowedError"
-            ? en(
-                "Camera permission was denied. Allow camera access in your browser, then try again, or paste the address.",
-              )
+            ? appShell
+              ? en(
+                  "Allow SEAL to use the camera in Settings, then try again. You can also paste the address.",
+                )
+              : en(
+                  "Camera permission was denied. Allow camera access in your browser, then try again, or paste the address.",
+                )
             : name === "NotFoundError"
               ? en("No camera found. Paste the recipient’s address instead.")
               : name === "NotReadableError"
@@ -176,7 +191,7 @@ export default function AddressScanner({
           onClick={close}
           aria-label={t("Close camera")}
         >
-          <X size={20} />
+          <CloseLabel size={20} />
         </button>
       </div>
       <video

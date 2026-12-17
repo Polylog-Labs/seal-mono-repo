@@ -87,15 +87,18 @@ describe("what a trade puts in the balance, after every fee", () => {
       );
       expect(rows(receiveTerms(receive, WETH))).toEqual([
         "Maker pays 0.025 WETH",
-        "Relayer fee 0.42 USDC · on top of your sale",
+        "Fee 0.42 USDC · on top of your sale",
         "You receive exactly 0.025 WETH",
       ]);
     });
 
-    it("says None when no relayer is paid", () => {
+    it("omits the fee when no relayer is paid", () => {
       const receive = rfqReceive({ ...offer, feeShares: 0n }, tokens);
       expect(receive.net).toBe(offer.buyAssets);
-      expect(rows(receiveTerms(receive, WETH))[1]).toBe("Relayer fee None");
+      expect(receiveTerms(receive, WETH).map((term) => term.label)).toEqual([
+        "Maker pays",
+        "You receive exactly",
+      ]);
     });
 
     it("takes a fee paid from the bought position off, rounded up, so what is received rounds down", () => {
@@ -111,7 +114,7 @@ describe("what a trade puts in the balance, after every fee", () => {
       expect(receive.net).toBe(quoteNet(paidFromIt));
       expect(rows(receiveTerms(receive, WETH))).toEqual([
         "Maker pays 0.025 WETH",
-        "Relayer fee −0.00042 WETH",
+        "Fee −0.00042 WETH",
         "You receive exactly 0.02458 WETH",
       ]);
       // Never more fee than the note.
@@ -159,7 +162,6 @@ describe("what a trade puts in the balance, after every fee", () => {
       expect(netAfterFees(quote, receive.fees)).toBe(receive.expected);
       expect(rows(receiveTerms(receive, DAI))).toEqual([
         "Market quote 99.9 DAI",
-        "Solver gas −0.25 DAI",
         "Expected 99.65 DAI",
         "You receive at least 99.4 DAI",
       ]);
@@ -188,15 +190,13 @@ describe("what a trade puts in the balance, after every fee", () => {
       const terms = rows(receiveTerms(receive, DAI));
       expect(terms).toEqual([
         "Market quote 99.9 DAI",
-        "Solver gas −0.25 DAI",
         `Protocol fee −${formatSwapAmount(quote - gas - opening, 18, "DAI", "up")} DAI`,
-        "Relayer fee None",
         `Expected ${formatSwapAmount(opening, 18, "DAI", "nearest")} DAI`,
         "You receive at least 99.4 DAI",
       ]);
     });
 
-    it("opens at the minimum when the fees leave less, and says gas it couldn't price", () => {
+    it("opens at the minimum if necessary and omits unpriced costs", () => {
       const tight = marketReceive({
         quote,
         minimum: quote - 1n,
@@ -208,9 +208,11 @@ describe("what a trade puts in the balance, after every fee", () => {
       expect(tight.expected).toBeUndefined();
       const unpriced = marketReceive({ quote, minimum, feeBps: 0, buy: DAI });
       expect(unpriced.expected).toBe(quote);
-      expect(rows(receiveTerms(unpriced, DAI))[1]).toBe(
-        "Solver gas Not priced",
-      );
+      expect(rows(receiveTerms(unpriced, DAI))).toEqual([
+        "Market quote 99.9 DAI",
+        "Expected 99.9 DAI",
+        "You receive at least 99.4 DAI",
+      ]);
       // A minimum entered by hand: no quote, so no arithmetic to show above it.
       const manual = marketReceive({ minimum, feeBps: 0, buy: DAI });
       expect(manual.start).toBe(minimum);
@@ -238,8 +240,6 @@ describe("what a trade puts in the balance, after every fee", () => {
       });
       expect(terms.map((t) => t.label)).toEqual([
         "Market quote",
-        "Solver gas",
-        "Relayer fee",
         "Expected",
         "You receive at least",
         "Auction",
@@ -252,7 +252,7 @@ describe("what a trade puts in the balance, after every fee", () => {
     });
   });
 
-  it("shows a split's fee as the relayer's, on top of the sale, and says what it pays for", () => {
+  it("shows a split fee on top of the sale, and says what it pays for", () => {
     const receive = marketReceive({
       quote: 999_370_000n,
       minimum: 998_000_000n,
@@ -266,12 +266,11 @@ describe("what a trade puts in the balance, after every fee", () => {
     const terms = receiveTerms(receive, USDT);
     expect(rows(terms)).toEqual([
       "Market quote 999.37 USDT",
-      "Solver gas −0.12 USDT",
-      "Relayer fee 0.279 USDC · on top of your sale",
+      "Fee 0.279 USDC · on top of your sale",
       "Expected 999.25 USDT",
       "You receive at least 998 USDT",
     ]);
-    expect(terms[2].title).toBe(
+    expect(terms[1].title).toBe(
       "0.278123 USDC, charged in USDC: paid from your USDC on top of what you sell. Nothing comes out of what you receive.",
     );
   });
@@ -301,7 +300,7 @@ describe("what a trade puts in the balance, after every fee", () => {
       });
       expect(rows(terms)).toEqual([
         "At your limit 100.1 USDT",
-        "Relayer fee 0.05 USDC · on top of your sale",
+        "Fee 0.05 USDC · on top of your sale",
         "You receive exactly 100.1 USDT",
         "Fill Whole order, any solver",
         expect.stringMatching(/^Expires /),
@@ -314,11 +313,7 @@ describe("what a trade puts in the balance, after every fee", () => {
             USDT,
           ),
         ),
-      ).toEqual([
-        "At your limit 9.9 USDT",
-        "Relayer fee None",
-        "You receive exactly 9.9 USDT",
-      ]);
+      ).toEqual(["At your limit 9.9 USDT", "You receive exactly 9.9 USDT"]);
     });
   });
 });

@@ -42,7 +42,8 @@ const steps = (page: Page) =>
     );
 const step = (page: Page, title: string) =>
   panel(page).locator(".review-steps li").filter({ hasText: title });
-const dockTitle = (page: Page) => page.locator(".modal-header h2");
+const dockTitle = (page: Page) =>
+  page.locator(".modal-header h2, .panel-page-bar h2");
 
 /** The fixture at T0 + `at` ms, its clock paused there: time moves only when the test says. */
 async function open(page: Page, at = 1_000) {
@@ -51,6 +52,35 @@ async function open(page: Page, at = 1_000) {
   await page.goto(fixture());
   await expect(panel(page)).toBeVisible();
 }
+
+test("a swap using the full balance does not warn about its own hold while watched", async ({
+  page,
+}) => {
+  await page.clock.install({ time: T0 });
+  await page.goto(fixture("&all"));
+  await expect(panel(page)).toBeVisible();
+  const ticket = page.locator(".swap-page-ticket");
+  const submit = ticket.locator(".swap-page-review");
+  const note = ticket.locator(".funds-shortfall");
+  const amount = ticket.locator("input").first();
+  await expect(ticket).toContainText(/Balance: 0/);
+  await expect(note).toHaveCount(0);
+  await expect(submit).toBeDisabled();
+  await expect(submit).toHaveText("Swap in progress");
+  // An edit is a new request. Closing the panel also returns the ticket to normal.
+  await amount.fill("75");
+  await expect(note).toContainText("held by an open order");
+  await expect(submit).toBeDisabled();
+  await amount.fill("100");
+  await expect(note).toHaveCount(0);
+  await page.locator(".modal .close-modal").click();
+  await expect(note).toContainText("held by an open order");
+  await expect(
+    note.getByRole("button", { name: "Cancel the order" }),
+  ).toBeVisible();
+  await expect(submit).toContainText("Insufficient");
+  await expect(submit).toBeDisabled();
+});
 
 test("before it is published, the proof step says what it does and the bar moves from Submit", async ({
   page,
@@ -122,12 +152,11 @@ for (const [name, viewport] of [
     await shot(page, `review-${name}`);
     // A limit order's review says the same, beside its price.
     await page.goto(fixture("&view=review&order=limit"));
-    await expect(
-      page.locator(".review-amount-caption .review-note-tip"),
-    ).toHaveAttribute(
-      "aria-label",
-      new RegExp(PRIVACY.replace(/[.?]/g, "\\$&")),
-    );
+    await page
+      .locator(".review-amount-caption")
+      .getByRole("button", { name: "How it works" })
+      .click();
+    await expect(page.getByRole("tooltip")).toContainText(PRIVACY);
   });
 
   test(`a swap's status: published, the auction's countdown, waiting, then filled with its transaction (${name})`, async ({
@@ -136,6 +165,9 @@ for (const [name, viewport] of [
     await page.setViewportSize(viewport);
     await open(page);
     await expect(dockTitle(page)).toHaveText("Swap in progress");
+    const statusPanel = page.locator(".modal.swap-status-panel");
+    await expect(statusPanel).toHaveCSS("box-shadow", "none");
+    await expect(statusPanel).toHaveCSS("background-image", "none");
     await expect
       .poll(() => steps(page))
       .toEqual([
@@ -216,6 +248,7 @@ for (const [name, viewport] of [
     );
     await expect(progress(page)).toHaveAttribute("aria-valuenow", "100");
     await expect(dockTitle(page)).toHaveText("Swap filled");
+    await expect(statusPanel).toHaveCSS("box-shadow", "none");
     const link = panel(page).locator(".market-swap-transaction a");
     await expect(link).toHaveAttribute(
       "href",
@@ -296,7 +329,7 @@ for (const [name, viewport] of [
     // Try again: the same trade on the ticket, for a fresh quote.
     await expect(actions(page).getByRole("button")).toHaveText([
       "Try again",
-      "Close",
+      "Done",
     ]);
     await actions(page).getByRole("button", { name: "Try again" }).click();
     await expect(panel(page)).toHaveCount(0);

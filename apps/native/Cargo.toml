@@ -1,0 +1,35 @@
+# The SEAL app for macOS and iPhone (apps/native/README.md): a Tauri shell around the web UI
+# (apps/web) and seal-app-core, which proves natively. Its own workspace, like seal-cli: the
+# prover crates come from crates/ by path. Cargo.lock started as a copy of crates/Cargo.lock so
+# the prover builds from the same dependency versions as the browser's pinned prover.
+[workspace]
+resolver = "2"
+members = ["core", "keychain", "share", "src-tauri"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+rust-version = "1.94.1"
+
+# The same patches as crates/Cargo.toml: Cargo applies only the root workspace's patches, and
+# the batch slot prover (seal-agg) and the memory options (p3-fri, p3-merkle-tree) need them.
+[patch."https://github.com/Plonky3/Plonky3-recursion"]
+p3-recursion = { path = "../../vendor/p3-recursion-3a69ba6" }
+
+[patch.crates-io]
+p3-fri = { path = "../../vendor/p3-fri-0.9.0-rc.2" }
+p3-merkle-tree = { path = "../../vendor/p3-merkle-tree-0.9.0-rc.2" }
+
+[profile.release]
+debug = 0
+# Xcode 27.2's strip (ld-27106) leaves some proc-macro dylibs that dyld refuses to load
+# ("mis-aligned LINKEDIT string pool"), failing the build at random. Cargo strips release
+# outputs by default on macOS, so turn it off here and for build scripts and proc macros.
+strip = false
+
+[profile.release.build-override]
+strip = false
+
+# The prover is slow unoptimised: debug builds and tests prove at release speed.
+[profile.dev.package."*"]
+opt-level = 3

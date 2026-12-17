@@ -14,8 +14,10 @@
     background var(--ease-fast),
     color var(--ease-fast);
 }
-.swap-order-tabs button:not([aria-pressed="true"]):not(:disabled):hover {
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .swap-order-tabs button:not([aria-pressed="true"]):not(:disabled):hover {
+    color: var(--text);
+  }
 }
 .swap-order-tabs button[aria-pressed="true"] {
   color: var(--text);
@@ -63,7 +65,12 @@
   color: var(--muted);
   cursor: pointer;
 }
-.limit-price-invert:hover,
+@media (hover: hover) and (pointer: fine) {
+  .limit-price-invert:hover {
+    color: var(--text);
+    background: var(--surface-soft);
+  }
+}
 .limit-price-invert[aria-pressed="true"] {
   color: var(--text);
   background: var(--surface-soft);
@@ -133,14 +140,17 @@
   margin: 0;
   border-radius: var(--radius-xl);
 }
-.swap-market-toggle[aria-pressed="true"] {
-  color: var(--blue);
-  background: var(--blue-soft);
+/* On phones the arrow shows the order book state without a latched tap highlight. */
+@media (max-width: 760px) {
+  .swap-ticket-controls .swap-market-toggle[aria-expanded="true"] {
+    color: var(--muted);
+    background: transparent;
+  }
 }
 /* Open: the book takes the card's height beside it, orders span both below. */
 .app-shell main > .swap-page.swap-page-with-market {
   display: grid;
-  grid-template-columns: minmax(280px, 400px) minmax(0, 480px);
+  grid-template-columns: minmax(280px, 400px) minmax(416px, 480px);
   justify-content: center;
   align-items: stretch;
   gap: 16px;
@@ -374,254 +384,6 @@
   font-size: 12px;
 }
 
-/* ---------- orders table ---------- */
-.orders-panel {
-  container: orders / inline-size;
-  width: 100%;
-  max-width: 1100px;
-  margin: 24px auto 0;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  overflow: hidden;
-  outline: none;
-}
-.orders-tabs {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 40px;
-  padding: 0 14px 0 6px;
-  border-bottom: 1px solid var(--border);
-}
-.orders-tabs [role="tablist"] {
-  display: flex;
-  align-self: stretch;
-}
-.orders-tabs [role="tab"] {
-  position: relative;
-  padding: 0 12px;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 550;
-  cursor: pointer;
-}
-.orders-tabs [role="tab"]:hover {
-  color: var(--text);
-}
-.orders-tabs [role="tab"][aria-selected="true"] {
-  color: var(--text);
-  font-weight: 650;
-}
-.orders-tabs [role="tab"][aria-selected="true"]::after {
-  content: "";
-  position: absolute;
-  inset: auto 10px -1px;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--blue);
-}
-.orders-tools {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.orders-tools:empty {
-  display: none;
-}
-.orders-tools .orders-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-.orders-tools .orders-action svg {
-  flex: none;
-}
-/* The same card can also sit beside an open dock. Size it by its own available space. */
-@container orders (max-width: 580px) {
-  .orders-tabs {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px;
-    padding: 12px;
-  }
-  .orders-tabs:has(.orders-tools > *) {
-    padding-bottom: 4px;
-  }
-  .orders-tabs [role="tablist"] {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    border-radius: 15px;
-    padding: 3px;
-    background: var(--input);
-  }
-  .orders-tabs [role="tab"] {
-    min-height: 44px;
-    padding: 6px;
-    border-radius: 12px;
-    font-size: 14px;
-    line-height: 1.25;
-    text-wrap: balance;
-    overflow-wrap: anywhere;
-  }
-  .orders-tabs [role="tab"][aria-selected="true"] {
-    background: var(--surface);
-    box-shadow:
-      0 1px 4px rgb(0 0 0 / 12%),
-      inset 0 0 0 1px var(--border);
-  }
-  .orders-tabs [role="tab"][aria-selected="true"]::after {
-    display: none;
-  }
-  .orders-tools {
-    justify-content: space-between;
-    padding-inline: 6px;
-    font-size: 13px;
-    line-height: 1.4;
-    overflow-wrap: anywhere;
-  }
-  .orders-tools .orders-action {
-    margin-inline-start: auto;
-    min-height: 44px;
-    font-size: 14px;
-  }
-}
-.orders-table {
-  overflow-x: auto;
-}
-.orders-table table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12.5px;
-  font-variant-numeric: tabular-nums lining-nums;
-}
-.orders-table th,
-.orders-table td {
-  padding: 8px 14px;
-  text-align: left;
-  white-space: nowrap;
-}
-.orders-table th {
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 550;
-  background: color-mix(in srgb, var(--surface-soft) 55%, transparent);
-}
-.orders-table tbody tr {
-  border-top: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
-}
-.orders-table tbody tr:hover {
-  background: color-mix(in srgb, var(--surface-soft) 45%, transparent);
-}
-.orders-table .num {
-  font-weight: 600;
-}
-/* " · from Aave": which balance, quieter than the amount. */
-.orders-table .order-balance {
-  color: var(--muted);
-  font-weight: 500;
-  cursor: help;
-}
-.orders-sort {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.orders-table .orders-actions {
-  text-align: right;
-}
-.orders-row-actions {
-  display: inline-flex;
-  gap: 14px;
-}
-.orders-action,
-.orders-cancel-all {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--blue);
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-.orders-action:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-.orders-action:not(:disabled):hover,
-.orders-cancel-all:hover {
-  text-decoration: underline;
-}
-.orders-cancel,
-.orders-cancel-all {
-  color: var(--sell);
-}
-.order-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-weight: 600;
-}
-.order-status::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-}
-.order-open {
-  color: var(--blue);
-}
-.order-done {
-  color: var(--buy);
-}
-.order-warn {
-  color: #b7791f;
-}
-.order-muted {
-  color: var(--muted);
-}
-.orders-loading {
-  display: grid;
-  gap: 12px;
-  padding: 26px 20px;
-}
-.orders-loading .balance-skeleton {
-  width: 100%;
-  height: 18px;
-}
-.orders-loading .balance-skeleton + .balance-skeleton {
-  width: 62%;
-}
-.orders-empty {
-  display: grid;
-  gap: 4px;
-  justify-items: center;
-  padding: 34px 20px;
-  text-align: center;
-}
-.orders-empty strong {
-  font-size: 14px;
-}
-.orders-empty span {
-  max-width: 360px;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.orders-panel > .form-error {
-  margin: 10px 14px;
-}
 @media (max-width: 760px) {
   .limit-price-line input {
     font-size: 26px;
@@ -651,7 +413,7 @@
   }
 }
 
-/* ---------- open-order count on the chart button ---------- */
+/* ---------- open-order count on the book toggle ---------- */
 .swap-market-toggle {
   position: relative;
 }
@@ -705,22 +467,26 @@
   inset: 0;
 }
 .swap-page > .swap-page-dock > .dock-panel > .modal {
-  height: auto !important;
+  height: auto;
   min-height: 0 !important;
   max-height: none !important;
-  overflow: visible !important;
   display: flex;
   flex-direction: column;
+}
+.swap-page > .swap-page-dock > .dock-panel > .modal:not(.swap-status-panel) {
+  overflow: visible !important;
 }
 .swap-page:has(> .swap-page-dock > .dock-panel:not([hidden])) {
   padding-bottom: var(--dock-overflow, 0px);
 }
 /* The swap in progress, sent and filled: gliding between sizes (useSmoothHeight), with a plain
    edge. */
-.swap-page > .swap-page-dock > .dock-panel > .modal.swap-status-panel {
+.dock-panel > .modal.swap-status-panel {
   overflow: clip !important;
 }
-.swap-page-dock .modal.swap-status-panel > .modal-content {
+/* Keep the observed content at its natural height even in the phone dock.
+   Stretching it to the moving edge would restart the animation each frame. */
+.dock-panel > .modal.swap-status-panel > .modal-content {
   flex: none;
 }
 /* A stage's actions sit at its end. */
@@ -769,12 +535,17 @@
   gap: 10px;
   padding-top: 4px;
 }
+/* The sidebar changes the width of the workspace without resizing the window.
+   Keep the ticket's tabs and both controls clear of the review as it opens. */
+.app-shell main:has(> .swap-page) {
+  container: swap-layout / inline-size;
+}
 /* Ticket and panel side by side, centred together. */
 .app-shell
   main
   > .swap-page:has(> .swap-page-dock > .dock-panel:not([hidden])) {
   display: grid;
-  grid-template-columns: minmax(0, 480px) minmax(320px, 440px);
+  grid-template-columns: minmax(416px, 480px) minmax(320px, 440px);
   justify-content: center;
   align-items: start;
   gap: 16px;
@@ -817,14 +588,14 @@
   grid-column: 3;
   grid-row: 1;
 }
-@media (max-width: 1240px) {
+@container swap-layout (max-width: 1176px) {
   /* Not enough room for three: the book waits while the panel is open. */
   .app-shell
     main
     > .swap-page.swap-page-with-market:has(
       > .swap-page-dock > .dock-panel:not([hidden])
     ) {
-    grid-template-columns: minmax(0, 480px) minmax(320px, 440px);
+    grid-template-columns: minmax(416px, 480px) minmax(320px, 440px);
   }
   .swap-page.swap-page-with-market:has(
       > .swap-page-dock > .dock-panel:not([hidden])
@@ -983,10 +754,7 @@
 .earn-yield-setting label > svg {
   flex-shrink: 0;
   margin-top: 1px;
-  color: #16a34a;
-}
-[data-theme="blue"] .earn-yield-setting label > svg {
-  color: #4ade80;
+  color: var(--status-good);
 }
 .earn-yield-setting label span {
   display: grid;
@@ -1149,12 +917,9 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  color: #16a34a;
+  color: var(--status-good);
   font-size: 12.5px;
   font-weight: 650;
-}
-[data-theme="blue"] .asset-table-earning {
-  color: #4ade80;
 }
 .asset-table-muted {
   color: var(--muted);

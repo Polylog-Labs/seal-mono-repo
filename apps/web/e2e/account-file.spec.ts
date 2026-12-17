@@ -4,6 +4,8 @@ import mock from "../test-support/fork-deployment.ts";
 import { installPool } from "./fixtures/seal-pool";
 import {
   accountDock,
+  accountRestore,
+  accountSignup,
   clearSiteData,
   createAccount,
   openAccountDock,
@@ -62,10 +64,7 @@ const appUrl = (page: Page, query = "") =>
   `${new URL(page.url()).origin}/${query}`;
 /** Settings, opened in the app. */
 async function settings(page: Page) {
-  await page
-    .getByRole("button", { name: "Settings", exact: true })
-    .first()
-    .click();
+  await openPage(page, "Settings");
   const section = page.getByRole("region", { name: "Account and backup" });
   await expect(section).toBeVisible();
   return section;
@@ -89,13 +88,11 @@ for (const width of widths)
       });
       const checkNetwork = watchNetwork(page);
       await installPool(page, mock);
-      // First visit: nothing saved here, so the dock offers create or restore.
-      const start = await openAccountDock(page);
-      await expect(start).toHaveAttribute("aria-modal", "false");
-      await expect(
-        start.getByRole("button", { name: /Restore with recovery words/ }),
-      ).toBeVisible();
+      // The first visit offers both actions directly on the signup screen.
+      await expect(accountRestore(page)).toBeVisible();
       await shot(page, "0-start");
+      const start = await openAccountDock(page, accountSignup(page));
+      await expect(start).toHaveAttribute("aria-modal", "false");
       const { password, file } = await createAccount(page, {
         opened: true,
         shots: true,
@@ -139,8 +136,9 @@ for (const width of widths)
         "Balance locked",
       );
       await expect(
-        page.getByRole("heading", {
-          name: "Deposit assets to start using your shielded account",
+        page.getByRole("button", {
+          name: "Create account",
+          exact: true,
         }),
       ).toHaveCount(0);
       const locked = await openAccountDock(
@@ -151,17 +149,20 @@ for (const width of widths)
         locked.getByRole("heading", { name: "Unlock your account" }),
       ).toBeVisible();
       await shot(page, "9-unlock");
-      await locked.getByRole("button", { name: "Close dialog" }).click();
+      await locked
+        .getByRole("button", {
+          name: width <= 760 ? "Back" : "Close dialog",
+          exact: true,
+        })
+        .click();
       await unlockAccount(page, password);
       expect(await privateAddress(page)).toBe(address);
 
       // Clear everything this origin stored, like a browser's "Clear site data".
       await clearSiteData(page);
       await page.reload();
-      const empty = await openAccountDock(page);
-      await expect(
-        empty.getByRole("button", { name: /Create a new account/ }),
-      ).toBeVisible();
+      await expect(accountSignup(page)).toBeVisible();
+      await openAccountDock(page, accountRestore(page));
       await restoreAccount(page, file, password, { opened: true, shots: true });
       expect(await privateAddress(page)).toBe(address);
       // Neither the words nor the device password ever leave the browser.
@@ -191,11 +192,7 @@ test("the recovery file restores on another origin; a damaged or foreign file is
     const mirror = await fresh.newPage();
     await installPool(mirror, mock);
     expect(new URL(mirror.url()).origin).toBe(other.origin);
-    const dock = await openAccountDock(mirror);
-    await dock
-      .getByRole("button", { name: /Restore with recovery words/ })
-      .click();
-    const panel = accountDock(mirror);
+    const panel = await openAccountDock(mirror, accountRestore(mirror));
     const text = await readFile(file, "latin1");
     const words = (await recoveryWords(file)).split(" ");
     // One word changed, everywhere the file holds the words: the checksum fails, so nothing is
@@ -260,11 +257,7 @@ test("typed words restore too; at an IP address Settings offers no passkey, only
   // Typed words, on a cleared device.
   await clearSiteData(page);
   await page.goto(appUrl(page));
-  const dock = await openAccountDock(page);
-  await dock
-    .getByRole("button", { name: /Restore with recovery words/ })
-    .click();
-  const panel = accountDock(page);
+  const panel = await openAccountDock(page, accountRestore(page));
   await panel
     .getByRole("button", { name: "Type the words instead", exact: true })
     .click();

@@ -7,6 +7,11 @@ import { test, type TestContext } from "node:test";
 import { sha256Hex } from "../../lib/deploy-plan.ts";
 import { walletBuildRecord } from "../../lib/wallet-inputs.ts";
 import { checkEthereumWallet } from "../../release/ethereum-wallet.ts";
+import {
+  checkAppleBinary,
+  checkAppleExecutable,
+  checkAppleWallet,
+} from "../../release/apple-wallet.ts";
 
 const node = "22.23.5";
 const config = "mainnet-config.json";
@@ -21,13 +26,13 @@ const hosted = JSON.stringify({ ...catalog, relayerSubmissionKey: "pinned" });
 const mirror =
   JSON.stringify({ ...catalog, relayerDiscoverKey: true }, null, 2) + "\n";
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, nodeVersion = node) {
   const root = await mkdtemp(join(tmpdir(), "seal-ethereum-wallet-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const repository = join(root, "source");
   const inputs = {
     "config/npm/package-lock.json": "lock",
-    "config/node-version": node + "\n",
+    "config/node-version": nodeVersion + "\n",
     "apps/web/vercel.json": "policy",
     "releases/prover/seal-wasm/manifest.json": "pins",
     "config/ethereum/mainnet-config.json": hosted,
@@ -66,7 +71,7 @@ async function fixture(t: TestContext) {
     commit,
     sourceTree: git("rev-parse", "HEAD^{tree}"),
     sourceModified: false,
-    node: "v" + node,
+    node: "v" + nodeVersion,
     depositScreening: false,
     files: Object.fromEntries(
       Object.entries(inputs).map(([name, bytes]) => [name, sha256Hex(bytes)]),
@@ -84,11 +89,117 @@ async function fixture(t: TestContext) {
         ...inventory,
       },
       revision,
-      { node, nodeUsed: node },
+      { node: nodeVersion, nodeUsed: nodeVersion },
     );
   }
-  return { record, check, repository };
+  return { record, check, repository, site };
 }
+
+test("Apple releases require the app shell, exact packaged inputs and a clean mainnet build", async (t) => {
+  const { repository, site, record } = await fixture(t, process.versions.node);
+  await writeFile(join(site, config), hosted);
+  const entry = "<html>bundled wallet</html>";
+  await writeFile(join(site, "index.html"), entry);
+  const app = { ...record, shell: "app", entry: sha256Hex(entry) };
+  const bytes = Buffer.from(JSON.stringify(app));
+  const check = async (changes = {}, packaged?: Buffer, release = true) => {
+    const file = Buffer.from(JSON.stringify({ ...app, ...changes }));
+    await writeFile(join(site, walletBuildRecord), file);
+    return checkAppleWallet(repository, site, packaged ?? file, release);
+  };
+  await check();
+  const marker = "seal-app-record:" + sha256Hex(bytes);
+  const library = Buffer.from(marker + ":standard");
+  checkAppleExecutable(library, bytes);
+  assert.throws(
+    () => checkAppleExecutable(Buffer.from(marker + ":smoke"), bytes),
+    /smoke test script/,
+  );
+  assert.throws(
+    () => checkAppleExecutable(library, Buffer.from("other")),
+    /different UI build/,
+  );
+  await assert.rejects(check({ entry: sha256Hex("stale") }), /App entry/);
+  await assert.rejects(check({ shell: "web" }), /native app UI/);
+  await assert.rejects(check({ depositScreening: true }), /hosted screening/);
+  await assert.rejects(check({ sourceModified: true }), /Uncommitted/);
+  await assert.rejects(
+    check({ commit: "0".repeat(40) }),
+    /Wrong wallet commit/,
+  );
+  await assert.rejects(check({ target: "testnet" }), /release a testnet app/);
+  await assert.rejects(check({ version: 2 }, bytes), /build records differ/);
+  await writeFile(join(site, config), "changed");
+  await assert.rejects(check(), /Wrong app configuration/);
+  await writeFile(join(site, "testnet-config.json"), "test deployment");
+  await check(
+    {
+      target: "testnet",
+      configUrl: "/testnet-config.json",
+      sourceModified: true,
+      files: {
+        "config/sepolia/testnet-config.json": sha256Hex("test deployment"),
+      },
+    },
+    undefined,
+    false,
+  );
+});
+
+test(
+  "a universal Mac app must ship the same wallet and minimum OS on both architectures",
+  { skip: process.platform !== "darwin" },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), "seal-universal-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const record = Buffer.from('{"target":"mainnet"}');
+    const stamp = sha256Hex(record);
+    const universal = join(dir, "universal");
+    function compile(arch: string, digest = stamp, minimum = "13.0") {
+      execFileSync(
+        "xcrun",
+        [
+          "clang",
+          "-arch",
+          arch,
+          "-mmacosx-version-min=" + minimum,
+          "-x",
+          "c",
+          "-c",
+          "-",
+          "-o",
+          arch,
+        ],
+        {
+          cwd: dir,
+          input: `const char build[] = "seal-app-record:${digest}:standard";`,
+        },
+      );
+    }
+    async function check() {
+      execFileSync(
+        "lipo",
+        ["-create", "arm64", "x86_64", "-output", universal],
+        {
+          cwd: dir,
+        },
+      );
+      await checkAppleBinary(universal, "MACOS", "13.0", record);
+    }
+    compile("x86_64");
+    compile("arm64");
+    await check();
+    await assert.rejects(
+      checkAppleBinary(universal, "IOS", "13.0", record),
+      /Wrong Apple platform/,
+    );
+    compile("x86_64", sha256Hex("stale"));
+    await assert.rejects(check(), /different UI build/);
+    compile("x86_64");
+    compile("arm64", stamp, "14.0");
+    await assert.rejects(check(), /Minimum OS differs/);
+  },
+);
 
 test("a hosted or mirror release binds the exact Ethereum config and supports either screening choice", async (t) => {
   const { check } = await fixture(t);

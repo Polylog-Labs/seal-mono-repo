@@ -1,5 +1,6 @@
 /** Read-only check. Keep funded staging receipts and mainnet approval separate. */
 import assert from "node:assert/strict";
+import { parseArgs } from "node:util";
 import { resolve } from "node:path";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -114,11 +115,40 @@ export async function checkRelay(
   return { health, info };
 }
 
+export function matchesDefaultProver(
+  audit: {
+    profile?: string;
+    environment?: string;
+    finalized?: boolean;
+    pool?: string;
+    input_sha256?: Record<string, string>;
+  },
+  pool: string,
+  inputs: Record<string, Buffer>,
+) {
+  return (
+    audit.profile === "default" &&
+    audit.environment === "sepolia" &&
+    audit.finalized === true &&
+    audit.pool?.toLowerCase() === pool.toLowerCase() &&
+    [
+      "testnet-config.json",
+      "deployment-receipts.json",
+      "relayer-pins.json",
+    ].every(
+      (name) =>
+        inputs[name] && audit.input_sha256?.[name] === sha256(inputs[name]),
+    )
+  );
+}
+
 async function main() {
+  parseArgs({ options: {} });
   const commit = source();
   const local = await readFile("config/sepolia/testnet-config.json");
   const config = JSON.parse(local.toString());
   const journal = await readFile("config/sepolia/deployment-receipts.json");
+  const pins = await readFile("config/sepolia/relayer-pins.json");
   const pool = config.sealPool.pool.toLowerCase();
   assert.equal(config.chainId, 11155111);
   assert.equal(config.relayerUrl, relayer);
@@ -126,7 +156,7 @@ async function main() {
   const prover = await checkedStarkProver();
   const result = spawnSync(
     "python3",
-    ["scripts/hash-based/audit-sepolia-runtime.py"],
+    ["-B", "scripts/hash-based/audit-sepolia-runtime.py"],
     {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "inherit"],
@@ -135,7 +165,13 @@ async function main() {
   if (result.error) throw result.error;
   const audit = result.stdout ? JSON.parse(result.stdout) : null;
   const chainMatched =
-    result.status === 0 && audit?.chain_id === config.chainId;
+    result.status === 0 &&
+    audit?.chain_id === config.chainId &&
+    matchesDefaultProver(audit, pool, {
+      "testnet-config.json": local,
+      "deployment-receipts.json": journal,
+      "relayer-pins.json": pins,
+    });
   const verify = (path: string, expected: { bytes: number; sha256: string }) =>
     check(wallet + path, (file) => {
       const hash = sha256(file);

@@ -1,3 +1,4 @@
+import { appShell } from "../platform/shell";
 import { useEffect, useState } from "react";
 import { ChevronDown, LockKeyhole, Upload } from "lucide-react";
 import {
@@ -75,9 +76,13 @@ export function StatementVerifier({ catalog: given, compact = false }: { catalog
     <div className="statement-verifier">
       {!compact && (
         <p>
-          {t(
-            "Drop the PDF here. This page checks the report’s key proofs and derives every entry and balance again from the blockchain. You don’t need an account, and the file stays in this browser.",
-          )}
+          {appShell
+            ? t(
+                "Choose a PDF. SEAL verifies its proofs and checks each entry and balance against the blockchain. The file stays on this device.",
+              )
+            : t(
+                "Drop the PDF here. This page checks the report’s key proofs and derives every entry and balance again from the blockchain. You don’t need an account, and the file stays in this browser.",
+              )}
         </p>
       )}
       <label
@@ -108,7 +113,7 @@ export function StatementVerifier({ catalog: given, compact = false }: { catalog
       </label>
       <p className="statement-privacy">
         <LockKeyhole size={13} aria-hidden="true" />
-        <span>{t("No account needed. The file stays in this browser.")}</span>
+        <span>{t("No account needed. The file stays on this device.")}</span>
       </p>
       {unreadable && (
         <div className="statement-verdict invalid" role="status">
@@ -118,18 +123,25 @@ export function StatementVerifier({ catalog: given, compact = false }: { catalog
       )}
       {statement && !deployment && (
         <p className="form-error" role="alert">
-          {t("This report is for chain {chainId}, pool {pool}: not a network this app knows.", {
-            chainId: statement.deployment.chainId,
-            pool: statement.deployment.pool,
-          })}
+          {t(
+            "This report is for chain {chainId}, pool {pool}: not a network this app knows.",
+            {
+              chainId: statement.deployment.chainId,
+              pool: statement.deployment.pool,
+            },
+          )}
         </p>
       )}
       {statement && deployment && (
         <>
           <p>
-            {t("Network: {network} · account key", { network: deployment.chainName })}{" "}
+            {t("Network: {network} · account key", {
+              network: deployment.chainName,
+            })}{" "}
             <code>{`${statement.account.pk.slice(0, 10)}…${statement.account.pk.slice(-6)}`}</code>
-            {statement.audience ? ` ${t("· for {audience}", { audience: statement.audience })}` : ""}
+            {statement.audience
+              ? ` ${t("· for {audience}", { audience: statement.audience })}`
+              : ""}
           </p>
           <details className="report-more">
             <summary>
@@ -147,7 +159,12 @@ export function StatementVerifier({ catalog: given, compact = false }: { catalog
               </label>
             </div>
           </details>
-          <button type="button" className="button primary" onClick={() => void verify()} disabled={working}>
+          <button
+            type="button"
+            className="button primary"
+            onClick={() => void verify()}
+            disabled={working}
+          >
             {working ? t("Checking against the chain…") : t("Verify")}
           </button>
         </>
@@ -159,7 +176,10 @@ export function StatementVerifier({ catalog: given, compact = false }: { catalog
       )}
       {result && statement && deployment && (
         <>
-          <div className={`statement-verdict ${result.valid ? "valid" : "invalid"}`} role="status">
+          <div
+            className={`statement-verdict ${result.valid ? "valid" : "invalid"}`}
+            role="status"
+          >
             <strong>{result.valid ? t("Verified") : t("Not verified")}</strong>
             <p>
               {result.valid

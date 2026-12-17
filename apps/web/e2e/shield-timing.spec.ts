@@ -316,19 +316,24 @@ test("in the app, without an account: the pool's pace from every event read", as
   await page.route(`${config.relayerUrl}/**`, (route) =>
     route.fulfill({ status: 503, json: { error: "Offline fixture" } }),
   );
-  await page.goto("/");
-  await expect(page.locator(".overview-top")).toBeVisible();
+  await page.goto("/?page=status");
   await page
     .getByRole("button", { name: "Shield", exact: true })
     .first()
     .click();
   await page.getByRole("tab", { name: "Withdraw" }).click();
   const panel = guidance(page);
-  await expect(panel.locator(".shield-stats")).toContainText("6deposits", {
+  const stats = panel.locator("dl.shield-stats");
+  await expect(stats.getByRole("term")).toHaveText([
+    "deposits",
+    "private",
+    "withdrawals",
+  ]);
+  await expect(stats.getByRole("definition")).toHaveText(["6", "30", "4"], {
     timeout: 20_000,
   });
-  await expect(panel.locator(".shield-stats")).toContainText("30private");
-  await expect(panel.locator(".shield-stats")).toContainText("4withdrawals");
+  await expect(stats.locator(":scope > :not(div)")).toHaveCount(0);
+  await expect(stats.locator(":scope > div > dt + dd")).toHaveCount(3);
   const bars = await expectConsistent(page);
   expect(bars.map((bar) => [bar.label, bar.text])).toEqual([
     ["New notes in the last 24 h", "36 of 20"],

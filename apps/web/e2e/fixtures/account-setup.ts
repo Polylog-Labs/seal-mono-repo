@@ -2,6 +2,20 @@ import { readRecoverySheet } from "@seal-pool/sdk";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
 import { navigateMobile } from "../mobile-navigation";
+import type { Config } from "../../src/types";
+
+/** Save a locked account so the next visit opens the wallet without starting a sync. */
+export async function saveLockedAccount(page: Page, config: Config) {
+  await page.goto("/sandbox");
+  await expect(page.locator(".app-shell")).toBeVisible();
+  await page.evaluate(async (deployment) => {
+    const path = "/e2e/fixtures/account-access.ts";
+    const { accountAccessFixture } = await import(/* @vite-ignore */ path);
+    const account = await accountAccessFixture(deployment);
+    await account.enroll();
+    account.close();
+  }, config);
+}
 
 /** Writes step screenshots when SEAL_ACCOUNT_SHOTS names a directory. */
 export async function shot(page: Page, name: string) {
@@ -19,18 +33,25 @@ export async function shot(page: Page, name: string) {
   });
 }
 
+export const accountSignup = (page: Page) =>
+  page
+    .locator(".account-signup, .balance-card")
+    .getByRole("button", { name: /^(Create account|Get started)$/ });
+
+export const accountRestore = (page: Page) =>
+  page
+    .locator(".account-signup, .balance-card")
+    .getByRole("button", { name: "Restore account", exact: true });
+
 export const accountDock = (page: Page) => page.locator(".modal.account-dock");
 
-/**
- * The Overview's way into the account dock: "Unlock account" when an account
- * is saved here but locked, otherwise "Already have an account? Open or
- * restore it". Other surfaces (a ticket, a dialog) still say "Open account".
- */
-export const accountOpener = (page: Page) =>
+/** A saved account opens its unlock panel. First visits go straight to the requested flow. */
+export const accountOpener = (page: Page, firstVisit = accountSignup(page)) =>
   page
     .getByRole("button", {
       name: /^(Unlock account|Already have an account\? Open or restore it|Open account)$/,
     })
+    .or(firstVisit)
     .first();
 
 /** The account dock from the Overview's opener, or from `opener`. */
@@ -187,7 +208,10 @@ export async function restoreAccount(
 ) {
   const dock = options.opened
     ? accountDock(page)
-    : await openAccountDock(page, options.opener);
+    : await openAccountDock(
+        page,
+        options.opener ?? accountOpener(page, accountRestore(page)),
+      );
   const restore = dock.getByRole("button", {
     name: /Restore with recovery words|Use your recovery words/,
   });
@@ -236,12 +260,12 @@ export async function openPage(page: Page, name: string) {
   else await navigateMobile(page, name);
 }
 
-/** Opens the detailed deposit panel from an Overview card or asset row. */
+/** Opens the detailed deposit panel from an activity shortcut or asset row. */
 export async function openOverviewDeposit(page: Page) {
   await openPage(page, "Overview");
   await page
     .getByRole("main")
-    .getByRole("button", { name: /^Deposit (assets|an asset|[A-Z][A-Z0-9]*)$/ })
+    .getByRole("button", { name: /^Deposit (an asset|[A-Z][A-Z0-9]*)$/ })
     .first()
     .click();
   const panel = page.getByRole("dialog", { name: "Deposit", exact: true });
@@ -250,22 +274,35 @@ export async function openOverviewDeposit(page: Page) {
 }
 
 /**
- * A position's own Deposit or Withdraw: its row's button, or on a phone, where a row is one
- * button, what the row opens: the asset's panel (the sandbox), or the account's Withdraw.
+ * Use a position's inline actions or open its detail panel on a phone.
+ * An asset without separate yield positions opens Withdraw directly.
  */
 export async function openAssetAction(
   page: Page,
   symbol: string,
-  action: "Deposit" | "Withdraw",
+  action: "Deposit" | "Withdraw" | "Send",
 ) {
+  const detail = page.locator(".asset-page");
+  if (await detail.isVisible()) {
+    if (
+      (await detail.locator(".asset-page-identity").innerText()).includes(
+        symbol,
+      )
+    )
+      return detail.getByRole("button", { name: action, exact: true }).click();
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+  }
   const row = page.getByTestId(`asset-${symbol}`).first();
+  await expect(row).toBeVisible();
   const own = row.getByRole("button", {
     name: `${action} ${symbol}`,
     exact: true,
   });
   if (await own.isVisible()) return own.click();
   await row.getByRole("button", { name: new RegExp(`^${symbol}`) }).click();
-  const panel = page.getByRole("dialog", { name: symbol, exact: true });
+  const panel = page
+    .getByRole("dialog", { name: symbol, exact: true })
+    .or(detail);
   const opened = page.getByRole("dialog", { name: action, exact: true });
   await expect(panel.or(opened).first()).toBeVisible();
   if (await panel.isVisible())
@@ -333,7 +370,10 @@ export async function readPrivateAddress(page: Page) {
   const address = await page
     .getByRole("textbox", { name: "Your private address", exact: true })
     .inputValue();
-  await page.getByRole("button", { name: "Close dialog", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Your private address" })
+    .getByRole("button", { name: /^(Back|Close dialog)$/ })
+    .click();
   expect(address).toMatch(/^SEAL_[A-Za-z]{1753}$/);
   return address;
 }

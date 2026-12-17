@@ -141,7 +141,6 @@ export function ProtocolFeesPanel({
               ))}
               {unpriced.map((label) => (
                 <tr key={label}>
-                  {" "}
                   <th scope="row">{say(label)}</th>
                   <td data-label={t("Current")}>0%</td>
                   <td data-label={t("Hard cap")}>{t("No fee parameter")}</td>

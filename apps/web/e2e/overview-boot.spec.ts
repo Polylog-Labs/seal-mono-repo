@@ -14,8 +14,8 @@ import { testXWingKey } from "../test-support/xwing-key";
 
 /**
  * A reload of an unlocked account: the boot screen ("Entering the private pool…") stays until the
- * Overview can paint its balance card, side card, open orders and positions together, so no
- * section pops in on its own. (The side card needs no data: the privacy figures are on Activity.)
+ * Overview can paint its balance, orders and assets together. Account reminders live
+ * in the bell. The all-clear and syncing states must never displace the balance.
  * Saved figures are enough for that; a chain that doesn't answer only
  * holds it for the bound (BOOT_HOLD_MS, 2 s after the account opens), then each section shows its
  * own loading state.
@@ -38,8 +38,9 @@ interface Frame {
   cover: boolean;
   balance: string | null;
   layout: Record<string, { width: number; height: number; top: number } | null>;
+  signup: boolean;
   badge: boolean;
-  privacy: string | null;
+  sideCard: boolean;
   orders: string | null;
   positions: string | null;
 }
@@ -67,7 +68,7 @@ async function watchFrames(page: Page) {
     let last = "";
     const sample = () => {
       const balance = document.querySelector(".overview-top .balance-card");
-      const privacy = document.querySelector(".overview-top .peace-card");
+      const sideCard = document.querySelector(".overview-top .peace-card");
       const orders = document.querySelector(".overview-orders .orders-panel");
       const positions = document.querySelector(".overview-assets");
       const figure = balance?.querySelector('[data-testid="private-balance"]');
@@ -104,12 +105,9 @@ async function watchFrames(page: Page) {
                   }),
             }
           : {},
+        signup: shown(document.querySelector(".account-signup")),
         badge: shown(document.querySelector('[data-testid="balance-sync"]')),
-        privacy: shown(privacy)
-          ? shown(privacy!.querySelector(".welcome-syncing"))
-            ? "syncing"
-            : privacy!.querySelector("h2")!.textContent!.trim()
-          : null,
+        sideCard: shown(sideCard),
         orders: shown(orders)
           ? orders!.getAttribute("aria-busy") === "true"
             ? "loading"
@@ -145,14 +143,14 @@ async function watchFrames(page: Page) {
 /** The Overview's main sections: shown in a frame, all of them or none. */
 function sectionsTogether(frames: Frame[]) {
   const sections = (frame: Frame) =>
-    [frame.balance, frame.privacy, frame.orders, frame.positions].filter(
+    [frame.balance, frame.orders, frame.positions].filter(
       (section) => section !== null,
     ).length;
   expect(
-    frames.filter((frame) => sections(frame) > 0 && sections(frame) < 4),
+    frames.filter((frame) => sections(frame) > 0 && sections(frame) < 3),
     "a frame shows some of the Overview's sections without the others",
   ).toEqual([]);
-  const first = frames.findIndex((frame) => sections(frame) === 4);
+  const first = frames.findIndex((frame) => sections(frame) === 3);
   expect(first, "the Overview never appeared").toBeGreaterThan(0);
   // The boot screen until then, without a gap once it showed, and gone in that same frame.
   const boot = frames.findIndex((frame) => frame.boot);
@@ -160,8 +158,10 @@ function sectionsTogether(frames: Frame[]) {
   expect(boot).toBeLessThan(first);
   expect(frames.slice(boot, first).every((frame) => frame.boot)).toBe(true);
   expect(frames[first].boot).toBe(false);
+  // No all-clear or syncing panel should move the full-width balance after paint.
+  expect(frames.slice(first).some((frame) => frame.sideCard)).toBe(false);
   // And none of them goes away again.
-  expect(frames.slice(first).every((frame) => sections(frame) === 4)).toBe(
+  expect(frames.slice(first).every((frame) => sections(frame) === 3)).toBe(
     true,
   );
   return frames[first];
@@ -198,10 +198,12 @@ async function syncedAccount(page: Page) {
   await unlockAccount(page, FIXTURE_PASSWORD);
   await expect(page.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
   await expect(page.getByTestId("balance-sync")).toHaveCount(0);
-  // Nothing to act on: the side card's all-clear (the privacy figures are on Activity).
+  // Reminders belong to the toolbar even when there is nothing to act on.
+  await expect(page.locator(".notifications-button")).toBeVisible();
   await expect(page.locator(".overview-top .peace-card h2")).toHaveText(
     "You’re all caught up.",
   );
+  await expect(page.locator(".overview-top .peace-card")).toBeHidden();
   return chain;
 }
 
@@ -224,14 +226,14 @@ test("slow settings and wallet code show one uninterrupted boot screen", async (
     },
   );
   await page.goto("/");
-  await expect(page.locator(".overview-top .balance-card")).toBeVisible();
+  await expect(page.locator(".account-signup")).toBeVisible();
   await expect
-    .poll(async () => (await read()).frames.at(-1)?.balance)
+    .poll(async () => (await read()).frames.at(-1)?.signup)
     .toBeTruthy();
   const { frames } = await read();
   const start = frames.findIndex((frame) => frame.progress);
   expect(start).toBeGreaterThanOrEqual(0);
-  const end = frames.findIndex((frame) => frame.balance !== null);
+  const end = frames.findIndex((frame) => frame.signup);
   expect(frames.slice(start, end).filter((frame) => !frame.progress)).toEqual(
     [],
   );
@@ -252,7 +254,7 @@ test("a reload keeps the boot screen until the Overview's sections paint togethe
   expect(shown).toMatchObject({
     balance: "$25.00",
     badge: true,
-    privacy: "You’re all caught up.",
+    sideCard: false,
     orders: "No open orders",
     positions: "1 rows",
   });
@@ -280,8 +282,7 @@ test("a reload keeps the boot screen until the Overview's sections paint togethe
   await expect(page.locator(".boot-cover")).toHaveCount(0);
   const locked = (await frames()).frames;
   const shownAt = locked.findIndex(
-    (frame) =>
-      !frame.cover && (frame.balance !== null || frame.privacy !== null),
+    (frame) => !frame.cover && (frame.balance !== null || frame.sideCard),
   );
   expect(shownAt).toBeGreaterThanOrEqual(0);
   expect(locked.slice(shownAt).some((frame) => frame.cover)).toBe(false);
@@ -314,16 +315,17 @@ test("with nothing saved to show, the Overview appears by the bound, each sectio
   expect(shown).toMatchObject({
     balance: "loading",
     badge: true,
-    privacy: "syncing",
+    sideCard: false,
     orders: "No open orders",
     positions: "loading",
   });
   chain.release();
   await expect(page.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
-  // The first sync's side card gives way to the all-clear once it has synced.
+  // The account reaches the all-clear state without moving the balance.
   await expect(page.locator(".overview-top .peace-card h2")).toHaveText(
     "You’re all caught up.",
   );
+  await expect(page.locator(".overview-top .peace-card")).toBeHidden();
   await expect(page.locator(".overview-orders .orders-empty")).toContainText(
     "No open orders",
   );

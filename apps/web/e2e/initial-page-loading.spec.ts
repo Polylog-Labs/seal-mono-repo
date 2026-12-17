@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "./fixtures/test";
 import config from "../test-support/sepolia-config.json" with { type: "json" };
+import { accountSignup } from "./fixtures/account-setup";
 import { serveAaveRates } from "./public-rates-fixture";
 import { serveSwapQuotes } from "./swap-quote-fixture";
 
@@ -56,11 +57,11 @@ async function firstFrames(page: Page, label: string) {
         loading: string[];
         title?: string | null;
       }[] = [];
-      // The top bar's links and settings icon, the pages and tools folded into
+      // The sidebar, top bar links and settings icon, pages and tools folded into
       // its "More" menu, and the phone's bottom bar and its "More" list.
       const named = [
         ...document.querySelectorAll<HTMLButtonElement>(
-          "header .topnav-tabs .nav-item, header .topnav-icon, .nav-menu-page, .nav-menu-row, .mobile-nav button, .mobile-more-pages button",
+          ".mac-sidebar button.nav-item, header .topnav-tabs .nav-item, header .topnav-icon, .nav-menu-page, .nav-menu-row, .mobile-nav button, .mobile-more-pages button",
         ),
       ].filter((button) =>
         [label, mobileLabel].some(
@@ -117,9 +118,12 @@ for (const path of ["/", "/sandbox"]) {
       await prepare(page);
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(path);
-      await expect(page.locator(".overview-top")).toBeVisible();
-      for (const [route, label, selector] of pages) {
+      // Signed-out Overview ends at full-screen signup, so visit it last.
+      await page.goto(path === "/" ? "/?page=status" : path);
+      await expect(page.locator(".topbar h1")).toHaveText(
+        path === "/" ? "Status" : "Overview",
+      );
+      for (const [route, label, selector] of [...pages.slice(1), pages[0]]) {
         const frames = await firstFrames(page, label);
         expect(
           frames
@@ -127,8 +131,15 @@ for (const path of ["/", "/sandbox"]) {
             .flatMap((frame) => frame.loading),
           label,
         ).toEqual([]);
-        await expect(page.locator(".topbar h1")).toHaveText(label);
-        await expect(page.locator(selector).first()).toBeVisible();
+        if (path === "/" && route === "overview") {
+          await expect(accountSignup(page)).toBeVisible();
+          await expect(
+            page.locator(".overview-top, .overview-assets, .activity-panel"),
+          ).toHaveCount(0);
+        } else {
+          await expect(page.locator(".topbar h1")).toHaveText(label);
+          await expect(page.locator(selector).first()).toBeVisible();
+        }
         await expect(page.locator("[data-loading-fallback]")).toHaveCount(0);
         await page.screenshot({
           path: info.outputPath(`${route}-${width}.png`),
@@ -140,10 +151,8 @@ for (const path of ["/", "/sandbox"]) {
           label,
         ).toBe(true);
       }
-      if (path === "/") {
-        await firstFrames(page, "Overview");
-        // Deposited assets are always listed; the projection opens beside the
-        // page on request and closes again.
+      if (path === "/sandbox") {
+        // Check the projection in a populated sandbox too, on both layouts.
         await expect(
           page.getByRole("region", { name: "Asset balances" }),
         ).toBeVisible();
@@ -152,7 +161,12 @@ for (const path of ["/", "/sandbox"]) {
           .click();
         const growth = page.getByRole("dialog", { name: "Projected balance" });
         await expect(growth.locator(".growth-panel")).toBeVisible();
-        await growth.getByRole("button", { name: "Close dialog" }).click();
+        await growth
+          .getByRole("button", {
+            name: width <= 760 ? "Back" : "Close dialog",
+            exact: true,
+          })
+          .click();
         await expect(growth).toHaveCount(0);
       }
       expect(errors).toEqual([]);

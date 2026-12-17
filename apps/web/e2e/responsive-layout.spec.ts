@@ -7,7 +7,7 @@ import { fundedSealPool } from "./fixtures/funded-pool";
 import { serveAaveRates } from "./public-rates-fixture";
 
 /** Widths the bar and pages must fit, including a browser beside a wallet's side panel. */
-const WIDTHS = [1600, 1280, 1100, 960, 768, 390] as const;
+const WIDTHS = [1600, 1280, 1100, 1021, 1020, 960, 768, 390] as const;
 const PAGES = [
   "Overview",
   "Shield",
@@ -16,6 +16,7 @@ const PAGES = [
   "Activity",
   "Pool",
 ];
+const MORE_PAGES = ["Gas", "Proof of funds", "Relayers", "Status"];
 
 async function serveRates(page: Page) {
   await page.route("**/api/market?kind=rates*", async (route) => {
@@ -96,7 +97,7 @@ async function open(page: Page, name: string, width: number) {
 }
 
 for (const width of WIDTHS) {
-  test(`the top bar fits ${width}px and folds the rest into the six-dot menu`, async ({
+  test(`navigation fits ${width}px and keeps every page reachable`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height: 900 });
@@ -108,7 +109,9 @@ for (const width of WIDTHS) {
     await page.evaluate(() => document.fonts.ready);
     const bar = await page.evaluate(() => {
       const header = document.querySelector<HTMLElement>("header.topnav")!;
-      const tabs = header.querySelector<HTMLElement>(".topnav-tabs")!;
+      const tabs = document.querySelector<HTMLElement>(
+        ".mac-sidebar, .topnav-tabs",
+      )!;
       const actions = header
         .querySelector(".topbar-actions")!
         .getBoundingClientRect();
@@ -132,20 +135,35 @@ for (const width of WIDTHS) {
     expect(bar.actionsRight).toBeLessThanOrEqual(width);
     const shown = await page
       .getByRole("navigation", { name: "Main navigation" })
-      .getByRole("button")
+      .locator("button.nav-item")
       .evaluateAll((buttons) =>
         buttons
           .filter((button) => (button as HTMLElement).offsetParent !== null)
           .map((button) => button.getAttribute("aria-label")!),
       );
-    const more = banner.getByRole("button", { name: "More", exact: true });
-    if (width >= 1600) expect(shown).toEqual(PAGES);
-    // With every page in the bar, the sandbox has nothing to fold.
-    if (shown.length === PAGES.length) {
-      expect(shown).toEqual(PAGES);
+    const more = banner.getByRole("button", {
+      name: width <= 760 ? "Quick settings" : "More",
+      exact: true,
+    });
+    if (width >= 1021) {
+      expect([...shown].sort()).toEqual(
+        [...PAGES, ...MORE_PAGES, "Settings"].sort(),
+      );
       await expect(more).toHaveCount(0);
+      const nav = page.getByRole("navigation", { name: "Main navigation" });
+      await nav.getByRole("button", { name: "Collapse sidebar" }).click();
+      await expect(nav.locator("button.nav-item:visible")).toHaveCount(
+        shown.length,
+      );
+      const settings = nav.getByRole("button", { name: "Settings" });
+      await settings.focus();
+      await page.keyboard.press("Enter");
+      await expect(title).toHaveText("Settings");
+      await expect(settings).toHaveAttribute("aria-current", "page");
       return;
     }
+    // The sandbox keeps the same tools in More even when every main tab fits.
+    expect(shown).toEqual(PAGES.filter((name) => shown.includes(name)));
     await expect(more).toBeVisible();
     const panel = page.locator(`#${await more.getAttribute("aria-controls")}`);
     // A dropdown on the bar, not a dialog: it opens on hover…
@@ -171,7 +189,9 @@ for (const width of WIDTHS) {
       );
     if (width > 760) {
       // Every page is either in the bar or in the menu, once.
-      expect([...shown, ...folded].sort()).toEqual([...PAGES].sort());
+      expect([...shown, ...folded].sort()).toEqual(
+        [...PAGES, ...MORE_PAGES].sort(),
+      );
     } else {
       // Phones keep pages in the bottom bar; the menu holds the tools.
       expect(folded).toEqual([]);
@@ -210,7 +230,11 @@ for (const width of WIDTHS) {
     await expectNoOverflow(page, "Overview with the deposit panel");
     await page.screenshot({ path: info.outputPath(`deposit-${width}.png`) });
     await page
-      .getByRole("button", { name: "Close dialog", exact: true })
+      .getByRole("dialog", { name: "Deposit", exact: true })
+      .getByRole("button", {
+        name: width <= 760 ? "Back" : "Close dialog",
+        exact: true,
+      })
       .click();
     for (const name of ["Swap", "Shielded transfers"]) {
       await open(page, name, width);
@@ -258,10 +282,9 @@ test("an order larger than its note is one action: one fee, one progress, a quie
     review.locator(".swap-detail").filter({ hasText: label });
   // The split's relay fee is the order's one fee, charged in the sold token; nothing comes off
   // what it receives.
-  await expect(term("Relayer fee")).toHaveCount(1);
-  await expect(term("Relayer fee")).toContainText(
-    "0.05 USDC · on top of your sale",
-  );
+  await expect(review).not.toContainText(/Relayer fee|Solver gas|None/);
+  await expect(term("Fee")).toHaveCount(1);
+  await expect(term("Fee")).toContainText("0.05 USDC · on top of your sale");
   await expect(term("You receive exactly")).toContainText("100.1 USDT");
   await expect(term("Preparation fee")).toHaveCount(0);
   await expect(term("Network & relay fee")).toHaveCount(0);
@@ -315,10 +338,11 @@ test("an order that splits offers one proof instead: a nearby amount, or holding
   await expect(term("Network gas")).toHaveText("Network gasPaid by the solver");
   await expect(term("Still spendable")).toContainText("99.63 USDC");
   // Held whole, no relayer is paid.
-  await expect(term("Relayer fee")).toHaveText("Relayer feeNone");
+  await expect(term("Fee")).toHaveCount(0);
+  await expect(review).not.toContainText(/Relayer fee|Solver gas|None/);
   await expect(review).not.toContainText("This needs 2 private proofs");
   await split.check();
-  await expect(term("Relayer fee")).toContainText("0.05 USDC");
+  await expect(term("Fee")).toContainText("0.05 USDC");
   await expect(term("Still spendable")).toContainText("2,399.58 USDC");
   await expect(term("Held until it closes")).toContainText("100 USDC");
   // The suggested amount fills the field, and then one proof is all it needs.
@@ -394,7 +418,24 @@ test("the Swap page has three tabs, and Swap is a market order with no route", a
   await expect(
     ticket.getByRole("button", { name: "Review limit order" }),
   ).toBeVisible();
+  const book = ticket.getByRole("complementary", { name: "Order book" });
+  const toggle = ticket.getByRole("button", { name: "Order book and orders" });
+  await expect(book).toContainText("No open limit orders for this pair yet.");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(toggle).toHaveAttribute(
+    "aria-controls",
+    (await book.getAttribute("id"))!,
+  );
   await shot(page, info.outputPath("tab-limit-light.png"));
+  await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(book).toHaveCount(0);
+  await tabs.getByRole("button", { name: "Private quotes" }).click();
+  await expect(toggle).toHaveCount(0);
+  await tabs.getByRole("button", { name: "Limit" }).click();
+  await expect(book).toHaveCount(0);
+  await toggle.click();
+  await expect(book).toBeVisible();
 
   await dark(page);
   await expect(tabs.getByRole("button", { name: "Swap" })).toHaveAttribute(
@@ -408,6 +449,10 @@ test("the Swap page has three tabs, and Swap is a market order with no route", a
   // Three tabs fit a phone's ticket.
   await page.setViewportSize({ width: 390, height: 900 });
   await expectNoOverflow(page, "Swap tabs at 390px");
+  await expect(book).toBeVisible();
+  const bookBox = (await book.boundingBox())!;
+  const ticketBox = (await ticket.locator(".swap-page-ticket").boundingBox())!;
+  expect(bookBox.y).toBeGreaterThanOrEqual(ticketBox.y + ticketBox.height);
   const row = (await tabs.boundingBox())!;
   const card = (await ticket.locator(".swap-page-ticket").boundingBox())!;
   expect(row.x + row.width).toBeLessThanOrEqual(card.x + card.width);
@@ -431,9 +476,7 @@ test("Private quotes lists makers' quotes and reviews the picked one with its ex
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText("0.025 WETH");
   await expect(rows.first()).toContainText("Best");
-  await expect(rows.first()).toContainText(
-    "0xc6f4…0c51 · Relayer fee 0.42 USDC",
-  );
+  await expect(rows.first()).toContainText("0xc6f4…0c51 · Fee 0.42 USDC");
   await expect(rows.first().getByLabel("Quote valid for")).toHaveText(
     /^1:[34]\d$/,
   );
@@ -474,7 +517,10 @@ test("Private quotes lists makers' quotes and reviews the picked one with its ex
   await expect(review).toContainText("You receive exactly");
   await expect(review).toContainText("0xc6f4…0c51");
   await expect(review).toContainText("Quote valid for");
-  await expect(review).toContainText("Relayer fee");
+  await expect(review).not.toContainText(/Relayer fee|Solver gas|None/);
+  await expect(
+    review.locator(".swap-detail").filter({ hasText: "Fee" }),
+  ).toContainText("0.42 USDC");
   await expect(review).toContainText("nothing is traded");
   await expect(review).not.toContainText("Auction");
   const ticketBox = (await ticket.locator(".swap-page-ticket").boundingBox())!;
@@ -499,8 +545,15 @@ test("Private quotes lists makers' quotes and reviews the picked one with its ex
   await makers.getByRole("button", { name: "Makers" }).click();
   const list = page.getByRole("dialog", { name: "Makers" });
   await expect(list.getByRole("listitem")).toHaveCount(2);
-  await expect(list).toContainText("USDC → WETH · WETH → USDC");
-  await expect(list).toContainText("From 1 USDC · Up to 2.5 WETH");
+  const pairs = list.getByRole("listitem").first().locator(".rfq-maker-pair");
+  await expect(pairs.nth(0).locator("span")).toHaveText([
+    "USDC → WETH",
+    "From 1 USDC",
+  ]);
+  await expect(pairs.nth(1).locator("span")).toHaveText([
+    "WETH → USDC",
+    "Up to 2.5 WETH",
+  ]);
   await expect(list).toContainText("1 refusal");
   await list.getByRole("button", { name: "One maker" }).click();
   await expect(list.getByRole("radio")).toHaveCount(2);
@@ -911,11 +964,23 @@ for (const viewport of [
     await page.screenshot({
       path: info.outputPath(`limit-${viewport.width}.png`),
     });
-    // Scrolled to the card's end, the action settles in its place, still clear of the bar.
+    // The open book and order history now follow the ticket. The action
+    // sticks to the ticket's end, then scrolls away with it.
+    await ticket.evaluate((el) =>
+      el.scrollIntoView({ block: "end", behavior: "instant" }),
+    );
+    await reachable(page);
+    const book = page.getByRole("complementary", { name: "Order book" });
+    await expect(book).toContainText("No open limit orders for this pair yet.");
     await page.evaluate(() =>
       scrollTo(0, document.documentElement.scrollHeight),
     );
-    await reachable(page);
+    await expect(book).toBeInViewport();
+    await expect(ticket.locator(".swap-page-review")).not.toBeInViewport();
+    await page
+      .getByRole("region", { name: "Your limit orders" })
+      .getByRole("tab", { name: "Order history" })
+      .click({ trial: true });
     await page.evaluate(() => scrollTo(0, 0));
     // A thumb on it opens the review.
     await ticket.getByRole("button", { name: "Review limit order" }).click();

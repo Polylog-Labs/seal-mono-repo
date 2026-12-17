@@ -226,7 +226,7 @@ for (const width of [1280, 390]) {
       [...labels].sort((a, b) => a.localeCompare(b, "en")),
     );
     expect(labels).toEqual(
-      expect.arrayContaining(["AML", "Gas", "Relayers", "Status"]),
+      expect.arrayContaining(["Proof of funds", "Gas", "Relayers", "Status"]),
     );
     if (width === 1280) {
       const cells = await menu.getByRole("button").evaluateAll((buttons) =>

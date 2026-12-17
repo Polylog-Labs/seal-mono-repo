@@ -12,7 +12,7 @@ import {
   type Moment,
 } from "./balance-motion";
 import { OdometerText, odometerGlyphs } from "./balance-odometer";
-import { en, say } from "../../shared/i18n/core";
+import { en, say, t } from "../../shared/i18n/core";
 
 type AnimatedBalanceProps = BalanceQuote & {
   enabled: boolean;
@@ -65,6 +65,7 @@ export const AnimatedBalance = memo(function AnimatedBalance({
   /** What the figure shows over time; the loop paints it. */
   const motion = useRef<BalanceMotion | null>(null);
   const container = useRef<HTMLDivElement>(null);
+  const mainLength = useRef(0);
   const main = useRef<HTMLSpanElement>(null);
   const extra = useRef<HTMLSpanElement>(null);
   /** The account the figure shows: another one shows at once, never rolls from this one. */
@@ -77,18 +78,40 @@ export const AnimatedBalance = memo(function AnimatedBalance({
   /** Restarts the animation loop once the motion changes (it stops while the figure holds still). */
   const wake = useRef(() => {});
 
-  const paint = (at: Moment) => {
+  const caption = say(label);
+  const captionRef = useRef(caption);
+  const paint = (at: Moment, reduced = false) => {
     const current = motion.current;
-    if (!current) return;
+    if (!current || !main.current) return;
     // No geometry reads or React state updates in the animation loop.
-    const perSecond = rateOf(current, at);
+    const perSecond = reduced ? 0 : rateOf(current, at);
     const glyphs = odometerGlyphs(current.value(at), perSecond);
+    // Only a carry across a place boundary can change how much room the amount needs.
+    if (mainLength.current !== glyphs.main.length) {
+      mainLength.current = glyphs.main.length;
+      container.current?.style.setProperty(
+        "--amount-chars",
+        String(mainLength.current),
+      );
+    }
     wheels.main.paint(main.current, glyphs.main);
     wheels.extra.paint(extra.current, glyphs.extra);
+    // VoiceOver reads the whole amount once, instead of stopping on every
+    // wheel. Keep the hidden state free of amounts, including on a late frame.
+    const name = `${captionRef.current} ${glyphs.amount}`;
+    if (container.current && container.current.ariaLabel !== name) {
+      container.current.ariaLabel = name;
+    }
   };
 
   useLayoutEffect(() => {
+    captionRef.current = caption;
     const at = moment();
+    const reduced = matchMedia(REDUCED_MOTION).matches;
+    if (hidden) {
+      mainLength.current = 0;
+      container.current?.style.removeProperty("--amount-chars");
+    }
     // The figure on screen before this change (read before the estimate updates): a change that
     // would make it jump rolls from here. Another account's figure shows at once.
     const before = motion.current;
@@ -123,17 +146,18 @@ export const AnimatedBalance = memo(function AnimatedBalance({
         live: model.current,
         apr,
         syncing,
-        reduced: matchMedia(REDUCED_MOTION).matches,
+        reduced,
       },
       at,
       shown,
     );
     // Initial values and account changes are visible before the first paint.
-    paint(at);
+    paint(at, reduced);
     wake.current();
   }, [
     balance,
     apr,
+    caption,
     fetchedAt,
     holdingsKey,
     enabled,
@@ -169,8 +193,9 @@ export const AnimatedBalance = memo(function AnimatedBalance({
     const resume = () => {
       cancelAnimationFrame(request);
       lastPaint = -Infinity;
-      if (visible && !document.hidden && !reduced.matches)
-        request = requestAnimationFrame(tick);
+      if (!visible || document.hidden) return;
+      if (reduced.matches) paint(moment(), true);
+      else request = requestAnimationFrame(tick);
     };
     // No polling or offscreen work; resume from the current estimate, not a
     // backlog of frames. This never changes confirmed balances or RPC cadence.
@@ -197,14 +222,17 @@ export const AnimatedBalance = memo(function AnimatedBalance({
     <div
       ref={container}
       className="live-balance"
-      aria-label={say(label)}
+      role="group"
+      aria-label={hidden ? t("Balance hidden") : `${caption} ${digits.main}`}
       data-testid={testId}
     >
       {hidden ? (
-        "••••••"
+        <span aria-hidden="true">••••••</span>
       ) : (
         <>
-          <span ref={main}>{digits.main}</span>
+          <span ref={main} aria-hidden="true">
+            {digits.main}
+          </span>
           <span className="micro-digits" aria-hidden="true">
             <span ref={extra} className="micro-digits-value">
               {digits.extra}
@@ -229,9 +257,14 @@ export function LiveBalance({
 }) {
   const digits = balanceDigits(value);
   return (
-    <div className="live-balance" aria-label={say(label)} data-testid={testId}>
+    <div
+      className="live-balance"
+      role="group"
+      aria-label={hidden ? t("Balance hidden") : say(label)}
+      data-testid={testId}
+    >
       {hidden ? (
-        "••••••"
+        <span aria-hidden="true">••••••</span>
       ) : (
         <>
           <span>{digits.main}</span>

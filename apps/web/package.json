@@ -12,6 +12,8 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "test:preview": "playwright test --config playwright.preview.config.ts",
+    "pretest:apple": "VITE_SHELL=app vitest run src/platform/native.test.ts",
+    "test:apple": "playwright test --config playwright.apple.config.ts",
     "test:ui": "playwright test --config playwright.interactions.config.ts",
     "test:ui:smoke": "playwright test --config playwright.ci.config.ts",
     "test:security": "playwright test --config playwright.security.config.ts",
@@ -22,6 +24,7 @@
   },
   "dependencies": {
     "@seal-pool/sdk": "0.1.0",
+    "@tauri-apps/api": "2.13.0",
     "ethers": "6.17.0",
     "jsqr": "1.4.0",
     "lucide-react": "0.468.0",

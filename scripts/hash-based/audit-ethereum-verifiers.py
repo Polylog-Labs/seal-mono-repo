@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from compiled_runtime import CONTRACTS, ROOT, cast, compiled_runtime, read_json
+from ethereum_review import candidate_build, check_comparison, resolve_links, revision, sha
 
 
 def rpc(url, method, *params):
@@ -54,6 +55,16 @@ def regenerated_sources(generator, key):
         return files
 
 
+def source_record(generator):
+    key = CONTRACTS / "test/fixtures/seal/batch/root16.key"
+    return dict(
+        sourceCommit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+        rootKeySha256=sha(key),
+        generatorSha256=sha(generator),
+        generatedSources=regenerated_sources(generator, key),
+    )
+
+
 def audit(run, local_evm, block, generator):
     if urlsplit(local_evm).hostname not in ("127.0.0.1", "::1", "localhost"):
         raise ValueError("A loopback EVM is required to rebuild the data contracts")
@@ -61,8 +72,7 @@ def audit(run, local_evm, block, generator):
                     "seal-pool/packages/contracts/src", "seal-pool/packages/contracts/foundry.toml",
                     "seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key"],
                    cwd=ROOT, check=True)
-    key = CONTRACTS / "test/fixtures/seal/batch/root16.key"
-    generated = regenerated_sources(generator, key)
+    source = source_record(generator)
     wallet = read_json(run / "mainnet-config.json")
     receipts = read_json(run / "deployment-receipts.json")
     url = wallet["rpcUrl"]
@@ -88,22 +98,7 @@ def audit(run, local_evm, block, generator):
     cfg = wallet["sealPool"]
     if not (cfg["pool"].lower() == wallet["pool"].lower() == receipts["pool"].lower() == address("SealPool").lower()):
         raise ValueError("Wrong pool in wallet or deployment receipts")
-    immutables = {
-        "SealPool": dict(verifier=address("TransactVerifierP100T"), hasher=address("Poseidon1KB16"),
-                         aavePool=cfg["aavePool"], weth=cfg["weth"], rootVerifier=address("BatchSettlement"),
-                         consolidateVerifier=address("ConsolidateVerifierP100T"), POOL_MANAGER=cfg["poolManager"]),
-        "Poseidon1KB16": {},
-        "BatchSettlement": {"aggregateVerifier": address("RootVerifierTransact16P100")},
-        "RootVerifierTransact16P100": {f"DATA{i}": address(f"RootTransact16P100Data{i}") for i in range(3)},
-    }
-    for prefix in ("Transact", "Consolidate"):
-        data = f"{prefix}P100TData"
-        stage = f"{prefix}ConstraintsP100T"
-        immutables[data] = {}
-        immutables[stage] = {"DATA": address(data)}
-        immutables[f"{prefix}VerifierP100T"] = {"DATA": address(data), "OOD": address(stage)}
-    for i in range(3):
-        immutables[f"RootTransact16P100Data{i}"] = {}
+    immutables = resolve_links(entries, cfg)
 
     comparisons = []
     for name, replacements in immutables.items():
@@ -111,7 +106,7 @@ def audit(run, local_evm, block, generator):
         observed = rpc(url, "eth_getCode", address(name), tag)
         built_hash, chain_hash = cast("keccak", code), cast("keccak", observed)
         pin = entries[name]["codeHash"]
-        comparisons.append(dict(name=name, address=address(name), compiler=compiler,
+        comparisons.append(dict(name=name, address=address(name), compiler=compiler, immutables=replacements,
                                 compiledKeccak256=built_hash, chainKeccak256=chain_hash, receiptKeccak256=pin,
                                 runtimeBytes=(len(observed) - 2) // 2,
                                 matched=observed != "0x" and code.lower() == observed.lower() and chain_hash == pin))
@@ -119,20 +114,40 @@ def audit(run, local_evm, block, generator):
         raise ValueError("Verification block changed during comparison")
     return dict(environment="ethereum-fork" if fork else "ethereum", fork=fork, chainId=1,
                 block=int(tag, 16), blockHash=checkpoint["hash"],
-                sourceCommit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
-                deploymentCommit=receipts["release"]["commit"], rootKeySha256=hashlib.sha256(key.read_bytes()).hexdigest(),
-                generatorSha256=hashlib.sha256(generator.read_bytes()).hexdigest(),
-                generatedSources=generated, runtimes=comparisons)
+                deploymentCommit=receipts["release"]["commit"], runtimes=comparisons, **source)
+
+
+def review(generator, run=None, local_evm=None, block=None):
+    commit = revision()
+    if run is None:
+        report = dict(environment="source-only", **source_record(generator))
+    else:
+        report = audit(run, local_evm, block, generator)
+    build = candidate_build(report["rootKeySha256"])
+    if run is not None:
+        check_comparison(commit, build, report)
+    if revision() != commit or sha(generator) != report["generatorSha256"]:
+        raise ValueError("Candidate inputs changed during review")
+    return dict(format="seal-verifier-review-v1", build=build, **report)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run", type=Path, required=True, help="directory of the finalized deployment records")
+    parser.add_argument("--candidate", action="store_true",
+                        help="record a clean build, requiring matching revisions if --run is supplied")
+    parser.add_argument("--run", type=Path, help="directory of the finalized deployment records")
     parser.add_argument("--constructor-rpc", default="http://127.0.0.1:18545", help="independent local EVM for creation-bytecode evaluation")
     parser.add_argument("--block", help="Ethereum block tag or hex number, defaults to finalized on L1")
     parser.add_argument("--seal-stark", type=Path, default=ROOT / "crates/target/release/seal-stark",
                         help="release generator built from this checkout")
     args = parser.parse_args()
-    report = audit(args.run, args.constructor_rpc, args.block, args.seal_stark.resolve())
+    if args.run is None and (not args.candidate or args.block is not None):
+        parser.error("supply --run for an Ethereum comparison or --candidate alone for source review")
+    generator = args.seal_stark.resolve()
+    if args.candidate:
+        report = review(generator, args.run, args.constructor_rpc, args.block)
+    else:
+        report = audit(args.run, args.constructor_rpc, args.block, generator)
     print(json.dumps(report, indent=2))
-    raise SystemExit(0 if all(item["matched"] for item in report["runtimes"]) else 1)
+    if args.run is not None and not all(item["matched"] for item in report["runtimes"]):
+        raise SystemExit(1)

@@ -216,6 +216,10 @@ do **not** run `make init` again. The Rust service reads the existing encrypted
 AES-GCM journal, including signed transactions, nonce reservations and earned
 fee notes. The wallet lock also uses the existing executor-specific lock path.
 
+For an optional [Sepolia payment dispenser](../../intent-service-rs/SETUP.md#optional-sepolia-payment-dispenser),
+start the relayer with `make run-testnet`. Ordinary `make run` keeps the
+selected deployment and leaves the dispenser off.
+
 ## Hardware
 
 A relayer, with its Tor and IPFS mirror, runs on a small VPS. The minimum is
@@ -787,7 +791,7 @@ curl --max-time 10 -i -H 'Origin: https://app.sealpool.app' \
 Initialization uses the checkout's hash-based Sepolia deployment
 (`config/sepolia`) unless `SEAL_TESTNET_RUN` selects another, and
 starts in `simulate` mode. Review the deployment and change its configuration to
-`test-subsidy` before signing with test ETH. Fund the Sepolia executor with test ETH and the registered Aave test USDC and USDT. The built-in private quote maker refills each idle balance to 10,000 tokens from that inventory. Use the token addresses in [the deployment profile](../../seal-pool/packages/contracts/deployments/profiles/position-sepolia.json). The initial limits are 0.1 test ETH
+`test-subsidy` before signing with test ETH. Fund the Sepolia executor with test ETH and the registered Aave test USDC and USDT. The built-in private quote maker refills each idle balance to 50,000 tokens from that inventory. Use the token addresses in [the deployment profile](../../seal-pool/packages/contracts/deployments/profiles/position-sepolia.json). The initial limits are 0.1 test ETH
 per transaction and 0.2 per UTC day. Test-token fees cannot establish real
 profitability. Initialization does not enable mainnet signing.
 
@@ -1372,22 +1376,22 @@ Nothing is set up by hand:
    (`recovery-words.txt`). The wallet's first sync reads the pool's events from
    its deployment block. It uses the relayer's RPC when that serves those
    events, and otherwise the first of the run's public RPCs that does.
-2. **Inventory.** The test tokens are worth nothing, so the executor's balance of
-   them is the maker's inventory. Send test USDC or test USDT to the executor
-   address. While the maker's account holds less than 10,000 of a token, the
-   service moves what the executor holds, up to that amount, to the maker's
-   address, through the engine that signs every executor transaction. It keeps
-   that address funded with ETH as it does the solver's. The maker deposits each
-   refill as five notes, because an open quote holds whole notes. Amounts under
-   100 tokens stay where they are. The executor is checked every 30 seconds
-   until the maker quotes, and every 10 minutes after that.
-3. **Quoting.** Once the account holds inventory, the maker answers on this
-   relayer's RFQ routes and quotes USDC for USDT both ways from its idle
-   positions, and takes either token's Aave position for the other's idle one.
-   It quotes Binance's USDC/USDT price less 2 basis points, for 1 to 2,000
-   tokens a request, with quotes valid for 90 seconds. The last look and minimum retained edge are each one basis point. The kill switch is off,
-   so testers are not refused. Everything else is the maker's default in
-   [Run a Maker](../guides/MAKER.md).
+2. **Inventory.** Send the registered test USDC and USDT to the executor.
+   The maker targets 50,000 of each token in its idle positions. It checks the
+   executor every 30 seconds until it starts quoting, then every 10 minutes.
+   It leaves amounts below 100 tokens in place and funds its gas from the
+   executor. A fresh 50,000-token deposit creates two 25,000-token notes.
+   At startup the maker can consolidate the previous five notes before
+   depositing the remainder. Keep its wallet, keys and recovery files.
+3. **Quoting.** The built-in Sepolia maker quotes 1 to 50,000 test USDC or
+   USDT at 1:1 in either direction. It charges no spread or network fee.
+   The relayer sponsors settlement. For a sale from Aave, the maker prices
+   the underlying amount returned by `previewRedeem`. The pair's optional
+   `maxShares` accounts for the different scale of Aave shares. Payouts
+   always use idle notes. A quote can reserve both notes, including the
+   entire payout position, for up to 90 seconds. Another order on that
+   side must wait if no two free notes cover it. Check available inventory
+   after fills. Refills require more tokens in the executor.
 
 `/relay/health` reports it under `maker`: `state` is `starting`,
 `waiting_for_inventory`, `quoting`, `unavailable` (with the `stage` and
@@ -1395,7 +1399,7 @@ Nothing is set up by hand:
 holds. While quoting it adds operational counts. The maker counts fills and
 refusals without keeping an event history. Aggregate counts cover `maker account created`,
 `maker waiting for inventory`, `maker_inventory_moved`,
-`maker_inventory_deposited`, `maker starting` and `maker unavailable`.
+`maker_inventory_deposited`, `maker_inventory_consolidated`, `maker starting` and `maker unavailable`.
 
 Proving a trade takes `seal` about 370 MB. With less than 500 MB available the
 maker does not start, and the relayer runs without it. A maker that cannot

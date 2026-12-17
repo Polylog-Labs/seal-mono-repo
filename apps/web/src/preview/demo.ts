@@ -3,6 +3,7 @@ import { swapMinimumReceived } from "../quote";
 import type { SandboxSwapQuote } from "./swap-quote-types";
 import type { Config } from "../types";
 import { parseAmount } from "../math";
+import { shareBase, sandboxPathForChain } from "../network";
 import { ASSETS } from "../assets";
 import { sandboxAddress, sandboxContacts } from "./demo-addresses";
 import { LINK_DEFAULT_MINUTES, linkExpiryError } from "../payment-links";
@@ -469,7 +470,12 @@ export function demoRequestLink(token: TokenSymbol, amount: string) {
     amount,
     recipient: "Alex (demo)",
   };
-  return `${location.origin}${location.pathname}${location.search}#demo-request=${encodeURIComponent(JSON.stringify(request))}`;
+  const destination = shareBase(location.href);
+  const path =
+    destination.origin === location.origin
+      ? location.pathname + location.search
+      : sandboxPathForChain(1);
+  return `${destination.origin}${path}#demo-request=${encodeURIComponent(JSON.stringify(request))}`;
 }
 export function readDemoRequest(hash: string): DemoRequest | null {
   if (!hash.startsWith("#demo-request=")) return null;
@@ -503,7 +509,7 @@ export function encodeDemoTransfer(transfer: DemoTransfer) {
 }
 /** A sandbox payment link: it opens the transfer in the sandbox's Receive. */
 export function demoLinkUrl(transfer: DemoTransfer) {
-  return `${location.origin}/sandbox?network=ethereum#demo-transfer=${encodeURIComponent(encodeDemoTransfer(transfer).replace(/\s+/g, ""))}`;
+  return `${shareBase(location.href).origin}${sandboxPathForChain(1)}#demo-transfer=${encodeURIComponent(encodeDemoTransfer(transfer).replace(/\s+/g, ""))}`;
 }
 /** The transfer a sandbox link carries, as text for `readDemoTransfer`. */
 export function readDemoLink(hash: string) {

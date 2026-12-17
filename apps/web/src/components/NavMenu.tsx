@@ -7,31 +7,12 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { ArrowUpRight, ChevronDown } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Settings } from "lucide-react";
 import type { navigation, Page } from "./navigation";
 import { currentLocale, say, t } from "../../../shared/i18n/core";
 import "./nav-more.css";
 
 type NavItem = (typeof navigation)[number];
-
-/** Six dots, two rows of three: the bar's "more" menu. */
-function SixDots() {
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      width="20"
-      height="20"
-      aria-hidden="true"
-      fill="currentColor"
-    >
-      {[4, 10, 16].map((x) =>
-        [6.5, 13.5].map((y) => (
-          <circle key={`${x}-${y}`} cx={x} cy={y} r="1.9" />
-        )),
-      )}
-    </svg>
-  );
-}
 
 const HOVER_CLOSE_MS = 180;
 
@@ -70,7 +51,7 @@ export function NavMenu({
   links?: readonly { label: string; href: string }[];
   /** The network selector and notifications, in a row at the bottom. */
   footer?: ReactNode;
-  /** "More ⌄" in words, as a tab of the bar; otherwise six dots, as an icon. */
+  /** "More ⌄" in words, as a tab of the bar; otherwise a settings icon for the phone’s tools. */
   labelled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -185,7 +166,7 @@ export function NavMenu({
         ref={trigger}
         type="button"
         className={`nav-menu-trigger${labelled ? " nav-more" : " icon-button topnav-icon"}${selected || open ? " active" : ""}`}
-        aria-label={t("More")}
+        aria-label={labelled ? t("More") : t("Quick settings")}
         aria-expanded={open}
         aria-controls={id}
         aria-description={
@@ -220,7 +201,7 @@ export function NavMenu({
             <ChevronDown size={15} aria-hidden="true" />
           </>
         ) : (
-          <SixDots />
+          <Settings size={22} aria-hidden="true" />
         )}
       </button>
       <div

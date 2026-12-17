@@ -1,4 +1,4 @@
-import { Check, LoaderCircle, X } from "lucide-react";
+import { Check, CircleAlert, LoaderCircle } from "lucide-react";
 import { say, t } from "../../../shared/i18n/core";
 import "./review-steps.css";
 
@@ -53,7 +53,7 @@ export function ReviewSteps({
               {state === "done" ? (
                 <Check size={13} />
               ) : state === "failed" ? (
-                <X size={13} />
+                <CircleAlert size={13} />
               ) : state === "running" ? (
                 <LoaderCircle size={13} className="review-step-spin" />
               ) : (

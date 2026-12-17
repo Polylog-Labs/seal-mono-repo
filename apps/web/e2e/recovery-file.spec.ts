@@ -6,6 +6,8 @@ import { installPool, rpcUrl } from "./fixtures/seal-pool";
 import { fundedSealPool } from "./fixtures/funded-pool";
 import {
   accountDock,
+  accountRestore,
+  accountSignup,
   createAccount,
   DEVICE_PASSWORD,
   openAccountDock,
@@ -44,23 +46,35 @@ async function restorePanel(page: Page, recoveryFile: string) {
   );
   await installPool(page, mock);
   const words = await readRecoverySheet(await readFile(recoveryFile));
-  const position = mock.walletDeployment!.positions.find((p) => p.symbol === "USDC" && p.mode === "idle")!.id;
+  const position = mock.walletDeployment!.positions.find(
+    (p) => p.symbol === "USDC" && p.mode === "idle",
+  )!.id;
   const shares = 25_000_000n;
-  const note = await page.evaluate(async ({ words, position, config, shares }) => {
-    const modulePath = "/src/stark-prover.ts";
-    const { loadHelpers } = await import(/* @vite-ignore */ modulePath);
-    const helpers = await loadHelpers();
-    const opening = helpers.depositNote(words, BigInt(config.chainId), config.pool);
-    return { cm: helpers.noteCommitment(position, shares, opening.pre), hint: opening.depositHint };
-  }, { words, position, config: mock, shares: shares.toString() });
+  const note = await page.evaluate(
+    async ({ words, position, config, shares }) => {
+      const modulePath = "/src/stark-prover.ts";
+      const { loadHelpers } = await import(/* @vite-ignore */ modulePath);
+      const helpers = await loadHelpers();
+      const opening = helpers.depositNote(
+        words,
+        BigInt(config.chainId),
+        config.pool,
+      );
+      return {
+        cm: helpers.noteCommitment(position, shares, opening.pre),
+        hint: opening.depositHint,
+      };
+    },
+    { words, position, config: mock, shares: shares.toString() },
+  );
   await fundedSealPool(page, mock, BigInt(note.cm), {
-    position, assets: shares, shares, salt: 0n, recoveryHash: note.hint,
+    position,
+    assets: shares,
+    shares,
+    salt: 0n,
+    recoveryHash: note.hint,
   });
-  const dock = await openAccountDock(page);
-  await dock
-    .getByRole("button", { name: /Restore with recovery words/ })
-    .click();
-  const panel = accountDock(page);
+  const panel = await openAccountDock(page, accountRestore(page));
   await expect(
     panel.getByRole("heading", { name: "Restore your account" }),
   ).toBeVisible();
@@ -156,10 +170,7 @@ test("skip without a download, then check the PDF from Receive without choosing 
   const dock = accountDock(page);
   const downloads: string[] = [];
   page.on("download", (d) => downloads.push(d.suggestedFilename()));
-  await page
-    .getByRole("banner")
-    .getByRole("button", { name: "Create account", exact: true })
-    .click();
+  await accountSignup(page).click();
   await dock
     .getByLabel("Device password", { exact: true })
     .fill(DEVICE_PASSWORD);

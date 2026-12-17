@@ -9,9 +9,9 @@
  *  3. After 30 days all positions are worth their deposit plus the rate's interest.
  *  4. Alice withdraws each, interest included, to fresh addresses.
  * The run directory (`.local/sepolia-fork/run`) holds the connection files the deploy wrote,
- * which the relayer's `make run` reads with `SEAL_TESTNET_RUN`. `--keep` leaves Anvil running.
+ * which the relayer's `make run-testnet` reads with `SEAL_TESTNET_RUN`. `--keep` leaves Anvil running.
  *
- * Upstream RPC: `SEAL_SEPOLIA_RPC_URL`, else `ETHEREUM_SEPOLIA_RPC`, else the profile's public RPC.
+ * Upstream RPC: `SEAL_SEPOLIA_RPC_URL`, else `ETHEREUM_SEPOLIA_RPC`, else the wallet's public RPC.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -49,6 +49,7 @@ import {
 } from "../../lib/deploy-chain.ts";
 import { freePort } from "../../lib/local-postgres.ts";
 import { devKey } from "../../lib/position-fork.ts";
+import publicNetwork from "../../../config/sepolia/testnet-config.json" with { type: "json" };
 
 const { values } = parseArgs({
   options: {
@@ -65,7 +66,6 @@ const DAYS = 30;
 const ALICE =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
 const profile: {
-  rpcUrl: string;
   assets: {
     address: string;
     symbol: string;
@@ -85,7 +85,7 @@ const profile: {
 const upstream =
   process.env.SEAL_SEPOLIA_RPC_URL ??
   process.env.ETHEREUM_SEPOLIA_RPC ??
-  profile.rpcUrl;
+  publicNetwork.rpcUrl;
 async function anchor() {
   const height =
     values.block === undefined ? "finalized" : Number(values.block);
@@ -247,6 +247,8 @@ try {
   const web = JSON.parse(
     await readFile(join(run, "testnet-config.json"), "utf8"),
   );
+  assert.equal(web.rpcUrl, publicNetwork.rpcUrl);
+  assert.deepEqual(web.rpcFallbacks, publicNetwork.rpcFallbacks);
   const seal = web.sealPool;
   assert.equal(web.cappedAavePositions, undefined);
   assert.equal(web.aavePool, seal.aavePool);

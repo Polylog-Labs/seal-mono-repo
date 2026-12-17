@@ -26,6 +26,7 @@ import {
 import type { AccountVault } from "./types";
 import { datedDownloadName } from "./files";
 import { accountKeyCache } from "./account-key-cache";
+import { appShell } from "./platform/shell";
 
 export interface AccountKeys {
   spendKeyHash: bigint;
@@ -196,11 +197,22 @@ export const readRecoveryFile = (file: Uint8Array | string) =>
 // ---------------------------------------------------------------------------------------------
 // Before the first deposit: an account with its recovery file checked.
 
-/** Why a deposit must wait, or undefined when the account is ready for funds. */
+/**
+ * The recovery words are kept: checked against the saved file on the website; in the SEAL app,
+ * which checks nothing, saved as the PDF or copied. Until then SEAL reminds, nothing more.
+ */
+export function recoveryKept(vault: AccountVault | undefined) {
+  return !!(vault?.recoveryVerifiedAt || (appShell && vault?.recoverySavedAt));
+}
+
+/**
+ * Why a deposit must wait, or undefined when the account is ready for funds. The app keeps the
+ * account on the device itself and never holds a deposit back for the words.
+ */
 export function depositGate(
   vault: AccountVault | undefined,
 ): string | undefined {
-  if (!vault?.access) return undefined;
+  if (!vault?.access || appShell) return undefined;
   if (!vault.recoveryVerifiedAt)
     return en(
       "Save your recovery file and check it before your first deposit. It is the only way back into your funds.",

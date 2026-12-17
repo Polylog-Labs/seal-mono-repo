@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Download, FileUp, KeyRound, Lock } from "lucide-react";
+import { Download, FileUp, KeyRound, Lock, QrCode } from "lucide-react";
 import { backupAge, useBackupState } from "../../account-backup-status";
 import {
   AUTO_LOCK_CHOICES,
@@ -17,6 +17,8 @@ import { accountLabel, useSavedAccounts } from "../../saved-accounts";
 import { useWeakDevicePassword } from "../../weak-device-password";
 import type { Session } from "../../types";
 import { en, say, t } from "../../../../shared/i18n/core";
+import { recoveryKept } from "../../account-root";
+import { appShell, iPhoneApp } from "../../platform/shell";
 import "./account-dock.css";
 
 /**
@@ -44,6 +46,7 @@ export function AccountSecuritySettings({
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const privateSession = session?.vault.access ? session : null;
+  const kept = recoveryKept(privateSession?.vault);
   const persistent = usePersistentStorage();
   const { accounts } = useSavedAccounts();
   const account = accounts.find(
@@ -59,7 +62,8 @@ export function AccountSecuritySettings({
     try {
       await action();
     } catch (failure) {
-      setError(accountError(failure));
+      if (!(failure instanceof Error && failure.name === "AbortError"))
+        setError(accountError(failure));
     } finally {
       setWorking(false);
     }
@@ -125,24 +129,24 @@ export function AccountSecuritySettings({
                 <strong>{account.label}</strong>
                 <p>
                   {account.address
-                    ? t("{address} · open in this tab", {
-                        address: sealAddressLabel(account.address),
-                      })
-                    : t("Open in this tab")}
+                    ? appShell
+                      ? sealAddressLabel(account.address)
+                      : t("{address} · open in this tab", {
+                          address: sealAddressLabel(account.address),
+                        })
+                    : appShell
+                      ? t("Open")
+                      : t("Open in this tab")}
                 </p>
               </div>
             </div>
           )}
           <div className="setting-row">
             <div>
-              <strong>{t("Recovery file")}</strong>
-              <p
-                className={
-                  privateSession.vault.recoveryVerifiedAt
-                    ? undefined
-                    : "backup-outdated"
-                }
-              >
+              <strong>
+                {appShell ? t("Recovery words") : t("Recovery file")}
+              </strong>
+              <p className={kept ? undefined : "backup-outdated"}>
                 {privateSession.vault.recoveryVerifiedAt
                   ? t(
                       "Checked {age}. Your 24 words restore this account anywhere.",
@@ -152,26 +156,43 @@ export function AccountSecuritySettings({
                         ),
                       },
                     )
-                  : t(
-                      "Save and check your recovery file before your first deposit.",
-                    )}
+                  : kept
+                    ? t(
+                        "Saved {age}. Your 24 words restore this account anywhere.",
+                        {
+                          age: say(
+                            backupAge(privateSession.vault.recoverySavedAt!),
+                          ),
+                        },
+                      )
+                    : appShell
+                      ? t(
+                          "Save them as a PDF or copy them. They restore this account on any device.",
+                        )
+                      : t(
+                          "Save and check your recovery file before your first deposit.",
+                        )}
               </p>
             </div>
             <div className="account-setting-actions">
               <button
                 type="button"
-                className={`button ${privateSession.vault.recoveryVerifiedAt ? "secondary" : "primary"}`}
+                className={`button ${kept ? "secondary" : "primary"}`}
                 disabled={busy}
                 onClick={() => openPanel("recovery-file")}
               >
                 <Download size={15} />{" "}
-                {privateSession.vault.recoveryVerifiedAt
-                  ? t("Save or check again")
-                  : t("Save and check")}
+                {appShell
+                  ? kept
+                    ? t("Show or save again")
+                    : t("Back up")
+                  : kept
+                    ? t("Save or check again")
+                    : t("Save and check")}
               </button>
             </div>
           </div>
-          {persistent === false && (
+          {!appShell && persistent === false && (
             <p className="account-note" role="note">
               {t(
                 "This browser may clear SEAL’s data when it runs low on space. Your recovery file and encrypted backup still restore everything; installing SEAL as an app usually keeps the data.",
@@ -207,7 +228,8 @@ export function AccountSecuritySettings({
                 void run(() => downloadAccountFile(privateSession))
               }
             >
-              <Download size={15} /> {t("Download")}
+              <Download size={15} />{" "}
+              {appShell ? t("Save a copy") : t("Download")}
             </button>
           </div>
           <AutoBackupSettings
@@ -215,14 +237,40 @@ export function AccountSecuritySettings({
             openPanel={openPanel}
             disabled={busy}
           />
-          {account?.passkeyOnly ? (
+          {iPhoneApp() && account && (
+            <div className="setting-row">
+              <div>
+                <strong>{t("Account PIN")}</strong>
+                <p>
+                  {account.hasPin
+                    ? t(
+                        "Use your six-digit PIN if biometric unlock is unavailable.",
+                      )
+                    : t("Set a six-digit PIN for this account on your iPhone.")}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="button secondary"
+                disabled={busy}
+                onClick={() => openPanel("pin")}
+              >
+                {account.hasPin ? t("Change PIN") : t("Set up PIN")}
+              </button>
+            </div>
+          )}
+          {account?.hasPin ? null : account?.passkeyOnly ? (
             <div className="setting-row">
               <div>
                 <strong>{passkeyUnlockTitle()}</strong>
                 <p>
-                  {t(
-                    "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.",
-                  )}
+                  {appShell
+                    ? t(
+                        "Changing the faces or fingerprints enrolled on this device disables biometric unlock. Keep your 24 recovery words somewhere safe.",
+                      )
+                    : t(
+                        "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.",
+                      )}
                 </p>
               </div>
             </div>
@@ -232,15 +280,23 @@ export function AccountSecuritySettings({
                 <div>
                   <strong>{t("Device password")}</strong>
                   <p>
-                    {t(
-                      "Unlocks this browser’s copy only. Forgot it? Your recovery words set a new one.",
-                    )}
+                    {appShell
+                      ? t(
+                          "Only the password on this device changes. If you forget it, restore with your recovery words.",
+                        )
+                      : t(
+                          "Unlocks this browser’s copy only. Forgot it? Your recovery words set a new one.",
+                        )}
                   </p>
                   {weak && (
                     <p className="field-note setting-warning" role="status">
-                      {t(
-                        "Easy to guess. Change it: it guards your recovery words in this browser.",
-                      )}
+                      {appShell
+                        ? t(
+                            "This password is easy to guess. Choose a stronger one to protect your recovery words.",
+                          )
+                        : t(
+                            "Easy to guess. Change it: it guards your recovery words in this browser.",
+                          )}
                     </p>
                   )}
                 </div>
@@ -274,9 +330,13 @@ export function AccountSecuritySettings({
             <div>
               <strong id={`${id}-lock`}>{t("Auto-lock")}</strong>
               <p>
-                {t(
-                  "Locks after this long with no activity in any SEAL tab, and when you close the last one. A reload keeps it open.",
-                )}
+                {appShell
+                  ? t(
+                      "Locks when you quit SEAL or after this much time without activity.",
+                    )
+                  : t(
+                      "Locks after this long with no activity in any SEAL tab, and when you close the last one. A reload keeps it open.",
+                    )}
               </p>
             </div>
             <div
@@ -296,7 +356,11 @@ export function AccountSecuritySettings({
                       setAutoLockMinutes(choice);
                       setMinutes(choice);
                     } catch {
-                      setError(en("This browser couldn’t save the setting."));
+                      setError(
+                        appShell
+                          ? en("Couldn’t save this setting. Try again.")
+                          : en("This browser couldn’t save the setting."),
+                      );
                     }
                   }}
                 >
@@ -311,16 +375,18 @@ export function AccountSecuritySettings({
             <div>
               <strong>{t("Lock now")}</strong>
               <p>
-                {account?.passkeyOnly
-                  ? t("Closes the account at once, in every SEAL tab.")
-                  : name === undefined
-                    ? t(
-                        "Closes the account at once, in every SEAL tab. Unlock again with your device password.",
-                      )
-                    : t(
-                        "Closes {account} at once, in every SEAL tab. Unlock again with your device password.",
-                        { account: name },
-                      )}
+                {appShell
+                  ? t("Locks this account immediately on this device.")
+                  : account?.passkeyOnly
+                    ? t("Closes the account at once, in every SEAL tab.")
+                    : name === undefined
+                      ? t(
+                          "Closes the account at once, in every SEAL tab. Unlock again with your device password.",
+                        )
+                      : t(
+                          "Closes {account} at once, in every SEAL tab. Unlock again with your device password.",
+                          { account: name },
+                        )}
               </p>
             </div>
             <button
@@ -350,6 +416,26 @@ export function AccountSecuritySettings({
               <FileUp size={15} /> {t("Restore")}
             </button>
           </div>
+          {appShell && session && (
+            <div className="setting-row">
+              <div>
+                <strong>{t("Share to another device")}</strong>
+                <p>
+                  {t(
+                    "Moves this account to SEAL on your phone or another computer by QR codes, with no network. The other device chooses Receive from another device.",
+                  )}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="button secondary"
+                disabled={busy}
+                onClick={() => openPanel("share")}
+              >
+                <QrCode size={15} /> {t("Share")}
+              </button>
+            </div>
+          )}
         </>
       )}
       {error && (

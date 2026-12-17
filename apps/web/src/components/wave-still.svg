@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" preserveAspectRatio="none">
+  <defs>
+    <filter id="soft" x="-20%" y="-50%" width="140%" height="200%" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="34"/>
+    </filter>
+  </defs>
+  <g fill="none" stroke="#4499ec" filter="url(#soft)">
+    <path d="M-120 370 C250 115 410 580 705 368 S1010 205 1320 297" stroke-width="115" opacity=".2"/>
+    <path d="M-120 407 C246 152 404 632 710 407 S1010 241 1320 332" stroke-width="46" opacity=".54"/>
+    <path d="M-120 584 C258 360 522 900 792 573 S1174 512 1320 475" stroke-width="90" opacity=".18"/>
+  </g>
+</svg>

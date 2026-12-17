@@ -25,16 +25,21 @@ async function limitTicket(page: Page, book: boolean) {
   await page.setViewportSize({ width: 1100, height: HEIGHT });
   // The proof waits at its start: its worker's script never loads.
   await page.route("**/prover/*/stark-prover.js", () => {});
-  await fundedAccount(page, true);
+  await fundedAccount(page, { openOrder: true });
   await openPage(page, "Swap");
   const ticket = page.locator(".swap-page-ticket");
   await ticket.getByRole("button", { name: "Limit", exact: true }).click();
   await ticket.getByLabel("Swap amount", { exact: true }).fill("10");
   await ticket.getByLabel("Buy amount (minimum receive)").fill("9.9");
   const toggle = ticket.getByRole("button", { name: /^Order book and orders/ });
-  if (book) {
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  const depth = page.getByRole("complementary", { name: "Order book" });
+  await expect(depth).toBeVisible();
+  if (!book) {
     await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(depth).toHaveCount(0);
+  } else {
     const orders = page.getByRole("region", { name: "Your limit orders" });
     await expect(
       orders.getByRole("tab", { name: "Open orders (1)" }),
@@ -203,11 +208,13 @@ for (const book of [true, false])
       `${stage} review`,
       false,
     );
-    // One proof, the order's own: hold the note whole rather than split it first.
+    // No gas wallet. A relayer could split the note but cannot commit its
+    // new root, so only the reviewed whole-note path can reach the proof.
     const review = page.getByRole("dialog", { name: "Review limit order" });
-    await review
-      .getByRole("radio", { name: /^Hold the whole 25 USDC/ })
-      .check();
+    await expect(review.getByRole("radio")).toHaveCount(0);
+    await expect(review).toContainText("This limit order holds 25 USDC");
+    await expect(review).toContainText("Still spendable");
+    await expect(ticket).not.toContainText("2 private proofs");
     await ticket.getByRole("button", { name: "Place limit order" }).click();
     const placing = page.getByRole("dialog", { name: "Placing limit order" });
     await expect(

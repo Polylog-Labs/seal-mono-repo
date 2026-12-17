@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Check,
+  ChevronRight,
   Download,
   FileCheck2,
+  KeyRound,
   Printer,
   ShieldAlert,
 } from "lucide-react";
@@ -19,6 +21,7 @@ import {
 import { nextAccountName } from "../../account-names";
 import {
   deviceKeyFromPassword,
+  finishPinAccount,
   discardNewAccount,
   finishNewAccount,
   finishPasskeyAccount,
@@ -45,6 +48,16 @@ import {
   type NewPassword,
 } from "./PasswordFields";
 import type { DeviceKey } from "../../account-session";
+import { SetPin } from "./SetPin";
+import type { PinSetup } from "../../pin-unlock";
+import { appShell, iPhoneApp } from "../../platform/shell";
+import { RecoveryWordsSteps } from "./RecoveryWords";
+import {
+  OwnRecoveryWords,
+  RecoveryWordsEditor,
+  broughtWords,
+  savedAccountFor,
+} from "./OwnRecoveryWords";
 import { noteDevicePassword } from "../../weak-device-password";
 import { accountError, readRecoveryBytes } from "./account-actions";
 import {
@@ -79,7 +92,7 @@ export async function downloadRecoveryFile(session: Session, config: Config) {
   );
   // The browser cannot tell us whether the download finished. Check the actual
   // attachment locally before offering confirmation with the printed code.
-  downloadText(filename, pdf, "application/pdf");
+  await downloadText(filename, pdf, "application/pdf");
   if ((await readRecoveryFile(pdf)) !== phrase)
     throw new Error(
       "The recovery file couldn’t be checked. Download it again.",
@@ -101,18 +114,7 @@ export async function recordRecoverySaved(session: Session, savedAt: number) {
   }
 }
 
-/**
- * Optional after creation. The code lets people check their download without selecting a file
- * or entering any recovery words. Previously issued sheets still work through the file picker.
- */
-export function RecoveryFileSteps({
-  config,
-  session,
-  onBusy,
-  done,
-  later,
-  start = 0,
-}: {
+type RecoveryStepsProps = {
   config: Config;
   session: Session;
   onBusy: (busy: boolean) => void;
@@ -120,7 +122,29 @@ export function RecoveryFileSteps({
   /** Leave setup now; the deposit gate asks again. */
   later?: () => void;
   start?: 0 | 1;
-}) {
+};
+
+/**
+ * Both clients use the same PDF. In the app the account is kept locally and the
+ * person can also write down the words directly (RecoveryWords.tsx).
+ */
+export function RecoveryFileSteps(props: RecoveryStepsProps) {
+  if (appShell) return <RecoveryWordsSteps {...props} />;
+  return <RecoveryPdfSteps {...props} />;
+}
+
+/**
+ * Optional after creation. The code lets people check their download without selecting a file
+ * or entering any recovery words. Previously issued sheets still work through the file picker.
+ */
+function RecoveryPdfSteps({
+  config,
+  session,
+  onBusy,
+  done,
+  later,
+  start = 0,
+}: RecoveryStepsProps) {
   /** 2: the check passed; print the file and delete the download. */
   const [step, setStep] = useState<0 | 1 | 2>(start);
   const [working, setWorking] = useState("");
@@ -187,7 +211,7 @@ export function RecoveryFileSteps({
   const skip = later && (
     <button
       type="button"
-      className="button secondary full-width"
+      className={step === 0 ? "text-button" : "button secondary full-width"}
       disabled={!!working}
       onClick={later}
     >
@@ -197,11 +221,11 @@ export function RecoveryFileSteps({
   return (
     <>
       {step === 0 && (
-        <div className="account-step">
-          <span className="account-step-icon">
-            <Download size={22} />
-          </span>
-          <h3>{t("Save your recovery file")}</h3>
+        <div className="account-step recovery-step">
+          <h3>
+            <Download size={20} aria-hidden="true" />
+            {t("Save your recovery file")}
+          </h3>
           <p>
             {t(
               "This PDF contains your 24 recovery words. Save it before receiving money. You’ll need to check it before your first deposit.",
@@ -216,15 +240,18 @@ export function RecoveryFileSteps({
               />
             </span>
           </p>
-          <button
-            type="button"
-            className="button primary full-width"
-            disabled={!!working || session.locked}
-            onClick={download}
-          >
-            <Download size={16} /> {t("Save recovery file")}
-          </button>
-          {skip}
+          <div className="recovery-actions">
+            <button
+              type="button"
+              className="button primary full-width"
+              disabled={!!working || session.locked}
+              onClick={download}
+            >
+              <Download size={16} aria-hidden="true" />{" "}
+              {t("Save recovery file")}
+            </button>
+            {skip}
+          </div>
         </div>
       )}
       {step === 1 && (
@@ -407,6 +434,8 @@ export function RecoveryFileSteps({
 /** A new account is usable before its optional recovery check. */
 export function CreateAccountFlow({
   config,
+  editingWords,
+  setEditingWords,
   device,
   hasDevicePassword,
   mobilePasskeys,
@@ -415,8 +444,13 @@ export function CreateAccountFlow({
   onBusy,
   onCreated,
   done,
+  restore,
 }: {
   config: Config;
+  editingWords: boolean;
+  setEditingWords: (editing: boolean) => void;
+  /** Words brought at signup already have an account: restore it from them instead. */
+  restore?: (words: string) => void;
   /** The device password's key, held while an account is unlocked: nothing to type. */
   device: DeviceKey | null;
   /**
@@ -459,6 +493,32 @@ export function CreateAccountFlow({
   const session = created && open?.address === created.address ? open : created;
   const account = useRef<NewAccount | undefined>(undefined);
   useEffect(() => () => discardNewAccount(account.current), []);
+  /** The app's advanced signup: recovery words the person brings (OwnRecoveryWords.tsx). */
+  const [own, setOwn] = useState("");
+  const brought = appShell ? broughtWords(own) : {};
+  const ownInvalid = appShell && !!own.trim() && !brought.phrase;
+  /** The brought words already have a SEAL account: Restore keeps its history. */
+  const [existing, setExisting] = useState(false);
+  function changeWords(value: string) {
+    setOwn(value);
+    setExisting(false);
+    setError("");
+    setEditingWords(false);
+  }
+  /** Brought words with saved copies stop here, for Restore. */
+  async function freshForBrought() {
+    if (!brought.phrase) return true;
+    setWorking(en("Looking for an account with these words…"));
+    if (!(await savedAccountFor(config, brought.phrase))) return true;
+    setExisting(true);
+    return false;
+  }
+  /** Brought words are kept already: no reminder to save them. */
+  async function keepBrought(session: Session) {
+    if (!brought.phrase) return;
+    await recordRecoverySaved(session, Date.now()).catch(() => {});
+    setOwn("");
+  }
   // A cancelled second prompt can be retried with a fresh tap on iOS. Only
   // abandon an unsaved credential, never one that already protects a wallet.
   const waiting = useRef<RegisteredPasskey | undefined>(undefined);
@@ -470,21 +530,29 @@ export function CreateAccountFlow({
   useEffect(() => abandonPending, []);
   async function createWithPasskey() {
     if (working) return;
-    setWorking(en("Waiting for your passkey…"));
+    setWorking(
+      appShell
+        ? en("Waiting for Face ID or Touch ID…")
+        : en("Waiting for your passkey…"),
+    );
     setError("");
     onBusy(true);
     let made = waiting.current;
     waiting.current = undefined;
     try {
+      // Only the app takes brought words, and its Face ID prompt needs no fresh tap.
+      if (!made && !(await freshForBrought())) return;
       // Keep WebAuthn directly on the tap. No password, KDF or storage reads first.
       made ??= await registerPasskey(nextName);
       const { session, vaultKey } = await finishPasskeyAccount(
         config,
         nextName,
         made,
+        brought.phrase,
       );
       made = undefined;
       setPending(undefined);
+      await keepBrought(session);
       await onCreated(session, vaultKey);
       setCreated(session);
     } catch (failure) {
@@ -495,14 +563,40 @@ export function CreateAccountFlow({
         if (made) void forgetPasskeyCredential(made.credentialId);
         setPending(undefined);
         setError(
-          failure instanceof PasskeyUnsupportedError ||
-            failure instanceof PasskeyMismatchError
-            ? en(
-                "This passkey can’t unlock a wallet here. Use a device password instead.",
-              )
-            : accountError(failure),
+          appShell
+            ? accountError(failure)
+            : failure instanceof PasskeyUnsupportedError ||
+                failure instanceof PasskeyMismatchError
+              ? en(
+                  "This passkey can’t unlock a wallet here. Use a device password instead.",
+                )
+              : accountError(failure),
         );
       }
+    } finally {
+      setWorking("");
+      onBusy(false);
+    }
+  }
+  const usePin = iPhoneApp();
+  async function createWithPin(setup: PinSetup) {
+    if (working || ownInvalid) return;
+    setError("");
+    setWorking(en("Creating your account…"));
+    onBusy(true);
+    try {
+      if (!(await freshForBrought())) return;
+      const { session, vaultKey } = await finishPinAccount(
+        config,
+        nextName,
+        setup,
+        brought.phrase,
+      );
+      await keepBrought(session);
+      await onCreated(session, vaultKey);
+      setCreated(session);
+    } catch (failure) {
+      setError(accountError(failure));
     } finally {
       setWorking("");
       onBusy(false);
@@ -511,10 +605,37 @@ export function CreateAccountFlow({
   const showPasskey = !usePassword && (mobilePasskeys || pending);
   return (
     <div className="account-flow">
-      {!created && mobilePasskeys === undefined && !pending && (
+      {!created && usePin && (
+        <>
+          <div hidden={editingWords}>
+            <SetPin
+              disabled={!!working || ownInvalid || existing}
+              error={say(error)}
+              onConfirm={(setup) => void createWithPin(setup)}
+            >
+              <button
+                type="button"
+                className="pin-words-link"
+                disabled={!!working}
+                onClick={() => setEditingWords(true)}
+              >
+                {own ? <Check size={17} /> : <KeyRound size={17} />}
+                {own
+                  ? t("Using my recovery words")
+                  : t("Use my own recovery words")}
+                <ChevronRight size={16} />
+              </button>
+            </SetPin>
+          </div>
+          {editingWords && (
+            <RecoveryWordsEditor value={own} onApply={changeWords} />
+          )}
+        </>
+      )}
+      {!created && !usePin && mobilePasskeys === undefined && !pending && (
         <Working label={en("Waiting for your passkey…")} />
       )}
-      {!created && showPasskey && (
+      {!created && !usePin && showPasskey && (
         <div className="account-step account-passkey-signup">
           <span className="account-step-icon">
             <PasskeyIcon size={28} />
@@ -522,14 +643,19 @@ export function CreateAccountFlow({
           <p className="account-lede">
             {pending
               ? t("One more check: confirm the new passkey.")
-              : t(
-                  "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.",
-                )}
+              : appShell
+                ? t(
+                    "{method} unlocks SEAL on this device. Your 24 recovery words restore your account on another one.",
+                    { method: method ?? "Face ID" },
+                  )
+                : t(
+                    "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.",
+                  )}
           </p>
           <button
             type="button"
             className="button primary full-width"
-            disabled={!!working}
+            disabled={!!working || ownInvalid}
             onClick={() => void createWithPasskey()}
           >
             {pending ? t("Confirm") : passkeyLabel}
@@ -545,11 +671,11 @@ export function CreateAccountFlow({
               setError("");
             }}
           >
-            {t("Use device password")}
+            {appShell ? t("Use a password instead") : t("Use device password")}
           </button>
         </div>
       )}
-      {!created && !showPasskey && mobilePasskeys !== undefined && (
+      {!created && !usePin && !showPasskey && mobilePasskeys !== undefined && (
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -559,6 +685,8 @@ export function CreateAccountFlow({
             onBusy(true);
             void (async () => {
               try {
+                if (!(await freshForBrought())) return;
+                setWorking(en("Creating your account…"));
                 discardNewAccount(account.current);
                 const typed =
                   !device && asks === "current"
@@ -569,6 +697,7 @@ export function CreateAccountFlow({
                 const access = device ?? typed ?? chosen.password;
                 const pending = await prepareNewAccount(config, access, {
                   name: nextAccountName(await listAccountRecords()),
+                  phrase: brought.phrase,
                 });
                 account.current = pending;
                 const created = await finishNewAccount(pending);
@@ -578,6 +707,7 @@ export function CreateAccountFlow({
                 recordPasswordCheck(created.address);
                 account.current = undefined;
                 setCurrent("");
+                await keepBrought(created);
                 await onCreated(created, pending.rawKey, pending.device);
                 setCreated(created);
               } catch (failure) {
@@ -589,11 +719,6 @@ export function CreateAccountFlow({
             })();
           }}
         >
-          <p className="account-lede">
-            {t(
-              "No email or wallet needed. You can save your recovery file now or later.",
-            )}
-          </p>
           {asks === "nothing" && (
             <p className="account-lede">
               {t("Your device password will unlock this account.")}
@@ -620,7 +745,7 @@ export function CreateAccountFlow({
             <>
               <p className="account-lede">
                 {t(
-                  "This password unlocks SEAL in this browser. It can’t restore your account on another device.",
+                  "Choose a password just for SEAL on this device. Keep your 24 recovery words for other devices.",
                 )}
               </p>
               <DevicePasswordFields onChange={setChosen} disabled={!!working} />
@@ -628,7 +753,7 @@ export function CreateAccountFlow({
           )}
           <button
             className="button primary full-width"
-            disabled={!ready || !!working}
+            disabled={!ready || !!working || ownInvalid}
           >
             {t("Create account")}
           </button>
@@ -649,6 +774,36 @@ export function CreateAccountFlow({
           )}
         </form>
       )}
+      {appShell &&
+        !usePin &&
+        !created &&
+        mobilePasskeys !== undefined &&
+        !pending && (
+          <OwnRecoveryWords
+            value={own}
+            onChange={changeWords}
+            disabled={!!working}
+          />
+        )}
+      {!editingWords && existing && brought.phrase && !created && (
+        <div className="account-note" role="alert">
+          <p>
+            {t(
+              "These words already have a SEAL account. Restore it, to keep its payments and history.",
+            )}
+          </p>
+          {restore && (
+            <button
+              type="button"
+              className="button secondary full-width"
+              disabled={!!working}
+              onClick={() => restore(brought.phrase!)}
+            >
+              {t("Restore with these words")}
+            </button>
+          )}
+        </div>
+      )}
       {session && (
         <RecoveryFileSteps
           config={config}
@@ -659,7 +814,7 @@ export function CreateAccountFlow({
         />
       )}
       {working && <Working label={working} />}
-      {error && (
+      {!usePin && error && (
         <p className="form-error" role="alert">
           {say(error)}
         </p>

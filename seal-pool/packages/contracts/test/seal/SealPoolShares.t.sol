@@ -167,10 +167,10 @@ contract SealPoolSharesTest is SealPoolBase {
             uint256 debit = (paid * 1e27 + idx - 1) / idx;
             assertLe(debit, scaled);
             uint256 fee = (r >> 128) % (paid / 2 + 1);
-            uint256 before = token.balanceOf(bob);
+            uint256 bobBefore = token.balanceOf(bob);
             uint256 feeBefore = token.balanceOf(relayer);
             withdraw(id, minted, bob, relayer, fee);
-            uint256 net = token.balanceOf(bob) - before;
+            uint256 net = token.balanceOf(bob) - bobBefore;
             assertLe(net + fee, paid);
             assertEq(token.balanceOf(relayer) - feeBefore, fee);
             assertGe(aToken.scaledBalanceOf(address(pool)), scaled - debit);

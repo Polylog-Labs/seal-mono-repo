@@ -1,7 +1,13 @@
 import { en } from "../../shared/i18n/core";
 import { initializeAccountStorage } from "./account-storage";
 import { scopeAccountKeyCache } from "./account-key-cache";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { Config, Session } from "./types";
 import {
   openSavedAccount,
@@ -24,6 +30,7 @@ import {
 import {
   openPrivateAccount,
   openWithDeviceKey,
+  openWithPasskey,
   readAccessRecord,
   renamePrivateAccount,
 } from "./private-account";
@@ -54,6 +61,34 @@ import {
   watchActivity,
 } from "./account-session";
 import { persistStorage } from "./browser-support";
+import { awaitingFirstFrame } from "./platform/FirstFrame";
+import { untilAborted } from "./until-aborted";
+
+/** Identify a single saved Face ID account before revealing the interface.
+ * Merely checking availability must never start a biometric prompt. */
+async function launchAccount(config: Config, accounts: SavedAccount[]) {
+  if (import.meta.env.VITE_SHELL !== "app") return;
+  const selected = selectedAccount(config);
+  const account =
+    accounts.length === 1
+      ? accounts[0]
+      : accounts.find(
+          (entry) =>
+            selected?.kind === "private" && entry.id === selected.address,
+        );
+  if (!account) return;
+  const record = await readAccessRecord(account.id);
+  if (!record?.passkey && !record?.pin) return;
+  const native = await import("./platform/native");
+  if ((await native.nativeInfo()).os !== "ios") return;
+  const status = record.passkey
+    ? await native.biometricStatus().catch(() => null)
+    : null;
+  const passkey =
+    status?.ready && status.method === "Face ID" ? record.passkey : undefined;
+  if (passkey || record.pin)
+    return { id: account.id, passkey, hasPin: !!record.pin };
+}
 
 /** How often an open account checks that its unlock still counts (the auto-lock delay, a Lock elsewhere). */
 const UNLOCK_CHECK_MS = 15_000;
@@ -84,6 +119,9 @@ export function useAccountAccess(
   const current = useRef<Session | null>(null);
   const generation = useRef(0);
   const opening = useRef(false);
+  const launch = useRef(!location.hash && !location.search);
+  const [pinOnLaunch, setPinOnLaunch] = useState<string>();
+  const [faceIdPending, setFaceIdPending] = useState(false);
   const paused = useRef(false);
   const handoffChannel = useRef<BroadcastChannel | null>(null);
   const canYieldRef = useRef(canYield);
@@ -265,6 +303,48 @@ export function useAccountAccess(
         setSession(next);
         return;
       }
+      if (attempt !== generation.current) return;
+      // Only the first local read can prompt. A cancellation, explicit lock,
+      // focus change or return from Sandbox must never trigger a second prompt.
+      const first = launch.current;
+      launch.current = false;
+      if (
+        import.meta.env.VITE_SHELL === "app" &&
+        first &&
+        list.length &&
+        awaitingFirstFrame()
+      ) {
+        // Bound device discovery, never the person's time to answer Face ID.
+        const account = await untilAborted(
+          launchAccount(config, list),
+          AbortSignal.timeout(1500),
+        ).catch(() => undefined);
+        if (attempt !== generation.current) return;
+        if (account?.hasPin && !account.passkey) setPinOnLaunch(account.id);
+        if (account?.passkey && awaitingFirstFrame() && !document.hidden) {
+          setFaceIdPending(true);
+          try {
+            const result = await openWithPasskey(
+              config,
+              account.id,
+              account.passkey,
+            );
+            if (attempt !== generation.current) {
+              result.vaultKey.fill(0);
+              result.session.releaseLock?.();
+              return;
+            }
+            await opened(result.session, result.vaultKey);
+            return;
+          } catch {
+            // Never put up a second Face ID sheet when the PIN page appears.
+            if (account.hasPin && attempt === generation.current)
+              setPinOnLaunch(account.id);
+          } finally {
+            setFaceIdPending(false);
+          }
+        }
+      }
       // Local test personas keep their device-held key (local chains only).
       const persona = config.local ? selectedAccount(config) : null;
       if (
@@ -302,13 +382,21 @@ export function useAccountAccess(
       if (mounted.current && attempt !== generation.current && !current.current)
         queueMicrotask(() => retryLatest.current());
     }
-  }, [config, setSession, refreshAccounts]);
+  }, [config, setSession, refreshAccounts, opened]);
+  useLayoutEffect(() => {
+    retryLatest.current = () => void retry();
+  }, [retry]);
+  // A relayer answering in the background updates the configuration, even
+  // after the account is on screen. Keep the local account and its lock
+  // alive across discovery. Reopen only when its deployment or endpoints
+  // change, and use the latest configuration on focus and on return.
   useEffect(() => {
     mounted.current = true;
     watchActivity();
     // A StrictMode remount reopens from the key still held in memory.
     paused.current = false;
-    void retry();
+    const show = () => retryLatest.current();
+    show();
     const hide = (next: AccountAccessState = "closed") => {
       generation.current++;
       current.current?.releaseLock?.();
@@ -318,7 +406,6 @@ export function useAccountAccess(
       setState(next);
     };
     const leave = () => hide();
-    const show = () => void retry();
     // Leaving the page (a reload, a navigation, the back/forward cache) closes the account here
     // and drops the key from memory (account-session); the next load asks the other tabs and the
     // unlock worker for it, while the person is still around.
@@ -334,8 +421,15 @@ export function useAccountAccess(
       window.removeEventListener("pageshow", show);
       window.removeEventListener("focus", show);
     };
-  }, [retry]);
-  retryLatest.current = () => void retry();
+  }, [
+    config.chainId,
+    config.deploymentId,
+    config.pool,
+    config.local,
+    config.preview,
+    config.rpcUrl,
+    config.relayerUrl,
+  ]);
   // Every place that names an account knows which one is open here. Its profile (main address
   // and identicon) is saved for when it is locked.
   useEffect(() => {
@@ -560,6 +654,9 @@ export function useAccountAccess(
   );
   return {
     session,
+    faceIdPending,
+    pinOnLaunch,
+    setPinOnLaunch,
     setSession,
     opened,
     switchTo,

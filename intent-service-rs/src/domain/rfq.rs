@@ -302,11 +302,14 @@ pub fn last_look(quoted: U256, fresh: U256, tolerance_bps: u32) -> bool {
 // HTTP messages.
 
 /// One quoted pair, from the taker's side: she sells `sellPosition` and receives `buyPosition`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Pair {
     pub sell_position: B256,
     pub buy_position: B256,
+    /// Optional sell-share limit for a position with a different unit scale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_shares: Option<String>,
 }
 
 /// A hosted maker, as `GET /relay/rfq/makers` lists it.

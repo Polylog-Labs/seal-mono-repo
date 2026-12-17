@@ -10,6 +10,8 @@ import { RequestLinkResult } from "../components/RequestLinkResult";
 import { CopyButton } from "../components/CopyButton";
 import { transferFilename } from "../files";
 import type { Config } from "../types";
+import { appShell } from "../platform/shell";
+import { GitHubLink } from "../components/GitHubLink";
 import { XLink } from "../components/XLink";
 import { illustrations } from "../../../shared/illustrations";
 import { useEffect, useRef, useState } from "react";
@@ -535,7 +537,10 @@ export function PreviewDialog({
           <button className="button primary full-width" onClick={onClose}>
             {t("Back to account")} <ArrowRight size={17} />
           </button>
-          <XLink />
+          <div className="social-links">
+            <XLink />
+            {!appShell && <GitHubLink />}
+          </div>
         </div>
       ) : kind === "receive" ? (
         <div className="transfer-receive">

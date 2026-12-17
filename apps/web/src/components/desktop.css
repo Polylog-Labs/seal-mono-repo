@@ -1,0 +1,367 @@
+/* Shared by the desktop site and the Mac app. Narrow windows keep a compact
+   toolbar before switching to the same tab bar as an iPhone. */
+@media (min-width: 761px) {
+  :root:has(.app-shell[data-layout="desktop"]) {
+    --sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --display: var(--sans);
+    --nav-height: 58px;
+    font-family: var(--sans);
+  }
+  .app-shell[data-layout="desktop"] {
+    --page-top: 20px;
+    --sidebar: 202px;
+  }
+  .mac-sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 41;
+    display: flex;
+    flex-direction: column;
+    width: var(--sidebar);
+    padding: 0 12px 14px;
+    background: color-mix(in srgb, var(--surface-soft) 74%, var(--bg));
+    border-right: 1px solid var(--border);
+    overflow-y: auto;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .sidebar-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 66px;
+    margin-bottom: 12px;
+  }
+  .mac-sidebar .brand {
+    gap: 8px;
+    padding-inline-start: 10px;
+  }
+  .mac-sidebar .sidebar-toggle {
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    color: var(--muted);
+  }
+  .mac-sidebar .sidebar-toggle:hover {
+    background: var(--blue-soft);
+    color: var(--blue);
+  }
+  .mac-sidebar .brand > span {
+    font:
+      800 26px/1 "Manrope",
+      var(--sans);
+    letter-spacing: -0.07em;
+  }
+  .mac-sidebar .brand > .seal-avatar,
+  .mac-sidebar .brand img {
+    width: 34px;
+    height: 34px;
+  }
+  .mac-sidebar > div {
+    display: grid;
+    gap: 3px;
+    margin-bottom: 15px;
+  }
+  .mac-sidebar > div + div {
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  .mac-sidebar .nav-item {
+    gap: 10px;
+    width: 100%;
+    min-height: 36px;
+    padding: 7px 10px;
+    font: 500 14px/1.3 var(--sans);
+    color: var(--text);
+    white-space: normal;
+    overflow-wrap: anywhere;
+    box-shadow: none;
+  }
+  .mac-sidebar .sidebar-docs {
+    text-decoration: none;
+  }
+  .sidebar-docs span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .sidebar-docs span svg {
+    color: var(--muted);
+  }
+  .mac-sidebar .nav-item > svg {
+    flex: none;
+    color: var(--blue);
+    stroke-width: 1.8;
+  }
+  .mac-sidebar .nav-item:hover {
+    background: color-mix(in srgb, var(--text) 5%, transparent);
+  }
+  .mac-sidebar .nav-item.active {
+    background: color-mix(in srgb, var(--blue) 13%, transparent);
+    color: var(--blue-strong);
+    font-weight: 650;
+  }
+  .mac-sidebar .nav-item.active::before {
+    content: none;
+  }
+  .mac-sidebar > .mac-settings {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    margin: auto 0 0;
+  }
+  .app-shell .mac-sidebar + .main-column {
+    margin-left: var(--sidebar);
+    width: calc(100% - var(--sidebar));
+  }
+  .app-shell .mac-sidebar + .main-column .topbar.topnav {
+    padding: 0 24px;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg);
+  }
+  .mac-sidebar + .main-column .topbar.topnav::before {
+    content: none;
+  }
+  /* Keep demo funds distinct from a live network. */
+  .mac-sidebar + .main-column .network-tag:has(.network-logo-sandbox) {
+    gap: 6px;
+    padding-inline: 11px;
+    border-radius: 20px;
+    border: 1px solid color-mix(in srgb, #e7aa1a 42%, transparent);
+    color: #854900;
+    background: #fff4d6;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: normal;
+    & .network-logo-sandbox {
+      display: block;
+      width: 17px;
+      height: 17px;
+    }
+    & .network-logo-sandbox ~ .network-logo {
+      display: none;
+    }
+    & .network-chevron {
+      color: inherit;
+    }
+    &:is(:hover, [aria-expanded="true"]) {
+      border-color: currentColor;
+    }
+  }
+  [data-theme="blue"]
+    .mac-sidebar
+    + .main-column
+    .network-tag:has(.network-logo-sandbox) {
+    color: #ffd783;
+    background: #382e1d;
+  }
+  .mac-sidebar + .main-column .topnav-title {
+    position: static;
+    clip-path: none;
+    width: auto;
+    height: auto;
+    margin: 0;
+    font: 650 19px/1.2 var(--sans);
+    letter-spacing: -0.02em;
+    text-overflow: ellipsis;
+  }
+  .mac-sidebar + .main-column .app-body > main {
+    padding-inline: 24px;
+  }
+  .app-shell[data-layout="desktop"] .storage-reminder {
+    position: static;
+    box-shadow: none;
+    width: auto;
+    margin-block: 16px;
+  }
+  .app-shell[data-layout="desktop"] .overview-top > .balance-card {
+    min-height: 0;
+    padding: 22px 24px 18px;
+    background:
+      linear-gradient(125deg, #142d4c, #0d1a2f 76%) padding-box,
+      var(--card-edge-gradient) border-box;
+    box-shadow: none;
+  }
+  .app-shell[data-layout="desktop"] .balance-label {
+    margin-top: 20px;
+  }
+  /* Keep a single inset around the card. Extra height belongs between the
+     balance and the metrics, including when a neighbouring card is taller. */
+  .app-shell[data-layout="desktop"] .overview-top > [data-overview-balance] {
+    padding-block: 24px;
+    & .balance-card-spacer {
+      flex-basis: clamp(34px, 10px + 4.8vh, 66px);
+    }
+    & .yield-disclosure {
+      margin-bottom: 0;
+    }
+    & .balance-card-bottom:last-child {
+      padding-bottom: 0;
+    }
+  }
+  .app-shell[data-layout="desktop"] .balance-card-bottom {
+    margin-top: 20px;
+    padding-block: 15px 12px;
+  }
+  .app-shell[data-layout="desktop"] .balance-card-spacer {
+    flex-basis: 0;
+  }
+  .app-shell[data-layout="desktop"] .overview-top .peace-text .text-button {
+    white-space: normal;
+    text-align: start;
+  }
+  .app-shell[data-layout="desktop"] .orders-empty {
+    padding-block: 20px;
+  }
+  /* The toolbar, sidebar and asset rows already offer these actions. Only
+     reserve a second column for a message that needs attention. */
+  .app-shell[data-layout="desktop"]
+    .overview-top
+    > .peace-card[data-all-clear] {
+    display: none;
+  }
+  .app-shell[data-layout="desktop"]
+    .overview-top:not(
+      :has(> .account-intro, > .peace-card:not([data-all-clear]))
+    ) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "balance";
+  }
+}
+
+/* The setup or unlock form takes the invitation's place. Keep the sidebar
+   and account card in the same coordinates while a panel opens and closes. */
+@media (min-width: 1021px) {
+  .app-shell[data-layout="desktop"]
+    .app-body:has(> main .overview-top :is(.balance-locked, .balance-welcome)) {
+    --account-panel: clamp(360px, 34vw, 440px);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) var(--account-panel);
+    grid-template-rows: auto 1fr auto;
+    column-gap: 22px;
+    padding: var(--page-top) 24px 0;
+    max-width: 1480px;
+    min-height: calc(100dvh - var(--nav-height));
+    margin-inline: auto;
+
+    /* Main spans the page. The dock shares the middle row with the cards,
+       so a tall form can push the footer down without moving it sideways. */
+    & > main {
+      container-type: normal;
+      grid-area: 1 / 1 / -1 / -1;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: subgrid;
+      align-items: start;
+      align-self: stretch;
+      min-height: 0;
+      padding: 0;
+    }
+    & .overview-top {
+      grid-row: 2;
+      grid-template-columns: minmax(0, 1fr) var(--account-panel);
+      grid-template-areas: "balance privacy";
+      gap: 22px;
+      align-items: start;
+    }
+    & > main > footer {
+      grid-row: 3;
+    }
+    & .overview-top > :is(.balance-card, .peace-card, .account-intro) {
+      min-height: 310px;
+    }
+    & .balance-card:has(.balance-locked) {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+    & .peace-card .peace-text {
+      width: 100%;
+      padding: 24px;
+    }
+    & .peace-card h2 {
+      max-width: none;
+      font-size: 25px;
+      letter-spacing: -0.03em;
+      margin-top: 0;
+    }
+    & .peace-card p {
+      max-width: 37ch;
+    }
+    & .peace-card .privacy-mascot {
+      position: static;
+      display: block;
+      align-self: flex-end;
+      width: 100px;
+      height: 100px;
+      margin: auto 12px 4px auto;
+    }
+    & > .side-dock {
+      grid-area: 2 / 2;
+      width: 100%;
+      padding: 0;
+      animation: none;
+    }
+    &:has(> .side-dock > .dock-panel:not([hidden])) {
+      & .overview-top > :is(.peace-card, .account-intro),
+      &
+        .balance-card:has(.balance-welcome-art)
+        :is(.balance-welcome, .earning-status) {
+        display: none;
+      }
+    }
+  }
+}
+
+/* A docked sheet never changes the user's sidebar preference. */
+@media (min-width: 1021px) {
+  .app-shell[data-layout="desktop"][data-sidebar="collapsed"] {
+    --sidebar: 72px;
+    & .mac-sidebar .nav-item,
+    & .sidebar-header {
+      justify-content: center;
+      width: 100%;
+      padding-inline: 0;
+    }
+    & .mac-sidebar .nav-item span,
+    & .mac-sidebar .brand > span:not(.seal-avatar) {
+      display: none;
+    }
+    & .mac-sidebar .brand {
+      padding-inline: 0;
+    }
+    & .mac-sidebar > .mac-settings {
+      grid-template-columns: 1fr;
+      justify-items: center;
+    }
+  }
+
+  /* The address already has a slot beside Receive. Let the QR renderer
+     choose whole device pixels per module within a smaller square. */
+  .app-shell[data-layout="desktop"] .transfers-page {
+    & .shield-dock .modal.position-receive-dialog {
+      padding: 18px 20px;
+    }
+    & .position-receive-dialog .address-qr {
+      width: min(100%, clamp(224px, 31vh, 288px));
+      justify-self: center;
+      gap: 5px;
+      margin-inline: auto;
+    }
+    & .position-receive-dialog .receive-addresses,
+    & .position-receive-dialog .receive-share {
+      gap: 10px;
+    }
+  }
+}
+@media (min-width: 1021px) and (max-width: 1600px) {
+  .app-shell[data-layout="desktop"]
+    .app-body:has(.dock-panel:not([hidden]))
+    > main
+    .overview-top:has(> .peace-card:not([data-all-clear])):not(
+      :has(.balance-locked)
+    ) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "balance" "privacy";
+  }
+}

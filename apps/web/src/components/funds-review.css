@@ -62,6 +62,11 @@
   min-width: 0;
   text-align: left;
 }
+.review-withdrawal-address {
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  user-select: all;
+}
 .review-payment-address {
   display: grid;
   justify-items: start;
@@ -524,9 +529,9 @@
   color: var(--danger-text, #7a271a);
 }
 .recipient-checks .recipient-caution {
-  border-color: var(--warning-border, #fec84b);
-  background: var(--warning-surface, #fffaeb);
-  color: var(--warning-text, #7a2e0e);
+  border-color: var(--account-warn-edge, #fec84b);
+  background: var(--account-warn-soft, #fffaeb);
+  color: var(--account-warn, #7a2e0e);
 }
 .recipient-acknowledge {
   display: flex;

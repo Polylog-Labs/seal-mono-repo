@@ -1,16 +1,20 @@
 /* Account flows in the side dock and the account settings section.
    Colours come from the theme tokens, so both themes follow automatically. */
 .account-dock,
-.account-security {
-  --account-warn: #a5640c;
-  --account-warn-soft: #fff6e6;
-  --account-warn-edge: #f2d9a8;
+.account-security,
+.recovery-notice,
+.recipient-checks {
+  --account-warn: #785500;
+  --account-warn-soft: #fff9dc;
+  --account-warn-edge: #e8c44a;
 }
 [data-theme="blue"] .account-dock,
-[data-theme="blue"] .account-security {
-  --account-warn: #f2b45a;
-  --account-warn-soft: #2a1f0e;
-  --account-warn-edge: #5a4320;
+[data-theme="blue"] .account-security,
+[data-theme="blue"] .recovery-notice,
+[data-theme="blue"] .recipient-checks {
+  --account-warn: #ffda70;
+  --account-warn-soft: #2b2618;
+  --account-warn-edge: #7d6525;
 }
 
 .account-flow,
@@ -30,9 +34,16 @@
   color: var(--text);
   font-weight: 600;
 }
-.account-flow .account-warning,
-.account-flow .account-warning strong {
-  color: var(--danger-text);
+.recovery-step .account-warning,
+.recovery-notice[role="alert"] {
+  background: var(--account-warn-soft);
+  border-color: var(--account-warn-edge);
+}
+.recovery-step .account-warning,
+.account-flow .recovery-step .account-warning strong,
+.recovery-notice[role="alert"] > svg,
+.recovery-notice[role="alert"] strong {
+  color: var(--account-warn);
 }
 .account-flow .account-lede {
   font-size: 13px;
@@ -51,6 +62,26 @@
   border-radius: 12px;
   background: var(--blue-soft);
   color: var(--blue);
+}
+.restore-instructions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.restore-instructions .account-step-icon {
+  flex-shrink: 0;
+}
+.recovery-phrase-field {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.recovery-phrase-field textarea {
+  min-width: 0;
+  font-weight: 400;
+  line-height: 1.5;
 }
 .account-flow .button {
   min-height: 44px;
@@ -453,6 +484,111 @@
 .unlock-help strong {
   color: var(--text);
 }
+.own-recovery-words {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.own-recovery-words > button {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  font: inherit;
+  color: var(--blue);
+  font-weight: 600;
+  cursor: pointer;
+}
+.own-recovery-words > button svg {
+  flex-shrink: 0;
+}
+.own-recovery-words label {
+  display: grid;
+  gap: 8px;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+}
+.own-recovery-words textarea {
+  font: 500 14px/1.5 var(--sans);
+}
+.account-flow .own-recovery-words > p {
+  margin: 10px 0 0;
+}
+.words-editor h3:focus {
+  outline: none;
+}
+.words-entry {
+  min-width: 0;
+  display: grid;
+  padding: 16px 18px 4px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--input);
+}
+.words-entry:focus-within {
+  border-color: var(--blue);
+}
+.words-entry-bar,
+.words-entry-bar > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.words-entry-bar {
+  justify-content: space-between;
+}
+.words-entry[data-valid] [role="status"] {
+  color: var(--green);
+}
+.words-editor .words-entry textarea {
+  padding: 12px 0;
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  box-shadow: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--text);
+  font:
+    400 17px/1.55 system-ui,
+    sans-serif;
+}
+.words-entry textarea[data-concealed] {
+  -webkit-text-security: disc;
+}
+.words-editor .words-entry .text-button {
+  justify-self: end;
+  min-height: 44px;
+  padding: 0 4px;
+  font-size: 15px;
+}
+.account-flow .words-hint p {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.words-hint svg {
+  flex: none;
+  margin-top: 2px;
+}
+.words-hint .form-error {
+  margin-bottom: 10px;
+  color: var(--danger-text);
+}
 .unlock-or {
   display: flex;
   align-items: center;
@@ -557,14 +693,6 @@ main > .recovery-notice {
   align-self: flex-start;
   color: var(--blue);
 }
-.recovery-notice[role="alert"] {
-  background: var(--danger-surface);
-  border-color: var(--danger-border);
-}
-.recovery-notice[role="alert"] > svg,
-.recovery-notice[role="alert"] strong {
-  color: var(--danger-text);
-}
 .recovery-notice > div {
   flex: 1 1 190px;
   min-width: 0;
@@ -602,4 +730,209 @@ main > .recovery-notice {
   min-height: 48px;
   border-radius: 15px;
   font-size: 16px;
+}
+
+@media (min-width: 761px) {
+  .account-dock .recovery-step {
+    margin-top: 14px;
+  }
+}
+.recovery-step h3 {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+}
+.recovery-step h3 svg {
+  flex: none;
+  color: var(--blue);
+}
+.recovery-step .account-warning svg {
+  flex: none;
+  margin-top: 2px;
+}
+.recovery-words-panel {
+  container-type: inline-size;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--input);
+}
+.recovery-words {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(var(--word-rows), auto);
+  grid-auto-flow: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.recovery-words li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.recovery-word-number {
+  flex: none;
+  min-width: 2ch;
+  color: var(--muted);
+  font: 500 11px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+/* Never cut a recovery word short: narrow panels shrink the tiles, then go to two columns. */
+.recovery-word {
+  color: var(--text);
+  font: 600 14px/1.2 var(--sans);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  user-select: text;
+}
+.recovery-words-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.recovery-words-head > span {
+  order: -1;
+  flex: 1 1 125px;
+  padding-inline: 4px;
+}
+.recovery-words-head:has([aria-expanded="false"]) {
+  gap: 3px;
+  text-align: center;
+}
+.recovery-words-head > [aria-expanded="false"] + span {
+  order: 0;
+  flex-basis: 100%;
+  padding-bottom: 5px;
+}
+.recovery-words-head + .recovery-words {
+  margin-top: 10px;
+}
+.recovery-words-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--blue);
+  font: 600 13px/1.3 var(--sans);
+}
+.recovery-words-toggle svg {
+  flex: none;
+}
+.recovery-words-head .recovery-words-toggle[aria-expanded="false"] {
+  width: 100%;
+  min-height: 44px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 15px;
+}
+.recovery-words-toggle:hover {
+  background: var(--blue-soft);
+}
+.recovery-actions {
+  display: grid;
+  gap: 8px;
+}
+.recovery-actions .text-button {
+  justify-self: center;
+}
+.account-flow .recovery-pdf-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--green);
+}
+.account-flow .recovery-pdf-note span {
+  overflow-wrap: anywhere;
+}
+@container (max-width: 380px) {
+  .recovery-words {
+    gap: 5px;
+  }
+  .recovery-words li {
+    gap: 6px;
+    padding: 7px 7px;
+  }
+  .recovery-word-number {
+    font-size: 10px;
+  }
+  .recovery-word {
+    font-size: 13px;
+  }
+}
+@container (max-width: 346px) {
+  .recovery-words {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(var(--narrow-word-rows), auto);
+  }
+}
+
+@media (max-width: 760px) {
+  .recovery-notice {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    padding: 14px;
+    border-radius: 16px;
+    font-size: 14px;
+  }
+  .recovery-notice p {
+    font-size: 13px;
+  }
+  .recovery-notice .button {
+    grid-column: 1 / -1;
+    min-height: 44px;
+    font-size: 14px;
+    border-radius: 12px;
+  }
+  .account-dock .account-flow .account-lede {
+    font-size: 15px;
+    line-height: 1.45;
+  }
+  .account-dock .secret-field > label,
+  .account-dock .account-flow .text-button,
+  .account-dock .own-recovery-words > button {
+    font-size: 14px;
+  }
+  .account-dock .secret-input input {
+    min-height: 48px;
+    background: var(--surface);
+    border-radius: 13px;
+  }
+  .account-dock .account-flow .button.primary {
+    min-height: 48px;
+    font-size: 16px;
+    border-radius: 14px;
+  }
+  .account-dock .recovery-step {
+    gap: 12px;
+  }
+  .account-dock .recovery-step > p {
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .account-dock .recovery-step .account-warning,
+  .account-dock .recovery-step .field-note {
+    font-size: 13px;
+  }
+  .account-dock .account-flow .text-button,
+  .recovery-words-toggle,
+  .wallet-export-key-toggle .text-button {
+    min-height: 44px;
+  }
 }

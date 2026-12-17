@@ -106,11 +106,20 @@ export async function recipientWarnings(
   if (kind === "withdraw" && provider)
     try {
       const code = await provider.getCode(target);
-      if (code && code !== "0x")
+      // EIP-7702 stores a three-byte marker and exactly one delegate address on an EOA.
+      // Other code can also belong to a smart wallet. Neither proves token support.
+      if (/^0xef0100[0-9a-f]{40}$/i.test(code))
+        warnings.push({
+          level: "caution",
+          message: en(
+            "This account delegates to a smart contract. Check that the recipient expects this delegation before withdrawing.",
+          ),
+        });
+      else if (code && code !== "0x")
         warnings.push({
           level: "warning",
           message: en(
-            "This address is a contract, not a wallet. Tokens sent to a contract that can’t move them are lost; send only if you know it accepts this token.",
+            "This address has contract code. Confirm it can receive and transfer this token, or your funds could be lost.",
           ),
         });
     } catch {

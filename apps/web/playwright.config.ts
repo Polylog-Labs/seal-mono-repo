@@ -3,7 +3,7 @@ const baseURL = process.env.SEAL_TEST_URL || "http://127.0.0.1:5173";
 export default defineConfig({
   testDir: "./e2e",
   testMatch: "*.spec.ts",
-  testIgnore: "preview.spec.ts",
+  testIgnore: ["preview.spec.ts", "apple-*.spec.ts"],
   fullyParallel: false,
   workers: 1,
   timeout: 300_000,

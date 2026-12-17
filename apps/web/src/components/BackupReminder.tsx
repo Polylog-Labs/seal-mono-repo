@@ -1,19 +1,6 @@
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
-import {
-  CloudUpload,
-  FileDown,
-  FolderOpen,
-  Info,
-  Share,
-  X,
-} from "lucide-react";
+import { CloseLabel } from "./CloseLabel";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { CloudUpload, FileDown, FolderOpen, Info, Share } from "lucide-react";
 import {
   forgetBackupRecord,
   hasRecoveryContent,
@@ -24,6 +11,7 @@ import {
   chooseBackupFolder,
   folderBackupSupported,
 } from "../account-folder-backup";
+import { appShell } from "../platform/shell";
 import { useBackupNeed } from "../backup-need";
 import { browserNotice, type BrowserNotice } from "../browser-support";
 import { downloadAccountFile, accountError } from "./account/account-actions";
@@ -51,7 +39,7 @@ function store(key: string, value: string) {
 }
 
 /**
- * One quiet reminder over the page, never in it: pages keep their places. It asks for a fresh
+ * Ask for a fresh
  * account file when the account holds something a restore from the words alone could miss and
  * no backup holds it as it is now, in any browser. "Later" hides it until the account changes
  * again. In a WebKit tab (Safari, any iPhone browser) the wording is firmer and offers the Home
@@ -100,16 +88,14 @@ export function BackupReminder({
     );
   if (notice && !tipDismissed)
     return (
-      <Floating
+      <Reminder
         className="webkit-notice"
         label={t("Browser storage notice")}
         role="complementary"
       >
         <Info size={16} aria-hidden="true" className="webkit-notice-icon" />
         <div className="webkit-notice-body">
-          <p>
-            {say(notice.message)} <HomeScreenSteps notice={notice} />
-          </p>
+          {say(notice.message)} <HomeScreenSteps notice={notice} />
         </div>
         <button
           type="button"
@@ -120,9 +106,9 @@ export function BackupReminder({
             store(TIP_DISMISSED, String(Date.now()));
           }}
         >
-          <X size={16} aria-hidden="true" />
+          <CloseLabel size={16} dismiss />
         </button>
-      </Floating>
+      </Reminder>
     );
   return null;
 }
@@ -144,7 +130,8 @@ function BackupCard({
 }) {
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
-  const folder = folderBackupSupported();
+  // App copies are automatic. Only browsers offer a folder picker.
+  const folder = !appShell && folderBackupSupported();
   async function run(action: () => Promise<void>) {
     if (working) return;
     setWorking(true);
@@ -167,7 +154,7 @@ function BackupCard({
       })
     : t("No backup from this device yet.");
   return (
-    <Floating
+    <Reminder
       className="backup-nudge"
       label={t("Backup reminder")}
       role="status"
@@ -175,7 +162,7 @@ function BackupCard({
       <FileDown size={18} aria-hidden="true" />
       <div className="backup-nudge-text">
         <strong>{t("Back up your account file")}</strong>
-        <p>
+        <div className="backup-nudge-message">
           {when}{" "}
           {notice ? (
             <>
@@ -191,7 +178,7 @@ function BackupCard({
           ) : (
             t("It restores payments the chain alone can’t.")
           )}
-        </p>
+        </div>
         {error && <p className="backup-nudge-error">{say(error)}</p>}
         <div className="backup-nudge-actions">
           <button
@@ -200,7 +187,11 @@ function BackupCard({
             disabled={working}
             onClick={() => void run(() => downloadAccountFile(session))}
           >
-            {working ? t("Saving…") : t("Download")}
+            {working
+              ? t("Saving…")
+              : appShell
+                ? t("Save a copy")
+                : t("Download")}
           </button>
           {folder ? (
             <button
@@ -241,7 +232,7 @@ function BackupCard({
           </button>
         </div>
       </div>
-    </Floating>
+    </Reminder>
   );
 }
 
@@ -296,12 +287,8 @@ function HomeScreenSteps({ notice }: { notice: BrowserNotice }) {
   );
 }
 
-/**
- * Fixed over the page: bottom right on wide screens, just above the bottom navigation on a phone.
- * Its height is published as `--storage-reminder-space`, so a ticket's pinned action can rise
- * above it while it shows.
- */
-function Floating({
+/** In the page on phones and Mac, floating in the bottom corner on desktop web. */
+function Reminder({
   className,
   label,
   role,
@@ -312,28 +299,9 @@ function Floating({
   role: "status" | "complementary";
   children: ReactNode;
 }) {
-  const ref = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const root = document.documentElement.style;
-    const measure = () =>
-      root.setProperty(
-        "--storage-reminder-space",
-        element.offsetHeight ? `${element.offsetHeight + 8}px` : "0px",
-      );
-    measure();
-    const resize = new ResizeObserver(measure);
-    resize.observe(element);
-    return () => {
-      resize.disconnect();
-      root.removeProperty("--storage-reminder-space");
-    };
-  }, []);
   const Tag = role === "status" ? "div" : "aside";
   return (
     <Tag
-      ref={ref as never}
       className={`storage-reminder ${className}`}
       role={role === "status" ? "status" : undefined}
       aria-label={label}

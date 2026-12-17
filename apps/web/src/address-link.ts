@@ -1,10 +1,10 @@
 import { looksLikeSealAddress, parsePaymentAddress } from "./files";
-import { appLinkPath } from "./network";
+import { appLinkPath, shareBase } from "./network";
 
 function sendLink(address: string, base: string) {
   // No deployment: the address works on every network, so the sender pays on
   // whichever network they are using.
-  const url = new URL("/", base);
+  const url = new URL("/", shareBase(base));
   url.hash = `send=${address}`;
   return url.href;
 }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useBinancePrices } from "./binance-prices";
+import { fetchBinancePrices, useBinancePrices } from "./binance-prices";
+import { appShell } from "./platform/shell";
 import { priceSource, usePriceSource } from "./price-preferences";
 import { onchainPriceMemory, useOnchainPrices } from "./onchain-prices";
 import type { Config } from "./types";
@@ -89,6 +90,12 @@ export async function fetchUsdPrices(
 ): Promise<UsdPrices> {
   if (priceSource() === "onchain")
     return chainId === undefined ? {} : onchainPriceMemory(chainId);
+  // There is no hosted /api/market in the installed app. Use the same
+  // on-chain fallback for gas estimates as for the portfolio below.
+  if (appShell) {
+    const fallback = chainId === undefined ? {} : onchainPriceMemory(chainId);
+    return { ...fallback, ...(await fetchBinancePrices(force)) };
+  }
   if (pendingPrices) return pendingPrices;
   if (!force && Date.now() < nextPriceRequest) return priceMemory;
   pendingPrices = (async () => {
@@ -135,8 +142,9 @@ const withEth = (prices: UsdPrices): UsdPrices =>
  * chain through its RPC and never contacts Binance or SEAL's price feed. */
 export function useUsdPrices(enabled: boolean, config?: Config) {
   const onchain = usePriceSource() === "onchain";
+  const feed = !onchain && !appShell;
   const fast = useBinancePrices(enabled && !onchain);
-  const chain = useOnchainPrices(enabled && onchain, config);
+  const chain = useOnchainPrices(enabled && !feed, config);
   const fastPrices = fast.prices;
   const chainPrices = chain.prices;
   const [prices, setPrices] = useState<UsdPrices>(() =>
@@ -145,7 +153,7 @@ export function useUsdPrices(enabled: boolean, config?: Config) {
   const [loading, setLoading] = useState(enabled);
   const feedRefresh = useRef<() => void>(() => {});
   useEffect(() => {
-    if (!enabled || onchain) return;
+    if (!enabled || !feed) return;
     let closed = false;
     const refresh = async (force = false) => {
       setLoading(true);
@@ -167,27 +175,38 @@ export function useUsdPrices(enabled: boolean, config?: Config) {
       feedRefresh.current = () => {};
       clearInterval(timer);
     };
-  }, [enabled, onchain]);
+  }, [enabled, feed]);
   const combined = useMemo(
     () =>
-      withEth(onchain ? chainPrices : mergeMarketQuotes(prices, fastPrices)),
-    [onchain, chainPrices, prices, fastPrices],
+      withEth(
+        feed
+          ? mergeMarketQuotes(prices, fastPrices)
+          : { ...chainPrices, ...fastPrices },
+      ),
+    [feed, chainPrices, prices, fastPrices],
   );
   const refreshChain = chain.refresh,
     refreshFast = fast.refresh;
   /** Asks the chosen source again now, past its usual interval: a held quote has aged. */
   const refresh = useCallback(() => {
-    if (onchain) refreshChain();
-    else {
-      refreshFast();
-      feedRefresh.current();
-    }
-  }, [onchain, refreshChain, refreshFast]);
+    if (feed) feedRefresh.current();
+    else refreshChain();
+    if (!onchain) refreshFast();
+  }, [feed, onchain, refreshChain, refreshFast]);
+  const unlisted = useMemo(
+    () =>
+      feed
+        ? FEED_UNLISTED
+        : onchain
+          ? chain.unlisted
+          : chain.unlisted.filter((symbol) => !fastPrices[symbol]),
+    [feed, onchain, chain.unlisted, fastPrices],
+  );
   return {
     prices: combined,
-    loading: onchain ? enabled && !Object.keys(chainPrices).length : loading,
+    loading: feed ? loading : enabled && !Object.keys(combined).length,
     /** Held tokens the chosen source has no price for at all: left out of totals, and named. */
-    unlisted: onchain ? chain.unlisted : FEED_UNLISTED,
+    unlisted,
     refresh,
   };
 }

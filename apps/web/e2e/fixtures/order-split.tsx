@@ -99,8 +99,6 @@ function Fixture() {
       added,
       network,
     });
-  const noteFor = (sentence?: string) =>
-    sentence ? `${sentence} ${orderNote}` : orderNote;
   // One stable choice, as the app's review keeps it.
   const [choice] = useState(
     () =>
@@ -113,8 +111,7 @@ function Fixture() {
           review: {
             terms: terms(way.terms, way.network, way.relayFee),
             proofNote: way.proofNote,
-            noteTip: !way.note,
-            note: noteFor(way.note),
+            note: way.note,
           },
         })),
         onChange: (id: string) => {
@@ -196,9 +193,9 @@ function Fixture() {
                 preparation.network,
                 preparation.relayFee,
               ),
-              noteTip: !preparation.note,
+              noteTip: orderNote,
               caption: "At 1 USDC = 1.001 USDT or better",
-              note: noteFor(preparation.note),
+              note: preparation.note,
               proofNote: preparation.proofNote,
               choice,
               summaryTitle: "Order terms",

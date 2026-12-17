@@ -3,7 +3,7 @@
 //! order. Generic over the child relation ([`Child`]: AIR, statement size, padding); the one
 //! child is [`Transact`], the default.
 //!
-//! Layers for `S` slots (a power of two, [`SLOTS`] in production), each pinned to its child's
+//! Layers for `S` slots (a power of two, [`SETTLEMENT_SLOTS`] for Ethereum), each pinned to its child's
 //! key:
 //! * L1: `S/2` × [`TrustedPreparedAggregation`] of two client proofs (uni-STARK, `InnerCfg`,
 //!   pinned AIR and config) into a Poseidon outer proof (`OuterCfg`);
@@ -57,9 +57,10 @@ use p3_recursion::{
 use p3_symmetric::CryptographicHasher;
 use seal_core::config::P100;
 
-/// Slots in a production batch (docs/SPEC.md §B.4: 8 transact slots fit the 2^24
-/// transaction gas cap, 16 do not).
+/// Default capacity of the native benchmark and Rust reference fixture.
 pub const SLOTS: usize = 8;
+/// Capacity of the on-chain Ethereum settlement circuit, including padding.
+pub const SETTLEMENT_SLOTS: usize = 16;
 /// Root statement: the keccak-256 digest as little-endian 16-bit limbs.
 pub const DIGEST_LIMBS: usize = 16;
 
@@ -89,14 +90,20 @@ const fn fri(log_blowup: usize, num_queries: usize, max_log_arity: usize, pow: u
     }
 }
 
-/// Production parameters (docs/SPEC.md §A.3): ≥ 100 proven bits per layer by Plonky3's
-/// estimator (approximate for multi-table proofs; see `shape::proven_bits`).
-pub const P100_BATCH: BatchParams = BatchParams {
-    inner: fri(P100.log_blowup, 22, P100.max_log_arity, P100.query_pow_bits),
-    outer: fri(4, 48, 3, 16),
-    root: fri(8, 20, 3, 24),
-    root_alu_lanes: 2,
-};
+/// The Ethereum 16-slot profile. Admission and the browser use only the inner parameters.
+pub const P100_BATCH: BatchParams = p100_for_slots(SETTLEMENT_SLOTS);
+
+/// Select by circuit capacity, never by the number of active withdrawals.
+/// The 8-slot Rust reference key keeps its original 20-query root.
+pub const fn p100_for_slots(slots: usize) -> BatchParams {
+    let queries = if slots == SETTLEMENT_SLOTS { 22 } else { 20 };
+    BatchParams {
+        inner: fri(P100.log_blowup, 22, P100.max_log_arity, P100.query_pow_bits),
+        outer: fri(4, 48, 3, 16),
+        root: fri(8, queries, 3, 24),
+        root_alu_lanes: 2,
+    }
+}
 
 /// Small parameters for tests only (low security, fast).
 pub const TEST_BATCH: BatchParams = BatchParams {
@@ -1503,7 +1510,112 @@ mod tests {
         }
     }
 
-    fn check_compiled_l1_pair_and_k_statements(p: BatchParams) {
+    // Hash only the fixed preprocessing, in instance/row/column order. No
+    // witness or proof bytes enter this fingerprint.
+    fn check_root_tables(
+        verifier: &CircuitVerifier<KeccakStark>,
+        data: &CircuitProverData<KeccakStark>,
+    ) {
+        use sha3::{Digest, Keccak256};
+
+        let geometry = [
+            (2048, 7),
+            (128, 2),
+            (65536, 33),
+            (16384, 62),
+            (4096, 12),
+            (1, 17),
+        ];
+        let prep = &verifier
+            .common_data()
+            .preprocessed
+            .as_ref()
+            .unwrap()
+            .instances;
+        assert_eq!(prep.len(), geometry.len());
+        let mut hash = Keccak256::new();
+        for (index, (height, width)) in geometry.into_iter().enumerate() {
+            let meta = prep[index].as_ref().unwrap();
+            assert_eq!((1usize << meta.degree_bits, meta.width), (height, width));
+            let table = committed_selectors(verifier, data, index);
+            assert_eq!((table.height(), table.width()), (height, width));
+            for row in 0..height {
+                for value in table.row_slice(row).unwrap().iter() {
+                    hash.update(value.as_canonical_u32().to_le_bytes());
+                }
+            }
+        }
+        assert_eq!(
+            format!("{:x}", hash.finalize()),
+            "d6a92350b7ae7fcdfb86739cac01d8c1a7c621d5a7cb3c8abb07a9cc2593e973"
+        );
+    }
+
+    // Continue from the same K trace used by the pair checks. Verify each
+    // proof against the independently computed digest of all sixteen slots.
+    fn check_production_root(
+        aggregator: &Aggregator<Transact>,
+        k: OneToOne,
+        trace: Traces<EF>,
+        digest: &[F],
+        expected_key: &[u8],
+    ) {
+        let OneToOneProver::Outer(prover) = &k.prep else {
+            panic!("expected K");
+        };
+        let (proof, data) = prover.prove_with_legacy_data(&trace).unwrap();
+        let child = k.outer_verifier();
+        let sink = trace
+            .non_primitive_trace::<StatementTrace<F>>(&NpoTypeId::statement())
+            .unwrap();
+        let addresses: Vec<_> = sink
+            .input_wids
+            .iter()
+            .map(|id| id.base_field_index::<F, 5>())
+            .collect();
+        let index = child.statement_layout().table_instance().unwrap();
+        check_statement_selectors(&committed_selectors(&child, &data, index), &addresses);
+        child.verify(&proof, digest).unwrap();
+        drop((k, trace, data));
+
+        let wrap = aggregator.make_wrap(child.clone(), &proof, digest).unwrap();
+        let wrapped = wrap.verifier();
+        let RecursionOutput(wproof, data) = wrap
+            .prove(TrustedPreparedInput::BatchStark {
+                proof: &proof,
+                statement: digest,
+            })
+            .unwrap();
+        let (circuit, result) = wrap.compiled_verifier();
+        check_reexport_wiring(circuit, result, &child, &wrapped, &data);
+        wrapped.verify(&wproof, digest).unwrap();
+        drop((wrap, child, proof, data));
+
+        let root = aggregator
+            .make_root(wrapped.clone(), &wproof, digest)
+            .unwrap();
+        let verifier = root.keccak_verifier();
+        let key = crate::evm::RootKey::new(&verifier, &aggregator.params.root);
+        assert!(
+            key.to_bytes() == expected_key,
+            "regenerated root16.key differs"
+        );
+        let trace = root.run(&wproof, digest, &[]).unwrap();
+        let OneToOneProver::Keccak(prover) = &root.prep else {
+            panic!("expected R");
+        };
+        let (proof, data) = prover.prove_with_legacy_data(&trace).unwrap();
+        let ids = check_reexport_wiring(&root.circuit, &root.result, &wrapped, &verifier, &data);
+        let sink = trace
+            .non_primitive_trace::<StatementTrace<F>>(&NpoTypeId::statement())
+            .unwrap();
+        assert_eq!(sink.input_wids, ids);
+        assert_eq!(sink.values, digest);
+        verifier.verify(&proof, digest).unwrap();
+        check_root_tables(&verifier, &data);
+    }
+
+    fn check_compiled_l1_pair_and_k_statements(p: BatchParams, mut expected_key: Option<&[u8]>) {
         use p3_circuit::ops::keccak_perm::KeccakF1600Trace;
         use p3_circuit::ops::{NpoTypeId, StatementTrace};
 
@@ -1611,7 +1723,8 @@ mod tests {
                 statement.input_wids,
                 keccak.operations.last().unwrap().output_wids[..DIGEST_LIMBS]
             );
-            assert_eq!(statement.values, statement_digest(&left.slots));
+            let digest = statement_digest(&left.slots);
+            assert_eq!(statement.values, digest);
 
             // Keep the verified child proof and digest fixed and swap two
             // distinct rows. run uses K's circuit without a native slot check.
@@ -1620,18 +1733,33 @@ mod tests {
             first.swap_with_slice(&mut tail[..Transact::SLOT_PV]);
             assert_ne!(swapped, left.slots);
             assert!(k.run(&left.proof, &left.statement, &swapped).is_err());
+
+            if slots == SETTLEMENT_SLOTS
+                && let Some(key) = expected_key.take()
+            {
+                check_production_root(&aggregator, k, trace, &digest, key);
+            }
         }
+        assert!(expected_key.is_none(), "did not check the production root");
     }
 
     #[test]
     fn compiled_l1_pair_and_k_statements_follow_slot_order() {
-        check_compiled_l1_pair_and_k_statements(TEST_BATCH);
+        check_compiled_l1_pair_and_k_statements(TEST_BATCH, None);
     }
 
     #[test]
-    #[ignore = "builds L1, pair and K circuits with the production parameters"]
+    #[ignore = "rebuilds the production recursion path through the 16-slot root"]
     fn production_l1_pair_and_k_statements_follow_slot_order() {
-        check_compiled_l1_pair_and_k_statements(P100_BATCH);
+        assert_eq!(SETTLEMENT_SLOTS, 16);
+        assert_eq!(P100_BATCH.root.num_queries, 22);
+        assert_eq!(P100_BATCH.root.query_pow_bits, 24);
+        let key = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key"
+        ))
+        .unwrap();
+        check_compiled_l1_pair_and_k_statements(P100_BATCH, Some(&key));
     }
 
     #[test]

@@ -1,3 +1,12 @@
+import { untilAborted } from "./until-aborted";
+
+/** The optional batch quote starts alongside the direct quote. Once the
+ * direct fee is validated, allow only a short extra wait for the comparison.
+ * A late result cannot change the review or the chosen settlement method. */
+export function optionalBatchQuote<T>(quote: Promise<T>) {
+  return untilAborted(quote, AbortSignal.timeout(900)).catch(() => undefined);
+}
+
 /**
  * When an order's review waits for the account to sync.
  *
@@ -48,7 +57,12 @@ export function reviewSyncPlan({
  */
 export function notesSignature(read: {
   available: bigint;
-  plan?: { leaves?: readonly bigint[]; held: bigint; resplit?: boolean };
+  plan?: {
+    leaves?: readonly bigint[];
+    held: bigint;
+    resplit?: boolean;
+    route?: string;
+  };
 }) {
   return JSON.stringify([
     read.available.toString(),
@@ -57,6 +71,7 @@ export function notesSignature(read: {
           (read.plan.leaves ?? []).map(String),
           read.plan.held.toString(),
           read.plan.resplit === true,
+          read.plan.route,
         ]
       : null,
   ]);

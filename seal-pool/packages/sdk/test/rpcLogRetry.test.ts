@@ -1,5 +1,60 @@
 import { expect, it, vi } from "vitest";
-import { isRpcLogHeadLag, retryRpcLogHeadLag } from "../src/rpcLogRetry.js";
+import {
+  isRpcLogHeadLag,
+  retryRpcLogHeadLag,
+  isRpcReadHeadLag,
+  retryRpcReadHeadLag,
+} from "../src/rpcLogRetry.js";
+
+const missing = { code: -32000, message: "block not found: 0xbc6fa8" };
+
+it("recovers a payment review when the requested block reaches the node on the second read", async () => {
+  vi.useFakeTimers();
+  try {
+    const read = vi
+      .fn()
+      .mockRejectedValueOnce(missing)
+      .mockResolvedValue("0x01");
+    const result = retryRpcReadHeadLag("eth_call", read);
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(result).resolves.toBe("0x01");
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(isRpcReadHeadLag("eth_getLogs", { info: { error: missing } })).toBe(
+      true,
+    );
+    expect(
+      isRpcReadHeadLag("eth_getBlockByNumber", {
+        error: { message: "header not found" },
+      }),
+    ).toBe(true);
+    expect(isRpcLogHeadLag("eth_call", missing)).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("never replays a broadcast, a revert or an unrelated error for a missing block", async () => {
+  for (const [method, error] of [
+    ["eth_sendTransaction", missing],
+    ["eth_sendRawTransaction", missing],
+    ["eth_estimateGas", missing],
+    ["wallet_sendCalls", missing],
+    ["eth_call", { ...missing, code: 3 }],
+    ["eth_call", { ...missing, data: "0xdecafbad" }],
+    [
+      "eth_call",
+      { ...missing, message: "execution reverted: block not found" },
+    ],
+    [
+      "eth_call",
+      { ...missing, message: "block not found: invalid block range" },
+    ],
+  ] as const) {
+    const read = vi.fn().mockRejectedValue(error);
+    await expect(retryRpcReadHeadLag(method, read)).rejects.toBe(error);
+    expect(read).toHaveBeenCalledTimes(1);
+  }
+});
 
 const lag = {
   code: -32000,

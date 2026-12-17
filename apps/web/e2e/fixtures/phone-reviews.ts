@@ -28,13 +28,8 @@ import { navigateMobile } from "../mobile-navigation";
 import { testXWingKey } from "../../test-support/xwing-key";
 
 /**
- * Every action's review on a phone (review-actions-phone.spec.ts, and on iPhone Safari
- * review-actions-iphone.spec.ts): its primary action and its ✕ are in reach, on screen, below the
- * header, above the bottom navigation, nothing over their centre; a tap on the ✕ returns to the
- * ticket or form with what was entered; and a tap on the primary starts the action. A review has no
- * Cancel: its ✕ closes it. A review takes the page's place in the dock on a phone, so a swap, limit
- * order or private quote, submitted from the ticket's button beside the review on a wide screen,
- * once showed only Cancel; and a long review scrolled its ✕ out of sight.
+ * On phones, Back and the primary action stay within reach above the tab bar.
+ * Back returns to the ticket or form with its original entries intact.
  *
  * The mock Sepolia pool behind an intercepted RPC, holding 25 USDC of the account's; a relayer that
  * quotes every operation; a maker that answers private quotes; a wallet that never signs. Nothing is
@@ -284,11 +279,24 @@ async function browserWallet(context: BrowserContext) {
 }
 
 /**
- * An unlocked account holding 25 USDC of idle USDC, on the phone's Overview. Its recovery file is
- * saved and checked, as deposits need. With `openOrder`, it also has one open limit order, of
+ * An unlocked account holding 25 USDC, idle unless an Aave rate is supplied. By default its
+ * recovery file has been checked. With `openOrder`, it also has one open limit order, of
  * 5 USDC for USDT, in its Open orders (fixtures/funded-account.ts).
  */
-export async function fundedAccount(page: Page, openOrder = false) {
+export async function fundedAccount(
+  page: Page,
+  {
+    openOrder = false,
+    incomingDocument = false,
+    aaveAprBps,
+    recoveryChecked = true,
+  }: {
+    openOrder?: boolean;
+    incomingDocument?: boolean;
+    aaveAprBps?: number;
+    recoveryChecked?: boolean;
+  } = {},
+) {
   await page.route("**/api/market?kind=prices", (route) =>
     route.fulfill({
       json: {
@@ -305,14 +313,34 @@ export async function fundedAccount(page: Page, openOrder = false) {
   await relayer(page);
   await installPool(page, deployment);
   const commitment = await page.evaluate(
-    async ({ config, position, order }) => {
+    async ({
+      config,
+      position,
+      shares,
+      recoveryChecked,
+      order,
+      incomingDocument,
+    }) => {
       const path = "/e2e/fixtures/funded-account.ts";
-      const { fundedAccountFixture } = await import(/* @vite-ignore */ path);
-      return fundedAccountFixture(config, position, "25000000", true, order);
+      const { fundedAccountFixture, paymentDocumentFixture } = await import(
+        /* @vite-ignore */ path
+      );
+      if (incomingDocument)
+        return paymentDocumentFixture(config, position, shares);
+      return fundedAccountFixture(
+        config,
+        position,
+        shares,
+        recoveryChecked,
+        order,
+      );
     },
     {
+      incomingDocument,
       config: { ...deployment, rpcUrl },
-      position: position("USDC", "idle").id,
+      position: position("USDC", aaveAprBps === undefined ? "idle" : "aave").id,
+      shares: aaveAprBps === undefined ? "25000000" : "25000000000000",
+      recoveryChecked,
       order: openOrder
         ? {
             buyPosition: position("USDT", "idle").id,
@@ -324,13 +352,26 @@ export async function fundedAccount(page: Page, openOrder = false) {
   );
   // The orders layout test places a second limit order without a connected wallet.
   // Its funds must already have a committed root to reach the proof panel.
-  await fundedSealPool(page, deployment, BigInt(commitment), undefined, {
-    committed: openOrder,
-  });
+  const pool = await fundedSealPool(
+    page,
+    deployment,
+    BigInt(commitment),
+    undefined,
+    {
+      committed: openOrder,
+      aaveAprBps,
+    },
+  );
   await chain(page);
   await page.reload();
+  if (incomingDocument)
+    await expect(
+      page.getByText("Open your account to import this payment."),
+    ).toBeVisible();
   await unlockAccount(page, FIXTURE_PASSWORD);
+  if (incomingDocument) return pool;
   await expect(page.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
+  return pool;
 }
 
 /** The shell's dock: on a phone, a page of its own in the page's place. */
@@ -383,19 +424,18 @@ const scrollDock = (page: Page, to: "top" | "end") =>
     element.scrollTop = to === "top" ? 0 : element.scrollHeight;
   }, to);
 
-/** A review's ✕, in its header: the only way back, now that a review has no Cancel. */
+/** The page's Back button or a desktop panel's close button. */
 export const closeButton = (review: Locator) =>
-  review.getByRole("button", { name: "Close dialog", exact: true });
+  review.getByRole("button", { name: /^(Back|Close dialog)$/ });
 
-/** No review offers a Cancel (or Edit details) that only closes it: its ✕ does that. */
+/** A second way to return to the form would duplicate the header action. */
 export const noCancel = (review: Locator) =>
   expect(
     review.getByRole("button", { name: /^(Cancel|Edit details)$/ }),
   ).toHaveCount(0);
 
 /**
- * On each phone: the review's primary action and its ✕ are in reach as the review opens, and
- * still once its end is scrolled to (the ✕ pinned at the top, the primary above the navigation).
+ * Both the primary action and Back stay in reach at either end of a phone review.
  */
 async function reviewInReach(
   page: Page,
@@ -411,7 +451,7 @@ async function reviewInReach(
     for (const at of ["top", "end"] as const) {
       await scrollDock(page, at);
       await inReach(confirm, `${size}, ${at}: the primary action`);
-      await inReach(close, `${size}, ${at}: the ✕`);
+      await inReach(close, `${size}, ${at}: Back`);
     }
   }
 }
@@ -472,11 +512,11 @@ async function swapTicket(
   return ticket;
 }
 
-/** The Swap page's ticket, as the review's ✕ leaves it. */
+/** The Swap page's ticket, after returning from review. */
 const swapPage = (page: Page) => page.locator(".swap-page-ticket");
 
 /**
- * Each action's review, opened on a phone; its primary action; and, once its ✕ has closed it, the
+ * Each action's review, opened on a phone; its primary action; and, after tapping Back, the
  * ticket or form it came from with what was entered still there (`kept`), which opens it again.
  */
 const actions: Record<
@@ -578,7 +618,7 @@ const actions: Record<
     async open(page) {
       await openAssetAction(page, "USDC", "Withdraw");
       const panel = reviewPanel(page, "Withdraw");
-      await panel.getByLabel("Amount in position shares").fill("10");
+      await panel.getByLabel("Amount to receive").fill("10");
       await panel.getByText("Choose a wallet").click();
       await panel.getByRole("button", { name: "Another address" }).click();
       await panel
@@ -592,9 +632,7 @@ const actions: Record<
     async kept(page) {
       // Back to the Withdraw panel, where the review was.
       const panel = reviewPanel(page, "Withdraw");
-      await expect(panel.getByLabel("Amount in position shares")).toHaveValue(
-        "10",
-      );
+      await expect(panel.getByLabel("Amount to receive")).toHaveValue("10");
       await expect(panel).toContainText(/dEaD/i);
       await panel.getByRole("button", { name: "Review withdrawal" }).click();
       return reviewPanel(page, "Review withdrawal");
@@ -703,7 +741,7 @@ export async function openReview(
 
 /**
  * Opens `action`'s review on the first of `phones` and checks it on each. Scrolled to its end, a
- * tap on its ✕ returns to the ticket or form with what was entered; from there the review opens
+ * tap on Back returns to the ticket or form with what was entered; from there the review opens
  * again, and a tap on its primary starts the action.
  */
 export async function checkReview(
@@ -724,7 +762,7 @@ export async function checkReview(
   await shot("");
   await noCancel(review);
   await reviewInReach(page, review, primary, phones);
-  // Scrolled to its end on the last phone, the title and ✕ still at the top.
+  // Scrolled to its end on the last phone, the title and Back still at the top.
   await shot("-end");
   const close = closeButton(review);
   await (hasTouch ? close.tap() : close.click());

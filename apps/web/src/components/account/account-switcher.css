@@ -71,7 +71,7 @@
   display: grid;
   flex: 1 1 auto;
   justify-items: start;
-  gap: 3px;
+  gap: 6px;
   min-width: 0;
 }
 .card-top .account-switcher h2 {
@@ -82,6 +82,7 @@
 .account-switcher-trigger {
   display: inline-flex;
   align-items: center;
+  min-height: 26px;
   gap: 4px;
   /* The padding pokes out past the text's edge, so the hover fits around it. */
   max-width: calc(100% + 14px);
@@ -121,38 +122,77 @@
   outline: 2px solid #a5cafd;
   outline-offset: 1px;
 }
+.card-top .account-switcher > .copy-control {
+  display: flex;
+  align-items: start;
+  min-width: 0;
+  margin: 0;
+}
+.card-top .account-switcher .copy-feedback {
+  margin: 0;
+  font-size: 13px;
+  color: #d6e6fc;
+}
+.card-top:has(.account-switcher .copy-manual) {
+  align-items: flex-start;
+}
 .card-top .account-switcher-address {
   display: flex;
   align-items: center;
-  gap: 2px;
-  min-height: 22px;
+  gap: 6px;
+  min-height: 26px;
   margin: 0;
+  color: #bad1ee;
   font-size: 12px;
 }
 .card-top .account-switcher-address > span {
   display: inline;
   margin: 0;
+  color: inherit;
   font-size: inherit;
+  overflow-wrap: anywhere;
 }
-.account-switcher-copy {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 22px;
-  padding: 0;
+.card-top .account-switcher-copy {
+  max-width: calc(100% + 14px);
+  margin: -2px -7px;
+  padding: 2px 7px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: none;
-  color: #98b5d8;
+  font-family: inherit;
   cursor: pointer;
 }
-.account-switcher-copy:hover {
+.account-switcher-copy > svg {
+  flex: none;
+}
+.card-top .account-switcher-copy:hover {
   background: #ffffff12;
   color: #fff;
 }
 .account-switcher-copy:focus-visible {
   outline: 2px solid #a5cafd;
   outline-offset: 0;
+}
+@media (max-width: 760px), (pointer: coarse) {
+  /* Two adjacent 44pt rows. Use the space above the name and below the
+     address so the targets meet without overlapping or moving the balance. */
+  .account-switcher {
+    gap: 0;
+  }
+  .account-switcher-trigger {
+    min-height: 44px;
+    margin-block: -15px 0;
+    padding-block: 15px 4px;
+    vertical-align: top;
+  }
+  .card-top .account-switcher-copy {
+    min-height: 44px;
+    margin-block: 0 -15px;
+    padding-block: 4px 15px;
+  }
+  .card-top .account-switcher .copy-feedback:not(:empty) {
+    margin-top: 15px;
+  }
 }
 
 /* The dropdown: every account on this device, then a new or an existing one. */

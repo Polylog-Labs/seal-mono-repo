@@ -194,7 +194,10 @@ const seal = (key: string) => /^seal[:.-]/.test(key);
 // These storage fixtures contain placeholder values, not decryptable account records.
 function verified(ids: string[]) {
   const verification = new RemovalVerification(ids);
-  vi.spyOn(verification, "consume").mockResolvedValue(undefined);
+  vi.spyOn(verification, "consume").mockResolvedValue({
+    credentials: [],
+    pins: [],
+  });
   return verification;
 }
 
@@ -291,10 +294,7 @@ it("starting the app deletes the keys no account could be removed by", () => {
     "seal:withdraw-destinations:sandbox",
     `seal:transfer-delivery:v2:${config.chainId}:${config.pool}:https://relayer.example:0123456789abcdef:fedcba9876543210`,
   ];
-  const current = [
-    `seal:backup-due:${A}`,
-    "seal:language",
-  ];
+  const current = [`seal:backup-due:${A}`, "seal:language"];
   for (const key of [...retired, ...current]) localStorage.setItem(key, "{}");
   forgetRetiredKeys();
   expect(keys(localStorage).sort()).toEqual([...current].sort());

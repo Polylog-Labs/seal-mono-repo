@@ -1,6 +1,6 @@
 //! Compare the published numbers with the release AIRs and keys. Keep this outside
 //! the sources pinned by the browser prover. See docs/hash-based/SOUNDNESS.md §5.
-use seal_agg::batch::{Aggregator, P100_BATCH};
+use seal_agg::batch::{Aggregator, P100_BATCH, p100_for_slots};
 use seal_agg::child::{Child, Transact};
 use seal_agg::evm::RootKey;
 use seal_agg::shape::{key_tables, rigorous_bits};
@@ -122,7 +122,6 @@ fn client_profiles() {
 #[test]
 #[ignore = "rebuilds both production padding towers"]
 fn settlement_profiles() {
-    let p = P100_BATCH;
     let c = client(inner(), false, Count::Dkt26);
     for (slots, bytes) in [
         (
@@ -137,6 +136,7 @@ fn settlement_profiles() {
             .as_slice(),
         ),
     ] {
+        let p = p100_for_slots(slots);
         let agg = Aggregator::<Transact>::new(p, slots, Transact::padding_proof(&p)).unwrap();
         let key = RootKey::new(&agg.root_verifier(), &p.root);
         assert!(key.to_bytes() == bytes, "{slots}-slot key changed");
@@ -157,7 +157,7 @@ fn settlement_profiles() {
                 let key = match layer {
                     "L2–L4" => "L2, L3, L4".to_owned(),
                     "K" => format!("K ({slots} slots)"),
-                    "R (root)" => "R (keccak)".to_owned(),
+                    "R (root)" => format!("R ({slots} slots, keccak)"),
                     other => other.to_owned(),
                 };
                 let fold = b.folding.iter().copied().fold(f64::INFINITY, f64::min);
@@ -177,7 +177,13 @@ fn settlement_profiles() {
                     "{slots} slots {layer} in SOUNDNESS"
                 );
             }
-            assert_eq!(cells[0], queries.to_string());
+            let expected_queries = if layer == "R (root)" {
+                let (small, large) = cells[0].split_once(" / ").unwrap();
+                if slots == 8 { small } else { large }
+            } else {
+                &cells[0]
+            };
+            assert_eq!(expected_queries, queries.to_string());
             assert_eq!(
                 cells[if slots == 8 { 1 } else { 2 }],
                 format!("{:.2} / {:.2}", b.bits, b.sum_bits),

@@ -3,6 +3,7 @@ import {
   exportAccountFile,
   finishNewAccount,
   prepareNewAccount,
+  readAccountFile,
 } from "./private-account";
 import { KDF_LIMITS, parseSealedAccountFile } from "./account-file";
 import { forgetBackupSecret, enableAutoBackup } from "./account-backup-keys";
@@ -20,7 +21,9 @@ import {
   uploadBackup,
 } from "./account-backup-relayer";
 import { writeFolderBackup } from "./account-folder-backup";
-import { accountLockReleased, saveVault } from "./storage";
+import { accountLockReleased, saveVault, vaultOfEntry } from "./storage";
+import { importedPhrase, withoutWallet } from "./ethereum-wallets";
+import { saveWallets } from "./app-wallet";
 import { upsertContact } from "./contacts";
 import { paymentAddress } from "./files";
 import { createRootPhrase, deriveRootKeys } from "./account-root";
@@ -189,6 +192,39 @@ it("keeps the folder current after each change, and the relayer copy on its own 
   expect(uploadBackup).toHaveBeenCalledTimes(2);
 });
 
+it("refreshes encrypted folder copies when wallets are added or removed", async () => {
+  session.vault.sealWallet = emptyPositionWalletState(
+    BigInt(config.chainId),
+    "0x" + "a1".repeat(20),
+  );
+  await forgetBackupSecret(session);
+  stop = startAutoBackup(config, session, { folder: 5, store });
+  const copies = vi.mocked(writeFolderBackup).mock.calls;
+  const latest = async (count: number) => {
+    await vi.waitFor(() => expect(copies.length).toBe(count));
+    const { document } = await readAccountFile(
+      copies[count - 1][4],
+      session.encryptionKey,
+    );
+    expect(backupState(session, "folder").kind).toBe("current");
+    return vaultOfEntry(session.vault, document.pools[0]).ethereumWallets;
+  };
+  expect(await latest(1)).toBeUndefined();
+
+  // Import a separate, disposable wallet. Its phrase cannot be recovered
+  // from the SEAL account's own recovery words.
+  const wallet = importedPhrase(createRootPhrase(), 0);
+  await saveWallets(session, [wallet]);
+  const added = (await latest(2))?.[0];
+  expect(added?.phrase === wallet.phrase).toBe(true);
+
+  await saveWallets(session, withoutWallet([wallet], wallet.address));
+  const removed = (await latest(3))?.[0];
+  expect(removed?.removedAt).toBeDefined();
+  expect(removed?.phrase).toBeUndefined();
+  expect(uploadBackup).not.toHaveBeenCalled();
+});
+
 it("uploads on schedule whether or not anything changed: a cover copy looks like any other", async () => {
   stop = startAutoBackup(config, session, {
     relayer: () => 40,
@@ -268,6 +304,33 @@ it("counts received, direct and payment-link notes, not RFQ proceeds", () => {
     `link:0x${"3".repeat(64)}`,
     `received:0x${"1".repeat(64)}`,
   ]);
+});
+
+it("cancels an in-flight upload when turned off and still keeps the local copy", async () => {
+  await enableAutoBackup(session);
+  let pending: AbortSignal | undefined;
+  vi.mocked(uploadBackup).mockImplementationOnce(
+    (_keys, _text, _targets, options) =>
+      new Promise((_, reject) => {
+        pending = options?.signal;
+        pending?.addEventListener("abort", () => reject(pending?.reason), {
+          once: true,
+        });
+      }),
+  );
+  stop = startAutoBackup(config, session, { folder: 5, store });
+  await vi.waitFor(() => expect(pending?.aborted).toBe(false));
+  await forgetBackupSecret(session);
+  expect(pending?.aborted).toBe(true);
+  kickAutoBackup(session, "relayer", true);
+  await vi.waitFor(() => expect(writeFolderBackup).toHaveBeenCalledTimes(1));
+  expect(backupState(session, "relayer").kind).toBe("none");
+  expect(uploadBackup).toHaveBeenCalledTimes(1);
+  await enableAutoBackup(session);
+  await vi.waitFor(() => expect(uploadBackup).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() =>
+    expect(backupState(session, "relayer").kind).toBe("current"),
+  );
 });
 
 it("retries quietly when the relayer can't be reached", async () => {

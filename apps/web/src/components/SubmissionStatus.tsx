@@ -1,3 +1,4 @@
+import { appShell } from "../platform/shell";
 import { IntentProgress } from "./IntentProgress";
 import { intentStatusTitle } from "../intent-status";
 import type { SubmissionState } from "../submission-control";
@@ -79,7 +80,9 @@ export function SubmissionStatus({
                 : t("Proof ready · Not submitted")
               : state.phase === "proving"
                 ? background
-                  ? t("Keep this tab open")
+                  ? appShell
+                    ? t("Keep SEAL open")
+                    : t("Keep this tab open")
                   : t("Stay on this page")
                 : state.phase === "submitting"
                   ? order
@@ -144,9 +147,13 @@ export function SubmissionStatus({
           <p>
             {state.phase === "proving"
               ? background
-                ? t(
-                    "You can minimize this window and keep browsing SEAL. Proof generation continues until you cancel or close this tab.",
-                  )
+                ? appShell
+                  ? t(
+                      "You can minimize this panel and keep using SEAL while your proof is generated.",
+                    )
+                  : t(
+                      "You can minimize this window and keep browsing SEAL. Proof generation continues until you cancel or close this tab.",
+                    )
                 : t(
                     "Keep this page open until submission. Closing now cancels proof generation.",
                   )

@@ -1,3 +1,4 @@
+import { appShell } from "../platform/shell";
 import { useEffect, useRef, useState } from "react";
 import type { Config } from "../types";
 import {
@@ -180,9 +181,13 @@ export function RelayerSettings({
           </p>
         )}
         <p className="fine-print">
-          {t(
-            "A custom relayer sees your requests: what you ask it to submit, when, and your IP address. It can’t move your funds. SEAL asks this relayer for its own encryption key, so the production relayer’s pinned key isn’t used. Payments waiting at the previous relayer aren’t carried over; payment files still work. Saved only in this browser, for this network.",
-          )}
+          {appShell
+            ? t(
+                "A custom relayer sees your requests, timing and IP address. Its own encryption key replaces the pinned default key. It can’t move your funds. Pending payments stay with the previous relayer. Payment files still work. SEAL saves this choice on this device for this network.",
+              )
+            : t(
+                "A custom relayer sees your requests: what you ask it to submit, when, and your IP address. It can’t move your funds. SEAL asks this relayer for its own encryption key, so the production relayer’s pinned key isn’t used. Payments waiting at the previous relayer aren’t carried over; payment files still work. Saved only in this browser, for this network.",
+              )}
         </p>
       </section>
       <RelayerList config={config} locked={locked} />

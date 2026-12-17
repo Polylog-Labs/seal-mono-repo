@@ -29,11 +29,23 @@ const verifier = new Interface([
 const { pool, aggregateVerifier, batchSettlement } = config.sealPool;
 const pins: Record<string, string> = config.sealPool.codeHashes;
 const names = ["inputs", "fri", "certify", "settle"];
-const queries = 20;
+// The certified prefix ends at CD_SIBLINGS. Both openings use the same
+// layout. This only selects a decoder. Stage 6 of the pinned verifier
+// authenticates the prefix and must return the two reconstructed claims.
+function queryCount(prefix: string) {
+  switch (dataLength(prefix)) {
+    case 80_652:
+      return 20;
+    case 86_180:
+      return 22;
+    default:
+      throw new EvidenceError("Expected a supported 16-slot prefix");
+  }
+}
 
 // Reproduce BatchSettlement.authenticateCompact. The verifier hashes roots,
 // expanded indices and column-major leaves, excluding the sibling paths.
-export function opening(data: string, fri: boolean) {
+export function opening(data: string, fri: boolean, queries: 20 | 22) {
   const args = calls.decodeFunctionData("authenticateCompact", data);
   check(args.fri === fri, "Wrong opening kind");
   const packet = Buffer.from(getBytes(args.packet));
@@ -85,15 +97,15 @@ export async function verifyClaims(
   blockTag: number,
   data: string[],
 ) {
-  const inputs = opening(data[0], false);
-  const fri = opening(data[1], true);
   const { proof, digest } = calls.decodeFunctionData("certify", data[2]);
   const last = decodeSettlement(data[3]);
   check(
     last.proof === "0x" && last.digest === digest,
     "Certification does not match settlement",
   );
-  check(dataLength(proof) === 80652, "Expected the 16-slot prefix");
+  const queries = queryCount(proof);
+  const inputs = opening(data[0], false, queries);
+  const fri = opening(data[1], true, queries);
   const bytes = Buffer.from(getBytes(digest));
   const statement = Array.from({ length: 16 }, (_, i) =>
     bytes.readUInt16LE(2 * i),

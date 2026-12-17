@@ -1,8 +1,8 @@
 import { useContext } from "react";
 import type { RelayBatchGas } from "@seal-pool/sdk/stark";
-import { gasAboveMedian } from "./batch-advice";
+import { highGasMultiple } from "./batch-advice";
 import { GasLevelConfig } from "./gas-level-config";
-import { useRelayBatch } from "./relay-batch";
+import { REVIEW_QUEUE_MS, useRelayBatch } from "./relay-batch";
 
 /**
  * Whether Ethereum's gas is high: the next base fee against its 30-day median, both from the
@@ -13,37 +13,31 @@ import { useRelayBatch } from "./relay-batch";
  */
 export type GasLevel = RelayBatchGas;
 
-/** How often the level is read again. */
-const EVERY_MS = 60_000;
-
-/** A gwei amount to two significant digits, whole from 10 gwei up: "12", "9.1", "0.42". */
+/** Keep enough precision to compare sub-gwei base fees side by side. */
 export function gweiText(wei: bigint) {
-  const gwei = Number(wei) / 1e9;
-  return new Intl.NumberFormat(
-    "en-US",
-    gwei >= 10 ? { maximumFractionDigits: 0 } : { maximumSignificantDigits: 2 },
-  ).format(gwei);
+  return new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4 }).format(
+    Number(wei) / 1e9,
+  );
 }
 
 /**
- * How far over its 30-day median gas is, when it is more than 20% over: the whole percent above
- * it and both base fees in gwei. Undefined at or within 20%, or without a median.
+ * A partial backfill is a recent median. Only 720 completed hourly buckets span 30 days.
  */
 export function highGas(level?: GasLevel) {
-  const percent = gasAboveMedian(level);
-  if (percent === undefined || !level?.median30dWei) return undefined;
+  const multiple = highGasMultiple(level);
+  if (multiple === undefined || !level?.median30dWei) return undefined;
   return {
-    percent,
+    multiple,
+    fullWindow: level.hours >= 30 * 24,
     gwei: gweiText(level.baseFeeWei),
     median: gweiText(level.median30dWei),
   };
 }
 
 /**
- * The gas level while `enabled`, read again each minute. Undefined without a relayer, while it
- * is read, and when the relayer gives none.
+ * This updates the comparison only. The transaction keeps its reviewed fee.
  */
 export function useGasLevel(enabled = true): GasLevel | undefined {
   const config = useContext(GasLevelConfig);
-  return useRelayBatch(config, EVERY_MS, enabled)?.gas;
+  return useRelayBatch(config, REVIEW_QUEUE_MS, enabled)?.gas;
 }

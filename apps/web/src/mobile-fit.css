@@ -5,7 +5,7 @@
  * zoomed, so the page looks cut off on both sides. At phone widths every editable field is at
  * least 16px. The large amount fields keep their own (larger) sizes.
  */
-@media (max-width: 760px) {
+@media (max-width: 760px), (pointer: coarse) {
   :is(
       input:not(
           [type="checkbox"],
@@ -143,9 +143,16 @@
     align-items: center;
   }
 
+  /* Give WebKit the actual button bounds for accessibility. The margin uses the
+     existing room above the amount without enlarging the form. */
+  :root button.shield-max {
+    min-height: 44px;
+    min-width: 44px;
+    margin-block: -12px;
+  }
+
   /* Small controls inside dense rows keep their look; an invisible margin takes the tap. */
   :root .chip,
-  :root .shield-max,
   :root .swap-half,
   :root .limit-price-invert,
   :root .info-tooltip-trigger button,
@@ -155,7 +162,6 @@
     position: relative;
   }
   :root .chip::after,
-  :root .shield-max::after,
   :root .swap-half::after,
   :root .limit-price-invert::after,
   :root .info-tooltip-trigger button::after,
@@ -172,26 +178,10 @@
   }
 }
 
-/* ---------- Clear of the header on phones ----------
-   The header's backdrop fades out below it; on a phone, the page and the docked panel start below
-   that fade, so no card's top edge sits in it. */
 @media (max-width: 760px) {
-  :root .app-shell .topbar.topnav::before {
-    inset: 0 0 -12px;
-  }
-  :root .app-shell .app-body > main {
-    padding-top: 14px;
-  }
   :root .side-dock:has(> .dock-panel:not([hidden])) {
-    --dock-start-room: 18px;
+    --dock-start-room: 12px;
     padding-top: var(--dock-start-room);
-  }
-}
-/* A phone's header is taller (its 44 px buttons, 12 px above and below): the docked panel, which
-   starts at the nav height, starts below it too. */
-@media (max-width: 480px) {
-  :root {
-    --nav-height: 76px;
   }
 }
 
@@ -203,10 +193,7 @@
 @media (max-width: 760px) {
   :root .swap-page-ticket .swap-page-review {
     position: sticky;
-    /* Above the storage reminder too, while one shows (BackupReminder.tsx). */
-    bottom: calc(
-      var(--mobile-nav-space, 70px) + 10px + var(--storage-reminder-space, 0px)
-    );
+    bottom: calc(var(--mobile-nav-space, 70px) + 10px);
     z-index: 3;
   }
   :root[data-keyboard="open"] .swap-page-ticket .swap-page-review {
@@ -242,8 +229,7 @@
    dock, and their terms run past the bottom navigation: the confirm (or Review…) sat at the end,
    out of sight under the navigation until scrolled to. On a phone the row sticks just above the
    navigation (above the keyboard while one is open) while the rest scrolls behind it, and settles
-   at the card's end. Its bottom padding is traded for margin and the fade above it is
-   no taller than the gap above it, so at rest the card looks as it did.
+   at the card's end. The fade is no taller than the gap above the row.
    A sticky row stops at its scroller's padding: the dock's room under its panel (the navigation
    and 32px, as shell.css has it) is named here, and the offset steps the row back down past it. */
 @media (max-width: 760px) {
@@ -260,7 +246,8 @@
     position: sticky;
     bottom: calc(var(--mobile-nav-space, 70px) - var(--dock-end-room));
     z-index: 2;
-    margin-bottom: -12px;
+    /* The full-page form has no card padding to borrow for its sticky action. */
+    margin-bottom: 0;
     padding-bottom: 12px;
     background: var(--surface);
   }
@@ -289,17 +276,8 @@
   }
 }
 
-/* ---------- A review's ✕ in reach on a phone or tablet ----------
-   A review has no Cancel: its ✕ closes it, back to the ticket or form. Where the dock is a page of
-   its own, a long review scrolled its title and ✕ up out of sight, and with them the way back.
-   There the title and the ✕ stick at the top of the dock while the terms scroll behind them (on
-   a phone the confirm stays pinned above the navigation, as above); at rest the panel looks as it
-   did.
-   The title's backing reaches up through the dock's room above its panel (`--dock-start-room`,
-   which a sticky box stops short of, as at the bottom), so nothing shows above it. The ✕ leaves its
-   absolute spot for a sticky one at the start of the panel's column; its margins put it back 13 px
-   from the panel's top and 14 px from its right, measured against the padding named here. */
-@media (max-width: 1020px) {
+/* A narrow non-touch window still uses a pinned review heading and close button. */
+@media (min-width: 761px) and (max-width: 1020px) and (pointer: fine) {
   :root
     .side-dock
     > .dock-panel
@@ -353,29 +331,8 @@
       calc(-1 * (var(--control-target) + var(--review-close-top))) 0;
   }
 }
-@media (max-width: 760px) {
-  :root
-    .side-dock
-    > .dock-panel
-    > .modal:has(> .modal-content > .funds-review) {
-    --review-pad-top: 24px;
-    --review-pad-right: 20px;
-  }
-}
 
-/* ---------- The welcome card on a phone ----------
-   "Already have an account? Open or restore it" ran on one line into the seals' picture. It wraps
-   within the text column, and the picture is a little smaller, so the two keep clear. */
 @media (max-width: 760px) {
-  :root .peace-actions .text-button {
-    max-width: 100%;
-    white-space: normal;
-    text-align: left;
-    line-height: 1.35;
-  }
-  :root .peace-actions .peace-link-action {
-    display: block;
-  }
   :root .peace-card .privacy-mascot {
     width: 42%;
     max-width: 150px;

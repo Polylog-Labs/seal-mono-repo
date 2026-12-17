@@ -7,6 +7,7 @@ import { mergeAnnouncedPayments } from "./payment-arrivals";
 import { mergeSavedValuations } from "./account-valuation";
 import { mergeWithdrawDestinations } from "./withdraw-destination-list";
 import { mergePoolStates } from "./account-document";
+import { mergeEthereumWallets } from "./ethereum-wallets";
 import type { AccountVault, Config } from "./types";
 
 const byKey = <T>(
@@ -100,6 +101,10 @@ export function mergeVaultMaterial(
       current.recoveryVerifiedAt,
     ),
     recoverySavedAt: latest(restored.recoverySavedAt, current.recoverySavedAt),
+    ethereumWallets: mergeEthereumWallets(
+      restored.ethereumWallets,
+      current.ethereumWallets,
+    ),
     activity: byKey(restored.activity, current.activity, (a) => a.id),
     notes: [],
   };

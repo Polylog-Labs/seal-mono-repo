@@ -1,5 +1,18 @@
 import { en } from "../../shared/i18n/core";
 import type { Config } from "./types";
+import { appShell } from "./platform/shell";
+
+/** The installed app's origin belongs to this device. Build a URL locally
+ * for the recipient. No request is made and link contents stay in the hash.
+ * On the web, keep the user's chosen host (including self-hosted mirrors). */
+export function shareBase(base: string) {
+  const url = new URL(base);
+  return appShell ||
+    url.protocol === "tauri:" ||
+    url.hostname === "tauri.localhost"
+    ? new URL("https://app.sealpool.app/")
+    : url;
+}
 
 /** Sandbox routing is independent of live deployment availability. */
 export function sandboxPathForChain(_chainId: number) {

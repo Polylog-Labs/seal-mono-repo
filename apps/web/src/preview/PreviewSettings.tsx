@@ -1,3 +1,4 @@
+import { DocumentationLink } from "../components/DocumentationLink";
 import { t } from "../../../shared/i18n/core";
 import { ArrowRight } from "lucide-react";
 import type { PreviewDialogKind } from "./PreviewDialog";
@@ -20,9 +21,13 @@ export function SandboxAbout({
       </div>
       <p className="demo-settings-description">
         {t(
-          "Explore with demo funds and simulated transactions. Your sandbox activity is saved on this device. Reset the demo to clear it and restore the example balances. Connecting a wallet exits the sandbox and opens your separate real account.",
+          "Your sandbox activity is saved on this device. Reset the demo to clear it and restore the example balances.",
+        )}{" "}
+        {t(
+          "Demo prices are fixed. Earnings while away use your last saved net rate.",
         )}
       </p>
+      <DocumentationLink />
       <div className="setting-row">
         <div>
           <strong>{t("Start fresh")}</strong>
@@ -42,10 +47,10 @@ export function SandboxAbout({
         </button>
       </div>
       <details className="demo-details">
-        <summary>{t("Fees and account recovery")}</summary>
+        <summary>{t("Recovery words")}</summary>
         <p>
           {t(
-            "New pools launch with zero protocol fees. Current rates and scheduled changes appear below. SEAL takes no fee on yield. A real account is one encrypted file plus its password. Keep a current copy of the file somewhere safe; with the password it restores the account on any device.",
+            "Keep your 24 words safe. Anyone with them can open your account.",
           )}
         </p>
       </details>

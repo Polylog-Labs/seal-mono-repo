@@ -1,4 +1,5 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { popupType } from "../../../shared/apple-webkit";
+import { useEffect, useRef, useState } from "react";
 import { ArrowDownUp, ChevronRight, Ellipsis, History } from "lucide-react";
 import { Modal } from "./Modal";
 import { navigation, type Page } from "./navigation";
@@ -16,6 +17,7 @@ const tabIcons: Partial<Record<Page, typeof History>> = {
 };
 export function MobileNavigation({
   page,
+  ready,
   items = navigation,
   incoming,
   locked = false,
@@ -23,6 +25,7 @@ export function MobileNavigation({
   onNavigateIntent,
 }: {
   page: Page;
+  ready: boolean;
   items?: readonly (typeof navigation)[number][];
   incoming: number;
   /** An action is running: its panel stays open, and so does the page. */
@@ -30,6 +33,21 @@ export function MobileNavigation({
   navigate: (page: Page) => void;
   onNavigateIntent?: (page: Page) => void;
 }) {
+  const bar = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (import.meta.env.VITE_SHELL !== "app" || !ready) return;
+    const nav = bar.current;
+    if (!nav || document.documentElement.dataset.nativeOs !== "ios") return;
+    let stop: (() => void) | undefined;
+    let live = true;
+    void import("../platform/ios-tabs").then(({ syncIPhoneTabs }) => {
+      if (live) stop = syncIPhoneTabs(nav);
+    });
+    return () => {
+      live = false;
+      stop?.();
+    };
+  }, [ready]);
   const [moreOpen, setMoreOpen] = useState(false);
   const primary = primaryPages
     .map((page) => items.find((item) => item.page === page))
@@ -39,14 +57,6 @@ export function MobileNavigation({
     .filter((item) => !primaryPages.includes(item.page))
     .sort((a, b) => say(a.label).localeCompare(say(b.label), currentLocale()));
   const secondaryPage = secondary.find((item) => item.page === page);
-  const primaryIndex = primary.findIndex((item) => item.page === page);
-  /** The pill under the selected tab: a primary page's, or More's. */
-  const selected =
-    primaryIndex >= 0
-      ? primaryIndex
-      : secondaryPage || moreOpen
-        ? primary.length
-        : -1;
   // An open keyboard hides this bar, and lifts a ticket's action above the keyboard.
   useEffect(() => watchKeyboard(), []);
   useEffect(() => {
@@ -73,38 +83,32 @@ export function MobileNavigation({
   }
   return (
     <>
-      <nav className="mobile-nav" aria-label={t("Mobile navigation")}>
-        <div
-          className="mobile-tabs"
-          style={
-            {
-              "--tab-count": primary.length + 1,
-              "--tab-index": Math.max(selected, 0),
-            } as CSSProperties
-          }
-        >
-          <span
-            className="mobile-tab-indicator"
-            data-shown={selected >= 0}
-            aria-hidden="true"
-          />
+      <nav
+        ref={bar}
+        className="mobile-nav"
+        aria-label={t("Mobile navigation")}
+        data-locked={locked || undefined}
+      >
+        <div className="mobile-tabs">
           {primary.map((item) => {
             const label = say(
               "mobileLabel" in item ? item.mobileLabel : item.label,
             );
+            const selected = !moreOpen && page === item.page;
             const hasIncoming = item.page === "notes" && incoming > 0;
             const Icon = tabIcons[item.page] ?? item.icon;
             return (
               <button
                 key={item.page}
                 aria-label={label}
-                aria-current={page === item.page ? "page" : undefined}
+                aria-current={selected ? "page" : undefined}
                 aria-describedby={hasIncoming ? "incoming-mobile" : undefined}
-                className={page === item.page ? "active" : ""}
+                className={selected ? "active" : ""}
                 onClick={() => go(item.page)}
                 {...intent(item.page)}
               >
-                <Icon size={24} aria-hidden="true" />
+                <Icon size={23} aria-hidden="true" />
+                <span className="mobile-tab-label">{label}</span>
                 {hasIncoming && (
                   <>
                     <span className="nav-count" aria-hidden="true">
@@ -125,7 +129,7 @@ export function MobileNavigation({
           })}
           <button
             aria-label={t("More")}
-            aria-haspopup="dialog"
+            aria-haspopup={popupType("dialog")}
             aria-expanded={moreOpen}
             aria-description={
               secondaryPage
@@ -139,7 +143,8 @@ export function MobileNavigation({
               setMoreOpen(!moreOpen);
             }}
           >
-            <Ellipsis size={24} aria-hidden="true" />
+            <Ellipsis size={23} aria-hidden="true" />
+            <span className="mobile-tab-label">{t("More")}</span>
           </button>
         </div>
       </nav>

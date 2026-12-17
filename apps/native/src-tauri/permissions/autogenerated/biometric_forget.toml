@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-biometric-forget"
+description = "Enables the biometric_forget command without any pre-configured scope."
+commands.allow = ["biometric_forget"]
+
+[[permission]]
+identifier = "deny-biometric-forget"
+description = "Denies the biometric_forget command without any pre-configured scope."
+commands.deny = ["biometric_forget"]

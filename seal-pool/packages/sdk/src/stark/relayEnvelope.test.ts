@@ -163,6 +163,7 @@ describe("the relayer's wire contract", () => {
         chainId: BigInt(quote.chainId),
         pool: quote.pool,
         fetch: request,
+        quoteTimeoutMs: 1,
       }).relay(quote);
       const item = actions.at(-1)!;
       const first = actions[0];
@@ -186,6 +187,8 @@ describe("the relayer's wire contract", () => {
       const [url, init] = request.mock.calls[0];
       expect(String(url)).toBe("https://relay.example/relay/submit");
       expect(init?.method).toBe("POST");
+      // The deadline on fee lookups must never abort a submission.
+      expect(init?.signal).toBeUndefined();
       const body = JSON.parse(String(init?.body));
       expect(body).toEqual({ quote, envelope: expect.any(Object) });
       const frame = await openTestFrame(quote, body.envelope);

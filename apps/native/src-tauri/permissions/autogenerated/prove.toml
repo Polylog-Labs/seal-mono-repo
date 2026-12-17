@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-prove"
+description = "Enables the prove command without any pre-configured scope."
+commands.allow = ["prove"]
+
+[[permission]]
+identifier = "deny-prove"
+description = "Denies the prove command without any pre-configured scope."
+commands.deny = ["prove"]

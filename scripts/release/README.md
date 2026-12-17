@@ -16,23 +16,27 @@ The root `VERSION` file identifies a source release. From a checkout or source a
 `just release-version` to print its version. Change that file in a reviewed PR for each new
 candidate or stable release. Every published version keeps its original tag.
 
-### 0.4.0-rc.0 rehearsal
+### 0.4.0-default
 
-This candidate combines the verifier and prover changes in [#142](https://github.com/Polylog-Labs/seal-mono-repo/pull/142)
-with the direct Aave token payouts in [#255](https://github.com/Polylog-Labs/seal-mono-repo/pull/255).
-Use a fresh Sepolia deployment. Pin the full source commit, deploy the matching
-verifiers and pool, and regenerate the deployment record. Rebuild the wallet and
-relayer against that record with the matching prover and gas measurements. Keep
-the previous release available for existing notes and pending transactions.
+The default prover uses 22 root queries with 24-bit query grinding for the 16-slot
+recursive Ethereum verifier. Use the matching CLI, relayer, root key, verifier
+data contracts and settlement contract together. The eight-slot native
+reference still uses 20 queries. Use the [Sepolia deployment](../../docs/operations/SEPOLIA_SANDBOX.md)
+with its matching binaries and configuration. Keep the previous release
+available to withdraw notes held in the previous pool.
 
-Record the funded rehearsal and the artifacts from that exact candidate in the
-[release checklist](../../docs/operations/MAINNET_RELEASE.md). A new source version
-does not activate a deployment or authorize mainnet deposits.
+Run `just check-ethereum-build` from the candidate checkout for the local build
+report. Rehearse the same Ethereum state with `just measure-gas --block NUMBER`
+and `just test-mixed-batches --block NUMBER`. Use an archive RPC for fork reads.
+Regenerating the gas catalog changes measured receipts. Follow the
+[launch guide](../../docs/operations/MAINNET_RELEASE.md#recursive-ethereum-candidate)
+for the separate freeze comparison and release evidence.
 
-After the PR lands, tag the reviewed commit on `main` with an annotated `v<VERSION>` tag.
-Run `just release-version --verify-tag` on that commit, push the tag and designate each candidate
-as a GitHub prerelease. Record the checks run, any failures and the outstanding mainnet approvals
-in its release notes. See the [Ethereum deployment instructions](../../docs/operations/MAINNET_RELEASE.md).
+### Tag a release
+
+After approval, tag the reviewed commit on `main` with an annotated `v<VERSION>` tag.
+Run `just release-version --verify-tag` on that commit. Publish candidates as
+GitHub prereleases and record the checks, failures and outstanding decisions.
 
 Package versions identify individual npm, Rust and Lean packages. Manifest versions identify
 wire formats. A repository candidate can reuse the exact lockfiles, binaries and proof bundles
@@ -40,7 +44,7 @@ from qualification, with their existing package and format versions.
 
 ## Compare the reviewed source with a release candidate
 
-Record the commit and scope supplied by the reviewer. From a trusted clone
+Record the baseline commit and the scope of the review. From a trusted clone
 containing both commits, pass their full lowercase SHAs in this order.
 
 ```sh
@@ -76,8 +80,8 @@ exit from plain `git apply` can leave `compiled_verifier` at the end of the file
 
 Record the printed patch and lockfile hashes with the reviewed commit.
 The [upstream production notice](https://github.com/Plonky3/Plonky3-recursion/blob/3a69ba61f713c8400b14eb3d8f0e52caa13512c7/README.md#production-use)
-calls this revision unaudited and discourages production use. Source
-reproduction leaves the following work for an independent reviewer.
+calls this revision unaudited and discourages production use. After
+reproducing the source, review the following areas against the pinned revision.
 
 | Review area | Code to follow |
 | --- | --- |
@@ -85,6 +89,37 @@ reproduction leaves the following work for an independent reviewer.
 | Statement selection and exports | `src/backend`, `src/prepared` and `src/pcs/mod.rs` through `level_exports` and the K digest in [batch.rs](../../crates/seal-agg/src/batch.rs) |
 | Preprocessing and root wiring | `OneToOne::new`, the W and R statement selectors and [RecAir](../../crates/seal-agg/src/recair.rs) |
 | Dependency scope | The [standalone manifest](../../vendor/p3-recursion-3a69ba6/Cargo.toml), upstream implementations, feature selection and the separate FRI and Merkle [patches](../../vendor/PATCHES.md) |
+
+### Reproduce the FRI and Merkle patches
+
+Run `just check-prover-vendor` from a clean release checkout. It includes
+the recursion check above. For [FRI](https://crates.io/crates/p3-fri/0.9.0-rc.2)
+and the [Merkle tree](https://crates.io/crates/p3-merkle-tree/0.9.0-rc.2)
+the lockfile resolves each package to a local directory. The comparison
+therefore pins the published archive checksums separately. It reads the
+archives from Cargo's registry cache or downloads missing archives from
+`static.crates.io`. For a fully offline run, fill the Cargo cache as
+above and point `SEAL_P3_ARCHIVES` at the directory holding both original
+`.crate` files.
+
+The check verifies the upstream revision recorded in each archive,
+replays both patches in temporary directories and compares every
+file, including the standalone manifests and the licenses from the
+[upstream revision](https://github.com/Plonky3/Plonky3/tree/fe5e46d755b8a7d9069778361e21b33e5978b377).
+Record both archive and patch hashes with the release commit.
+
+The check also compares Cargo's normal dependencies for the Linux
+batch prover and both WebAssembly configurations. Select
+`--package seal-stark-cli --bin seal-stark` in the virtual workspace.
+Selecting only the binary lets Cargo enable the browser's
+`seal-core/compact-prover` feature in the native build. The native package
+uses parallel recursion. Both browser profiles use compact proving and
+only the threaded browser enables parallel iteration. The three builds
+include the lazy LDE support in FRI.
+
+A feature change requires rebuilding the affected binaries, comparing
+the two independent Linux builds and repeating qualification on the launch
+host. A source comparison alone leaves behavior and performance open.
 
 ## The manifest
 
@@ -279,6 +314,20 @@ record independently. These checks cannot establish how or where a binary was bu
 Compare the complete manifest digest too. Resolve every difference before signing.
 
 #### Browser prover
+
+The browser builder stages the three vendored Plonky3 libraries under the
+Cargo workspace. Cargo includes absolute paths in the identities of external
+path dependencies before rustc remaps file names. This previously made both
+WASM files depend on the checkout path. The staged manifest changes only the
+three patch locations. The pin includes the input manifests, library sources,
+patches, release scripts and lockfile. Both editions build with the lockfile
+fixed. The builder checks for changes to the original inputs before writing a pin.
+
+Build in separate clean checkouts to compare results. Each checkout owns a
+temporary directory at `.local/hash-based/prover-workspace` during compilation.
+A second simultaneous build in that checkout stops without modifying the first
+build's files. After an interrupted build, confirm the process has stopped
+before moving a leftover directory aside.
 
 `just check-stark-prover` verifies the five **shipped** files and their input hashes.
 To rebuild them, install the toolchain in `crates/rust-toolchain.toml`

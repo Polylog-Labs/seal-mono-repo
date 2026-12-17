@@ -1,3 +1,5 @@
+import { syncBalances } from "./balance-sync";
+import { CloseLabel } from "./components/CloseLabel";
 import { depositRiskNotices } from "./deposit-risk";
 import {
   DepositFromExchange,
@@ -28,12 +30,15 @@ import {
   AccountOverview,
   AccountPreferences,
   AccountWelcome,
+  FirstVisit,
+  AccountSignup,
   ActivityPanel,
   ActivityRows,
   ActivityTotals,
   PoolOverview,
   ViewActivity,
 } from "./components/AccountSurfaces";
+import { AssetPage, useAssetPage } from "./components/AssetPage";
 import { QuickActions, useQuickActionPages } from "./components/QuickActions";
 import { ActivityDetailView, activityDate } from "./components/ActivityDetail";
 import { releasableInFlight } from "./in-flight";
@@ -60,12 +65,8 @@ import {
 } from "./activity-detail";
 import { listedAsOrder, summaryRow, swapRow } from "./activity-swaps";
 import { blendedAssetApy, formatAssetApy } from "./asset-yield";
-import { AssetList } from "./components/AssetList";
-import {
-  AssetYieldDialog,
-  AssetYieldEntry,
-  yieldActionTitle,
-} from "./components/AssetYield";
+import { AssetList, RefreshBalances } from "./components/AssetList";
+import { AssetYieldEntry, yieldActionTitle } from "./components/AssetYield";
 import { EmptyState } from "./components/EmptyState";
 import { StatusPage } from "./components/status/StatusPage";
 import { GasStationPage } from "./components/gas-station/GasStationPage";
@@ -75,15 +76,52 @@ import { ProtocolFeesPanel } from "./components/ProtocolFeesPanel";
 import { PriceSettings } from "./components/PriceSettings";
 import { RpcSettings } from "./components/RpcSettings";
 import { SettingsPage } from "./components/SettingsPage";
-import { playPaymentSound, usePaymentSounds } from "./payment-sounds";
+import { AboutPanel } from "./components/AboutPanel";
+import { EthereumWalletsSettings } from "./components/EthereumWallets";
+import { keptWallets } from "./ethereum-wallets";
 import {
+  OrderFillChime,
+  playPaymentSound,
+  usePaymentSounds,
+} from "./payment-sounds";
+import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
+import type { AppWallet } from "./app-wallet";
+import { WALLET_CONNECTION_KEY } from "./wallet-cache";
+
+/**
+ * The SEAL app's own wallets (app-wallet.ts): "Connect wallet" there has no extension to reach.
+ * The literal test keeps the panel out of the website's bundle (platform/shell.ts).
+ */
+const AppWalletPanel =
+  import.meta.env.VITE_SHELL === "app"
+    ? lazy(() => import("./components/AppWalletPanel"))
+    : undefined;
+
+/** The wallet this network's account had connected last (wallet-connection.ts), if any. */
+function rememberedWalletId(config: Config): string | undefined {
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(WALLET_CONNECTION_KEY) || "null",
+    );
+    return saved?.chainId === config.chainId &&
+      saved?.deploymentId === config.deploymentId &&
+      typeof saved.providerId === "string"
+      ? saved.providerId
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
 import {
   PositionFundsEntry,
   fundsActionTitles,
@@ -99,7 +137,11 @@ import {
 } from "./components/FundsReview";
 import { CopyButton } from "./components/CopyButton";
 import { ShareButton } from "./components/ShareButton";
-import { paymentFileDownload, type PaymentFileDownload } from "./payment-share";
+import {
+  paymentFileDownload,
+  sharePaymentFile,
+  type PaymentFileDownload,
+} from "./payment-share";
 import {
   TransfersPage,
   type TransferRow,
@@ -113,11 +155,10 @@ import { useSealOwners } from "./seal-owners";
 import { usePaymentAlerts } from "./use-payment-alerts";
 import {
   markPaymentsSeen,
-  paymentsDetail,
-  paymentsTitle,
   unmarkPaymentSeen,
   type ArrivedPayment,
 } from "./payment-arrivals";
+import { PaymentNotice } from "./components/PaymentNotice";
 import { AccountNotification } from "./components/AccountNotification";
 import {
   CLAIM_FEE_NOTE,
@@ -165,11 +206,8 @@ import {
   type SwapRelayFee,
   type TicketMode,
 } from "./components/PositionSwapTicket";
-import {
-  MakerFailedNotice,
-  RfqMakersPanel,
-  darkPoolReview,
-} from "./components/RfqRoute";
+import { MakerFailedNotice, darkPoolReview } from "./components/RfqRoute";
+import { RfqMakersPanel } from "./components/rfq/RfqMakersPanel";
 import { MAKER_DID_NOT_SETTLE, RFQ_STAGE_TEXT, offerLive } from "./rfq-route";
 import { RfqSteps } from "./components/RfqSteps";
 import { MarketSwapStatus } from "./components/MarketSwapStatus";
@@ -186,15 +224,20 @@ import { makerFailureText } from "./rfq-client";
 import { useRfqRoute, type DarkPoolSale } from "./use-rfq-route";
 import {
   oneProofAmount,
-  orderNotes,
   quoteSplit,
   spendNotes,
   splitFeeHold,
   splitsFirst,
-  worthSplitting,
 } from "./order-notes";
+import { orderFunding } from "./order-funding";
+import { LimitHoldNote } from "./components/LimitHoldNote";
 import { orderPreparation, type HoldReason } from "./order-preparation";
-import { notesSignature, reviewSyncPlan } from "./review-sync";
+import {
+  notesSignature,
+  optionalBatchQuote,
+  reviewSyncPlan,
+} from "./review-sync";
+import { untilAborted } from "./until-aborted";
 import { useProofWarmup } from "./use-proof-warmup";
 import { OptimisticProofs } from "./optimistic-proof";
 import { belowMarketText, swapQuoter } from "./position-swap-quote";
@@ -260,14 +303,12 @@ import {
   ArrowRight,
   ChevronDown,
   Clock3,
-  Download,
   KeyRound,
   Link2,
   LockKeyhole,
   QrCode,
   RefreshCw,
   Wallet as WalletIcon,
-  X,
 } from "lucide-react";
 import { illustrations } from "../../shared/illustrations";
 import { AppShell } from "./components/AppShell";
@@ -314,7 +355,6 @@ import {
 import { useTheme } from "./use-theme";
 import {
   Contract,
-  getAddress,
   formatUnits,
   parseUnits,
   type Signer,
@@ -326,6 +366,7 @@ import {
   SEAL_POOL,
   relayOperation as relayOperationOf,
   payoutAssets,
+  readPayoutPreview,
   readPayoutQuote,
   type BatchSlotQueued,
   type BatchTier,
@@ -389,7 +430,7 @@ import {
   reviewSealSponsoredDeposit,
 } from "./seal-sponsored-deposit";
 import { checkDepositAddresses } from "./deposit-screening";
-import { depositGate } from "./account-root";
+import { depositGate, recoveryKept } from "./account-root";
 import { landingDraftStep, readLandingDraft } from "./landing-draft";
 import { recipientCheck } from "./recipient-checks";
 import { recentWithdrawDestinations } from "./withdraw-destination-list";
@@ -423,6 +464,11 @@ import { AccountSwitcher } from "./components/account/AccountSwitcher";
 import { NotificationsMenu } from "./components/account/NotificationsMenu";
 import { RecoveryNotice } from "./components/account/RecoveryNotice";
 import { BackupReminder } from "./components/BackupReminder";
+import { PaymentFileButton } from "./components/PaymentFileButton";
+import { PaymentDocument } from "./components/PaymentDocument";
+import { appShell } from "./platform/shell";
+import { useMacApp } from "./platform/use-mac-app";
+import { usePhoneLayout, usePhonePage } from "../../shared/use-phone-layout";
 import { useAutoBackup } from "./account-auto-backup";
 import { CombineNotesCard } from "./components/CombineNotesCard";
 import {
@@ -479,6 +525,11 @@ import {
 } from "./order-resume";
 import { aaveExitProblem } from "./aave-exit";
 import { preferEarning } from "./aave-payout";
+import {
+  settledWithdrawal,
+  withdrawalAmount,
+  withdrawalRequest,
+} from "./withdrawal";
 import {
   freeFunds,
   positionFunds,
@@ -576,6 +627,9 @@ const PROVING_ALLOWANCE_SECONDS = 20n;
 const LIMIT_SPLIT_NEEDS_WALLET = en(
   "Connect a wallet to place this limit order. Splitting your balance first makes new funds, and a wallet must commit them on chain before the order can wait for a fill. Or hold the whole balance instead.",
 );
+const REFRESH_NEEDS_WALLET = en(
+  "A maker you asked for a private quote saw the notes that would pay for this order. Connect a wallet with a little ETH to pay the network fee for refreshing them first.",
+);
 const LIMIT_NEEDS_WALLET = en(
   "Connect a wallet to place a limit order with funds that just arrived, or place it in a few minutes.",
 );
@@ -610,9 +664,12 @@ function shareDecimalsOf(position: PoolPosition) {
 }
 
 /** The ticket chooses idle or Aave for each asset once it knows the balances. */
-function defaultSwapPair(positions: readonly PoolPosition[]) {
+function defaultSwapPair(
+  positions: readonly PoolPosition[],
+  from: string = "USDC",
+) {
   const sell =
-    positions.find((p) => p.symbol === "USDC") ??
+    positions.find((p) => p.symbol === from) ??
     positions.find((p) => p.symbol !== "ETH") ??
     positions[0];
   const others = positions.filter((p) => p.symbol !== sell.symbol);
@@ -644,6 +701,7 @@ export function PositionApp({
     const back = pendingRpcSettingsReturn();
     const requested = new URLSearchParams(location.search).get("page");
     return requested === "settings" ||
+      requested === "notes" ||
       requested === "relayers" ||
       requested === "status" ||
       requested === "gas" ||
@@ -769,6 +827,7 @@ export function PositionApp({
   const active =
     activeAccount?.session === access.session ? activeAccount : undefined;
   const session = active?.session;
+  const detail = useAssetPage(page === "overview" ? session : undefined);
   const wallet = active?.wallet;
   // Wallets this account withdrew to lately: in its vault, never shared with another account.
   const recentDestinations =
@@ -831,6 +890,10 @@ export function PositionApp({
   // The market swap the Swap page follows: its fill from the adapter's events, its listing from
   // the relayer's book, its transaction and the balance from the account's sync.
   const marketSwap = useMarketSwap();
+  const orderChime = useMemo(() => new OrderFillChime(), [wallet]);
+  useEffect(() => {
+    if (orderChime.update(intentRows)) playPaymentSound();
+  }, [intentRows, orderChime]);
   useMarketSwapFeed({
     wallet,
     rows: intentRows,
@@ -871,6 +934,11 @@ export function PositionApp({
     config,
   );
   const [connection, setConnection] = useState<ConnectedWallet>();
+  /** The SEAL app's wallets, open while the account is unlocked, and their panel. */
+  const [appWallets, setAppWallets] = useState<AppWallet[]>([]);
+  const [appWalletPanel, setAppWalletPanel] = useState(false);
+  const connectionNow = useRef(connection);
+  connectionNow.current = connection;
   // Public pool activity for Shield and Activity, independent of an open account.
   // This account's own deposits and actions, known locally: SealEth deposits and ETH exits name
   // the application in pool logs, not the user.
@@ -900,6 +968,123 @@ export function PositionApp({
   );
   /** The account step open in the side dock: unlock, setup, restore… */
   const [accountPanel, setAccountPanel] = useState<AccountPanel>();
+  const [signupStarted, setSignupStarted] = useState(false);
+  /**
+   * The SEAL app: how many account copies it keeps (account-folder-backup.ts). A copy with no
+   * saved account (the app's web storage was cleared) still counts as an account here.
+   */
+  const [appCopies, setAppCopies] = useState<number>();
+  const savedCount = access.accounts.length;
+  useEffect(() => {
+    if (import.meta.env.VITE_SHELL !== "app") return;
+    let live = true;
+    void import("./platform/native")
+      .then((native) => native.accountCopies())
+      .then(
+        (names) => live && setAppCopies(names?.length ?? 0),
+        () => live && setAppCopies(0),
+      );
+    return () => {
+      live = false;
+    };
+  }, [savedCount]);
+  /**
+   * The SEAL app's wallets open with the account and close when it locks (app-wallet.ts); the
+   * one connected before connects again. A closed one's connection drops, and is remembered.
+   */
+  const walletSession =
+    access.session?.vault.access && !access.session.locked
+      ? access.session
+      : undefined;
+  const walletSessionNow = useRef(walletSession);
+  walletSessionNow.current = walletSession;
+  /** The open wallets by id, for the account and chain they were opened for. */
+  const openAppWallets = useRef({
+    context: "",
+    byId: new Map<string, AppWallet>(),
+  });
+  /** The kept wallets, as a key: a sync or a save that changes them opens or closes some. */
+  const keptWalletsKey = keptWallets(walletSession?.vault.ethereumWallets)
+    .map((record) => `${record.address}:${record.kind}`)
+    .join(",");
+  const [, setWalletRevision] = useState(0);
+  useEffect(() => {
+    if (import.meta.env.VITE_SHELL !== "app") return;
+    const session = walletSessionNow.current;
+    const open = openAppWallets.current;
+    const context = session ? `${session.address}:${config.chainId}` : "";
+    if (open.context !== context || !session) {
+      for (const wallet of open.byId.values()) wallet.injected.provider.close();
+      open.byId.clear();
+      open.context = context;
+      setAppWallets([]);
+    }
+    if (!session) return;
+    let live = true;
+    void Promise.all([import("./app-wallet"), import("./private-account")])
+      .then(async ([wallets, account]) => {
+        await wallets
+          .adoptEarlyWallets(session, () => account.recoveryPhrase(session))
+          .catch(() => {});
+        if (!live || open.context !== context) return;
+        const records = session.vault.ethereumWallets ?? [];
+        const list: AppWallet[] = [];
+        for (const record of keptWallets(records)) {
+          const id = wallets.appWalletId(record.address);
+          let wallet = open.byId.get(id);
+          if (!wallet)
+            try {
+              wallet = wallets.openWallet(
+                record,
+                config.chainId,
+                () => accountRpc(config),
+                config.tokens,
+              );
+              open.byId.set(id, wallet);
+            } catch {
+              continue;
+            }
+          list.push(wallet);
+        }
+        for (const [id, wallet] of open.byId)
+          if (!list.includes(wallet)) {
+            wallet.injected.provider.close();
+            open.byId.delete(id);
+          }
+        setAppWallets(list);
+        const again = list.find(
+          (wallet) => wallet.injected.id === rememberedWalletId(config),
+        );
+        if (again && !connectionNow.current) connectWallet(again.injected);
+      })
+      .catch(() => {
+        /* No wallets until the next unlock. */
+      });
+    return () => {
+      live = false;
+    };
+    // The account's identity and key and its kept wallets, not each new session object a sync makes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    walletSession?.address,
+    walletSession?.encryptionKey,
+    config,
+    keptWalletsKey,
+  ]);
+  useEffect(
+    () => () => {
+      for (const wallet of openAppWallets.current.byId.values())
+        wallet.injected.provider.close();
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!appShell || !connection?.providerId?.startsWith("app:")) return;
+    if (
+      !appWallets.some((wallet) => wallet.injected.id === connection.providerId)
+    )
+      setConnection(undefined);
+  }, [appWallets, connection]);
   /** Deposit was asked for before an account was open: it opens once one is. */
   const depositAfterAccount = useRef<"create" | "unlock" | undefined>(
     undefined,
@@ -924,6 +1109,10 @@ export function PositionApp({
   }
   /** The running job only opens or syncs the account: the pages stay open to navigation meanwhile. */
   const [busyNavigable, setBusyNavigable] = useState(false);
+  /** `busyNavigable` for code that runs before the next render (`prepareReview`). */
+  const busyNavigableRef = useRef(false);
+  /** A review asked for while the account opened or synced: prepared once that job ends. */
+  const reviewAfterJob = useRef<() => void>(undefined);
   const { balances: walletBalances, status: walletBalanceStatus } =
     useWalletBalances(
       connection,
@@ -949,6 +1138,7 @@ export function PositionApp({
   );
   /** The browser wallet's own prompt is open (connectWallet). */
   const [walletConnecting, setWalletConnecting] = useState(false);
+  const [walletDisconnected, setWalletDisconnected] = useState(false);
   const walletSelection = useRef(0);
   /** Several browser wallets and none chosen yet: the wallet pill lists them. */
   const [choosingWallet, setChoosingWallet] = useState(false);
@@ -1045,7 +1235,12 @@ export function PositionApp({
     [recipient, setRecipient] = useState("");
   const [receivedFile, setReceivedFile] = useState<File>();
   /** Send to an address or as a link; to an address, refundable or direct. */
-  const [sendMode, setSendMode] = useState<SendMode>("address");
+  const [sendMode, setSendMode] = useState<SendMode>(() =>
+    page === "notes" &&
+    new URLSearchParams(location.search).get("send") === "link"
+      ? "link"
+      : "address",
+  );
   const [sendKind, setSendKind] = useState<SendKind>(DEFAULT_SEND_KIND);
   const [linkExpiryChoice, setLinkExpiryChoice] = useState(() =>
     orderExpiryFromMinutes(String(LINK_DEFAULT_MINUTES)),
@@ -1057,6 +1252,8 @@ export function PositionApp({
     error?: string;
   }>();
   const [assetTransferAmount, setAssetTransferAmount] = useState(false);
+  // MAX spends the free shares of this position. Editing the amount drops MAX.
+  const [withdrawAll, setWithdrawAll] = useState<string>();
   /**
    * A send opened with its asset and amount set (a payment request, a landing link): the panel
    * picks the position that covers the amount, also once the balances arrive, until one is picked
@@ -1066,14 +1263,15 @@ export function PositionApp({
   const [actionDialog, setActionDialog] = useState<
     FundsAction | "receive" | "address" | "request" | "aave-yield"
   >();
-  const [yieldAsset, setYieldAsset] = useState<TokenSymbol>();
   /**
    * The review under way began in the overview's Positions and notes section (a conversion, or a
    * combine there): it shows in that section's panel, in the conversion ticket's place.
    */
   const [reviewInPanel, setReviewInPanel] = useState(false);
   const [convertAll, setConvertAll] = useState(false);
-  const [operation, setOperation] = useState<Operation>("deposit");
+  const [operation, setOperation] = useState<Operation>(
+    page === "notes" ? "send" : "deposit",
+  );
   const [review, setReviewState] = useState<
     ActionReviewDetails & {
       execute?: () => Promise<unknown>;
@@ -1096,6 +1294,8 @@ export function PositionApp({
       result?: [string, string, string];
       /** An order published to the order hub: no wallet transaction. */
       publish?: boolean;
+      /** This review can only ask for funding, never publish an order. */
+      needsFunding?: boolean;
       /** A market order whose progress continues after publication. */
       marketSwap?: boolean;
       /** The exact address this review parsed for an address-bound payment. */
@@ -1122,17 +1322,19 @@ export function PositionApp({
    * The review being prepared (`prepareReview`). Once it is closed or replaced (the person closed
    * it, or edited what it was for), what its preparation sets or throws is dropped.
    */
-  const preparation = useRef<{ closed: boolean; label: string }>(undefined);
+  const preparation = useRef<{ cancel: AbortController; label: string }>(
+    undefined,
+  );
   function setReview(next: typeof review) {
     const preparing = preparation.current;
-    if (preparing && !next) preparing.closed = true;
-    else if (preparing?.closed) return;
+    if (preparing && !next) preparing.cancel.abort();
+    else if (preparing?.cancel.signal.aborted) return;
     setReviewState(next);
   }
   /** The review under preparation now waits for `label` (its confirm button says so). */
   function preparingFor(label?: string) {
     const preparing = preparation.current;
-    if (!preparing || preparing.closed) return;
+    if (!preparing || preparing.cancel.signal.aborted) return;
     const shown = label ?? preparing.label;
     setReviewState((current) =>
       current?.pending && current.pending !== shown
@@ -1445,33 +1647,27 @@ export function PositionApp({
       mount.current = false;
     };
   }, []);
-  async function refresh(client = wallet, owner = session) {
+  async function refresh(
+    client = wallet,
+    owner = session,
+    signal?: AbortSignal,
+  ) {
     if (!client) return;
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await client.sync();
-        break;
-      } catch (failure) {
-        // Public Sepolia nodes can disagree on the latest block for a moment.
-        if (
-          config.chainId !== 11155111 ||
-          !(failure instanceof Error) ||
-          !/block range extends beyond current head block/i.test(
-            failure.message,
-          )
-        )
-          throw failure;
-        if (attempt >= 2)
-          throw new Error(
-            "The Sepolia RPC is catching up. Try opening or refreshing the account again.",
-          );
-        setMessage(en("Waiting for the network RPC to catch up…"));
-        await new Promise((resolve) =>
-          setTimeout(resolve, 500 * (attempt + 1)),
-        );
-      }
-    }
-    await showBalances(client, owner, client.view);
+    const read = async () => {
+      await client.sync();
+      await showBalances(client, owner, client.view);
+    };
+    if (config.chainId === 11155111 && !config.local) {
+      await syncBalances(
+        read,
+        () =>
+          mount.current &&
+          !owner?.locked &&
+          !signal?.aborted &&
+          (!owner || syncAttempt.current === owner),
+        () => setMessage(en("Waiting for the network RPC to catch up…")),
+      );
+    } else await read();
     if (owner && !owner.locked && syncAttempt.current === owner)
       clearSyncError();
   }
@@ -1667,6 +1863,7 @@ export function PositionApp({
     setProgressTitle(title);
     setBusy(true);
     setBusyNavigable(navigable);
+    busyNavigableRef.current = navigable;
     setError("");
     setMessage("");
     setProofs([]);
@@ -1703,7 +1900,11 @@ export function PositionApp({
         setError(errorText(failure));
     } finally {
       working.current = false;
+      busyNavigableRef.current = false;
       workDone?.();
+      const waitingReview = reviewAfterJob.current;
+      reviewAfterJob.current = undefined;
+      if (waitingReview) window.setTimeout(waitingReview, 0);
       if (mount.current) {
         setMessage("");
         setProofs([]);
@@ -1718,8 +1919,18 @@ export function PositionApp({
    * than one wallet in the browser (Brave Wallet beside MetaMask, say) and none chosen here
    * before, the pill first asks which one.
    */
+  /** Return to the filled ticket. Connecting is never consent to place the order. */
+  function openOrderWallet() {
+    setReview(undefined);
+    connectWallet();
+  }
   function connectWallet(chosen?: InjectedWallet) {
     if (walletConnecting) return;
+    // The app has no extensions: its own wallets are chosen, made or imported in their panel.
+    if (appShell && !chosen) {
+      setAppWalletPanel(true);
+      return;
+    }
     const wallet =
       chosen ??
       selectedInjectedWallet(
@@ -1836,7 +2047,30 @@ export function PositionApp({
     if (!mount.current || next.locked) return;
     setActiveAccount({ session: next, wallet: client });
   }
-  useEffect(() => {
+  function startBalanceSync(next: Session) {
+    syncAttempt.current = next;
+    setSyncing(true);
+    const task = syncAccount(next);
+    pendingSync.current = task;
+    return task
+      .catch((failure) => {
+        if (mount.current && !next.locked && syncAttempt.current === next)
+          showSyncError(failure);
+      })
+      .finally(() => {
+        if (pendingSync.current === task) pendingSync.current = undefined;
+        if (mount.current && syncAttempt.current === next) setSyncing(false);
+      });
+  }
+  async function retryBalanceSync() {
+    const next = access.session;
+    if (!next || next.locked || working.current || pendingSync.current) return;
+    clearSyncError();
+    await startBalanceSync(next);
+  }
+  // Paint the new session in its loading state immediately. Otherwise the
+  // first frame after unlock says the balance is unavailable before a sync has begun.
+  useLayoutEffect(() => {
     const next = access.session;
     if (syncAttempt.current !== next) clearSyncError();
     if (!next) {
@@ -1863,24 +2097,12 @@ export function PositionApp({
       setIntentRows([]);
       setUnsentOrders({});
     }
-    syncAttempt.current = next;
     setAccountSyncedAt(0);
     setBalances({});
     setInFlightFunds({});
     setBalancesKnown(false);
     setSavedNotes(undefined);
-    setSyncing(true);
-    const task = syncAccount(next);
-    pendingSync.current = task;
-    void task
-      .catch((failure) => {
-        if (mount.current && !next.locked && syncAttempt.current === next)
-          showSyncError(failure);
-      })
-      .finally(() => {
-        if (pendingSync.current === task) pendingSync.current = undefined;
-        if (mount.current && syncAttempt.current === next) setSyncing(false);
-      });
+    startBalanceSync(next);
   }, [access.session]);
   useEffect(() => {
     const kind = initialWallet?.kind;
@@ -2047,7 +2269,7 @@ export function PositionApp({
     return connection.signer;
   }
   /** Payments that arrive by themselves: a chime, a notice and the bell (payment-arrivals.ts). */
-  const paymentAlerts = usePaymentAlerts(session?.address);
+  const paymentAlerts = usePaymentAlerts(session?.address, page === "overview");
   const owners = useSealOwners({
     session,
     wallet,
@@ -2220,6 +2442,10 @@ export function PositionApp({
       {address.slice(-4)}
     </span>
   );
+  // Show every character, including on touch screens where a hover title is unavailable.
+  const withdrawalAddress = (address: string) => (
+    <span className="review-withdrawal-address">{address}</span>
+  );
   const reviewFields = (
     title: string,
     amountText: string,
@@ -2261,8 +2487,43 @@ export function PositionApp({
     action: () => Promise<unknown>,
     inPanel = false,
     draft?: NonNullable<typeof review>,
+    /** It waited for a job already: it waits for whatever runs now, too. */
+    waited = false,
   ) {
-    if (working.current) return;
+    if (working.current) {
+      // Opening or syncing the account holds it, and a review must see every note: the review
+      // opens now, says what it waits for, and is prepared when that ends. Closed meanwhile, it
+      // stays closed. An action moving money still refuses a new review.
+      if (!busyNavigableRef.current && !waited) return;
+      const shown = draft ?? shownReview.current;
+      if (!shown) return;
+      setReviewInPanel(inPanel);
+      setCompleted(undefined);
+      rfq.setMakersOpen(false);
+      setPanelPage(page);
+      const waiting = {
+        cancel: new AbortController(),
+        label: draft?.pending ?? en("Updating…"),
+      };
+      preparation.current = waiting;
+      setReviewState({
+        ...shown,
+        execute: undefined,
+        pending: en("Syncing your account…"),
+      });
+      reviewAfterJob.current = () => {
+        if (waiting.cancel.signal.aborted || preparation.current !== waiting)
+          return;
+        preparation.current = undefined;
+        prepareReview(
+          action,
+          inPanel,
+          { ...shown, pending: waiting.label },
+          true,
+        );
+      };
+      return;
+    }
     const shown = draft ?? shownReview.current;
     if (!shown) return;
     const label = draft?.pending ?? en("Updating…");
@@ -2272,7 +2533,7 @@ export function PositionApp({
     setCompleted(undefined);
     rfq.setMakersOpen(false);
     setPanelPage(page);
-    const preparing = { closed: false, label };
+    const preparing = { cancel: new AbortController(), label };
     preparation.current = preparing;
     preparedLast.current = () => prepareReview(action, inPanel, shown);
     setReviewState({
@@ -2288,10 +2549,10 @@ export function PositionApp({
         try {
           await action();
         } catch (failure) {
-          if (!preparing.closed) throw failure;
+          if (!preparing.cancel.signal.aborted) throw failure;
         }
         // Nothing was set (no account to review from): the placeholder doesn't stay.
-        if (!preparing.closed)
+        if (!preparing.cancel.signal.aborted)
           setReviewState((current) => (current?.pending ? undefined : current));
       },
       false,
@@ -2502,8 +2763,7 @@ export function PositionApp({
       return {
         ...draftFields(
           en("Review withdrawal"),
-          // What arrives after the fee: read with it.
-          "",
+          withdrawAll === source ? "" : enteredAmount(),
           en("Withdrawal terms"),
           waitsFor,
         ),
@@ -2511,14 +2771,21 @@ export function PositionApp({
         details: [
           { label: en("From"), value: liveLabel(selected) },
           ...(recipient.trim()
-            ? [{ label: en("To"), value: fromWallet(recipient.trim()) }]
+            ? [{ label: en("To"), value: withdrawalAddress(recipient.trim()) }]
             : []),
         ],
         note: WITHDRAWAL_PUBLIC,
         terms: [
-          { label: en("Minimum receive"), value: pendingValue, emphasis: true },
+          {
+            label:
+              selected.mode === "aave"
+                ? en("Estimated payout")
+                : en("Wallet receives"),
+            value: pendingValue,
+            emphasis: true,
+          },
           feeRow,
-          { label: en("Paid out by"), value: en("SealPool") },
+          { label: en("Total from balance"), value: pendingValue },
         ],
       };
     const sendAs = sendMethod(sendMode, sendKind, recipient);
@@ -2635,13 +2902,17 @@ export function PositionApp({
     // the notes waits for it, and a failed sync is still the error shown first. An order synced a
     // moment ago is reviewed from that sync at once, and syncs again beside its review
     // (`review-sync.ts`): the wallet syncs once more itself before it proves.
+    const reviewSignal = preparation.current?.cancel.signal;
     const syncPlan = reviewSyncPlan({
       syncedAt:
         lastSync.current.wallet === wallet ? lastSync.current.at : undefined,
       now: Date.now(),
       order: operation === "order",
     });
-    const synced = syncPlan === "before" ? refresh() : Promise.resolve();
+    const synced =
+      syncPlan === "before"
+        ? refresh(wallet, session, reviewSignal)
+        : Promise.resolve();
     synced.catch(() => {});
     if (syncPlan === "before") {
       // The review on screen says what it waits for: the sync, then what its draft named.
@@ -2884,27 +3155,31 @@ export function PositionApp({
       });
     } else {
       const requestedTransfer = operation === "send" && assetTransferAmount;
+      const payoutBeside =
+        operation === "withdraw"
+          ? besideSync(() => readPayoutPreview(wallet.sdk.options, source))
+          : undefined;
+      const useFullBalance = assetYieldConversion && convertAll;
       // Beside the sync: the amount in shares (from public totals) and an order's protocol fee.
-      const sharesBeside =
-        assetYieldConversion && convertAll
-          ? undefined
-          : requestedTransfer || assetYieldConversion
+      const sharesBeside = useFullBalance
+        ? undefined
+        : requestedTransfer || assetYieldConversion
+          ? besideSync(() =>
+              previewWithdraw(
+                wallet,
+                source,
+                parseUnits(amount, selected.decimals),
+              ),
+            )
+          : operation === "order"
             ? besideSync(() =>
-                previewWithdraw(
+                previewDeposit(
                   wallet,
                   source,
                   parseUnits(amount, selected.decimals),
                 ),
               )
-            : operation === "order"
-              ? besideSync(() =>
-                  previewDeposit(
-                    wallet,
-                    source,
-                    parseUnits(amount, selected.decimals),
-                  ),
-                )
-              : undefined;
+            : undefined;
       // The protocol fee is the intent adapter's, read now: never assumed.
       const feeBpsBeside =
         operation === "order" && orderType !== "rfq" && relayAvailable
@@ -2934,6 +3209,17 @@ export function PositionApp({
             fundsRelay(config, relayOperation, source, wallet.chainTime),
           )
         : undefined;
+      // Back can leave a pending fee read without interrupting a sync, proof or submission.
+      const quoteFor = async (
+        shares: bigint | ((relay: PositionActionRelay) => bigint),
+      ) => {
+        if (!relayBeside) return;
+        reviewSignal?.throwIfAborted();
+        const direct = await untilAborted(relayBeside(), reviewSignal);
+        reviewSignal?.throwIfAborted();
+        const spend = typeof shares === "function" ? shares(direct) : shares;
+        return untilAborted(newRootRelay(direct, source, spend), reviewSignal);
+      };
       // A payment or withdrawal is also quoted on the batch route, where it is offered.
       const batchBeside =
         relayOperation === "transfer" || relayOperation === "withdraw"
@@ -2945,12 +3231,7 @@ export function PositionApp({
           ? besideSync(() => sealMarketReady(config))
           : undefined;
       await synced;
-      // An order no relayer's book lists is never proved: the review says so (`seal-market.ts`).
-      if (
-        operation === "order" &&
-        orderType !== "rfq" &&
-        !(listedBeside && (await listedBeside()))
-      ) {
+      const unavailableOrder = (note: string): NonNullable<typeof review> => {
         const sold = reviewAmount(
           parseUnits(amount, selected.decimals),
           selected.decimals,
@@ -2963,9 +3244,9 @@ export function PositionApp({
           target.symbol,
           "down",
         );
-        setReview({
+        return {
           ...reviewFields(
-            en("Review limit order"),
+            marketOrder ? en("Review swap") : en("Review limit order"),
             sold.text,
             en("Order terms"),
           ),
@@ -2976,23 +3257,49 @@ export function PositionApp({
           ],
           terms: [
             {
-              label: en("Receive at least"),
+              label: marketOrder
+                ? en("Receive at least")
+                : en("You receive exactly"),
               value: floor.text,
               title: floor.title,
               emphasis: true,
             },
           ],
-          note: en("Publishing requires an order hub for this deployment."),
-        });
+          note,
+        };
+      };
+      // An order no relayer's book lists is never proved.
+      if (
+        operation === "order" &&
+        orderType !== "rfq" &&
+        !(listedBeside && (await listedBeside()))
+      ) {
+        setReview(
+          unavailableOrder(
+            en("Publishing requires an order hub for this deployment."),
+          ),
+        );
         return;
       }
       // What is free now: never notes an open order holds or an action in flight spends.
       const available = freeShares(wallet, source);
-      const shares: bigint = sharesBeside
-        ? await sharesBeside()
-        : assetYieldConversion && convertAll
-          ? available
-          : parseUnits(amount, shareDecimals);
+      const withdrawal = payoutBeside
+        ? withdrawalRequest(
+            await payoutBeside(),
+            recipient,
+            withdrawAll === source
+              ? "max"
+              : parseUnits(amount, selected.decimals),
+            available,
+          )
+        : undefined;
+      const shares: bigint = withdrawal
+        ? withdrawal.sharesFor()
+        : sharesBeside
+          ? await sharesBeside()
+          : useFullBalance
+            ? available
+            : parseUnits(amount, shareDecimals);
       if (shares <= 0n) throw new Error("Enter a positive amount.");
       // Refused here, before any proof, in the token: what is free now and what waits to settle.
       if (shares > available)
@@ -3167,45 +3474,88 @@ export function PositionApp({
           : en("Review limit order");
         // A public order names the reviewed inputs, or an exact new note
         // when the review includes a split. A maker quote uses the SDK pick.
+        let canCommit = Boolean(connection);
         const readOrderFunds = () => {
           const free = wallet.freeNotes(source);
           return {
             free,
             available: free.reduce((sum, n) => sum + n.shares, 0n),
-            plan: orderNotes(free, shares, wallet.rfqExposedNotes(source)),
+            plan: orderFunding({
+              notes: free,
+              shares,
+              exposed: wallet.rfqExposedNotes(source),
+              market: marketOrder,
+              canCommit,
+            }),
           };
         };
-        const funds = readOrderFunds();
+        let funds = readOrderFunds();
+        // Even a sponsored split creates a fresh root. Check the gas wallet
+        // only for a limit order that would actually need a commitment.
+        if (
+          !marketOrder &&
+          connection &&
+          funds.plan &&
+          (funds.plan.route === "split" ||
+            wallet.commitsRoot(source, shares, funds.plan.leaves)) &&
+          !(await walletHasGas(connection))
+        ) {
+          canCommit = false;
+          funds = readOrderFunds();
+        }
+        const orderNotesRead = () => notesSignature(readOrderFunds());
         const plan = funds.plan;
         if (!plan)
           throw new Error(
             "Collect your notes first, or choose a smaller amount.",
           );
+        if (plan.route === "wallet") {
+          const blocked = {
+            ...unavailableOrder(
+              connection
+                ? en(
+                    "Your wallet needs more ETH on this network to pay gas. Add ETH and try again.",
+                  )
+                : plan.resplit
+                  ? REFRESH_NEEDS_WALLET
+                  : LIMIT_NEEDS_WALLET,
+            ),
+            publish: true,
+            needsFunding: true,
+          };
+          setReview(blocked);
+          followSync(blocked, orderNotesRead, () =>
+            reviewOperation(minimum, estimate, solverGas, belowMarket),
+          );
+          return;
+        }
         const heldShares = plan.held;
         const entry = balances[source];
         const toAssets = (value: bigint) =>
           entry?.shares ? (value * entry.assets) / entry.shares : 0n;
         const heldAssets = toAssets(heldShares);
-        const holdsMore = worthSplitting(heldShares, shares);
         const resplit = plan.resplit === true;
-        // A swap fills within about a minute, so holding its whole note that long costs nothing,
-        // and a split first would mean a second proof. A limit order can hold its note for hours:
-        // only it is split. A note a maker saw is always split, swap or not.
-        let split = (holdsMore && !marketOrder) || resplit;
+        let split = plan.route === "split";
         // The relayer sends the split when it serves transfers, on this quote, its fee from the
         // note split; otherwise the funding wallet sends it.
         let splitRelay:
           | { feeShares: bigint; relay: PositionActionRelay }
           | undefined;
         /** Why the split can't happen: the order then holds the whole note. */
-        let hold: HoldReason | undefined;
+        let hold: HoldReason | undefined =
+          plan.route === "hold"
+            ? connection
+              ? "no-gas"
+              : "no-payer"
+            : undefined;
         if (split) {
           // The split's relay fee: the review waits for its quote.
           preparingFor(en("Getting fee…"));
           const relay = await splitQuote(source, shares);
           if (relay) splitRelay = { relay, feeShares: relay.fee?.shares ?? 0n };
           else if (!connection) hold = relayerDown ? "offline" : "no-payer";
-          else if (!(await walletHasGas(connection))) hold = "no-gas";
+          else if (marketOrder && !(await walletHasGas(connection)))
+            hold = "no-gas";
           if (!hold && splitRelay)
             hold = splitFeeHold(funds.free, plan, shares, splitRelay.feeShares);
           if (hold && resplit)
@@ -3214,9 +3564,7 @@ export function PositionApp({
                 ? en(
                     "Your balance can’t cover the order and the fee to refresh notes a maker saw. Choose a smaller amount.",
                   )
-                : en(
-                    "A maker you asked for a private quote saw the notes that would pay for this order. Connect a wallet with a little ETH to pay the network fee for refreshing them first.",
-                  ),
+                : REFRESH_NEEDS_WALLET,
             );
           if (hold) {
             split = false;
@@ -3372,6 +3720,7 @@ export function PositionApp({
           await viaRelayer(() => publishSealIntent(config, placed.intent));
           // Accepted: a reload from here on doesn't send it again.
           wallet.intentPublished(placed.id);
+          orderChime.published(placed.id);
           // A swap stays on the Swap page, step by step, until it fills or expires.
           if (marketOrder)
             setMarketSwap(
@@ -3401,10 +3750,7 @@ export function PositionApp({
             review: {
               terms: terms(option.terms, option.network, option.relayFee),
               proofNote: option.proofNote,
-              noteTip: !marketOrder && !option.note,
-              note: option.note
-                ? `${say(option.note)} ${orderNote}`
-                : orderNote,
+              note: option.note,
             },
           })),
           onChange: (id) => {
@@ -3412,7 +3758,6 @@ export function PositionApp({
           },
         };
         /** What this review read from the notes: the balance, and the notes the order spends. */
-        const orderNotesRead = () => notesSignature(readOrderFunds());
         const reviewedNotes = notesSignature(funds);
         const orderReview: NonNullable<typeof review> = {
           ...reviewFields(
@@ -3426,9 +3771,7 @@ export function PositionApp({
           marketSwap: marketOrder,
           // Published through the relayer, and its fees priced at the gas price now.
           relayed: true,
-          // The title names the order; the explanation sits in a tooltip,
-          // unless the order holds more than its amount: that is said plainly.
-          noteTip: !marketOrder && !preparation.note,
+          noteTip: marketOrder ? undefined : orderNote,
           // Two proofs read as one action: a quiet line, and a choice to hold the note whole.
           proofNote: preparation.proofNote,
           choice,
@@ -3455,15 +3798,20 @@ export function PositionApp({
             { label: en("Receive into"), value: liveLabel(target) },
           ],
           // A market quote well below the reference prices is said again before it is placed.
-          note: [
-            marketOrder && belowMarket !== undefined
-              ? belowMarketText(belowMarket)
-              : undefined,
-            preparation.note ? say(preparation.note) : undefined,
-            orderNote,
-          ]
-            .filter(Boolean)
-            .join(" "),
+          note: marketOrder ? (
+            [
+              belowMarket !== undefined
+                ? belowMarketText(belowMarket)
+                : undefined,
+              orderNote,
+            ]
+              .filter(Boolean)
+              .join(" ")
+          ) : hold === "no-payer" && preparation.note ? (
+            <LimitHoldNote text={preparation.note} connect={openOrderWallet} />
+          ) : (
+            preparation.note
+          ),
           terms: terms(
             preparation.terms,
             preparation.network,
@@ -3567,11 +3915,7 @@ export function PositionApp({
           throw new Error(
             "Choose distinct idle and Aave positions for the same asset.",
           );
-        const relay = await newRootRelay(
-          relayBeside && (await relayBeside()),
-          source,
-          shares,
-        );
+        const relay = await quoteFor(shares);
         const relayFee = relay?.publicFee ?? 0n;
         const payout = await readPayoutQuote(
           wallet.sdk.options,
@@ -3692,18 +4036,26 @@ export function PositionApp({
         // Said before the review, not after its confirm: no wallet can send it, nor the relayer.
         if (method === "wallet" && !connection && relayerDown)
           throw new RelayerUnreachableError();
-        const relay = await newRootRelay(
-          relayBeside && (await relayBeside()),
-          source,
-          shares,
-        );
+        const relay = await quoteFor(withdrawal?.sharesFor ?? shares);
         const actionSigner = () => (relay ? undefined : signer());
         const feeShares = relay?.fee?.shares ?? 0n;
         // The batch route beside the direct one (`batchOffer`): offered only when its default slot
         // costs less, with the inline commit priced in as the direct quote has it.
         const gate =
           relay && batchBeside
-            ? await gateFor(await batchBeside(), shares)
+            ? await untilAborted(
+                optionalBatchQuote(
+                  batchBeside().then((batch) =>
+                    gateFor(
+                      batch,
+                      batch && withdrawal
+                        ? withdrawal.sharesFor(batch.relay)
+                        : shares,
+                    ),
+                  ),
+                ),
+                reviewSignal,
+              )
             : undefined;
         /** The way picked in the review: a batch slot (`batchOffer`), or its own transaction. */
         const way: {
@@ -3771,93 +4123,95 @@ export function PositionApp({
               label: en("Network gas"),
               value: en("Paid in ETH"),
             };
-        if (operation === "withdraw") {
-          // Never a default destination: the funding wallet, the obvious one, is the one most
-          // likely to have deposited, and a withdrawal to it is public.
-          const destinationAddress = recipient.trim();
-          if (!destinationAddress)
-            throw new Error("Choose the address this withdrawal goes to.");
-          const address = getAddress(destinationAddress);
-          const payout = await readPayoutQuote(
-            wallet.sdk.options,
-            source,
-            shares,
+        if (withdrawal) {
+          const { address } = withdrawal;
+          const direct = withdrawal.price(relay);
+          const exitProblem = await aaveExitProblem(
+            config,
+            selected,
+            direct.assets,
           );
-          const fee = relay?.publicFee ?? 0n;
-          const assets = payoutAssets(payout, address, relay);
-          const exitProblem = await aaveExitProblem(config, selected, assets);
           if (exitProblem) throw new Error(exitProblem);
-          const minimum = (gross: bigint, charge: bigint) => {
-            const min = (gross * 995n) / 1000n;
-            if (min <= charge)
-              throw new Error(
-                "The withdrawal is too small to cover its relay fee.",
-              );
-            return min;
-          };
-          const minAssets = minimum(assets, fee);
-          // In the token: the shares entered are in its tooltip.
-          const withdrawn = reviewAmount(
-            assets - fee,
-            selected.decimals,
-            selected.symbol,
-            "nearest",
+          const check = await recipientCheck(
+            session,
+            "withdraw",
+            address,
+            connection?.signer.provider ?? undefined,
+            connection?.address,
           );
-          const withdrawTerms = (
-            grossMinimum = minAssets,
-            paid = fee,
-            feeTerm: { label: string; value: string } = relayTerm,
-            settles?: ReturnType<typeof batchTerm>,
-          ) => [
-            {
-              label: en("Minimum receive"),
-              value: `${reviewedAmount(grossMinimum - paid, selected.decimals, selected.symbol, "down")} ${selected.symbol}`,
-              emphasis: true,
-            },
-            feeTerm,
-            ...(settles ? [settles] : []),
-            {
-              label: en("Paid out by"),
-              value: payout.index === undefined ? en("SealPool") : en("Aave"),
-            },
-          ];
-          // Each batch slot pays its own fee out of the payout: what arrives follows it.
+          const tokens = (units: bigint, rounding: AmountRounding) =>
+            withdrawalAmount(selected, units, rounding);
+          const describe = (plan: typeof direct, window?: BatchWindow) => {
+            const arrives = reviewAmount(
+              plan.net,
+              selected.decimals,
+              selected.symbol,
+              "down",
+            );
+            const fee = tokens(plan.fee, "up");
+            const display = tokens(plan.net, "down");
+            const review = {
+              amount: display,
+              amountTitle: en`${arrives.title ?? arrives.text} · ${formatUnits(plan.shares, shareDecimals)} ${selected.symbol} shares`,
+              terms: [
+                {
+                  label:
+                    selected.mode === "aave"
+                      ? en("Estimated payout")
+                      : en("Wallet receives"),
+                  value: display,
+                  title: arrives.title,
+                  emphasis: true,
+                },
+                relay ? { label: en("Relay fee"), value: fee } : relayTerm,
+                {
+                  label: en("Total from balance"),
+                  value: tokens(plan.debit, "up"),
+                  title: reviewAmount(
+                    plan.debit,
+                    selected.decimals,
+                    selected.symbol,
+                    "up",
+                  ).title,
+                },
+                ...(window ? [batchTerm(window)] : []),
+                {
+                  label: en("Paid out by"),
+                  value: plan.split ? en("Aave") : en("SealPool"),
+                },
+              ],
+              recipientCheck: check && {
+                ...check,
+                warnings: [
+                  ...check.warnings,
+                  ...exitWarnings({
+                    logs: wallet.view?.logs ?? [],
+                    position: source,
+                    shares: plan.shares,
+                  }),
+                ],
+              },
+            };
+            return {
+              fee,
+              units: plan.fee,
+              review,
+              spends: plan.shares,
+              use: { plan, display },
+            };
+          };
+          const now = describe(direct);
           const withdrawSettlement = await batchOffer({
             gate,
             now: en("Withdraw now"),
-            direct: {
-              fee: relayTerm.value,
-              units: fee,
-              review: { terms: withdrawTerms() },
-            },
+            direct: now,
             slot: async (slotRelay, window) => {
-              const slotFee = slotRelay.publicFee ?? 0n;
-              const feeText = `${reviewedAmount(slotFee, selected.decimals, selected.symbol, "up")} ${selected.symbol}`;
-              const slotAssets = payoutAssets(payout, address, slotRelay);
-              const slotMinimum = minimum(slotAssets, slotFee);
-              const arrives = reviewAmount(
-                slotAssets - slotFee,
-                selected.decimals,
-                selected.symbol,
-                "nearest",
-              );
-              return {
-                fee: feeText,
-                units: slotFee,
-                review: {
-                  amount: arrives.text,
-                  amountTitle: en`${arrives.title ?? arrives.text} · ${amount} ${selected.symbol} shares`,
-                  terms: withdrawTerms(
-                    slotMinimum,
-                    slotFee,
-                    { label: en("Relay fee"), value: feeText },
-                    batchTerm(window),
-                  ),
-                },
-                use: { display: arrives.text, minAssets: slotMinimum },
-                // Its fee comes out of the payout: the notes hold the amount alone.
-                spends: shares,
-              };
+              const plan = withdrawal.price(slotRelay);
+              if (!slotRelay.newRoot && wallet.commitsRoot(source, plan.shares))
+                throw new Error(
+                  "The relayer's fee doesn't cover these notes yet: ask it for a new quote.",
+                );
+              return describe(plan, window);
             },
             hold: {
               spend: "withdrawal",
@@ -3868,51 +4222,55 @@ export function PositionApp({
           setReview({
             ...reviewFields(
               en("Review withdrawal"),
-              withdrawn.text,
+              now.review.amount,
               en("Withdrawal terms"),
               en("Confirm withdrawal"),
             ),
-            amountTitle: en`${withdrawn.title ?? withdrawn.text} · ${amount} ${selected.symbol} shares`,
+            ...now.review,
+            convertedAssets: direct.assets,
             submissionMethod: method,
             relayed: method === "relayer",
             details: [
               { label: en("From"), value: liveLabel(selected) },
-              { label: en("To"), value: fromWallet(address) },
+              { label: en("To"), value: withdrawalAddress(address) },
             ],
             note: WITHDRAWAL_PUBLIC,
+            caption:
+              selected.mode === "aave"
+                ? en(
+                    "Aave yield and rounding can change the final payout slightly.",
+                  )
+                : undefined,
             noticesBeforeConfirm: [WITHDRAWAL_HISTORY_NOTICE],
-            // The contract check asks the funding wallet's own node, never the app's RPC.
-            recipientCheck: await recipientCheck(
-              session,
-              "withdraw",
-              address,
-              connection?.signer.provider ?? undefined,
-              connection?.address,
-              exitWarnings({
-                logs: wallet.view?.logs ?? [],
-                position: source,
-                shares,
-              }),
-            ),
-            terms: withdrawTerms(),
             settlement: withdrawSettlement?.offer,
             execute: async () => {
               const choice = withdrawSettlement?.chosen();
+              const { plan, display } = choice?.use ?? now.use;
+              const chosen = choice?.relay ?? relay;
               const sent = await wallet.withdraw(
                 await actionSigner(),
                 source,
-                shares,
+                plan.shares,
                 address,
-                choice?.use.minAssets ?? minAssets,
-                choice?.relay ?? relay,
+                plan.minAssets,
+                // If the inputs now need a costlier quote, return to review.
+                // The SDK must never substitute a new fee after confirmation.
+                chosen && { ...chosen, requote: undefined },
               );
-              // Queued for a batch: it settles later, its activity entry with it.
-              return sent.batch
-                ? {
-                    batch: sent.batch,
-                    display: choice?.use.display,
-                  }
-                : sent;
+              if (sent.batch)
+                return { batch: sent.batch, display, entryAmount: plan.assets };
+              const paid = settledWithdrawal(
+                wallet.view?.logs ?? [],
+                sent.transactionHash,
+                source,
+                address,
+                plan.shares,
+              );
+              return {
+                hash: sent.transactionHash,
+                entryAmount: paid?.assets,
+                received: paid && tokens(paid.net, "down"),
+              };
             },
           });
         } else if (sendAs === "link") {
@@ -3981,7 +4339,6 @@ export function PositionApp({
                 chosenRelay(),
               );
               wallet.linkExpiry(sent.commitment, expiresAt);
-              if (!sent.batch) playPaymentSound("sent");
               // The entry names the link's payment, so Activity reads where the link stands.
               return {
                 link: paymentLinkUrl(sent.file, expiresAt),
@@ -4206,9 +4563,7 @@ export function PositionApp({
                     paymentAddress(receiver),
                     paying,
                   );
-              if (!sent.batch) playPaymentSound("sent");
-              // The receipt shows its link to copy and send them, or else its file. Sent is sent:
-              // nothing here throws.
+              // Keep the shareable file even when the compact link works.
               const link = (() => {
                 try {
                   return paymentLinkUrl(sent.file);
@@ -4218,14 +4573,8 @@ export function PositionApp({
               })();
               return {
                 hash: sent.transactionHash,
-                ...(link
-                  ? { link }
-                  : {
-                      paymentFile: paymentFileDownload(
-                        sent.file,
-                        direct ? "Direct payment" : "Payment",
-                      ),
-                    }),
+                link,
+                paymentFile: paymentFileDownload(sent.file),
                 // Queued for a batch: what it carries, recorded once it settles.
                 ...(sent.batch
                   ? {
@@ -4400,6 +4749,15 @@ export function PositionApp({
           result && typeof result === "object" && "batch" in result
             ? (result.batch as BatchSlotQueued | undefined)
             : undefined;
+        // A batch can have a different fee and therefore a different MAX payout.
+        const queuedAmount =
+          queued &&
+          result &&
+          typeof result === "object" &&
+          "display" in result &&
+          typeof result.display === "string"
+            ? result.display
+            : undefined;
         // The account's sync saw it in the pool. A payment to an address is then delivered: the
         // memo store must hold its message for the recipient's account to find it.
         const undelivered =
@@ -4433,7 +4791,6 @@ export function PositionApp({
           typeof result.link === "string"
             ? result.link
             : undefined;
-        // No link can carry it: the receipt offers its file instead.
         const sharedFile =
           result && typeof result === "object" && "paymentFile" in result
             ? (result.paymentFile as PaymentFileDownload)
@@ -4460,11 +4817,6 @@ export function PositionApp({
               ? result.activityId
               : undefined;
           const id = hash || named || crypto.randomUUID();
-          // What a batched one carries, when its route changed it (a Max payment's amount).
-          const display =
-            result && typeof result === "object" && "display" in result
-              ? (result.display as string | undefined)
-              : undefined;
           const entryAmount =
             result && typeof result === "object" && "entryAmount" in result
               ? (result.entryAmount as bigint | undefined)
@@ -4484,7 +4836,10 @@ export function PositionApp({
                   : shareDecimals,
               )
             ).toString(),
-            detail: (queued && display) || review.amount,
+            detail:
+              queuedAmount ||
+              (operation === "withdraw" && received) ||
+              review.amount,
             ...(destination ? { recipient: destination } : {}),
           };
           // A batched one is recorded once it settles: until then it waits in Activity.
@@ -4557,12 +4912,22 @@ export function PositionApp({
         // A batched payment's link or file works once it settles: news, not a warning.
         const note =
           queued && (shared || sharedFile) ? BATCH_LINK_NOTICE : undefined;
+        // Pending batches and orders sound only on settlement. An RFQ is already settled.
+        if (
+          !queued &&
+          !undelivered &&
+          !control?.signal.aborted &&
+          (operation !== "order" || review.rfq) &&
+          review.action !== "refresh"
+        ) {
+          playPaymentSound();
+        }
         if (operation === "deposit") setCelebratedAt(Date.now());
         setCompleted({
           title: outcome[0],
           amountLabel: received ? en("Received") : outcome[1],
           description: outcome[2],
-          amount: received ?? review.amount,
+          amount: received ?? queuedAmount ?? review.amount,
           explorer: hash
             ? transactionExplorerUrl(config.chainId, hash)
             : undefined,
@@ -4608,9 +4973,12 @@ export function PositionApp({
     });
   }
   /** Records a payment to this account from its file or link: what it was, and its amount. */
-  async function importPaymentFile(
-    payment: SealPaymentFile,
-  ): Promise<{ kind: "direct" | "transfer"; asset?: bigint; value?: bigint }> {
+  async function importPaymentFile(payment: SealPaymentFile): Promise<{
+    kind: "direct" | "transfer";
+    asset?: bigint;
+    value?: bigint;
+    onChain: boolean;
+  }> {
     // A payment is claimed on the network it was sent on, with the same account.
     if (payment.chainId !== config.chainId) {
       const network =
@@ -4629,8 +4997,9 @@ export function PositionApp({
     const vault = session?.vault;
     const commitment = BigInt(payment.commitment);
     const marked = vault && markPaymentsSeen(vault, [commitment]);
+    let onChain: boolean;
     try {
-      await wallet.importPayment(payment);
+      ({ onChain } = await wallet.importPayment(payment));
     } catch (failure) {
       if (marked) unmarkPaymentSeen(vault, commitment);
       throw failure;
@@ -4638,6 +5007,7 @@ export function PositionApp({
     if (marked && session) await saveVault(session).catch(() => {});
     return {
       kind: payment.kind === "direct" ? "direct" : "transfer",
+      onChain,
       asset: BigInt(payment.position),
       value: BigInt(payment.shares),
     };
@@ -4645,6 +5015,7 @@ export function PositionApp({
   function selectOperation(next: Operation) {
     setOperation(next);
     setAssetTransferAmount(false);
+    setWithdrawAll(undefined);
     setSendAuto(false);
     setUnwrapWeth(Boolean(config.walletDeployment?.eth));
     setConvertAll(false);
@@ -4660,10 +5031,13 @@ export function PositionApp({
     );
     if (next) setDestination(next.id);
   }
+  // The header and both Overview deposit actions share the Shield form.
+  function goToDeposit() {
+    showDeposit(() => navigate("shield"));
+  }
   function navigate(next: Page) {
     if (busy && !busyNavigable) return;
     setActionDialog(undefined);
-    setYieldAsset(undefined);
     setPage(next);
     setError("");
     // A sync running meanwhile keeps its own status line.
@@ -4716,7 +5090,6 @@ export function PositionApp({
     );
     setCompleted(undefined);
     setReceivedFile(undefined);
-    setYieldAsset(undefined);
     setActionDialog(action);
   }
   /**
@@ -4742,8 +5115,12 @@ export function PositionApp({
     void run(
       async () => {
         // An earlier stack's file is refused with its own message (`seal-errors.ts`).
-        await importPaymentFile(readPaymentText(text).file);
-        playPaymentSound("received");
+        const { onChain } = await importPaymentFile(readPaymentText(text).file);
+        if (onChain) playPaymentSound();
+        else
+          setCollectNotice(
+            en("Payment file saved. Waiting for network confirmation."),
+          );
         navigate("notes");
       },
       true,
@@ -4777,21 +5154,29 @@ export function PositionApp({
     } catch {
       /* Nothing was kept. */
     }
-    receiveLinked(text);
+    void receiveLinked(text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkedPayment, wallet, busy, access.session, access.state]);
   /**
    * A payment link a sender sent: a direct payment is in the balance at once; a transfer waits in
    * Transfers for its claim.
    */
-  function receiveLinked(text: string) {
-    void run(
+  async function receiveLinked(text: string) {
+    let imported = false;
+    await run(
       async () => {
-        const { kind, asset, value } = await importPaymentFile(
+        const { kind, asset, value, onChain } = await importPaymentFile(
           readPaymentText(text).file,
         );
-        playPaymentSound("received");
+        imported = true;
         navigate("notes");
+        if (!onChain) {
+          setCollectNotice(
+            en("Payment file saved. Waiting for network confirmation."),
+          );
+          return;
+        }
+        playPaymentSound();
         setCompleted({
           title: en("Payment received"),
           amountLabel: kind === "direct" ? en("Received") : en("To claim"),
@@ -4810,9 +5195,12 @@ export function PositionApp({
       true,
       en("Importing payment"),
     );
+    return imported;
   }
   async function disconnect() {
     ++walletSelection.current;
+    setWalletConnecting(false);
+    setWalletDisconnected(true);
     forgetWallet();
     setConnection(undefined);
     await connection?.disconnect?.().catch(() => {});
@@ -4841,7 +5229,11 @@ export function PositionApp({
       access.state === "in-use-elsewhere"
     ) {
       retrySavedAccess();
-    } else setAccountPanel("open");
+    }
+    // The SEAL app with only its own copies left (its web storage was cleared): the restore
+    // steps read them.
+    else if (appShell && !savedCount && appCopies) setAccountPanel("restore");
+    else setAccountPanel("open");
   };
   const accountBusy = busy || syncing || access.state === "opening-local";
   const accountNeeded = (title: string, description: string) => (
@@ -4866,6 +5258,7 @@ export function PositionApp({
     <ConnectedWalletButton
       wallet={{ ...connection, kind: "injected" }}
       chain=""
+      saved={appShell && connection.providerId?.startsWith("app:")}
       busy={busy}
       disconnect={disconnect}
       networkSwitch={
@@ -4879,6 +5272,9 @@ export function PositionApp({
   ) : (
     <ConnectWalletButton
       onClick={() => connectWallet()}
+      reconnect={
+        appShell ? !!walletSession && appWallets.length > 0 : walletDisconnected
+      }
       disabled={busy && !walletConnecting}
       connecting={walletConnecting}
       choosing={choosingWallet}
@@ -4889,15 +5285,15 @@ export function PositionApp({
   );
   /** Every action is sent by the funding wallet: none waits on a relayer's result. */
   const pendingActions = false;
+  // Keep the last valuation in the account file before closing the session.
+  const lockAccount = () =>
+    void valuationMemory.flush().finally(() => access.lock());
   const accountSettings = (
     <AccountSecuritySettings
       session={access.session}
       hasAccounts={access.accounts.length > 0}
       openPanel={setAccountPanel}
-      lock={() =>
-        // The last valuation goes into the account file first (briefly; the lock never waits long).
-        void valuationMemory.flush().finally(() => access.lock())
-      }
+      lock={lockAccount}
       disabled={busy}
     />
   );
@@ -4963,28 +5359,17 @@ export function PositionApp({
       )
     );
   };
-  /** The link, or else, when no link can carry it, the payment's file to send them. */
-  const sharePayment = (commitment: bigint, index: number, direct = false) => {
-    const link = sentPaymentLink(commitment, direct);
-    if (link) return link;
+  /** An address payment can be shared again from its history. A bearer link keeps its expiry. */
+  const sharePayment = (commitment: bigint, direct = false) => {
     const file = savedPaymentFile(commitment, direct);
+    if (!file) return;
     return (
-      file && (
-        <button
-          type="button"
-          className="button secondary small-button"
-          onClick={() => {
-            const saved = paymentFileDownload(
-              file,
-              direct ? `Direct payment ${index + 1}` : `Payment ${index + 1}`,
-            );
-            downloadText(saved.name, saved.text);
-          }}
-        >
-          <Download size={16} aria-hidden="true" />
-          {t("Download file")}
-        </button>
-      )
+      <>
+        {sentPaymentLink(commitment, direct)}
+        {file.kind !== "link" && (
+          <PaymentFileButton file={paymentFileDownload(file)} compact />
+        )}
+      </>
     );
   };
   /** Sent payments still in flight: claimed or reclaimed ones are in Activity, not here. */
@@ -5028,7 +5413,9 @@ export function PositionApp({
               void run(
                 async () => {
                   const file = await wallet!.exportPayment(payment.commitment);
-                  downloadText(
+                  if (file.kind !== "link")
+                    return sharePaymentFile(paymentFileDownload(file));
+                  await downloadText(
                     datedDownloadName(
                       "transfer",
                       `Payment ${index + 1}`,
@@ -5189,7 +5576,7 @@ export function PositionApp({
       now: Date.now,
       changed: () => {},
       collected: ({ note }) => {
-        playPaymentSound("received");
+        playPaymentSound();
         setCollectNotice(
           en`Payment collected: ${noteAmount(note.note.asset, note.note.value)} is in your balance.`,
         );
@@ -5290,7 +5677,7 @@ export function PositionApp({
                 </button>
               )}
               {(state === "pending" || state === "reclaimable") &&
-                sharePayment(payment.commitment, index)}
+                sharePayment(payment.commitment)}
             </>
           ),
         };
@@ -5351,7 +5738,7 @@ export function PositionApp({
         ),
       };
     }),
-    ...(wallet?.directs ?? []).map((sent, index) => {
+    ...(wallet?.directs ?? []).map((sent) => {
       const to = knownRecipient(known, {
         spendKeyHash: sent.recipientPk ? BigInt(sent.recipientPk) : 0n,
       });
@@ -5374,8 +5761,7 @@ export function PositionApp({
         )[sent.delivery],
         // Once final, only its file can fix a delivery that never arrived.
         actions:
-          sent.delivery === "final" &&
-          sharePayment(sent.commitment, index, true),
+          sent.delivery === "final" && sharePayment(sent.commitment, true),
       };
     }),
   ].reverse();
@@ -5448,7 +5834,11 @@ export function PositionApp({
       if (estimate) swapFeeQuotes.current.set(key, { at: Date.now(), relay });
       return relay;
     };
-    return quoteSplit(shares, (amount) => wallet.commitsRoot(id, amount), quote);
+    return quoteSplit(
+      shares,
+      (amount) => wallet.commitsRoot(id, amount),
+      quote,
+    );
   };
   /**
    * `relay`, quoted again with the inline commit priced in when spending `shares` of `position`
@@ -5880,7 +6270,7 @@ export function PositionApp({
             to,
             relay,
           );
-          playPaymentSound("sent");
+          playPaymentSound();
           await record(sent.transactionHash ?? "", row);
         }),
       until: batchUntil,
@@ -5988,7 +6378,7 @@ export function PositionApp({
     await saveVault(session).catch(() => {});
     render((n) => n + 1);
     if (!label) return;
-    playPaymentSound(label.entry?.kind === "receive" ? "received" : "sent");
+    playPaymentSound();
     setCollectNotice(batchSettledNotice(label.title, label.amount));
     if (wallet) void showBalances(wallet, session).catch(() => {});
     const memo = record?.request?.memo;
@@ -6074,20 +6464,55 @@ export function PositionApp({
         const operation = relayOperationOf(record.operation);
         if (operation !== "transfer" && operation !== "withdraw")
           throw new Error("This action can’t be sent again from this device.");
-        const relay = await fundsRelay(config, operation, at, wallet.chainTime);
+        // Sending a queued withdrawal again spends the original shares. The
+        // new fee changes what the wallet gets, so show it before confirming.
+        const witness = record.resend.witness;
+        const withdrawal =
+          operation === "withdraw"
+            ? withdrawalRequest(
+                await readPayoutPreview(wallet.sdk.options, at),
+                witness.recipient ?? "",
+                "max",
+                BigInt(witness.publicOut ?? "0"),
+              )
+            : undefined;
+        const view = wallet.view;
+        const newRoot = Boolean(
+          withdrawal &&
+            view &&
+            wallet.sdk
+              .notes(view)
+              .some(
+                (n) =>
+                  record.nullifiers.includes(n.nf) &&
+                  !view.committedRoot(n.index + 1),
+              ),
+        );
+        const relay = await fundsRelay(
+          config,
+          operation,
+          at,
+          wallet.chainTime,
+          newRoot,
+        );
+        const plan = withdrawal?.price(relay);
+        const display = plan
+          ? withdrawalAmount(held, plan.net, "down")
+          : amountText;
         const fee =
           operation === "withdraw"
-            ? `${reviewedAmount(relay.publicFee ?? 0n, held.decimals, held.symbol, "up")} ${held.symbol}`
+            ? withdrawalAmount(held, relay.publicFee ?? 0n, "up")
             : positionSharesText(
                 held,
                 relay.fee?.shares ?? 0n,
                 balances[held.id],
                 "up",
               );
+        const replacement = sendNowReview(title, fee);
         setReview({
           ...reviewFields(
             en("Send it now"),
-            amountText,
+            display,
             en("Send now terms"),
             en("Send now"),
           ),
@@ -6095,16 +6520,67 @@ export function PositionApp({
           submissionMethod: "relayer",
           relayed: true,
           action: "sendNow",
-          ...sendNowReview(title, fee),
+          ...replacement,
+          ...(plan && withdrawal
+            ? {
+                details: [
+                  ...replacement.details,
+                  {
+                    label: en("To"),
+                    value: withdrawalAddress(withdrawal.address),
+                  },
+                ],
+                terms: [
+                  {
+                    label:
+                      held.mode === "aave"
+                        ? en("Estimated payout")
+                        : en("Wallet receives"),
+                    value: display,
+                    emphasis: true,
+                  },
+                  ...replacement.terms,
+                  {
+                    label: en("Total from balance"),
+                    value: withdrawalAmount(held, plan.debit, "up"),
+                  },
+                ],
+                caption: en(
+                  "The same shares pay the new fee. Check the updated payout.",
+                ),
+              }
+            : {}),
           execute: async () => {
-            const out = await wallet.sendNow(record.id, relay);
+            const out = await wallet.sendNow(
+              record.id,
+              withdrawal ? { ...relay, requote: undefined } : relay,
+            );
             const label = session.vault.batchSlots?.[record.id];
             const hash = out.transactionHash ?? "";
+            const paid =
+              plan &&
+              withdrawal &&
+              settledWithdrawal(
+                wallet.view?.logs ?? [],
+                hash,
+                at,
+                withdrawal.address,
+                plan.shares,
+              );
+            const actual = paid
+              ? withdrawalAmount(held, paid.net, "down")
+              : display;
             if (label?.entry) {
               const entryId = label.entry.id ?? (hash || record.id);
               if (!session.vault.activity.some((item) => item.id === entryId))
                 session.vault.activity.unshift({
                   ...label.entry,
+                  ...(plan
+                    ? {
+                        detail: actual,
+                        amount: (paid?.assets ?? plan.assets).toString(),
+                      }
+                    : {}),
                   id: entryId,
                   timestamp: Date.now(),
                   txHash: hash,
@@ -6115,7 +6591,7 @@ export function PositionApp({
               ...session.vault.batchSlots,
               [record.id]: {
                 title,
-                amount: amountText,
+                amount: actual,
                 token: (row.label?.token ?? held.symbol) as TokenSymbol,
                 queuedAt: row.label?.queuedAt ?? record.createdAt,
                 deadline: Number(record.deadline),
@@ -6123,7 +6599,7 @@ export function PositionApp({
               },
             };
             await saveVault(session).catch(() => {});
-            return { hash: out.transactionHash };
+            return { hash: out.transactionHash, received: paid && actual };
           },
         });
       },
@@ -6410,7 +6886,6 @@ export function PositionApp({
           txHash: result.transactionHash ?? "",
         });
         await saveVault(session!);
-        playPaymentSound("received");
       }
     }, [en("Claim payment"), en("Claim terms")]);
   const conversionTicket = session && operation === "convert" && (
@@ -7160,7 +7635,7 @@ export function PositionApp({
             {view === "pool"
               ? t("Pool assets")
               : session
-                ? t("Your positions")
+                ? t("Your assets")
                 : t("Supported assets")}
           </h2>
           {view === "account" && (
@@ -7342,9 +7817,13 @@ export function PositionApp({
     : "";
   /** The open account's balances are on screen: as saved, then as synced. */
   const balancesShown = !!session && balancesKnown;
-  const needsRecovery =
-    session?.vault.access && !session.vault.recoveryVerifiedAt;
+  const phoneOverview = usePhoneLayout() && page === "overview";
+  const needsRecovery = session?.vault.access && !recoveryKept(session.vault);
   const protectFunds =
+    // Avoid flashing an urgent warning on an empty phone account during
+    // its first read. A failed read still gets the warning, as do known
+    // funds and incoming payments even while the account is refreshing.
+    (page === "overview" && !balancesShown && !(phoneOverview && syncing)) ||
     incoming.length > 0 ||
     (balancesShown &&
       (Object.values(balances).some((b) => b.shares > 0n) ||
@@ -7446,10 +7925,22 @@ export function PositionApp({
    * A saved account is still opening (page load): show its loading state, not
    * the signed-out invitation, so the page doesn't flash before the overview.
    */
-  const accountOpening = !access.session && access.state === "opening-local";
-  /** An account is saved here but locked: the overview keeps its layout. */
+  const accountOpening =
+    !access.session &&
+    (access.state === "opening-local" ||
+      // A folder copy matters here only if device storage has no account.
+      (appShell && !savedCount && appCopies === undefined));
+  // There are no positions to list or project until the account is open.
+  const desktop = !usePhonePage();
+  const signedOutOverview = !access.session;
   const savedLocked =
-    !access.session && !accountOpening && access.accounts.length > 0;
+    !access.session &&
+    !accountOpening &&
+    (access.accounts.length > 0 || (appShell && !!appCopies));
+  const firstVisit = !access.session && !accountOpening && !savedLocked;
+  // A narrowed Mac still has the desktop signup action, even at phone width.
+  const mac = useMacApp();
+  const desktopSetup = firstVisit && (desktop || mac === true);
   /** Nothing saved to show yet: its first sync is still reading them. */
   const balancesLoading = !!access.session && !balancesShown && syncing;
   const splitTotals = idleAaveTotals(split, { hidden, shown: balancesShown });
@@ -7483,6 +7974,29 @@ export function PositionApp({
     const timer = setTimeout(() => setPricesSlow(true), SLOW_FIRST_PRICE_MS);
     return () => clearTimeout(timer);
   }, [awaitingFirstPrice]);
+  const status = overviewStatus({
+    locked: savedLocked,
+    open: Boolean(access.session),
+    synced: balancesShown,
+    syncing,
+    incoming: incoming.length,
+    update: appUpdate.update,
+    empty: positions.every((p) => (balances[p.id]?.assets ?? 0n) === 0n),
+  });
+  const inlineSyncError =
+    viewingPortfolio &&
+    status.kind === "retry" &&
+    typeof requestError !== "string"
+      ? requestError.sync
+      : "";
+  // Refresh also retries a failed first sync when the account client
+  // could not finish opening. The phone's pull gesture uses the same action.
+  const refreshOverview =
+    status.kind === "retry"
+      ? retryBalanceSync
+      : session
+        ? refreshQuietly
+        : undefined;
   const accountBalance = (
     <BalanceCard
       balance={accountFigures.balance}
@@ -7520,10 +8034,11 @@ export function PositionApp({
             ? t("Balance locked")
             : t("Open an account")
       }
-      onLockedClick={accountBusy ? undefined : unlock}
+      onLockedClick={accountBusy || desktop ? undefined : unlock}
       welcome={
-        !access.session && !accountOpening && !savedLocked
+        firstVisit
           ? {
+              desktop: desktopSetup,
               create: () => setAccountPanel("create"),
               restore: () => setAccountPanel("restore"),
               disabled: accountBusy,
@@ -7562,10 +8077,14 @@ export function PositionApp({
           : access.session
             ? t("Private account open on this device")
             : savedLocked
-              ? t("Saved on this device · Unlock to see your balance")
+              ? signedOutOverview
+                ? t("{network} · Private balance", {
+                    network: say(networkName(config)),
+                  })
+                : t("Saved on this device · Unlock to see your balance")
               : t("Restore with recovery words")
       }
-      interactiveHighlight
+      interactiveHighlight={!!access.session}
       account={
         access.accounts.length > 0 ? (
           <AccountSwitcher
@@ -7577,15 +8096,6 @@ export function PositionApp({
       }
     />
   );
-  const status = overviewStatus({
-    locked: savedLocked,
-    open: Boolean(access.session),
-    synced: balancesShown,
-    syncing,
-    incoming: incoming.length,
-    update: appUpdate.update,
-    empty: positions.every((p) => (balances[p.id]?.assets ?? 0n) === 0n),
-  });
   const now = Date.now();
   const hint =
     notes?.since !== undefined && lastDeposit
@@ -7634,48 +8144,18 @@ export function PositionApp({
   const statusCard =
     status.kind === "welcome" ? (
       accountOpening ? null : (
-        <AccountWelcome
-          long
-          badge={t("PRIVATE SAVINGS")}
-          title={t("Deposit assets to start using your shielded account")}
-          description={t(
-            "Your assets earn yield while they stay private. Swap, send or withdraw them privately whenever you like, with 0% protocol fees on deposits, transfers and withdrawals.",
-          )}
-          illustration={welcomeArt(illustrations.transfer)}
-          action={
-            <div className="peace-actions">
-              <button
-                className="button primary"
-                onClick={() => openAction("deposit")}
-              >
-                {t("Deposit assets")}
-              </button>
-              <button
-                className="text-button"
-                disabled={accountBusy}
-                onClick={unlock}
-              >
-                <span>
-                  <Rich
-                    text="Already have an account? <a>Open or restore it</a>"
-                    tags={{
-                      a: (text) => (
-                        <span className="peace-link-action">{text}</span>
-                      ),
-                    }}
-                  />
-                </span>
-              </button>
-            </div>
-          }
+        <FirstVisit
+          testnet={![1, 8453].includes(config.fork?.chainId ?? config.chainId)}
+          open={unlock}
+          disabled={accountBusy}
         />
       )
     ) : status.kind === "locked" ? (
       <AccountWelcome
-        badge={t("LOCKED")}
+        badge={signedOutOverview ? undefined : t("LOCKED")}
         title={t("Unlock your account.")}
         description={t(
-          "It’s saved on this device and your funds are safe. Use your device password to open it.",
+          "Your account is saved on this device. Unlock it to see your balance and activity.",
         )}
         illustration={welcomeArt(illustrations.privacy)}
         action={
@@ -7703,26 +8183,7 @@ export function PositionApp({
           </span>
         }
       />
-    ) : status.kind === "retry" ? (
-      <AccountWelcome
-        illustration={welcomeArt(illustrations.overview)}
-        badge={t("PRIVATE SAVINGS")}
-        title={t("Your private account")}
-        description={t(
-          "Your balances haven’t loaded. Try again to read them from the chain.",
-        )}
-        action={
-          <button
-            className="button primary"
-            disabled={accountBusy}
-            onClick={unlock}
-          >
-            <WalletIcon size={17} />
-            {t("Retry balance sync")}
-          </button>
-        }
-      />
-    ) : status.kind === "collect" ? (
+    ) : status.kind === "retry" ? null : status.kind === "collect" ? (
       <AccountWelcome
         badge={t("PAYMENT RECEIVED")}
         title={
@@ -7763,23 +8224,33 @@ export function PositionApp({
       <AccountWelcome
         illustration={welcomeArt(illustrations.overview)}
         badge={t("GET STARTED")}
-        title={t("Make your first deposit.")}
+        title={t("Add funds to your account")}
         description={t(
-          "Your assets earn yield while they stay private. Swap, send or withdraw them whenever you like.",
+          "Deposit from your wallet or share your SEAL address to receive a private payment.",
         )}
         action={
-          <button
-            className="text-button"
-            disabled={accountBusy}
-            onClick={() => openAction("deposit")}
-          >
-            {t("Deposit assets")} <ArrowRight size={15} />
-          </button>
+          <div className="funding-actions">
+            <button
+              className="text-button"
+              disabled={accountBusy}
+              onClick={goToDeposit}
+            >
+              {t("Deposit assets")} <ArrowRight size={16} aria-hidden="true" />
+            </button>
+            <button
+              className="text-button"
+              disabled={accountBusy || !privateAddress}
+              onClick={() => openAction("address")}
+            >
+              {t("Share address")} <QrCode size={16} aria-hidden="true" />
+            </button>
+          </div>
         }
       />
     ) : (
       // Nothing to act on: the money seal and a calm all-clear. The privacy figures are on Activity.
       <AccountWelcome
+        allClear
         illustration={welcomeArt(illustrations.overview)}
         badge={t("NOTIFICATIONS")}
         title={t("You’re all caught up.")}
@@ -7815,7 +8286,7 @@ export function PositionApp({
     ready: overviewReady,
     show:
       page !== "overview" ||
-      (!access.session && access.state !== "opening-local") ||
+      (!access.session && !accountOpening) ||
       Boolean(error) ||
       accountPanel !== undefined ||
       actionDialog !== undefined,
@@ -8449,15 +8920,20 @@ export function PositionApp({
         p.mode === "idle" &&
         p.underlying.toLowerCase() === aave.underlying.toLowerCase(),
     );
-  const yieldVault = yieldAsset && aaveFor(yieldAsset);
-  const idleVault = yieldVault && idleFor(yieldVault);
+  const detailToken =
+    detail.symbol &&
+    config.tokens.find((token) => token.symbol === detail.symbol);
+  const detailPositions = positions.filter(
+    (p) => p.symbol === detailToken?.symbol,
+  );
+  const detailAave = detailToken && aaveFor(detailToken.symbol);
+  const detailIdle = detailAave && idleFor(detailAave);
   function startYieldConversion(
     from: PoolPosition,
     to: PoolPosition,
     all = false,
   ) {
     selectOperation("convert");
-    setYieldAsset(undefined);
     setSource(from.id);
     setDestination(to.id);
     setError("");
@@ -8639,6 +9115,12 @@ export function PositionApp({
     rfq.setMakersOpen(false);
     setOrderType("market");
   };
+  /** What holds the account while a form is locked: the running job's step, else its title. */
+  const busyReason = busy
+    ? say(message || progressTitle || en("Finishing the last action…"))
+    : access.state === "opening-local"
+      ? t("Opening your account on this device…")
+      : undefined;
   const transactionProgress = (
     <div>
       {actionProgress && submission?.phase !== "ready" ? (
@@ -8708,31 +9190,33 @@ export function PositionApp({
    * beside the review on a wide screen. On a phone or tablet the review takes the ticket's place,
    * so it shows the same button itself (`ActionReview`'s `submit`).
    */
-  const orderSubmit =
-    review?.publish && review.pending && !completed && !feedbackError
-      ? // Still being prepared: the ticket's button waits, saying for what.
-        { label: review.pending, submit: () => {}, disabled: true }
-      : review?.publish &&
-          review.execute &&
-          !executingReview &&
-          // Placed: the panel shows its result, not this review.
-          !completed &&
-          // A quote that was taken is not offered again.
-          (!review.rfq || rfq.selected)
-        ? {
-            label: review.rfq
-              ? t("Accept quote")
-              : review.title === "Review limit order"
-                ? t("Place limit order")
-                : t("Submit swap"),
-            // No argument: the review's recipient name never comes from a click event.
-            submit: () => confirmReview(),
-            // The quote under review ran out.
-            disabled: Boolean(
-              review.rfq && !(rfq.selected && offerLive(rfq.selected)),
-            ),
-          }
-        : undefined;
+  function orderAction() {
+    if (!review?.publish || completed || executingReview) return;
+    if (review.pending)
+      return feedbackError
+        ? undefined
+        : { label: review.pending, submit: () => {}, disabled: true };
+    if (review.needsFunding)
+      return {
+        label: connection ? t("Try again") : t("Connect wallet"),
+        disabled: walletConnecting,
+        submit: connection ? () => preparedLast.current?.() : openOrderWallet,
+      };
+    // A quote that was already taken is never offered again.
+    if (!review.execute || (review.rfq && !rfq.selected)) return;
+    return {
+      label: review.rfq
+        ? t("Accept quote")
+        : review.title === "Review limit order"
+          ? t("Place limit order")
+          : t("Submit swap"),
+      submit: () => confirmReview(),
+      disabled: Boolean(
+        review.rfq && !(rfq.selected && offerLive(rfq.selected)),
+      ),
+    };
+  }
+  const orderSubmit = orderAction();
   /** A market swap the panel follows, step by step, in place of a receipt. */
   const followedSwap =
     visibleReceipt?.swap && marketSwap?.id === visibleReceipt.swap
@@ -8800,6 +9284,7 @@ export function PositionApp({
    */
   const swapStatusPanel = page === "swap" && !reviewOpen;
   function closeReview() {
+    if (review?.pending) setProgressTitle("");
     if (preparingFailed) setError("");
     setReview(undefined);
     setReviewInPanel(false);
@@ -9021,6 +9506,10 @@ export function PositionApp({
       config={config}
       position={selected}
       choose={(p, byHand) => {
+        if (withdrawAll && p.id !== source) {
+          setWithdrawAll(undefined);
+          setAmount("");
+        }
         setSource(p.id);
         if (byHand) setSendAuto(false);
       }}
@@ -9042,7 +9531,12 @@ export function PositionApp({
       onActivity={() => navigate("activity")}
       onSendNow={sendWaitingNow}
       amount={amount}
-      setAmount={setAmount}
+      setAmount={(value, max) => {
+        setAmount(value);
+        if (fundsAction === "withdraw")
+          setWithdrawAll(max ? source : undefined);
+      }}
+      withdrawAll={withdrawAll === source}
       recipient={recipient}
       setRecipient={setRecipient}
       recentDestinations={recentDestinations}
@@ -9089,12 +9583,14 @@ export function PositionApp({
       // What the position can pay now: an open order's notes can't go into this.
       balance={
         balances[source] &&
-        (fundsAction === "send" && assetTransferAmount
+        (fundsAction === "withdraw" ||
+        (fundsAction === "send" && assetTransferAmount)
           ? freeFunds(funds[source])
           : balances[source].shares - sharesHeld(source))
       }
       held={
-        fundsAction === "send" && assetTransferAmount
+        fundsAction === "withdraw" ||
+        (fundsAction === "send" && assetTransferAmount)
           ? funds[source]?.held
           : sharesHeld(source)
       }
@@ -9163,41 +9659,64 @@ export function PositionApp({
             aria-label={t("Close")}
             onClick={reviewOpen ? closeReview : closeTransaction}
           >
-            <X size={18} />
+            <CloseLabel size={18} />
           </button>
         )}
       </div>
       {transactionBody}
     </section>
   );
+  // A session can open before the recovery and passkey steps are finished.
+  const signup =
+    page === "overview" &&
+    !detailToken &&
+    !landingDraft &&
+    !linkedPayment &&
+    !claim &&
+    (firstVisit || (signupStarted && !!accountPanel));
+
   return (
     <AppShell
+      signup={signup}
       config={config}
       page={page}
       held={bootHeld}
-      onRefresh={session ? refreshQuietly : undefined}
+      faceIdPending={access.faceIdPending}
+      asset={
+        detailToken
+          ? { symbol: detailToken.symbol, back: detail.back }
+          : undefined
+      }
+      onRefresh={refreshOverview}
+      onLock={session && !busy ? lockAccount : undefined}
       pages={pages}
       onNavigate={navigate}
       navigationLocked={busy && !busyNavigable}
       depositAction={
         access.session || access.state === "opening-local"
           ? "deposit"
-          : access.accounts.length > 0
+          : savedLocked
             ? "unlock"
             : "create"
       }
       onDeposit={
-        busy
+        busy ||
+        (desktop && page === "overview" && !access.session) ||
+        (desktopSetup && (page === "overview" || page === "settings"))
           ? undefined
           : () => {
-              if (access.session || access.state === "opening-local") {
-                showDeposit(() => navigate("shield"));
+              if (desktopSetup) {
+                setAccountPanel("create");
+              } else if (access.session || access.state === "opening-local") {
+                goToDeposit();
               } else {
                 openAction("deposit");
               }
             }
       }
-      walletButton={walletButton}
+      walletButton={
+        appShell && desktop && !access.session ? null : walletButton
+      }
       notifications={
         <NotificationsMenu
           session={session}
@@ -9213,15 +9732,36 @@ export function PositionApp({
       celebration={celebration}
     >
       <>
-        <BackupReminder
-          session={session ?? null}
-          openBackup={() => setAccountPanel("backup")}
+        <PaymentDocument
+          target={{
+            chainId: config.chainId,
+            pool: config.pool,
+            unlocked: !!wallet && !!access.session?.vault.access,
+            busy: !!(
+              busy ||
+              syncing ||
+              review ||
+              completed ||
+              claim ||
+              linkedPayment ||
+              actionDialog ||
+              accountPanel ||
+              appWalletPanel ||
+              working.current
+            ),
+            receive: receiveLinked,
+          }}
         />
         {paymentAlerts.notice && (
-          <AccountNotification
-            message={say(paymentsTitle(paymentAlerts.notice))}
-            detail={say(paymentsDetail(paymentAlerts.notice))}
+          <PaymentNotice
             payments={paymentAlerts.notice}
+            openActivity={() => {
+              paymentAlerts.clear();
+              setActivityScope("mine");
+              setActivityFilter("all");
+              setActivityOpen(undefined);
+              navigate("activity");
+            }}
             dismiss={paymentAlerts.dismissNotice}
           />
         )}
@@ -9232,24 +9772,91 @@ export function PositionApp({
           />
         )}
         {session && <HistoryNotice openSettings={() => navigate("settings")} />}
-        {protectFunds && recoveryNotice}
-        {page === "overview" && (
+        {protectFunds && !phoneOverview && recoveryNotice}
+        {detailToken && (
+          <AssetPage
+            symbol={detailToken.symbol}
+            decimals={detailToken.decimals}
+            total={detailPositions.reduce(
+              (sum, p) => sum + (overviewBalances[p.id]?.assets ?? 0n),
+              0n,
+            )}
+            earning={
+              detailAave ? (overviewBalances[detailAave.id]?.assets ?? 0n) : 0n
+            }
+            pending={detailPositions.reduce(
+              (sum, p) => sum + leavingOf(inFlightFunds[p.id]),
+              0n,
+            )}
+            apy={aaveApy(detailAave)}
+            rate={detailAave && formatAssetApy(aaveApy(detailAave))}
+            network={networkName(config)}
+            hidden={hidden}
+            toggle={toggleBalance}
+            busy={accountBusy || !balancesShown}
+            canSwap={
+              privateTokens.length > 1 &&
+              !(panelPage === "swap" && (review || completed))
+            }
+            action={(kind) => {
+              if (kind === "send")
+                return quickPages.go("send", detailToken.symbol);
+              if (kind === "swap") {
+                lastSwap.current = defaultSwapPair(
+                  positions,
+                  detailToken.symbol,
+                );
+                navigate("swap");
+              } else selectAsset(kind, detailToken.symbol);
+            }}
+            convert={
+              detailIdle && detailAave
+                ? (earn) =>
+                    startYieldConversion(
+                      earn ? detailIdle : detailAave,
+                      earn ? detailAave : detailIdle,
+                    )
+                : undefined
+            }
+          />
+        )}
+        {signup && (
+          <AccountSignup
+            disabled={accountBusy}
+            open={(panel) => {
+              setSignupStarted(true);
+              setAccountPanel(panel);
+            }}
+          />
+        )}
+        {!signup && page === "overview" && !detailToken && (
           <>
             <AccountOverview
               balance={accountBalance}
               quickActions={
-                <QuickActions
-                  disabled={busy}
-                  onAction={(action) => {
-                    if (action !== "deposit") quickPages.go(action);
-                    else if (access.session || access.state === "opening-local")
-                      showDeposit(() => navigate("shield"));
-                    // An account comes first: create or unlock one, and the deposit follows.
-                    else openAction("deposit");
-                  }}
-                />
+                (access.session || (firstVisit && !desktopSetup)) && (
+                  <QuickActions
+                    disabled={busy}
+                    onAction={(action) => {
+                      if (action !== "deposit") quickPages.go(action);
+                      else if (access.session) goToDeposit();
+                      // On first visit, create the account before depositing.
+                      else openAction("deposit");
+                    }}
+                  />
+                )
               }
-              welcome={statusCard}
+              welcome={
+                <>
+                  {/* Keep the phone's balance and actions in place when the
+                      first sync resolves whether this reminder is needed. */}
+                  {phoneOverview && protectFunds && recoveryNotice}
+                  {/* The balance already shows sync progress. Keep the asset list
+                      and the Mac's full-width balance in place while it loads. */}
+                  {!((phoneOverview || desktop) && status.kind === "syncing") &&
+                    statusCard}
+                </>
+              }
               orders={
                 intentsAvailable && (session || ordersLoading)
                   ? intentBook(ordersLoading)
@@ -9257,7 +9864,7 @@ export function PositionApp({
               }
               growth={growth}
               assets={(growthToggle) =>
-                accountOpening ? null : (
+                accountOpening || signedOutOverview ? null : (
                   <AssetList
                     table
                     assets={config.tokens.map((token) => {
@@ -9315,31 +9922,18 @@ export function PositionApp({
                     }
                     loading={balancesLoading}
                     onSelect={(symbol) => {
-                      if (busy) return;
-                      const aave = aaveFor(symbol);
-                      if (aave && idleFor(aave)) setYieldAsset(symbol);
-                      else selectAsset("withdraw", symbol);
+                      if (!busy) detail.open(symbol);
                     }}
                     onAction={selectAsset}
-                    heading={session ? t("Your positions") : t("Your assets")}
+                    heading={t("Your assets")}
                     headerAction={
                       <>
-                        {session && (
-                          <button
-                            type="button"
-                            className="icon-button position-refresh"
-                            aria-label={t("Refresh balances")}
-                            disabled={busy || refreshing}
-                            aria-busy={refreshing}
-                            onClick={refreshQuietly}
-                          >
-                            <RefreshCw
-                              size={18}
-                              className={
-                                refreshing ? "refresh-spinning" : undefined
-                              }
-                            />
-                          </button>
+                        {refreshOverview && (
+                          <RefreshBalances
+                            busy={busy}
+                            refreshing={refreshing || balancesLoading}
+                            onRefresh={refreshOverview}
+                          />
                         )}
                         {growthToggle}
                       </>
@@ -9350,8 +9944,7 @@ export function PositionApp({
               activity={
                 access.session ? (
                   activity(4)
-                ) : accountOpening ? null : (
-                  // Locked or signed out: the same panels, waiting for an account.
+                ) : accountOpening || signedOutOverview ? null : (
                   <ActivityPanel title={t("Recent activity")}>
                     <p className="empty-assets">
                       {savedLocked
@@ -9456,8 +10049,12 @@ export function PositionApp({
                     )
                   : undefined
               }
-              // Typing never waits for the account's sync; a review does.
-              busy={busy || access.state === "opening-local"}
+              // Typing never waits for the account's sync, nor for a sync or an open run as a job
+              // (an unlock): a review does (`prepareReview`).
+              busy={
+                (busy && !busyNavigable) || access.state === "opening-local"
+              }
+              waiting={busyReason}
               opened={!!session}
               open={unlock}
               // Without an account, a market quote still previews the swap.
@@ -9481,6 +10078,7 @@ export function PositionApp({
               proofAdvice={
                 session && wallet && (positionRelayConfigured || connection)
                   ? (id, assets, market, minimum) => {
+                      if (!market && !connection) return undefined;
                       const entry = balances[id];
                       if (!entry?.shares || !entry.assets) return undefined;
                       const notes = wallet.freeNotes(id);
@@ -9514,6 +10112,7 @@ export function PositionApp({
                 session && wallet && relaySpends ? swapRelayFee : undefined
               }
               reviewing={orderSubmit}
+              followedSwap={actionModal ? followedSwap : undefined}
               darkPool={
                 rfq.offered
                   ? {
@@ -9639,11 +10238,15 @@ export function PositionApp({
             onCancelOrder={setCancelling}
             onActivity={() => navigate("activity")}
             onSendNow={sendWaitingNow}
-            onWithdraw={(symbol, value, to, position) => {
+            onWithdraw={(symbol, value, to, position, all) => {
               const from =
                 positions.find((p) => p.id === position) ??
                 sourceFor(symbol, value);
-              openAction("withdraw");
+              // Back to details returns to the token input on Shield.
+              selectOperation("withdraw");
+              setCompleted(undefined);
+              setActionDialog(undefined);
+              setWithdrawAll(all ? from?.id : undefined);
               if (from) setSource(from.id);
               setAmount(value);
               setRecipient(to);
@@ -9655,6 +10258,7 @@ export function PositionApp({
           <TransfersPage
             key={session?.storageKey ?? "closed"}
             initialTab={quickPages.transfersTab}
+            initialAsset={quickPages.transferAsset}
             tokens={privateTokens}
             balances={balancesShown ? shieldedBalances : {}}
             balancesLoaded={balancesShown}
@@ -9957,6 +10561,8 @@ export function PositionApp({
           // here, and the live app has no Dev section.
           <SettingsPage>
             <AccountPreferences
+              sandbox={false}
+              switchDisabled={busy || accountBusy}
               theme={theme}
               setTheme={setTheme}
               celebration={celebration}
@@ -10014,35 +10620,27 @@ export function PositionApp({
               <RelayerSettings config={config} locked={busy} />
               <GasStationRpcSettings config={config} />
             </AdvancedProofBenchmarks>
+            <EthereumWalletsSettings
+              session={access.session}
+              manage={
+                appShell && walletSession && !busy && !walletConnecting
+                  ? () => setAppWalletPanel(true)
+                  : undefined
+              }
+              connection={connection?.address}
+              connectFor={(address) => {
+                if (!walletSession || busy || walletConnecting) return;
+                const wallet = appWallets.find(
+                  (item) =>
+                    item.address.toLowerCase() === address.toLowerCase(),
+                );
+                if (wallet) return () => connectWallet(wallet.injected);
+              }}
+            />
+            <AboutPanel />
           </SettingsPage>
         )}
       </>
-      {yieldAsset && yieldVault && idleVault && session && (
-        <AssetYieldDialog
-          symbol={yieldAsset}
-          decimals={yieldVault.decimals}
-          idle={balances[idleVault.id]?.assets ?? 0n}
-          earning={balances[yieldVault.id]?.assets ?? 0n}
-          aaveRate={formatAssetApy(aaveApy(yieldVault))}
-          aaveApy={aaveApy(yieldVault)}
-          hidden={hidden}
-          close={() => setYieldAsset(undefined)}
-          deposit={() => {
-            setSource(yieldVault.id);
-            openAction("deposit");
-          }}
-          withdraw={() => {
-            setYieldAsset(undefined);
-            selectAsset("withdraw", yieldAsset);
-          }}
-          convert={(earn) =>
-            startYieldConversion(
-              earn ? idleVault : yieldVault,
-              earn ? yieldVault : idleVault,
-            )
-          }
-        />
-      )}
       {actionModal && !flowInPanel && (
         <Modal
           active={
@@ -10125,8 +10723,11 @@ export function PositionApp({
           close={() => setActionDialog(undefined)}
         />
       )}
+      {/* A background read must not cover setup or the balance status. */}
       {!actionModal &&
         !receiveModal &&
+        !inlineSyncError &&
+        (!accountPanel || typeof requestError === "string") &&
         (feedbackError || (busy && progressTitle)) && (
           <Modal
             compact
@@ -10202,12 +10803,15 @@ export function PositionApp({
           expired={Date.now() >= (claim.link.expiresAt ?? Infinity)}
           hasAccount={access.accounts.length > 0}
           accountOpen={Boolean(session && wallet)}
-          // The claim spends the link's own one-time wallet: it needs the main address, not the
-          // account's full sync, so it can start while that sync runs.
           busy={busy || access.state === "opening-local"}
+          // Opening or syncing the account holds it, and a review can't start meanwhile: Claim
+          // stays pressable and waits for it (`claimQueued`). Moving money still blocks it.
+          syncing={(busy && busyNavigable) || access.state === "opening-local"}
+          waiting={busyReason}
           error={claim.error && say(claim.error)}
           // The relayer claims it when it serves transfers; a wallet only when it doesn't.
           needsWallet={!relaySpends && !connection}
+          // Connecting a wallet doesn't wait for the sync; the claim's review does, by itself.
           claim={() =>
             !relaySpends && !connection ? connectWallet() : claimPendingLink()
           }
@@ -10223,11 +10827,55 @@ export function PositionApp({
           }}
         />
       )}
+      {AppWalletPanel && appWalletPanel && (
+        <Suspense fallback={null}>
+          <AppWalletPanel
+            config={config}
+            session={walletSession}
+            hasAccount={access.accounts.length > 0 || !!appCopies}
+            wallets={appWallets}
+            connectedId={connection?.providerId}
+            onAdded={(wallet) => {
+              const open = openAppWallets.current.byId;
+              open.get(wallet.injected.id)?.injected.provider.close();
+              open.set(wallet.injected.id, wallet);
+              setAppWallets((list) => [
+                ...list.filter((old) => old.address !== wallet.address),
+                wallet,
+              ]);
+              setWalletRevision((revision) => revision + 1);
+              setAppWalletPanel(false);
+              connectWallet(wallet.injected);
+            }}
+            onConnect={(wallet) => {
+              setAppWalletPanel(false);
+              connectWallet(wallet.injected);
+            }}
+            onRemoved={(wallet) => {
+              wallet.injected.provider.close();
+              openAppWallets.current.byId.delete(wallet.injected.id);
+              setAppWallets((list) => list.filter((old) => old !== wallet));
+              setWalletRevision((revision) => revision + 1);
+              if (connection?.providerId === wallet.injected.id)
+                void disconnect();
+            }}
+            openAccount={() => {
+              setAppWalletPanel(false);
+              if (access.accounts.length > 0 || appCopies) unlock();
+              else setAccountPanel("create");
+            }}
+            close={() => setAppWalletPanel(false)}
+          />
+        </Suspense>
+      )}
       <AccountDock
         config={config}
         access={access}
         panel={accountPanel}
-        setPanel={setAccountPanel}
+        setPanel={(panel) => {
+          if (!panel) setSignupStarted(false);
+          setAccountPanel(panel);
+        }}
         beforeMerge={() => setReview(undefined)}
         onOpened={(next) => {
           if (next === session) rebuildMerged(next);
@@ -10305,6 +10953,10 @@ export function PositionApp({
             </Modal>
           );
         })()}
+      <BackupReminder
+        session={session ?? null}
+        openBackup={() => setAccountPanel("backup")}
+      />
     </AppShell>
   );
 }

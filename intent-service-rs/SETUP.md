@@ -39,6 +39,39 @@ renewal settings.
    Browser. [Verify the files and pool](../docs/operations/MIRRORS.md#run-both-mirrors-on-a-relayer-vps).
    Report only the public CID, onion URL and results. Never share secrets or client data.
 
+## Optional Sepolia payment dispenser
+
+Use **`make run-testnet`** in place of `make run` to enable the public
+[test payment dispenser](../apps/testnet-links/README.md#public-dispenser).
+For a service manager that launches the prepared binary directly, use
+`seal-intent-service --env PRIVATE_ENV_FILE run --testnet`. Keep the existing
+environment, deployment selection and gas policy. The flag requires Sepolia
+(chain 11155111), a deployment block and a supported USDC or USDT position.
+It never switches networks. Gas sponsorship remains independent.
+
+Stop the old relayer process before starting the new one. No host reboot,
+reinitialization or additional listener is needed. Check for
+`"testnetDispenser":true` in the startup log and verify the pool matches
+the Sepolia web build.
+
+```sh
+curl -fsS -H 'X-Real-IP: 127.0.0.1' http://127.0.0.1:8789/relay/testnet/status
+```
+
+The response includes `chainId`, `pool` and `remaining`. An empty inventory
+starts at zero. The same HTTPS proxy must forward this GET and the JSON POST
+routes `/relay/testnet/donate`, `/relay/testnet/challenge` and
+`/relay/testnet/redeem`. Keep request and response bodies out of logs.
+
+The relayer stores encrypted payment codes and hashed receipts in its existing
+PostgreSQL database under `seal_dispenser`. The encryption key derives from
+the pool and the existing admission key. Preserve that key across restarts.
+If executor lanes have different keys, route these endpoints to one enabled
+lane per pool. Starting another dispenser for that inventory with a different
+key fails. The service clears expired codes every five minutes and removes
+the record after the refund window. Restarting with plain `make run` disables
+all four routes and leaves the saved inventory intact.
+
 ## Quick setup after host installation
 
 Use the workflow below, or run `make setup` from the checkout with a
@@ -474,8 +507,9 @@ curl --fail --max-time 10 -i -X OPTIONS -H "Origin: $APP_ORIGIN" -H 'Access-Cont
 
 Accept only when:
 
-- `/relay/info` reports `stack: "hash-based"` and the expected chain, pool, executor,
-  submission key, operations (`withdraw`, `transfer`, `consolidate`) and positions.
+- `/relay/info` reports `stack: "hash-based"` and the expected chain, pool, submission
+  key, operations (`withdraw`, `transfer`, `consolidate`) and positions. Its `relayer`
+  address must match the `executor` in the startup log.
 - `/archive/health` returns HTTP 200 with `readable: true` and `writable: true`.
 - `/archive/backup/info` returns HTTP 200 with the backup format and bucket size.
 - The service's log shows `public routes reach this relayer` shortly after start;

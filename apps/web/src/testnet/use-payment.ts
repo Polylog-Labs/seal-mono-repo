@@ -1,0 +1,110 @@
+import { useEffect, useRef, useState } from "react";
+import { parts, type Challenge } from "../../../testnet-links/work.ts";
+import {
+  Unavailable,
+  challenge,
+  inventory,
+  receiptKey,
+  redeem,
+  type Payment,
+} from "./api";
+
+type State =
+  | { kind: "checking" | "empty" | "offline" | "expired" | "retry" | "issuing" }
+  | { kind: "available"; count: number }
+  | { kind: "solving"; done: number }
+  | { kind: "ready"; payment: Payment };
+
+function receipt() {
+  const saved = sessionStorage.getItem(receiptKey);
+  if (saved && /^[a-f0-9]{64}$/.test(saved)) return saved;
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  // Save before requesting a payment so a dropped response can be recovered.
+  sessionStorage.setItem(receiptKey, token);
+  return token;
+}
+
+function solve(
+  task: Challenge,
+  signal: AbortSignal,
+  progress: (done: number) => void,
+) {
+  const worker = new Worker(
+    new URL("../../../testnet-links/tester/worker.ts", import.meta.url),
+    { type: "module" },
+  );
+  const solution = new Promise<number[]>((resolve, reject) => {
+    signal.addEventListener("abort", () => reject(signal.reason), {
+      once: true,
+    });
+    worker.onerror = reject;
+    worker.onmessage = ({ data }) => {
+      if (Array.isArray(data.nonces)) resolve(data.nonces);
+      else progress(data.done);
+    };
+    worker.postMessage(task);
+  });
+  return solution.finally(() => worker.terminate());
+}
+
+export function usePayment() {
+  const [state, set] = useState<State>({ kind: "checking" });
+  const attempt = useRef<AbortController | null>(null);
+
+  async function run(start = false) {
+    attempt.current?.abort();
+    const controller = new AbortController();
+    attempt.current = controller;
+    const { signal } = controller;
+    const show = (next: State) => {
+      if (!signal.aborted) set(next);
+    };
+    show({ kind: "checking" });
+    try {
+      if (start || sessionStorage.getItem(receiptKey)) {
+        const token = receipt();
+        const result = await challenge(token, signal);
+        if (signal.aborted) return;
+        if ("code" in result) return show({ kind: "ready", payment: result });
+        // Checking on reload must never start work in the background.
+        if (start) {
+          const progress = (done: number) => show({ kind: "solving", done });
+          progress(0);
+          const nonces = await solve(result, signal, progress);
+          signal.throwIfAborted();
+          show({ kind: "issuing" });
+          const payment = await redeem(token, result.until, nonces, signal);
+          return show({ kind: "ready", payment });
+        }
+      }
+      const count = await inventory(signal);
+      show(count === 0 ? { kind: "empty" } : { kind: "available", count });
+    } catch (error) {
+      if (signal.aborted) return;
+      if (error instanceof Unavailable && error.status === 410) {
+        sessionStorage.removeItem(receiptKey);
+        return show({ kind: "expired" });
+      }
+      if (error instanceof Unavailable && error.status === 409)
+        return show({ kind: "empty" });
+      show({ kind: start ? "retry" : "offline" });
+    }
+  }
+
+  useEffect(() => {
+    void run();
+    return () => attempt.current?.abort();
+  }, []);
+  return {
+    state,
+    parts,
+    refresh: () => void run(),
+    start: () => void run(true),
+    forget: () => {
+      sessionStorage.removeItem(receiptKey);
+      void run();
+    },
+  };
+}
