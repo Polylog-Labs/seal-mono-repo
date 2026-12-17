@@ -39,10 +39,13 @@ pub fn problem(
         ));
     };
     if route == "/relay/info" {
-        let named = body["executor"]
+        let Some(named) = body["relayer"]
             .as_str()
-            .and_then(|text| text.parse::<Address>().ok());
-        if named != Some(executor) {
+            .and_then(|text| text.parse::<Address>().ok())
+        else {
+            return Some("/relay/info is missing a valid relayer address".into());
+        };
+        if named != executor {
             return Some(
                 "the public origin reaches another relayer: /relay/info names a different executor"
                     .into(),
@@ -102,7 +105,7 @@ mod tests {
 
     #[test]
     fn a_route_must_answer_with_this_relayers_json() {
-        let info = json!({"executor": format!("{EXECUTOR:#x}")});
+        let info = json!({"relayer": format!("{EXECUTOR:#x}")});
         assert_eq!(problem("/relay/info", 200, Some(&info), EXECUTOR), None);
         assert_eq!(
             problem(
@@ -124,8 +127,20 @@ mod tests {
                 .unwrap()
                 .contains("other than this service's JSON")
         );
+        // A missing or malformed field says nothing about which executor answered.
+        for invalid in [
+            json!({}),
+            json!({"relayer": "invalid"}),
+            json!({"executor": EXECUTOR}),
+        ] {
+            assert!(
+                problem("/relay/info", 200, Some(&invalid), EXECUTOR)
+                    .unwrap()
+                    .contains("missing a valid relayer address")
+            );
+        }
         // Another relayer behind the same origin.
-        let other = json!({"executor": format!("{:#x}", Address::repeat_byte(1))});
+        let other = json!({"relayer": format!("{:#x}", Address::repeat_byte(1))});
         assert!(
             problem("/relay/info", 200, Some(&other), EXECUTOR)
                 .unwrap()
