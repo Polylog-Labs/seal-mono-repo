@@ -1100,6 +1100,44 @@ The release tower regression also reads the expanded lookups from each prepared
 relation. Section 4.7 uses those measured counts for the 124-bit interactive
 lookup bound.
 
+The Lean result [RootRequestLog.shared](../../formal-verification/hash-based/arklib/SealStark/RootRequestLog.lean)
+charges adaptive first uses of raw requests to **one classical random
+function**. Its finite domain includes every 32-byte string and a fixed set
+of other inputs. All uses of the same bytes get the same response. Count
+every request by the prover and verifier in Q, including grinding attempts,
+refills and replays. A replay adds no trial. At each fresh non-32-byte
+request the previous state can choose up to M exceptional events, one per
+role. Each event needs the conditional bound in `RootTrial.Event` for every
+prior refill cache. The event may inspect the hidden refill table. The
+strategy sees just the requested answer.
+
+The probability of a selected event or failure of prefix recovery is at most
+
+```text
+Q(2Q + 1)/2^256 + M Q (2^-107 + 2^-126 + (3Q + 3)/2^256).
+```
+
+The first term covers digest collisions and matches against previously
+marked digest fields, including those in the current request. The log
+records distinct requests newest first. For a chain starting with a
+596-byte packet and continuing with packets of other lengths that begin
+with the preceding digest, the first request for the last packet determines
+all its predecessors from earlier log entries alone, provided every packet
+is covered. `RootRequestLog.decode` makes no new queries. The same earlier
+log supports Merkle recovery for covered paths under the marked roots.
+
+[RootTrial](../../formal-verification/hash-based/arklib/SealStark/RootTrial.lean)
+provides tests for the six batching groups, eight FRI rounds, bounded
+polynomial identities, lookup traces and a fixed set of fewer than
+1,223,339 query positions. The last test includes the 24-bit grinding
+condition and all 22 queries. For Q ≤ 2^100 and M ≥ 1,
+`RootRequestLog.charge` bounds any event proved to imply the covered failure
+by M Q / 2^106. The application must still derive the tests from the prior
+state, bound M, match the verifier's packet grammar, and prove that
+acceptance without extraction implies a covered failure. This component
+leaves the other layers and the joint argument in
+[#270](https://github.com/Polylog-Labs/seal-mono-repo/issues/270) open.
+
 The root statement binds the ordered slot values through Keccak. In the Lean
 model, equality of the sixteen public digest limbs implies equality of the
 digest bytes. If an accepted statement's active prefix differs from a

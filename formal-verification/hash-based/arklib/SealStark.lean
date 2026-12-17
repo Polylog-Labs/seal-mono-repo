@@ -74,6 +74,7 @@ import SealStark.CompiledIndex
 import SealStark.RootInputMmcs
 import SealStark.RootLinear
 import SealStark.RootSplit
+import SealStark.RootRequestLog
 import SealStark.RootDuplicateRows
 import SealStark.RootFoldBytes
 import SealStark.RootRowWrite
