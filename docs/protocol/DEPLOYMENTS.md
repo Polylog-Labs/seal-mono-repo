@@ -1,42 +1,42 @@
 # Deployments
 
-SEAL runs on the Sepolia testnet. Mainnet is not deployed. The release below targets [app.sealpool.app](https://app.sealpool.app) and the reference relayer at `https://intent.sealpool.app`. Compare their live configuration with the [operator checks](../operations/SEPOLIA_SANDBOX.md#switch-an-existing-sepolia-relayer) during cutover. The repository records it in `config/sepolia/testnet-config.json`, with each contract's creation transaction and code hash in `config/sepolia/deployment-receipts.json`.
+[Open the wallet](https://app.sealpool.app) on Sepolia. Check the [network configuration](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/config/sepolia/testnet-config.json) and [deployment receipts](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/config/sepolia/deployment-receipts.json) for the contract addresses, creation transactions and code hashes.
 
 ## Sepolia
 
 |                  |                               |
 | ---------------- | ----------------------------- |
 | Chain ID         | 11155111                      |
-| Deployment block | 12,342,721                    |
+| Deployment block | 12,354,772                    |
 | Relayer          | `https://intent.sealpool.app` |
 
 ### Pool and verifiers
 
 | Contract                          | Address                                      |
 | --------------------------------- | -------------------------------------------- |
-| `SealPool`                        | `0x27DC29bdc7aB72dC5809d0D223FA36e5cd0d821C` |
-| Hasher (Poseidon1)                | `0x125296da2925c76c64c63901265371469904E8cC` |
-| Transact verifier                 | `0xF186fb5416c66d18F0aA33A021A38C47A3C6a89d` |
-| Transact constraints              | `0x22b7EDA61e92832A573CD6c344577682556C7Fa0` |
-| Consolidate verifier              | `0xa28d3F8c9c45798DEc523685fF5FcC3B62AEE981` |
-| Consolidate constraints           | `0x681149dED3334A3E2E3253b82c2b2D0E6E77f21B` |
-| Root verifier (`BatchSettlement`) | `0xcd3096F65A23921841C316F6c0b955019e6FF10b` |
-| Sixteen-slot root verifier        | `0x4fDd1c31b850162B20733378c32B5b9811404C68` |
+| `SealPool`                        | `0x94dCF8e3daf36Cc4521f87Cc1E2667c343990b93` |
+| Hasher (Poseidon1)                | `0xf8a05c801B2165ba0ffF3a6eda21FD80FF188f45` |
+| Transact verifier                 | `0xbffB86Ea1D11DE4a6b2bD598cd1b8218F338AaAd` |
+| Transact constraints              | `0xaf358e00358974B8988722A631cBf138A520934f` |
+| Consolidate verifier              | `0x8bD9AEc7655FA1eF00cdebf85b14ccB8b3b160ED` |
+| Consolidate constraints           | `0x3cca2db1544fAFCE613df6c94D497CA8CA29738D` |
+| `BatchSettlement`                 | `0xba01801C3aF9e3b8eEEF0Ca6D15535F229dA9a1a` |
+| Sixteen-slot root verifier        | `0x21f33A7A49B5232d3E4D57bC04F2F9289100cE1d` |
 | Pool manager                      | `0x04E7aD617B38D9FCd9A65C8A1b30255350faC8C6` |
 
 ### Adapters
 
 | Contract                             | Address                                      |
 | ------------------------------------ | -------------------------------------------- |
-| Intent adapter                       | `0x1E35A96dBe094162Ea4Bc307D3282a24f6970c17` |
-| RFQ adapter                          | `0xfCF85B7D2f2C25cF42D325e3659D6bCaB181C37F` |
-| Deposit adapter (sponsored deposits) | `0x7a180116D56831D8Aa807c260e27D8Fc11CEf3B1` |
-| Conversion adapter                   | `0xEE1A8f14252f6c2192da3041a3b919934a13b05b` |
-| Call adapter                         | `0xDF192950c89a638fd6de82F56a6A2983afD7Ed51` |
-| Route solver                         | `0x7173a55DEb0A0732991DEA035E12d839dfbA45a1` |
-| Deposit-address factory              | `0xb0C2B4604C64703FC2e2c01Bc5E47B7DdfCB910b` |
-| Deposit-address implementation       | `0x9cd75fF42c7E6E7C2D618f9221f864511097714a` |
-| RFQ calldata                         | `0xB39e9BEE6041BBE4034860330726E6137C8bB90d` |
+| Intent adapter                       | `0x321950E037CCbA375cDfAe7D9c47380eC1629472` |
+| RFQ adapter                          | `0x076F79E208EeA1e8BBE79a82Af42bbdE3cC993cB` |
+| Deposit adapter (sponsored deposits) | `0x1A098754099f569BDe9fD35F3143B589CEC53D4b` |
+| Conversion adapter                   | `0x3bbF57F4E4c46FD90737Ef818624D8d9d561257e` |
+| Call adapter                         | `0x28D9B845D59F22947029Ecee7B2754d7d3AF9972` |
+| Route solver                         | `0xFC4bb06B5dD31b1F59905461244146d2A44Ea13a` |
+| Deposit-address factory              | `0x335626c9d04dB35EEfbA011A4c92588d73b5A56A` |
+| Deposit-address implementation       | `0xeBbF9Cc412762BBC4Cd53C67F1e7c1a678EA66A8` |
+| RFQ calldata                         | `0x4c1d3E372e8412415e0F5691199627b9Ad5aF96b` |
 
 ### Assets and positions
 
@@ -52,7 +52,7 @@ The seven Sepolia assets mirror the twelve Ethereum launch positions. Native ETH
 | wstETH | `0x9468dda60B134d973B65774e031AB154F0122C86` | idle, Aave |
 | EURC  | `0x95cF5b68cFD1AF166987BD07f76d7811f6AF4f04` | idle, Aave |
 
-The mock Aave V3 market at `0x0Bd890f9405AFe1198D54581C0221AA8b28D6fE4` pays fixed annual rates of 0.1% on ETH, 2% on wstETH and 5% on USDC, USDT and EURC. See the [Poseidon1 deployment record](../operations/evidence/SEPOLIA_POSEIDON1.md) for swap liquidity, contract sources and the previous pool.
+The [mock Aave V3 market](https://sepolia.etherscan.io/address/0x2D3585eDD14f9d8231B3dC76ffF5e6786BD19FA6) pays fixed annual test rates of 0.1% on ETH, 2% on wstETH and 5% on USDC, USDT and EURC. See [Sepolia operations](../operations/SEPOLIA_SANDBOX.md) for swap liquidity and deployment checks.
 
 ## Local fork
 
@@ -60,4 +60,4 @@ Run `just dev-fork` to deploy SealPool on a local Ethereum mainnet fork. The lau
 
 ## Mainnet
 
-No mainnet deployment exists. Use the [release guide](../operations/MAINNET_RELEASE.md) for the checks a mainnet deployment must pass.
+This release connects to Sepolia. The [Ethereum profile](../operations/MAINNET_RELEASE.md#v1-asset-target) describes the planned positions. Confirm live availability from the [verified deployment records](../operations/MAINNET_RELEASE.md#independently-check-the-deployment-before-opening-deposits). The Base sandbox uses a separate preview configuration.

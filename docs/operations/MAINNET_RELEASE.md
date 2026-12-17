@@ -1,10 +1,8 @@
 # Ethereum mainnet deployment
 
-This checkout supports a local mainnet fork through `just dev-fork`. The hosted production build requires a reviewed deployment. The development wallet fork uses its own chain ID, contract addresses and verifier configuration.
+Check the candidate, deploy with deposits closed, then verify the [Safe transaction](#independently-check-the-deployment-before-opening-deposits) before [activation](#opening-deposits). The [launch decision](#launch-decision) covers deposits and each optional service separately.
 
-Run the [SDK and relayer suites on the recorded deployment](#exercise-the-finalized-pool-in-the-sdk-and-settlement-suites) before exercising the hosted wallet. Record the chain ID, pool, verifier and adapter addresses, runtime hashes, deployment block and settlement receipts before publishing a network configuration.
-
-Repeat the [funded batch expiry rehearsal](COSTS.md#settlement-at-a-withdrawal-deadline) with the candidate and retain its receipts with the candidate SHA. Verify the uncertified revert, the four payouts at the deadline and the three payouts one second later. Record live inclusion and staging evidence separately.
+Use the release commit and the records for the target chain and pool. Keep fork rehearsals, funded Sepolia receipts and live Ethereum observations separate.
 
 ## Recursive Ethereum candidate
 
@@ -12,7 +10,7 @@ The default prover in `0.4.0-default` uses 16 slots, 22 root queries and 24 bits
 
 Run `just check-ethereum-build` on the candidate. It regenerates the verifier from the committed key, checks the prover, proof prefix and gas catalog, and checks all creation hashes and size limits against the Ethereum profile. Save the report with the full commit ID. This local check needs no RPC or signer.
 
-Use the matching binaries and key with the [current Sepolia deployment](SEPOLIA_SANDBOX.md). The existing `just check-launch-freeze` still identifies the previously reviewed inputs. Compare the exact candidate with that revision using `just compare-release-sources` and record disposition of the differences with [#273](https://github.com/Polylog-Labs/seal-mono-repo/issues/273) before approving a new freeze. Tie the [recursive review](https://github.com/Polylog-Labs/seal-mono-repo/issues/270) to the exact key.
+Run `just check-launch-freeze` and compare any changes with `just compare-release-sources "$reviewed" "$candidate"`. Record their disposition in [#273](https://github.com/Polylog-Labs/seal-mono-repo/issues/273) before approving a new freeze. Tie [#270](https://github.com/Polylog-Labs/seal-mono-repo/issues/270) to the exact key. Use the matching binaries and key on [Sepolia](SEPOLIA_SANDBOX.md).
 
 ## Launch decision
 
@@ -20,7 +18,7 @@ The release owner decides when to open deposits and which relay services to offe
 
 Record a named owner, candidate SHA, evidence link, decision and date per row in the [release record](https://github.com/Polylog-Labs/seal-mono-repo/issues/127). Mark deferred routes explicitly. Repeat the affected checks after any change to code, keys, binaries, configuration or operators.
 
-| Scope | Evidence still needed | Decision owner |
+| Scope | Evidence to record | Decision owner |
 | --- | --- | --- |
 | Candidate and custody | Freeze the [signed release inputs](../../scripts/release/README.md) and CPU targets. Compare independent builds of the wallet, prover, CLI, intent service and batch prover. Review keys, deployed code, positions, authorities and unresolved findings on that exact candidate. | Release owner |
 | Deposits and exits | Complete the funded [Sepolia rehearsal](https://github.com/Polylog-Labs/seal-mono-repo/issues/54) through the wallet with at least five wallets. Keep receipts for every enabled custody route and a holder-paid exit with the relayer offline. Verify the chain-1 deployment before Safe activation. | Release owner and Safe signers |
@@ -41,7 +39,7 @@ The [relayer](../../intent-service-rs/src/batch/host.rs) permits up to 24 millio
 
 The [Ethereum profile](../../seal-pool/packages/contracts/deployments/profiles/ethereum.json) and [listing generator](../../scripts/lib/ethereum-listings.ts) produce twelve positions. ETH, USDC, USDT, wstETH and EURC each have idle and Aave positions. WETH and WBTC have idle positions. The ETH lending position uses the WETH reserve. A second Aave registration for WETH would share the same reserve. The pool excludes it.
 
-Regenerate the complete launch file and Safe hash. The previous seven-call and nine-call rehearsals do not cover the current list. Do not reuse their approvals. Verify the [custody and issuer risks](../../seal-pool/packages/contracts/deployments/LISTING.md) for each mode. Check the EURC/USD fee feed separately from the dollar stablecoins. No EURC swap pair is enabled by this profile. Keep XAUt deferred for separate qualification. Rehearse each enabled route, including a restored account withdrawing without the relayer.
+Regenerate the launch file and Safe hash for all twelve positions. Discard approvals for earlier lists. Verify the [custody and issuer risks](../../seal-pool/packages/contracts/deployments/LISTING.md) for each mode. Check the EURC/USD fee feed separately from the dollar stablecoins. No EURC swap pair is enabled by this profile. Keep XAUt deferred for separate qualification. Rehearse each enabled route, including a restored account withdrawing without the relayer.
 
 ## Independently check the deployment before opening deposits
 
@@ -123,72 +121,23 @@ node --experimental-strip-types scripts/deploy/ethereum-listings.ts --deployment
 cmp "$run/safe-launch.json" launch-positions.json
 ```
 
-After the release owner approves activation, import the verified file into the configured Safe. Compare the chain, pool address and each token and mode against the approved Ethereum profile and asset target. A zero token address registers native ETH, which falls outside the V1 target. The Safe signers authorize the batch, and deposits open when it executes. Record the Safe transaction hash, execution receipt and each `PositionRegistered` event in the release manifest.
+After the release owner approves activation, import the verified file into the configured Safe. Compare the chain, pool address and each token and mode against the approved Ethereum profile and asset target. The zero address registers native ETH. Expect its idle and Aave positions and one idle WETH position. The Safe signers authorize the batch, and deposits open when it executes. Record the Safe transaction hash, execution receipt and each `PositionRegistered` event in the release manifest.
 
-`just test-seal-fork` rehearses the deployment and Safe activation on a local chain-1 fork. The rehearsal at Ethereum block 26,607,324 exercised seven listings with simulated owner approvals. Replay it with `just test-seal-fork --block 26607324` using an RPC with state at that block. The test writes its results to `.local/seal-pool-fork/deployment.json`. [Fork listing receipt and deposit transactions](evidence/ethereum-pool-activation-fork.json).
+Use `just test-seal-fork` to rehearse activation with simulated owner approvals on a local chain-1 fork. Keep the resulting `.local/seal-pool-fork/deployment.json` with the fork evidence.
 
 ## Candidate manifest
 
-The [Poseidon1 freeze and Sepolia rehearsal](evidence/SEPOLIA_POSEIDON1.md) cover the 20-query configuration. The table below records the previous deployment.
+Record the commit, chain ID, pool, deployment block, contract addresses and runtime hashes. Keep the creation, registration and settlement receipts with the [signed release inputs](../../scripts/release/README.md#the-manifest).
 
-The [Sepolia staging check](evidence/SEPOLIA_RUNTIME_AUDIT.md) compared chain 11155111 at finalized block 12,322,192. All 37 deployment and setup receipts, 34 runtime pins, 44 getters and 18 creation pins matched. The hosted wallet configuration and all five prover files matched. Both relayer endpoints recovered after the 10:44 UTC outage. The 12:17 UTC check failed because health reported `c6644c9` while the checker ran from `8e32236`. Verify the installed executable and repeat `just check-sepolia-release` on the frozen release. Chain-1 deployment and approvals remain pending.
+- Verify the [five prover files](../../releases/prover/seal-wasm/manifest.json) with `just test-release-prover`. It proves a transfer and a consolidation, checks batch admission and verifies both proofs in the EVM. Exercise the threaded prover in the hosted wallet.
+- Compare the served bundle and workers with the candidate hashes. Check the [installed executables](../../scripts/release/README.md#verify-installed-executables) and the `root16.key` digest from `just check-ethereum-build` against the deployed verifier.
+- Keep the [funded expiry receipts](COSTS.md#settlement-at-a-withdrawal-deadline). Expect a revert before certification, four payouts at the deadline and three one second later. Run the [deployment suites](#exercise-the-finalized-pool-in-the-sdk-and-settlement-suites) before testing the hosted wallet.
 
-| Contract | Sepolia address | Runtime evidence |
-| --- | --- | --- |
-| SepoliaAaveV3 | `0xA10eBA9A7E2eB4Bd454617FEeE9857888891Fb18` | Compiled runtime and pin matched |
-| SepoliaAToken USDC | `0x777C37566E7DfaBCe01a4D69ce50eb5565d82635` | Compiled runtime and pin matched |
-| SepoliaAToken USDT | `0x10129773CEC8871Bec6180433F67c7bAD803E3c3` | Compiled runtime and pin matched |
-| SepoliaAToken DAI | `0x387e42e4AFf4e008Fa7D6233c320b42BbE017F48` | Compiled runtime and pin matched |
-| SepoliaAToken WBTC | `0x291BC6a971535DfacA16FFf261C3a086A4F7A661` | Compiled runtime and pin matched |
-| Poseidon1KB16 | `0x5b3d19183AEA7d6E5843f15c69FA817EEC54EF61` | Compiled runtime and pin matched |
-| TransactP100TData | `0xa99e3C98128687fEf85b0Cc4636a8C75B20F770B` | Compiled runtime and pin matched |
-| TransactVerifierP100T | `0x390BE24Ca4DC115E805eB6b399a3a73Ec7557041` | Compiled runtime and pin matched |
-| TransactConstraintsP100T | `0xC1439366fDaC3bd062310dC2D189ae5D62EAd9E8` | Compiled runtime and pin matched |
-| ConsolidateP100TData | `0xD244Eb6160694cCc7589AD875502B7991863287a` | Compiled runtime and pin matched |
-| ConsolidateVerifierP100T | `0xB73042B36D5892e2d92120c6340D5AEC51c437E7` | Compiled runtime and pin matched |
-| ConsolidateConstraintsP100T | `0x145435Bf78A2544179Dc891AAf33187c7805bdE2` | Compiled runtime and pin matched |
-| RootTransact16P100Data0 | `0x995CaeC70e76c700094ce454965D2C4E0499b8af` | Compiled runtime and pin matched |
-| RootTransact16P100Data1 | `0x50267c9e8eF735C582884A0cBb3fB36dECfdd614` | Compiled runtime and pin matched |
-| RootTransact16P100Data2 | `0x9a5BE72C56c69FcbbD2d6a6aDcAf5F107B419a87` | Compiled runtime and pin matched |
-| RootVerifierTransact16P100 | `0xF0094943c23db4f8c9ab236bc3b061CfFe3C3ADD` | Compiled runtime and pin matched |
-| BatchSettlement | `0xCcB7D6873307f22f877D55051D8702185d7aD9Dd` | Compiled runtime and pin matched |
-| SealPool | `0x0B81B27C1F6Be9e38e3c26a1704733a8605525d3` | Compiled runtime and pin matched |
-| IntentAdapter | `0x94f783B3f52f0061f80261EA22e10F72e6Ed427A` | Compiled runtime and pin matched |
-| RfqAdapter | `0x6CB08b1073CabEBFfE12304979f18526a064e846` | Compiled runtime and pin matched |
-| DepositAdapter | `0xdEaBFF0ad37F3d55458A6521fC5acF9EB6198276` | Compiled runtime and pin matched |
-| CallAdapter | `0x9Fb97Cbbb8EF040e31B318B7Cf3d056C682C8Fe3` | Compiled runtime and pin matched |
-| ConvertAdapter | `0xF88f5b2e38c21D0D5163254e75D17eD250E6D28A` | Compiled runtime and pin matched |
-| SealRouteSolver | `0x8545fb30d6994286Dd2bBD67A6597bf28deE9E8F` | Compiled runtime and pin matched |
-| SealDepositAddressFactory | `0x9A9241028Eb952769e9C7e1c1875e9859437f9C8` | Compiled runtime and pin matched |
-| SealDepositAddress | `0x9CbdE22Cc995E8Af0A93f90073807bdC03BB2acE` | Compiled runtime and pin matched |
-| RfqCalldata | `0xe78f4BA52b8E9787914628FA658204fd4325dE50` | Compiled runtime and pin matched |
-| Swap router | `0x3bFA4769FB09eefC5a80d6E87c3B9C650f7Ae48E` | External runtime pin matched |
-| Swap quoter | `0xEd1f6473345F45b75F8179591dd5bA1888cf2FB3` | External runtime pin matched |
-| Mock market router | `0x3e349b5A0995fC94C6f770c84cAdB5cAe21e237a` | External runtime pin matched |
-| Mock market quoter | `0xbAb3De14F82FB115981C906cB86362Aa9e46B172` | External runtime pin matched |
-| Extra allowed target 1 | `0x1B0Ef476b5aCD5ec4635228A7d7967961a0e3F33` | External runtime pin matched |
-| Extra allowed target 2 | `0x3852DaD5e08a355dF96c6ebD67a3Ce005203540C` | External runtime pin matched |
-| Extra allowed target 3 | `0xb7a68DA0A884E7cA82237EA370f529313e1b9B48` | External runtime pin matched |
-
-| Artifact | Target | Expected hash source | Staging | Mainnet |
-| --- | --- | --- | --- | --- |
-| `pkg-threads/seal_wasm.js` | Browser WASM package | [Prover manifest](../../releases/prover/seal-wasm/manifest.json) SHA-256 | Candidate and hosted files matched | Served files missing evidence |
-| `pkg-threads/seal_wasm_bg.wasm` | Browser WASM package | [Prover manifest](../../releases/prover/seal-wasm/manifest.json) SHA-256 | Candidate and hosted files matched | Served files missing evidence |
-| `pkg-threads/snippets/wasm-bindgen-rayon-38edf6e439f6d70d/src/workerHelpers.js` | Browser WASM package | [Prover manifest](../../releases/prover/seal-wasm/manifest.json) SHA-256 | Candidate and hosted files matched | Served files missing evidence |
-| `pkg/seal_wasm.js` | Browser WASM package | [Prover manifest](../../releases/prover/seal-wasm/manifest.json) SHA-256 | Candidate and hosted files matched | Served files missing evidence |
-| `pkg/seal_wasm_bg.wasm` | Browser WASM package | [Prover manifest](../../releases/prover/seal-wasm/manifest.json) SHA-256 | Candidate and hosted files matched | Served files missing evidence |
-| Hosted web bundle and proof workers | Sepolia / mainnet web build | SHA-256 of emitted assets from the candidate build | Missing evidence | Missing evidence |
-| `seal-intent-service` | Native relayer host, locked release build per [setup](../../intent-service-rs/SETUP.md) | Candidate and installed executable SHA-256 | Missing evidence | Missing evidence |
-| `seal` | Native CLI installed alongside relayer when present, per [launcher](../../intent-service-rs/run.sh) | Candidate and installed executable SHA-256 | Missing evidence | Missing evidence |
-| `seal-stark` | Native batch checker and prover for relayer settlement | Candidate and configured executable SHA-256 | Missing evidence | Missing evidence |
-| `root16.key` | Sixteen-slot aggregation key | RC1 fixture SHA-256 `2075d140297262e3a91f3087c68ba8fbdd9b81089a857e382a53201ea521bb00` | RC0 uses `d02c4f8abedbe7cdde22bedc8b9ad964a42c8ba6ffee5e9afc41e1d947291236` | Check the installed key and linked verifier against RC1 |
-
-Use `just test-release-prover` on the frozen commit to verify the five shipped prover files and their source manifest. The command uses the pinned single-threaded package to generate fresh transfer and consolidation proofs, checks the transfer’s batch slot with the native relayer admission checker, and verifies both proofs with the compiled Solidity verifiers. The browser rehearsal exercises the threaded package separately.
+For earlier Sepolia pools, see the archived [Poseidon1 rehearsal](https://github.com/Polylog-Labs/seal-mono-repo/blob/a42e7304c96c3cc4d560d5976067d76609636596/docs/operations/evidence/SEPOLIA_POSEIDON1.md) and [runtime comparison](https://github.com/Polylog-Labs/seal-mono-repo/blob/a42e7304c96c3cc4d560d5976067d76609636596/docs/operations/evidence/SEPOLIA_RUNTIME_AUDIT.md).
 
 ### Open formal-verification assumptions
 
-Formal verification does not gate launch. The release owner has yet to record a
-disposition for these open proof obligations.
+Formal verification does not gate launch. Record which assumptions apply to the selected candidate.
 
 | Issue | Open obligation on this candidate |
 | --- | --- |
@@ -216,7 +165,7 @@ block and the latest head. Keep both block numbers and hashes from the build
 log. Repeat with an independent RPC before publishing. A local Anvil rehearsal
 checks its fork anchor and latest state, since the activation is local.
 
-The [fork deployment record](evidence/ethereum-deploy-resume-fork.json) includes the deployment and Safe activation receipts from the resumed run.
+For an example of a resumed run, see the [deployment and activation receipts](evidence/ethereum-deploy-resume-fork.json).
 
 #### Record one unsigned Ethereum fork manifest
 
@@ -312,8 +261,7 @@ Repeat the affected review when the corresponding source, dependency,
 compiler, prover, key, transcript, envelope or deployment configuration
 changes. Rebuild and compare new bytecode and immutable links after a
 change to any of their inputs. Repeat custody and privacy checks for
-changed routes. Use `just compare-release-sources` to identify differences
-against the reviewed revision. Preserve the prior evidence and link the
+changed routes. Compare changes with the [reviewed revision](#recursive-ethereum-candidate). Preserve the prior evidence and link the
 new results to the change.
 
 #### Rebuild and compare the L1 verifiers
@@ -326,7 +274,7 @@ python3 scripts/hash-based/audit-ethereum-verifiers.py --run "$run" > ethereum-v
 
 The audit regenerates the direct verifiers, hasher and 16-slot recursive verifier, checks the compiler’s source hashes, and reconstructs the deployed runtimes with their recorded constructor values. It compares all 13 runtime images with both the chain and the receipts at one block. The JSON names the source and deployment commits, generator and root-key digests, block hash and comparison for each contract. A mismatch exits nonzero. For public Ethereum it uses the finalized block by default. A fork run records its origin separately.
 
-The [Ethereum fork runtime comparison](evidence/ethereum-verifier-runtimes-fork.json) records a rehearsal from Ethereum block 26,609,377. All 13 regenerated Solidity sources matched the reviewed checkout. At fork block 26,609,493 the 13 reconstructed runtime images matched both the installed code and the named deployment receipts. Repeat this comparison on the frozen release candidate and record its public L1 block before opening deposits.
+Repeat the [fork comparison](evidence/ethereum-verifier-runtimes-fork.json) on the release candidate and record its public Ethereum block before opening deposits.
 
 #### Exercise the hosted build with a fresh fork relayer
 
@@ -346,7 +294,7 @@ The check compares the served wallet catalog with the deployment record and all 
 
 The service must report the full release commit. For each direct relay, the test compares the quote in the accepted submission with the executor, deadline and public fee in the mined call. If the receipt includes a new root commitment, the quote must cover it. The test reconstructs the transfer fee commitment with the pool at the receipt block and checks output 2. The withdrawal must pay exactly the quoted fee and deliver the remaining ETH to the holder. The evidence records the fork receipts, the transfer commitment check, both public withdrawal fee amounts and the holder’s balance increase. Keep the submission, fee note and recovery data out of the report.
 
-The [wallet and relayer fork receipts](evidence/ethereum-wallet-relayer-fork.json) record a clean operator initialization from 18 deployment transactions at source `9c8a199`, on a fork of finalized Ethereum block 26,609,377. The profitable relayer advertised the same seven positions as the hosted wallet. Chromium deposited 1 ETH, transferred 0.25 ETH to a second holder, withdrew 0.1 ETH gross and supplied 0.2 ETH to Aave. The second holder received 0.093017095437881514 ETH after the relayer fee. The report includes the wallet entry hash, relayer identity, receipts and the pool’s aWETH balances around the deposit.
+Use the [earlier fork receipts](evidence/ethereum-wallet-relayer-fork.json) as a format example. Check the full position list against the current profile.
 
 #### Rehearse a holder withdrawal during a relayer outage
 
@@ -358,4 +306,4 @@ node --experimental-strip-types scripts/tests/integration/ethereum-bootstrap.ts 
   --evidence "$run/holder-exit.json" "${fork_args[@]}"
 ```
 
-The [holder exit receipts](evidence/ethereum-holder-exit-fork.json) record the holder funding a note and withdrawing 0.1 ETH from the production-built wallet. The configured relayer refused connections before and after the exit. At fork block 26,609,542 the holder signed the transaction, paid its gas and received the full payout with zero relayer fee. Both input nullifiers changed from unspent to spent. The funded Sepolia rehearsal remains tracked in [#54](https://github.com/Polylog-Labs/seal-mono-repo/issues/54).
+Confirm the relayer stays offline, the holder pays gas, the full payout arrives with zero relay fee and both input nullifiers become spent. Keep the [fork receipts](evidence/ethereum-holder-exit-fork.json) separate from the [funded Sepolia run](https://github.com/Polylog-Labs/seal-mono-repo/issues/54).
