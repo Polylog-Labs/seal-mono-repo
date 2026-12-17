@@ -269,14 +269,11 @@ def snapshot_id(block, tag):
 def audit_options(args):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("block", nargs="?", help="block tag for a historical comparison")
-    parser.add_argument("--rc2", action="store_true", help="select the 22-query creation pins")
-    parser.add_argument("--run", type=Path, help="directory with the three RC2 public records")
+    parser.add_argument("--run", type=Path, help="directory with the three public deployment records")
     parser.add_argument("--rehearsal", action="store_true", help="use the latest local Anvil block")
     options = parser.parse_args(args)
-    if options.rc2 and options.block:
-        parser.error("an RC2 comparison selects its own snapshot block")
-    if (options.run or options.rehearsal) and not options.rc2:
-        parser.error("--run and --rehearsal require --rc2")
+    if options.block and (options.run or options.rehearsal):
+        parser.error("an explicit run selects its own snapshot block")
     if options.rehearsal and not options.run:
         parser.error("supply the local --run directory for a rehearsal")
     return options
@@ -293,11 +290,12 @@ def fork_origin():
     return dict(number=height, hash=digest)
 
 
-def snapshot(block_tag, *, rc2=False, run=SEPOLIA, rehearsal=False):
-    if rehearsal and not rc2:
-        raise ValueError("a rehearsal requires the RC2 profile")
-    if rc2 and block_tag != ("latest" if rehearsal else "finalized"):
-        raise ValueError("RC2 comparisons require the selected snapshot target")
+def snapshot(block_tag, *, run=SEPOLIA, rehearsal=False):
+    if rehearsal and block_tag != "latest":
+        raise ValueError("a rehearsal uses the latest local block")
+    if not rehearsal and run != SEPOLIA and block_tag != "finalized":
+        raise ValueError("a public deployment requires a finalized snapshot")
+    check_endpoint(os.environ["ETHEREUM_SEPOLIA_RPC"], rehearsal)
     evm = LOCAL_EVM
     hashes = {}
 
@@ -311,17 +309,14 @@ def snapshot(block_tag, *, rc2=False, run=SEPOLIA, rehearsal=False):
     relayer = record(run / "relayer-pins.json")
     profiles = CONTRACTS / "deployments/profiles"
     profile = record(profiles / "position-sepolia.json")
-    pins = record(profiles / ("sepolia-create-gas-rc2.json" if rc2 else "sepolia-create-gas.json"))
-    metadata = {}
-    if rc2:
-        check_endpoint(os.environ["ETHEREUM_SEPOLIA_RPC"], rehearsal)
-        check_records(journal, app, relayer, profile, pins)
-        metadata = dict(profile="rc2", input_sha256=hashes, pool=journal["pool"],
-                        environment="sepolia-fork" if rehearsal else "sepolia",
-                        finalized=not rehearsal)
-        if rehearsal:
-            metadata["origin"] = fork_origin()
-            evm = os.environ["ETHEREUM_SEPOLIA_RPC"]
+    pins = record(profiles / "sepolia-create-gas.json")
+    check_records(journal, app, relayer, profile, pins)
+    metadata = dict(profile="default", input_sha256=hashes, pool=journal["pool"],
+                    environment="sepolia-fork" if rehearsal else "sepolia",
+                    finalized=block_tag == "finalized" and not rehearsal)
+    if rehearsal:
+        metadata["origin"] = fork_origin()
+        evm = os.environ["ETHEREUM_SEPOLIA_RPC"]
     config = app["sealPool"]
     chain_id, block = rpc([("eth_chainId", []), ("eth_getBlockByNumber", [block_tag, False])])
     chain = int(chain_id, 16)
@@ -355,7 +350,7 @@ def snapshot(block_tag, *, rc2=False, run=SEPOLIA, rehearsal=False):
             else:
                 try:
                     expected, settings = compiled_runtime(
-                        name, immutables.get(name, {}), evm, verify_sources=rc2,
+                        name, immutables.get(name, {}), evm, verify_sources=True,
                     )
                     entry["candidate_hash"] = cast("keccak", expected)
                     entry["compiler"] = settings
@@ -405,6 +400,6 @@ def audit_passed(report):
 if __name__ == "__main__":
     options = audit_options(sys.argv[1:])
     report = snapshot("latest" if options.rehearsal else options.block or "finalized",
-                      rc2=options.rc2, run=options.run or SEPOLIA, rehearsal=options.rehearsal)
+                      run=options.run or SEPOLIA, rehearsal=options.rehearsal)
     print(json.dumps(report, indent=2))
     sys.exit(0 if audit_passed(report) else 1)

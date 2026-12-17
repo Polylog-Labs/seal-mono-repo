@@ -8,11 +8,10 @@
  *     the corresponding Sepolia oracle prices it (`onchain-prices.ts`).
  *  3. After 30 days all positions are worth their deposit plus the rate's interest.
  *  4. Alice withdraws each, interest included, to fresh addresses.
- * The run directory (`.local/sepolia-fork/run` or `.local/sepolia-fork-rc2/run`
- * with --rc2) holds the connection files the deploy wrote,
- * which the relayer's `make run` reads with `SEAL_TESTNET_RUN`. `--keep` leaves Anvil running.
+ * The run directory (`.local/sepolia-fork/run`) holds the connection files the deploy wrote,
+ * which the relayer's `make run-testnet` reads with `SEAL_TESTNET_RUN`. `--keep` leaves Anvil running.
  *
- * Upstream RPC: `SEAL_SEPOLIA_RPC_URL`, else `ETHEREUM_SEPOLIA_RPC`, else the profile's public RPC.
+ * Upstream RPC: `SEAL_SEPOLIA_RPC_URL`, else `ETHEREUM_SEPOLIA_RPC`, else the wallet's public RPC.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -54,16 +53,12 @@ import publicNetwork from "../../../config/sepolia/testnet-config.json" with { t
 
 const { values } = parseArgs({
   options: {
-    rc2: { type: "boolean", default: false },
     keep: { type: "boolean", default: false },
     block: { type: "string" },
   },
 });
 const root = process.cwd();
-const directory = resolve(
-  root,
-  values.rc2 ? ".local/sepolia-fork-rc2" : ".local/sepolia-fork",
-);
+const directory = resolve(root, ".local/sepolia-fork");
 const run = join(directory, "run");
 const CHAIN_ID = 11155111;
 const DAYS = 30;
@@ -71,7 +66,6 @@ const DAYS = 30;
 const ALICE =
   "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
 const profile: {
-  rpcUrl: string;
   assets: {
     address: string;
     symbol: string;
@@ -91,7 +85,7 @@ const profile: {
 const upstream =
   process.env.SEAL_SEPOLIA_RPC_URL ??
   process.env.ETHEREUM_SEPOLIA_RPC ??
-  (values.rc2 ? publicNetwork.rpcUrl : profile.rpcUrl);
+  publicNetwork.rpcUrl;
 async function anchor() {
   const height =
     values.block === undefined ? "finalized" : Number(values.block);
@@ -182,7 +176,6 @@ try {
         "scripts/deploy/sepolia.ts",
         "--broadcast",
         "--rehearse",
-        ...(values.rc2 ? ["--rc2"] : []),
         "--directory",
         run,
       ],
@@ -254,10 +247,8 @@ try {
   const web = JSON.parse(
     await readFile(join(run, "testnet-config.json"), "utf8"),
   );
-  if (values.rc2) {
-    assert.equal(web.rpcUrl, publicNetwork.rpcUrl);
-    assert.deepEqual(web.rpcFallbacks, publicNetwork.rpcFallbacks);
-  }
+  assert.equal(web.rpcUrl, publicNetwork.rpcUrl);
+  assert.deepEqual(web.rpcFallbacks, publicNetwork.rpcFallbacks);
   const seal = web.sealPool;
   assert.equal(web.cappedAavePositions, undefined);
   assert.equal(web.aavePool, seal.aavePool);

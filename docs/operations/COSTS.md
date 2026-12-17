@@ -21,7 +21,7 @@ The [Osaka transaction cap](https://eips.ethereum.org/EIPS/eip-7825) is 16,777,2
 | Relayed consolidation, fee transaction and merge        |  9,009,777 |          171,272 |
 | Three-member batch, four transactions                   | 15,582,120 |          217,136 |
 
-Measured on the 22-query recursive Ethereum candidate `0.4.0-rc.2` at fork block 26,635,237. Repeat the run with `just measure-gas --block 26635237`. The receipt file pins the prover manifest and Solidity source digests. Proof contents and chain state can change gas usage between runs. Compare measurements under the same EVM rules.
+Measured with the default 22-query recursive prover at fork block 26,635,237. Repeat the run with `just measure-gas --block 26635237`. The receipt file pins the prover manifest and Solidity source digests. Proof contents and chain state can change gas usage between runs. Compare measurements under the same EVM rules.
 
 The [measurements from block 26,605,792](https://github.com/Polylog-Labs/seal-mono-repo/blob/4d69374018e8f1475e84b975f2a9492c3bbd3acc/config/measured-gas.json) remain available for reproducing the earlier receipts in the [white paper](../public/whitepaper.pdf).
 

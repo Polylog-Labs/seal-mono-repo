@@ -115,8 +115,6 @@ class SepoliaCandidate(unittest.TestCase):
         ]
         profiles = audit.CONTRACTS / "deployments/profiles"
         self.profile = audit.read_json(profiles / "position-sepolia.json")
-        # The two builds have the same role names. This checks inventory,
-        # independently of the later comparisons against compiled code.
         self.pins = audit.read_json(profiles / "sepolia-create-gas.json")
 
     def check(self):
@@ -128,17 +126,32 @@ class SepoliaCandidate(unittest.TestCase):
         self.assertEqual(len(self.inputs[0]["contracts"]), 28)
         self.assertEqual(len(self.inputs[1]["sealPool"]["positions"]), 12)
 
-    def test_rehearsal_requires_explicit_profile_and_records(self):
+    def test_default_run_checks_finality_and_explicit_rehearsals_select_their_records(self):
+        default = audit.audit_options([])
+        self.assertIsNone(default.block)
+        self.assertIsNone(default.run)
+        self.assertFalse(default.rehearsal)
+        self.assertEqual(audit.audit_options(["0xf"]).block, "0xf")
+        opts = audit.audit_options(["--run", "deployment"])
+        self.assertEqual(opts.run, Path("deployment"))
+        self.assertFalse(opts.rehearsal)
+        opts = audit.audit_options(["--rehearsal", "--run", "local"])
+        self.assertEqual(opts.run, Path("local"))
+        self.assertTrue(opts.rehearsal)
         with patch("sys.stderr"):
-            for args in (["--rehearsal"], ["--rc2", "--rehearsal"], ["--run", "run"],
-                         ["--rc2", "latest"], ["--rc2", "--run", "run", "0x123"]):
+            for args in (["--rehearsal"], ["--run", "run", "latest"],
+                         ["--rehearsal", "--run", "local", "0x123"]):
                 with self.subTest(args=args), self.assertRaises(SystemExit):
                     audit.audit_options(args)
-        self.assertFalse(audit.audit_options([]).rc2)
-        self.assertEqual(audit.audit_options(["0xf"]).block, "0xf")
-        opts = audit.audit_options(["--rc2", "--rehearsal", "--run", "local"])
-        self.assertEqual(opts.run, Path("local"))
-        self.assertTrue(opts.rc2 and opts.rehearsal)
+
+    def test_default_audit_checks_records_before_requesting_chain_data(self):
+        with patch.dict(os.environ, ETHEREUM_SEPOLIA_RPC="https://rpc.invalid"), \
+                patch.object(audit, "check_records", side_effect=ValueError("bad records")) as records, \
+                patch.object(audit, "rpc") as rpc:
+            with self.assertRaisesRegex(ValueError, "bad records"):
+                audit.snapshot("finalized")
+            records.assert_called_once_with(*self.inputs, self.profile, self.pins)
+            rpc.assert_not_called()
 
     def test_separate_rpc_targets(self):
         local = "http://127.0.0.1:8545"
