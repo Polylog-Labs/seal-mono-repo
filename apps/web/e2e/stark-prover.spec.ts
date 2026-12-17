@@ -46,6 +46,7 @@ async function moduleFor(page: Page, project: string) {
       transform: {
         define: {
           "import.meta.env.VITE_STARK_PROVER": JSON.stringify(version),
+          "import.meta.env.VITE_SHELL": JSON.stringify("web"),
         },
       },
     });
