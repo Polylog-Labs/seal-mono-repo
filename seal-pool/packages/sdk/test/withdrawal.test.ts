@@ -54,6 +54,55 @@ describe("wallet-paid withdrawals", () => {
     },
   );
 
+  it.each(["withdraw", "deposit"] as const)(
+    "rejects an over-limit Ethereum %s before sending the transaction",
+    async (operation) => {
+      const { w, rpc, internals } = wallet({ chainId: 1n });
+      const sendTransaction = vi.fn(async () => {
+        throw new Error("Unexpected signing request");
+      });
+      const signer = Object.assign(new VoidSigner(RECIPIENT), {
+        estimateGas: async () => 16_777_217n,
+        sendTransaction,
+      });
+      if (operation === "deposit") {
+        vi.spyOn(rpc, "call").mockResolvedValue(hex(40));
+        internals.pool = { previewDeposit: async () => 40n };
+      }
+      const tx =
+        operation === "withdraw"
+          ? w.withdraw(signer, USDC.id, 40n, RECIPIENT, 0n)
+          : w.deposit(signer, USDC.id, 40n, 0n);
+      await expect(tx).rejects.toThrow(
+        "exceeds the Ethereum transaction gas limit",
+      );
+      expect(sendTransaction).not.toHaveBeenCalled();
+      expect(w.inFlight()).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    [1n, 16_777_216n],
+    [11155111n, 16_777_217n],
+  ])(
+    "preserves a supported withdrawal estimate on chain %s",
+    async (chainId, gasLimit) => {
+      const { w } = wallet({ chainId });
+      const sendTransaction = vi.fn(async (_call: unknown) => ({
+        hash,
+        wait: async () => ({ hash, status: 1 }),
+      }));
+      const signer = Object.assign(new VoidSigner(RECIPIENT), {
+        estimateGas: async () => gasLimit,
+        sendTransaction,
+      });
+      await w.withdraw(signer, USDC.id, 40n, RECIPIENT, 0n);
+      expect(sendTransaction).toHaveBeenCalledWith(
+        expect.objectContaining({ gasLimit }),
+      );
+    },
+  );
+
   it("leaves the notes available when estimating a withdrawal fails", async () => {
     const { w } = wallet();
     const failure = new Error("Gas estimate unavailable");
