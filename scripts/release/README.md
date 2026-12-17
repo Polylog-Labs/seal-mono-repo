@@ -56,7 +56,7 @@ from qualification, with their existing package and format versions.
 
 ## Compare the reviewed source with a release candidate
 
-Record the commit and scope supplied by the reviewer. From a trusted clone
+Record the baseline commit and the scope of the review. From a trusted clone
 containing both commits, pass their full lowercase SHAs in this order.
 
 ```sh
@@ -92,8 +92,8 @@ exit from plain `git apply` can leave `compiled_verifier` at the end of the file
 
 Record the printed patch and lockfile hashes with the reviewed commit.
 The [upstream production notice](https://github.com/Plonky3/Plonky3-recursion/blob/3a69ba61f713c8400b14eb3d8f0e52caa13512c7/README.md#production-use)
-calls this revision unaudited and discourages production use. Source
-reproduction leaves the following work for an independent reviewer.
+calls this revision unaudited and discourages production use. After
+reproducing the source, review the following areas against the pinned revision.
 
 | Review area | Code to follow |
 | --- | --- |

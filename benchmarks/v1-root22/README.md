@@ -5,7 +5,7 @@ uses a temporary checkout to measure 22 root queries with 24 bits of
 query grinding. Reproduce it on the pre-selection revision containing
 the review harness in [#274](https://github.com/Polylog-Labs/seal-mono-repo/pull/274).
 The release candidate already uses 22 root queries on the 16-slot route.
-Independent cryptographic review and release qualification remain open.
+For the current qualification steps, see the [release checklist](../../docs/operations/MAINNET_RELEASE.md).
 
 ## Reproduce a paired run
 
@@ -106,6 +106,6 @@ unrounded interactive error terms for 16 clients, 15 pair proofs, K, W and
 R. Even eliminating the root term would give about 103.92 bits with the other
 terms fixed. The estimate assumes a joint reduction. It leaves recursive
 extraction, shared Fiat–Shamir queries, commitment binding and privacy open.
-The reviewed source, independent assessments of the pinned recursion code
-and Poseidon1 constructions, release builds on the target host and a new
-freeze must be agreed before deploying this profile.
+Before deploying this profile, review the pinned recursion code and
+Poseidon1 constructions, check the release builds on the target host
+and freeze the selected inputs.
