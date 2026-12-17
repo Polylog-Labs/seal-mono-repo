@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   Interface,
@@ -23,7 +24,7 @@ const abi = new Interface([
   "function evaluate(uint256 stage, bytes proof, uint256[16] statement) view returns (bytes32, bytes32)",
 ]);
 const block = 12332123;
-const certProof = Buffer.alloc(80652, 0xaa);
+const certProof = Buffer.alloc(80_652, 0xaa);
 const rows = Buffer.alloc(608);
 const digest = keccak256(Buffer.alloc(16 * 304));
 const slot = [ZeroAddress, ZeroAddress, 0n, ZeroHash, ZeroHash, 123n];
@@ -80,19 +81,22 @@ test("reconstruct both verifier openings, including high index bytes and repeate
     [false, input],
     [true, fri],
   ] as const) {
-    assert.deepEqual(opening(f.data, mode), { proof: f.proof, claim: f.claim });
-    assert.throws(() => opening(f.data, !mode), /kind/);
+    assert.deepEqual(opening(f.data, mode, 20), {
+      proof: f.proof,
+      claim: f.claim,
+    });
+    assert.throws(() => opening(f.data, !mode, 20), /kind/);
     for (const bad of [
       Buffer.alloc(2),
       Buffer.alloc(131073),
       f.packet.subarray(0, -33),
       f.packet.subarray(0, -1),
     ])
-      assert.throws(() => opening(compact(mode, bad), mode));
+      assert.throws(() => opening(compact(mode, bad), mode, 20));
   }
   const wrongMask = Buffer.from(fri.packet);
   wrongMask[1] = 1;
-  assert.throws(() => opening(compact(true, wrongMask), true), /mask/);
+  assert.throws(() => opening(compact(true, wrongMask), true, 20), /mask/);
 });
 
 test("replay both paths and the same certified padded statement at one anchor", async () => {
@@ -125,6 +129,102 @@ test("replay both paths and the same certified padded statement at one anchor", 
     route,
   );
   assert.deepEqual(stages, [7n, 8n, 6n]);
+});
+
+test("replay the 22-query release paths and certified statement", async () => {
+  const dir = new URL(
+    "../../../seal-pool/packages/contracts/test/fixtures/seal/batch/",
+    import.meta.url,
+  );
+  const batch = JSON.parse(readFileSync(new URL("batch.json", dir), "utf8"));
+  const prefix = readFileSync(new URL("paths/root.prefix", dir));
+  assert.equal(batch.indices.length, 22);
+  assert.equal(prefix.length, 86_180);
+
+  // Send every leaf explicitly. The synthetic test covers repeated columns.
+  const paths = [false, true].map((isFri) => {
+    const proof = readFileSync(
+      new URL(isFri ? "paths/root.fri" : "paths/root.inputs", dir),
+    );
+    const roots = isFri ? 256 : 96;
+    const end = roots + (1 + (isFri ? 8 : 24)) * 22 * 32;
+    const indices = Array.from({ length: 22 }, (_, i) => {
+      const at = roots + 32 * i;
+      return proof.subarray(at + 29, at + 32);
+    });
+    const packet = Buffer.concat([
+      Buffer.alloc(3),
+      proof.subarray(0, roots),
+      ...indices,
+      proof.subarray(roots + 22 * 32),
+    ]);
+    return {
+      data: compact(isFri, packet),
+      proof,
+      claim: keccak256(proof.subarray(0, end)),
+    };
+  });
+  const packed = Buffer.alloc((batch.real + 1) * 304);
+  for (let i = 0; i <= batch.real; ++i) {
+    for (const [j, x] of batch.slotValues[i].entries()) {
+      const monty = (BigInt(x) * 33_554_430n) % 2_130_706_433n;
+      packed.writeUInt32LE(Number(monty), i * 304 + j * 4);
+    }
+  }
+  const data = [
+    ...paths.map((p) => p.data),
+    certify(batch.digest, prefix),
+    calls.encodeFunctionData("settle", [
+      config.sealPool.pool,
+      "0x",
+      packed,
+      Array(batch.real).fill(slot),
+    ]),
+  ];
+  const stages: bigint[] = [];
+  await verifyClaims(
+    {
+      call: async ({ data: payload }) => {
+        const [stage, proof, limbs] = abi.decodeFunctionData(
+          "evaluate",
+          payload!,
+        );
+        stages.push(stage);
+        if (stage === 6n) {
+          assert.equal(proof, hexlify(prefix));
+          assert.deepEqual([...limbs], batch.digestLimbs.map(BigInt));
+          return abi.encodeFunctionResult(
+            "evaluate",
+            paths.map((p) => p.claim),
+          );
+        }
+        const path = paths[Number(stage) - 7];
+        assert.equal(proof, hexlify(path.proof));
+        return abi.encodeFunctionResult("evaluate", [path.claim, ZeroHash]);
+      },
+    },
+    block,
+    data,
+  );
+  assert.deepEqual(stages, [7n, 8n, 6n]);
+  for (const bad of [
+    data.with(0, input.data),
+    data.with(1, fri.data),
+    data.with(2, certify(batch.digest, certProof)),
+  ]) {
+    await assert.rejects(
+      verifyClaims(
+        {
+          call: async () => {
+            throw new Error("unexpected replay");
+          },
+        },
+        block,
+        bad,
+      ),
+      /Unaligned|Truncated/,
+    );
+  }
 });
 
 test("reject a different digest, short prefix, embedded proof or swapped path before replay", async () => {
