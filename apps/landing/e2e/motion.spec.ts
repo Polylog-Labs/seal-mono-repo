@@ -1,5 +1,27 @@
 import { expect, test } from "@playwright/test";
 
+test("navigation recovers when the stylesheet arrives after the module", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    // WebKit can still report the initial scroll padding while loading the CSS.
+    document.addEventListener("readystatechange", () => {
+      if (document.readyState === "interactive")
+        document.documentElement.style.scrollPaddingTop = "auto";
+    });
+    window.addEventListener("load", () =>
+      document.documentElement.style.removeProperty("scroll-padding-top"),
+    );
+  });
+  await page.goto("/");
+  const trade = page.locator('.landing-nav a[href="#trading"]');
+  await trade.click();
+  expect(errors).toEqual([]);
+  await expect(trade).toHaveAttribute("aria-current", "location");
+});
+
 test("comparison rows reveal once, stay visible on return, and navigation follows sections", async ({
   page,
 }) => {
@@ -293,7 +315,12 @@ for (const width of [390, 1440]) {
         ...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'),
       ].every((link) => link.sheet !== null),
     );
-    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    // The document can keep waiting for the held module. After layout,
+    // wait for the individual faces requested by the static page.
+    await card.evaluate((element) => element.getBoundingClientRect().width);
+    await page.waitForFunction(() =>
+      [...document.fonts].every((face) => face.status !== "loading"),
+    );
     const before = await card.boundingBox();
     const input = card.getByRole("textbox", { name: "Amount", exact: true });
     await input.fill("25.5");
