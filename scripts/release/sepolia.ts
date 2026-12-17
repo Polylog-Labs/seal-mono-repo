@@ -115,7 +115,7 @@ export async function checkRelay(
   return { health, info };
 }
 
-export function matchesRc2(
+export function matchesDefaultProver(
   audit: {
     profile?: string;
     environment?: string;
@@ -127,7 +127,7 @@ export function matchesRc2(
   inputs: Record<string, Buffer>,
 ) {
   return (
-    audit.profile === "rc2" &&
+    audit.profile === "default" &&
     audit.environment === "sepolia" &&
     audit.finalized === true &&
     audit.pool?.toLowerCase() === pool.toLowerCase() &&
@@ -143,16 +143,12 @@ export function matchesRc2(
 }
 
 async function main() {
-  const {
-    values: { rc2 },
-  } = parseArgs({
-    options: { rc2: { type: "boolean", default: false } },
-  });
+  parseArgs({ options: {} });
   const commit = source();
   const local = await readFile("config/sepolia/testnet-config.json");
   const config = JSON.parse(local.toString());
   const journal = await readFile("config/sepolia/deployment-receipts.json");
-  const pins = rc2 ? await readFile("config/sepolia/relayer-pins.json") : null;
+  const pins = await readFile("config/sepolia/relayer-pins.json");
   const pool = config.sealPool.pool.toLowerCase();
   assert.equal(config.chainId, 11155111);
   assert.equal(config.relayerUrl, relayer);
@@ -160,11 +156,7 @@ async function main() {
   const prover = await checkedStarkProver();
   const result = spawnSync(
     "python3",
-    [
-      "-B",
-      "scripts/hash-based/audit-sepolia-runtime.py",
-      ...(rc2 ? ["--rc2"] : []),
-    ],
+    ["-B", "scripts/hash-based/audit-sepolia-runtime.py"],
     {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "inherit"],
@@ -175,13 +167,11 @@ async function main() {
   const chainMatched =
     result.status === 0 &&
     audit?.chain_id === config.chainId &&
-    (!rc2 ||
-      (pins !== null &&
-        matchesRc2(audit, pool, {
-          "testnet-config.json": local,
-          "deployment-receipts.json": journal,
-          "relayer-pins.json": pins,
-        })));
+    matchesDefaultProver(audit, pool, {
+      "testnet-config.json": local,
+      "deployment-receipts.json": journal,
+      "relayer-pins.json": pins,
+    });
   const verify = (path: string, expected: { bytes: number; sha256: string }) =>
     check(wallet + path, (file) => {
       const hash = sha256(file);

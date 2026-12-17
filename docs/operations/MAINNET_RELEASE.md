@@ -8,11 +8,11 @@ Repeat the [funded batch expiry rehearsal](COSTS.md#settlement-at-a-withdrawal-d
 
 ## Recursive Ethereum candidate
 
-Version `0.4.0-rc.2` uses 16 slots, 22 root queries and 24 bits of query grinding. All occupancies use the same key, including batches with only four or eight real slots. The eight-slot Rust fixture is a separate reference.
+The default prover in `0.4.0-default` uses 16 slots, 22 root queries and 24 bits of query grinding. All occupancies use the same key, including batches with only four or eight real slots. The eight-slot Rust fixture is a separate reference.
 
 Run `just check-ethereum-build` on the candidate. It regenerates the verifier from the committed key, checks the prover, proof prefix and gas catalog, and checks all creation hashes and size limits against the Ethereum profile. Save the report with the full commit ID. This local check needs no RPC or signer.
 
-Keep Sepolia on its matching RC0 binaries, key and profile. The existing `just check-launch-freeze` still identifies the previously reviewed inputs. Compare the exact candidate with that revision using `just compare-release-sources` and record disposition of the differences with [#273](https://github.com/Polylog-Labs/seal-mono-repo/issues/273) before approving a new freeze. Tie the [recursive review](https://github.com/Polylog-Labs/seal-mono-repo/issues/270) to the exact key.
+Use the matching binaries and key with the [current Sepolia deployment](SEPOLIA_SANDBOX.md). The existing `just check-launch-freeze` still identifies the previously reviewed inputs. Compare the exact candidate with that revision using `just compare-release-sources` and record disposition of the differences with [#273](https://github.com/Polylog-Labs/seal-mono-repo/issues/273) before approving a new freeze. Tie the [recursive review](https://github.com/Polylog-Labs/seal-mono-repo/issues/270) to the exact key.
 
 ## Launch decision
 

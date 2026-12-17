@@ -1,4 +1,4 @@
-"""Cross-check the three public RC2 records before reading Sepolia state."""
+"""Cross-check the three public deployment records before reading Sepolia state."""
 
 from urllib.parse import urlsplit
 

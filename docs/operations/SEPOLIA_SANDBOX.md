@@ -13,7 +13,7 @@ Run `just check-sepolia-markets` to check liquidity without sending transactions
 After pulling the release on the VPS, run just one command from the repository root.
 
 ```sh
-make run
+make run-testnet
 ```
 
 The launcher builds the binaries, reads the private environment, selects `config/sepolia` by default and preserves the executor identity. An explicit `SEAL_DEPLOYMENT_RUN` or `SEAL_TESTNET_RUN` selects another deployment. Keep the existing keys and database. If the service reports unresolved transactions from the old pool, reconcile them before switching. Never reset the service to bypass that check.
@@ -74,21 +74,20 @@ rules here. Check the [Amsterdam gas limits](../../seal-pool/packages/contracts/
 on the selected build and use fresh estimates for unpinned calls. Never copy
 the fork's gas estimates or connection files into a live run.
 
-### Rehearse the 22-query RC2 candidate
+### Verify the default prover
 
-Keep the original creation pins and `config/sepolia` with the deployed pool.
-RC2 changes the creation code for `RootTransact16P100Data0`,
-`RootVerifierTransact16P100` and `BatchSettlement`. The pool fixes its
-settlement address at construction. RC2 therefore needs a new deployment
-with its own pool, verifier stack and pool-bound adapters. Leave the
-existing pool and its recovery path available.
+The default prover uses 22 root queries with 24 bits of query grinding.
+The [Sepolia configuration](../../config/sepolia/testnet-config.json) already
+names the matching pool and verifier stack. The [20-query creation pins](../../seal-pool/packages/contracts/deployments/profiles/sepolia-create-gas-20-queries.json)
+remain available to reproduce the previous deployment. Keep that pool's
+wallet, prover and recovery files together for withdrawals.
 
 Use Node from `config/node-version`, Anvil 1.5.1 and Geth's
 [`evm` 1.17.11](https://github.com/ethereum/go-ethereum/releases/tag/v1.17.11)
 on `PATH`. The following commands need a read-only archive RPC and no funded account.
 
 ```sh
-just test-sepolia-fork --rc2
+just test-sepolia-fork
 just test-sepolia-amsterdam
 ```
 
@@ -96,13 +95,13 @@ Record the printed fork height. In a fresh checkout of the same revision,
 repeat with a second provider and `--block <height>` on the first command.
 Compare the block hash, the 51 steps after restart and local recovery,
 and the five interest-bearing withdrawals. The fork uses
-`.local/sepolia-fork-rc2/run`. Stop Anvil before the second command so
+`.local/sepolia-fork/run`. Stop Anvil before the second command so
 its fork cache is available. Keep that cache and the signed test journals private.
 
 The second command reads the origin header and six system contracts.
 Geth executes one transaction per synthetic Amsterdam block, starting
 from the cached accounts and storage, empty request queues and the fork
-base fee. It checks the [18 RC2 creation pins](../../seal-pool/packages/contracts/deployments/profiles/sepolia-create-gas-rc2.json)
+base fee. It checks the [18 creation pins](../../seal-pool/packages/contracts/deployments/profiles/sepolia-create-gas.json)
 against the build and replays those creations at their exact signed limits.
 For the other steps it measures gas at the deployment ceiling, then
 repeats from the same state with 25% added using the local test account.
@@ -110,12 +109,11 @@ It checks all 28 runtime hashes against the recovered receipts. Retain
 the output with the tested commit and tool versions. Live RPC estimates,
 fee checks and the launch freeze still apply.
 
-For a separately approved RC2 deployment, select `--rc2` for preflight
-and every subsequent invocation of `scripts/deploy/sepolia.ts`. The
-default RC2 deployment directory is `.local/sepolia-release-rc2`.
-Omitting the flag selects the original pins and directory. RC2 preserves
-the public RPC order in `config/sepolia/testnet-config.json`. An operator
-RPC override stays private. The journal binds the selected creation pins. Never copy a fork journal into a live run.
+The deployment script and both checks use the same creation pins without
+a profile flag. The wallet inherits the public RPC order from
+`config/sepolia/testnet-config.json`. An operator RPC override stays private.
+The journal binds the selected creation pins. Never copy a fork journal into
+a live run.
 
 Before cutover, archive the previous connection files, wallet, prover,
 service revision and recovery state. Drain the previous executor and maker.
@@ -143,8 +141,9 @@ and spending cap. Use `--broadcast` only for an approved deployment.
 3. Deploy the Aave mock and its five reserves. Pre-fund interest with 0.005 WETH, 10 wstETH and 10,000 EURC. Monitor these balances against accrued claims and refill before exhaustion. Only USDC and USDT use the Aave faucet for shortfalls.
 4. Deploy the shared Poseidon1 stack and adapters, register the twelve positions and deploy the RFQ calldata helper. Each signed transaction is journaled before broadcast.
 
-Resume an interrupted deployment with the same build, deployer and private
-output directory (default `.local/sepolia-release`). The deployment uses
+For an existing deployment, pass `--directory` with the original private
+run directory on every invocation. Keep the same build and deployer when
+resuming. A new run defaults to `.local/sepolia-release`. The deployment uses
 the same Python 3 directory lock as Ethereum. The operating system releases
 it when the process exits. Never run two versions against one directory.
 If a previous version left `broadcast.lock`, stop and reconcile the old
@@ -160,20 +159,20 @@ Review `testnet-config.json`, `relayer-pins.json` and
 the signed journals private. Repeat the [release checks](MAINNET_RELEASE.md#candidate-manifest)
 and wallet exercise with the installed service before cutover.
 
-## Compare an RC2 deployment with the build
+## Compare the deployment with the build
 
-Use a clean checkout with `sepolia-create-gas-rc2.json` in
+Use a clean checkout with `sepolia-create-gas.json` in
 `seal-pool/packages/contracts/deployments/profiles`.
 Run `just build-contracts` to refresh the compiler inputs. Record the commit
 and keep the outputs of these comparisons separate from the signed journals.
 
-For a local rehearsal, run `just test-sepolia-fork --rc2 --keep`. When all
+For a local rehearsal, run `just test-sepolia-fork --keep`. When all
 five withdrawals finish, use the printed loopback address in another terminal.
 Set `ETHEREUM_SEPOLIA_RPC` to that address, then run
 
 ```sh
-python3 -B scripts/hash-based/audit-sepolia-runtime.py --rc2 --rehearsal \
-  --run .local/sepolia-fork-rc2/run
+python3 -B scripts/hash-based/audit-sepolia-runtime.py --rehearsal \
+  --run .local/sepolia-fork/run
 ```
 
 The script checks the latest block on the local fork and records the
@@ -187,8 +186,8 @@ loopback port 18545 for the data constructors and run the following
 comparison before copying any records into `config/sepolia`.
 
 ```sh
-python3 -B scripts/hash-based/audit-sepolia-runtime.py --rc2 \
-  --run .local/sepolia-release-rc2
+python3 -B scripts/hash-based/audit-sepolia-runtime.py \
+  --run "${SEPOLIA_RUN:?set the existing deployment directory}"
 ```
 
 Repeat with another provider. At each finalized snapshot require the same
@@ -200,9 +199,9 @@ the run directory. It compares the pool creation checkpoint, each named
 contract, every position and both runtime inventories. The report also
 identifies the two deployment profiles by SHA-256.
 
-After review and cutover, `just check-sepolia-release --rc2` compares
+After review and cutover, `just check-sepolia-release` compares
 the promoted files with the finalized deployment, hosted wallet and
 relayer. It requires the launch freeze and rejects rehearsal reports.
-Omitting `--rc2` selects the original pins. Keep the funded wallet and
+Keep the funded wallet and
 recovery checks in [#1](https://github.com/Polylog-Labs/seal-mono-repo/issues/1)
 and [#54](https://github.com/Polylog-Labs/seal-mono-repo/issues/54) separate.

@@ -50,17 +50,12 @@ const profiles = resolve(
 const { values } = parseArgs({
   options: {
     directory: { type: "string" },
-    rc2: { type: "boolean", default: false },
     broadcast: { type: "boolean", default: false },
     // Deploy on a local Anvil fork of Sepolia (SEAL_SEPOLIA_RPC_URL), which runs no Amsterdam.
     rehearse: { type: "boolean", default: false },
   },
 });
-const directory = resolve(
-  root,
-  values.directory ??
-    (values.rc2 ? ".local/sepolia-release-rc2" : ".local/sepolia-release"),
-);
+const directory = resolve(root, values.directory ?? ".local/sepolia-release");
 const chainId = 11155111;
 const maxFeePerGas = parseUnits("0.1", "gwei");
 const priorityFeePerGas = parseUnits("0.005", "gwei");
@@ -68,13 +63,7 @@ const creationPins: Record<
   string,
   { creationSha256: string; gasLimit: number }
 > = JSON.parse(
-  await readFile(
-    resolve(
-      profiles,
-      values.rc2 ? "sepolia-create-gas-rc2.json" : "sepolia-create-gas.json",
-    ),
-    "utf8",
-  ),
+  await readFile(resolve(profiles, "sepolia-create-gas.json"), "utf8"),
 );
 const key = process.env.SEAL_TESTNET_PRIVATE_KEY;
 assert.ok(
@@ -90,7 +79,7 @@ if (!values.rehearse)
   );
 // Keep operator endpoints out of the public wallet record. Carry forward
 // only the published RPC order when creating the new pool's configuration.
-const publicRpc = values.rc2 ? publicNetwork.rpcUrl : profile.rpcUrl;
+const publicRpc = publicNetwork.rpcUrl;
 const rpcUrl = process.env.SEAL_SEPOLIA_RPC_URL ?? publicRpc;
 if (values.rehearse)
   assert.ok(isLoopback(rpcUrl), "A rehearsal runs on a local Anvil fork");
@@ -115,7 +104,7 @@ const output = (name: string, value: unknown) =>
 
 try {
   assert.equal(profile.chainId, chainId);
-  if (values.rc2) assert.equal(publicNetwork.chainId, chainId);
+  assert.equal(publicNetwork.chainId, chainId);
   const target = await detectTarget(rpc, rpcUrl);
   assert.equal(target.chainId, chainId);
   const { amsterdamHeader, block } = await readChainRules(rpc);
@@ -656,12 +645,7 @@ try {
       chainId,
       chainName: "Ethereum Sepolia",
       rpcUrl: publicRpc,
-      rpcFallbacks: values.rc2
-        ? publicNetwork.rpcFallbacks
-        : [
-            "https://sepolia.gateway.tenderly.co",
-            "https://ethereum-sepolia.publicnode.com",
-          ],
+      rpcFallbacks: publicNetwork.rpcFallbacks,
       rpcPolicy: {
         checkpoint: { number: checkpoint.number, hash: checkpoint.hash },
         maxHeadAgeSeconds: 300,

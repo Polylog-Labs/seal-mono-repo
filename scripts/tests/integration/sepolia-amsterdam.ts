@@ -1,5 +1,5 @@
 /**
- * Price the RC2 fork deployment with Geth's Amsterdam transition tool.
+ * Price the Sepolia fork deployment with Geth's Amsterdam transition tool.
  * Only the fork's public test account is used. Upstream supplies headers and
  * system contract code. Each transaction executes offline in a separate block.
  */
@@ -16,14 +16,14 @@ import {
   toQuantity,
 } from "ethers";
 import publicNetwork from "../../../config/sepolia/testnet-config.json" with { type: "json" };
-import pins from "../../../seal-pool/packages/contracts/deployments/profiles/sepolia-create-gas-rc2.json" with { type: "json" };
+import pins from "../../../seal-pool/packages/contracts/deployments/profiles/sepolia-create-gas.json" with { type: "json" };
 import { connect, retry } from "../../lib/deploy-chain.ts";
 import type { JournalRecord } from "../../lib/deploy-journal.ts";
 import { sha256Hex } from "../../lib/deploy-plan.ts";
 import { devKey } from "../../lib/position-fork.ts";
 import { readSealCreation } from "../../lib/seal-artifacts.ts";
 
-const directory = ".local/sepolia-fork-rc2";
+const directory = ".local/sepolia-fork";
 const read = (name: string) =>
   JSON.parse(readFileSync(join(directory, name), "utf8"));
 const main: JournalRecord = read("run/deployment-journal.json");
@@ -33,7 +33,7 @@ const wallet = new Wallet(devKey(0));
 const signer = wallet.address.toLowerCase();
 const chain = 11155111;
 const fork = /^fork:(\d+):(0x[0-9a-f]{64})$/i.exec(main.target ?? "");
-assert.ok(fork, "Run just test-sepolia-fork --rc2 first");
+assert.ok(fork, "Run just test-sepolia-fork first");
 for (const journal of [main, rfq]) {
   assert.equal(journal.chainId, chain);
   assert.equal(journal.deployer, wallet.address);
