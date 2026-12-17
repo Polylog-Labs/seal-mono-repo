@@ -105,8 +105,8 @@ targets:
       - sdk: WebKit.framework
     preBuildScripts:
       - script: |
-          # Unsigned local verification can run without Tauri's CLI build server.
-          if [ "$CODE_SIGNING_ALLOWED" = NO ] && [ -n "${SEAL_UNSIGNED_RUST_LIBRARY:-}" ]; then
+          # Only local simulators and unsigned checks can skip Tauri's CLI build server.
+          if { [ "$PLATFORM_NAME" = iphonesimulator ] || [ "$CODE_SIGNING_ALLOWED" = NO ]; } && [ -n "${SEAL_UNSIGNED_RUST_LIBRARY:-}" ]; then
             set -eu
             directory="$SRCROOT/Externals/arm64/$CONFIGURATION"
             mkdir -p "$directory"

@@ -1,3 +1,10 @@
+import {
+  forgetPin,
+  pinVaultKey,
+  withPinAccess,
+  type PinAccess,
+  type PinSetup,
+} from "./pin-unlock";
 import { en } from "../../shared/i18n/core";
 import {
   AccountFileError,
@@ -95,14 +102,21 @@ interface AccessIdentity {
   createdAt: number;
 }
 
-/** Version 2 always has a password. Version 3 requires an independently usable passkey. */
+/** Local access only. v2 uses a password, v3 a passkey, v4 an iPhone PIN. */
 export type AccessRecord = AccessIdentity &
   (
-    | { version: 2; password: AccountFileHeader; passkey?: PasskeyUnlock }
-    | { version: 3; password?: never; passkey: PasskeyUnlock }
+    | {
+        version: 2;
+        password: AccountFileHeader;
+        passkey?: PasskeyUnlock;
+        pin?: never;
+      }
+    | { version: 3; password?: never; passkey: PasskeyUnlock; pin?: never }
+    | PinAccess
   );
 export interface SavedPrivateAccount {
   passkeyOnly?: true;
+  hasPin?: true;
   id: string;
   name: string;
 }
@@ -119,7 +133,7 @@ function validateRecord(value: unknown, id?: string): AccessRecord {
   if (
     !record ||
     record.format !== "seal-account-access" ||
-    (record.version !== 2 && record.version !== 3) ||
+    (record.version !== 2 && record.version !== 3 && record.version !== 4) ||
     !isId(record.id) ||
     (id !== undefined && record.id !== id) ||
     !validName(record.name) ||
@@ -137,10 +151,23 @@ function validateRecord(value: unknown, id?: string): AccessRecord {
           "createdAt",
           "password",
           "passkey",
+          ...(record.version === 4 ? ["pin"] : []),
         ].includes(key),
     )
   )
     throw new Error("Unsupported saved account access format.");
+  if (record.version === 4) {
+    if ("password" in record)
+      throw new Error("Unsupported saved account access format.");
+    return {
+      ...record,
+      pin: validatePasskeyUnlock(record.pin),
+      passkey:
+        record.passkey === undefined
+          ? undefined
+          : validatePasskeyUnlock(record.passkey),
+    };
+  }
   if (record.version === 3) {
     if ("password" in record)
       throw new Error("Unsupported saved account access format.");
@@ -198,6 +225,15 @@ async function updateAccessRecord(
         JSON.stringify(validateRecord(next, id)),
         guard,
       );
+      // Retire old native credentials only after their replacements are durable.
+      if (current?.pin && current.pin.credentialId !== next.pin?.credentialId)
+        void forgetPin(current.pin.credentialId).catch(() => {});
+      if (
+        (current?.pin || next.pin) &&
+        current?.passkey &&
+        current.passkey.credentialId !== next.passkey?.credentialId
+      )
+        void forgetPasskeyCredential(current.passkey.credentialId);
       for (const listener of accessListeners) listener(id);
       return next;
     });
@@ -232,6 +268,7 @@ export async function listAccountRecords(): Promise<
           name: record.name,
           createdAt: record.createdAt,
           ...(record.version === 3 ? { passkeyOnly: true as const } : {}),
+          ...(record.version === 4 ? { hasPin: true as const } : {}),
         });
     } catch {
       /* A damaged record is skipped; restoring its file replaces it. */
@@ -338,14 +375,35 @@ export async function openWithPasskey(
 ) {
   // Safari needs the first await to start the prompt directly from the tap.
   const vaultKey = await passkeyVaultKey(id, saved);
+  return openVerified(config, id, saved, "passkey", vaultKey, withLock);
+}
+
+export async function openWithPin(
+  config: Config,
+  id: string,
+  pin: string,
+  withLock: (open: () => Promise<Session>) => Promise<Session> = (open) =>
+    open(),
+) {
+  const saved = (await readAccessRecord(id))?.pin;
+  if (!saved)
+    throw new Error(en("Restore with your recovery file or 24 words."));
+  const vaultKey = await pinVaultKey(id, saved, pin);
+  return openVerified(config, id, saved, "pin", vaultKey, withLock);
+}
+
+async function openVerified(
+  config: Config,
+  id: string,
+  saved: PasskeyUnlock,
+  method: "passkey" | "pin",
+  vaultKey: Uint8Array,
+  withLock: (open: () => Promise<Session>) => Promise<Session>,
+) {
   try {
     const record = await readAccessRecord(id);
-    if (record?.passkey?.credentialId !== saved.credentialId)
-      throw new Error(
-        en(
-          "Passkey unlock is off for this account. Enter your device password.",
-        ),
-      );
+    if (record?.[method]?.credentialId !== saved.credentialId)
+      throw new Error(en("Saved accounts changed. Cancel and try again."));
     const key = await importVaultKey(vaultKey);
     const session = await withLock(() =>
       openPrivateAccount(config, record, key),
@@ -821,11 +879,76 @@ export async function finishPasskeyAccount(
   }
 }
 
+export async function finishPinAccount(
+  config: Config,
+  name: string,
+  setup: PinSetup,
+  phrase?: string,
+) {
+  const account = await prepareVault(config, { name, phrase });
+  try {
+    const session = await withPinAccess(
+      account.id,
+      account.name,
+      account.rawKey,
+      setup,
+      (access) => saveNewVault(account, access),
+    );
+    return { session, vaultKey: account.rawKey };
+  } catch (error) {
+    discardNewAccount(account);
+    throw error;
+  }
+}
+
+/** Upgrade or rotate only after a fresh unlock of this exact saved account. */
+export async function changePin(
+  session: Session,
+  record: AccessRecord,
+  current: string,
+  setup: PinSetup,
+) {
+  assertUnlocked(session);
+  if (record.id !== session.address)
+    throw new Error(en("Saved accounts changed. Cancel and try again."));
+  const raw = record.pin
+    ? await pinVaultKey(record.id, record.pin, current)
+    : record.version === 3
+      ? await passkeyVaultKey(record.id, record.passkey)
+      : await unlockVaultKeyBytes(record, { password: current });
+  try {
+    await opensSavedVault(session, raw);
+    await withPinAccess(
+      record.id,
+      record.name,
+      raw,
+      setup,
+      (access) =>
+        updateAccessRecord(
+          record.id,
+          (latest) => {
+            if (!latest || JSON.stringify(record) !== JSON.stringify(latest))
+              throw new Error(
+                en("Saved accounts changed. Cancel and try again."),
+              );
+            const { format, id, name, createdAt } = latest;
+            return { format, id, name, createdAt, ...access };
+          },
+          { guard: () => assertUnlocked(session) },
+        ),
+      record.passkey,
+    );
+  } finally {
+    raw.fill(0);
+  }
+}
+
 async function saveNewVault(
   account: NewVault,
   access:
     | { version: 2; password: AccountFileHeader }
-    | { version: 3; passkey: PasskeyUnlock },
+    | { version: 3; passkey: PasskeyUnlock }
+    | PinAccess,
 ): Promise<Session> {
   const session = await openIndependentAccount(
     account.config,
@@ -884,6 +1007,15 @@ export async function restorePrivateAccount(
   return { ...result, device: result.device! };
 }
 
+export function restoreWithPin(
+  config: Config,
+  phrase: string,
+  setup: PinSetup,
+  options: RestoreOptions,
+) {
+  return restoreAccount(config, phrase, setup, options);
+}
+
 interface RestoreOptions {
   current?: Session | null;
   beforeMerge?: () => void;
@@ -900,7 +1032,7 @@ interface RestoreOptions {
 async function restoreAccount(
   config: Config,
   phrase: string,
-  devicePassword: string | DeviceKey | null,
+  devicePassword: string | DeviceKey | PinSetup | null,
   options: RestoreOptions = {},
 ) {
   const normalized = normalizeRootPhrase(phrase);
@@ -949,8 +1081,12 @@ async function restoreAccount(
     fresh.vault.createdAt = createdAt;
     if (devicePassword === null && !existing)
       throw new Error("This account isn’t saved on this device.");
+    const usePin =
+      devicePassword &&
+      typeof devicePassword === "object" &&
+      "pin" in devicePassword;
     const device =
-      devicePassword === null
+      devicePassword === null || usePin
         ? null
         : await deviceKeyFor(devicePassword, options.cost);
     const password = device ? await wrapForDevice(raw, device) : null;
@@ -995,7 +1131,21 @@ async function restoreAccount(
       session.name = name;
       await saveVault(session);
       // A rename since `existing` was read keeps its name: this device's name wins.
-      if (password)
+      if (usePin)
+        await withPinAccess(id, name, raw, devicePassword, (access) =>
+          updateAccessRecord(
+            id,
+            (latest) => ({
+              format: "seal-account-access",
+              id,
+              name: latest?.name ?? name,
+              createdAt,
+              ...access,
+            }),
+            { guard: () => assertUnlocked(session), replaceDamaged: true },
+          ),
+        );
+      else if (password)
         await updateAccessRecord(
           id,
           // The vault key is the words', so a passkey set up here still opens it.

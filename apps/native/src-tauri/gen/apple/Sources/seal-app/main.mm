@@ -1,4 +1,5 @@
 #include "bindings/bindings.h"
+#import "GlassTabs.h"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 
@@ -6,6 +7,7 @@
 // scrolling, bounce and gesture recognizers alone.
 static void hidePageIndicators(UIView *view) {
     if ([view isKindOfClass:WKWebView.class]) {
+        installGlassTabs((WKWebView *)view);
         UIScrollView *page = ((WKWebView *)view).scrollView;
         page.showsVerticalScrollIndicator = NO;
         page.showsHorizontalScrollIndicator = NO;
@@ -53,6 +55,7 @@ static void observeWalletScenes(void) {
                       UIWindow *window = note.object;
                       if (window.windowLevel != UIWindowLevelNormal || !window.rootViewController)
                           return;
+                      hidePageIndicators(window.rootViewController.viewIfLoaded);
                       static dispatch_once_t once;
                       dispatch_once(&once, ^{
                         SEALPrivacyCover *launch = [[SEALPrivacyCover alloc] initWithFrame:window.bounds];

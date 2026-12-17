@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
+import { PinPad } from "./PinPad";
 import { appShell } from "../../platform/shell";
 import { FileUp, KeyRound, Plus } from "lucide-react";
 import {
   adoptDeviceKey,
   openWithPasskey,
+  openWithPin,
   readAccessRecord,
   sameKdf,
   shareDevicePassword,
@@ -92,6 +94,7 @@ export function UnlockAccount({
   config,
   accounts,
   preferred,
+  skipPrompt = false,
   onBusy,
   claim,
   onUnlocked,
@@ -102,6 +105,7 @@ export function UnlockAccount({
   config: Config;
   accounts: SavedAccount[];
   preferred?: string;
+  skipPrompt?: boolean;
   onBusy: (busy: boolean) => void;
   /** Asks another tab holding the account to release it. */
   claim: (address: string) => Promise<boolean>;
@@ -158,7 +162,7 @@ export function UnlockAccount({
   // The SEAL app asks for Face ID or Touch ID as soon as this screen shows (once each time): a
   // native prompt needs no tap first, unlike a passkey in Safari. Cancelled, the buttons stay.
   // Launch verification on iPhone runs separately, before the overview is visible.
-  const prompted = useRef(false);
+  const prompted = useRef(skipPrompt);
   useEffect(() => {
     if (!appShell || prompted.current || !passkey || !account || working)
       return;
@@ -167,6 +171,24 @@ export function UnlockAccount({
     // unlockWithPasskey reads the current account and passkey: once both are known, ask once.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [passkey, account?.id]);
+  async function unlockWithPin(pin: string) {
+    if (!account?.hasPin || working) return;
+    setWorking(en("Opening your account…"));
+    setError("");
+    onBusy(true);
+    try {
+      const result = await openWithPin(config, account.id, pin, (open) =>
+        claimed(account.id, open),
+      );
+      await onUnlocked(result.session, result.vaultKey);
+    } catch (failure) {
+      setError(accountError(failure));
+    } finally {
+      setWorking("");
+      onBusy(false);
+    }
+  }
+
   async function unlockWithPasskey() {
     if (!account || !saved || working) return;
     setWorking(
@@ -189,6 +211,8 @@ export function UnlockAccount({
       );
       await onUnlocked(session, vaultKey);
     } catch (failure) {
+      // The PIN pad is already visible underneath the system prompt.
+      if (account.hasPin) return;
       // Cancelling the system sheet leaves this account locked. Keep the same
       // retry button and recovery options in place without inserting an error.
       if (appShell && passkeyOnly && failure instanceof PasskeyCancelledError)
@@ -347,7 +371,37 @@ export function UnlockAccount({
           </span>
         </p>
       )}
-      {passkeyOnly ? (
+      {account?.hasPin ? (
+        <div className="pin-setup">
+          <PinPad
+            key={account.id}
+            title={t("Enter your PIN")}
+            disabled={!!working}
+            error={say(error)}
+            onComplete={(pin) => void unlockWithPin(pin)}
+            alternate={
+              passkey ? (
+                <button
+                  type="button"
+                  aria-label={unlockWithPasskeyLabel()}
+                  disabled={!!working}
+                  onClick={() => void unlockWithPasskey()}
+                >
+                  <PasskeyIcon size={28} />
+                </button>
+              ) : undefined
+            }
+          />
+          <button
+            type="button"
+            className="text-button"
+            disabled={!!working}
+            onClick={() => restore()}
+          >
+            {t("Forgot PIN? Restore account")}
+          </button>
+        </div>
+      ) : passkeyOnly ? (
         !known || passkey ? (
           <button
             type="button"
@@ -409,7 +463,7 @@ export function UnlockAccount({
       ) : (
         working && <Working label={working} />
       )}
-      {error && (
+      {error && !account?.hasPin && (
         <p className="form-error" role="alert">
           {say(error)}
         </p>
@@ -462,7 +516,16 @@ export function UnlockAccount({
           </ul>
         </details>
       )}
-      {phone ? (
+      {account?.hasPin ? (
+        <button
+          type="button"
+          className="text-button"
+          disabled={!!working}
+          onClick={create}
+        >
+          <Plus size={15} /> {t("Create a new account")}
+        </button>
+      ) : phone ? (
         <MobileUnlockOptions
           busy={!!working}
           restore={restore}

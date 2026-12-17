@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "./fixtures/test";
+import { enterPin, confirmPin } from "./fixtures/iphone-pin";
 import { fundedAccount } from "./fixtures/phone-reviews";
 import { navigateMobile } from "./mobile-navigation";
 import mock from "../test-support/fork-deployment.ts";
@@ -93,7 +94,11 @@ async function startPasswordSetup(page: Page) {
 test(
   "Safari panning the password field into view keeps the tab bar out of the way",
   { tag: "@phone" },
-  async ({ page }) => {
+  async ({ page }, info) => {
+    test.skip(
+      info.project.name === "iPhone",
+      "The app uses a dedicated keypad.",
+    );
     await page.setViewportSize({ width: 375, height: 488 });
     await installPool(page, mock);
     const dock = await startPasswordSetup(page);
@@ -123,6 +128,7 @@ test(
 test("Next focuses password confirmation and leaving the app hides both fields", async ({
   page,
 }, info) => {
+  test.skip(info.project.name === "iPhone", "The app uses a dedicated keypad.");
   if (info.project.name !== "macOS")
     await page.setViewportSize({ width: 375, height: 667 });
   await installPool(page, mock);
@@ -160,6 +166,10 @@ test("Next focuses password confirmation and leaving the app hides both fields",
 
 async function createAccount(page: Page) {
   const dock = await startPasswordSetup(page);
+  if (test.info().project.name === "iPhone") {
+    await confirmPin(dock);
+    return dock;
+  }
   await dock
     .getByLabel("Device password", { exact: true })
     .fill(DEVICE_PASSWORD);
@@ -250,7 +260,7 @@ test("recovery stays available when the first network sync fails", async ({
 
 // Measure the first visible frame too. A screenshot after the dialog settles
 // misses both the initial slide and the second jump as Face ID becomes ready.
-for (const method of ["Face ID", "password"]) {
+for (const method of ["Face ID", "PIN"]) {
   test(
     `the unlock panel and overview actions stay put during ${method} unlock`,
     { tag: "@ios" },
@@ -268,14 +278,7 @@ for (const method of ["Face ID", "password"]) {
         });
       await installPool(page, mock);
       const dock = accountDock(page);
-      if (biometric) {
-        await accountSignup(page).click();
-        await dock
-          .getByRole("button", { name: "Continue with Face ID" })
-          .click();
-      } else {
-        await createAccount(page);
-      }
+      await createAccount(page);
       await dock.getByRole("button", { name: "Do this later" }).click();
       await expect(dock).toBeHidden();
       // An overlap with the tab bar would scroll the page when unlock opens.
@@ -298,7 +301,7 @@ for (const method of ["Face ID", "password"]) {
           );
           measure("unlockPanel", ".mobile-unlock");
           measure("unlockTitle", ".mobile-unlock h2");
-          measure("unlockOptions", ".mobile-unlock-options");
+          measure("unlockOptions", ".mobile-unlock .pin-keys");
           measure(
             "openActions",
             ".overview-top:has(.live-balance) .quick-actions",
@@ -307,7 +310,7 @@ for (const method of ["Face ID", "password"]) {
         }
         requestAnimationFrame(frame);
       });
-      // Cancelling the launch prompt returns to the same stable manual screen.
+      // Cancelling Face ID goes directly to PIN, even across a focus change.
       if (biometric)
         await page.addInitScript(() => {
           document.addEventListener(
@@ -320,42 +323,21 @@ for (const method of ["Face ID", "password"]) {
         });
       await page.reload();
       const html = page.locator("html");
-      await expect(html).toHaveAttribute("data-locked-card", "1");
+      await expect(html).toHaveAttribute("data-unlock-options", "1");
+      await expect(
+        dock.getByRole("button", { name: "Forgot PIN? Restore account" }),
+      ).toBeVisible();
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(page.getByTestId("private-balance")).toHaveText(
+        "Balance locked",
+      );
       if (biometric) {
         await expect(html).toHaveAttribute("data-prompts", "1");
-        await expect(dock).toBeHidden();
-        await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      }
-      await page.evaluate(() => {
-        delete document.documentElement.dataset.cancelBiometry;
-        document.documentElement.dataset.waitForBiometry = "1";
-      });
-      const unlock = page.getByRole("button", {
-        name: "Unlock account",
-        exact: true,
-      });
-      const balance = page.getByRole("button", { name: "Balance locked" });
-      await expect(page.locator(".quick-actions")).toHaveCount(0);
-      await expectReachable(balance);
-      expect((await balance.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      await expectReachable(unlock);
-      await unlock.click();
-      await expect(html).toHaveAttribute("data-unlock-options", "1");
-      await page.evaluate(() => window.dispatchEvent(new Event("mock-ready")));
-      if (biometric) {
-        await expect(html).toHaveAttribute("data-prompts", "2");
         await expect(
           dock.getByRole("button", { name: "Unlock with Face ID" }),
-        ).toBeDisabled();
-        await page.evaluate(() =>
-          window.dispatchEvent(new Event("mock-confirm")),
-        );
-      } else {
-        await dock
-          .getByLabel("Device password", { exact: true })
-          .fill(DEVICE_PASSWORD);
-        await dock.getByRole("button", { name: "Unlock", exact: true }).click();
+        ).toBeEnabled();
       }
+      await enterPin(dock);
       await expect(dock).toBeHidden();
       await expect(page.getByTestId("private-balance")).toContainText("$0");
       await expect(html).toHaveAttribute("data-open-actions", "1");
@@ -492,7 +474,8 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     // A disconnect survives a relaunch. The saved wallet is still encrypted
     // with this account and can only be chosen after unlocking it again.
     if (phone) await expect(connect).toBeHidden();
-    await unlockAccount(page);
+    if (info.project.name === "iPhone") await enterPin(accountDock(page));
+    else await unlockAccount(page);
     await expect(connect).toBeVisible();
     await expect(active).toHaveCount(0);
     await openSettings(page, info.project.name);
@@ -576,7 +559,8 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await expect(picker).toBeHidden();
     await expect(indices).toHaveText(["HD/0", "HD/2", "HD/3"]);
     await page.reload();
-    await unlockAccount(page);
+    if (info.project.name === "iPhone") await enterPin(accountDock(page));
+    else await unlockAccount(page);
     await openSettings(page, info.project.name);
     await expect(indices).toHaveText(["HD/0", "HD/2", "HD/3"]);
   });
@@ -667,10 +651,10 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await page.reload();
     const html = page.locator("html");
     const balance = page.getByTestId("private-balance");
-    const unlock = page.getByRole("button", {
-      name: "Unlock account",
-      exact: true,
-    });
+    const unlock =
+      test.info().project.name === "iPhone"
+        ? accountDock(page).getByRole("button", { name: "0", exact: true })
+        : page.getByRole("button", { name: "Unlock account", exact: true });
     await expect(html).toHaveAttribute("data-first-frame", "1");
     await expect(balance).toHaveText("Balance locked");
     await expect(unlock).toBeVisible();
@@ -721,7 +705,7 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
       await installPool(page, mock);
       await accountSignup(page).click();
       const dock = accountDock(page);
-      await dock.getByRole("button", { name: "Continue with Face ID" }).click();
+      await confirmPin(dock);
       await dock.getByRole("button", { name: "Do this later" }).click();
       await expect(dock).toBeHidden();
       await page.reload();
@@ -758,23 +742,25 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await installPool(page, mock);
     await accountSignup(page).click();
     const dock = accountDock(page);
+    const ios = info.project.name === "iPhone";
     const start = dock.getByRole("button", { name: "Continue with " + method });
-    await expect(start).toBeVisible();
+    const enroll = () => (ios ? confirmPin(dock) : start.click());
     await page.evaluate(() => {
       document.documentElement.dataset.cancelBiometry = "1";
     });
-    await start.click();
+    await enroll();
     await expect(dock.getByRole("alert")).toContainText("Nothing was changed.");
     await expect(
-      dock.getByRole("button", { name: "Use a password instead" }),
+      ios
+        ? dock.getByRole("switch", { name: "Unlock with Face ID" })
+        : dock.getByRole("button", { name: "Use a password instead" }),
     ).toBeVisible();
     await page.evaluate(() => {
       delete document.documentElement.dataset.cancelBiometry;
     });
-    await start.click();
+    await enroll();
     await dock.getByRole("button", { name: "Do this later" }).click();
     await expect(dock).toBeHidden();
-    const ios = info.project.name === "iPhone";
     if (ios)
       await page.addInitScript(() => {
         document.addEventListener(
@@ -822,7 +808,11 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await prompts(1);
     const retry = dock.getByRole("button", { name: "Unlock with " + method });
     await expect(retry).toBeEnabled();
-    await expect(dock.getByRole("alert")).toHaveCount(0);
+    if (ios)
+      await expect(
+        dock.getByRole("heading", { name: "Enter your PIN" }),
+      ).toBeVisible();
+    else await expect(dock.getByRole("alert")).toHaveCount(0);
     await expect(page.getByTestId("private-balance")).toHaveText(
       "Balance locked",
     );
@@ -860,6 +850,8 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
       delete document.documentElement.dataset.cancelBiometry;
       document.documentElement.dataset.failRemoval = "1";
     });
+    if (ios)
+      await confirm.getByRole("button", { name: method, exact: true }).click();
     await clear.click();
     await prompts(4);
     await expect(confirm.locator(".clear-account-error")).toBeVisible();
@@ -867,6 +859,8 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await page.evaluate(() => {
       delete document.documentElement.dataset.failRemoval;
     });
+    if (ios)
+      await confirm.getByRole("button", { name: method, exact: true }).click();
     await Promise.all([page.waitForEvent("load"), clear.click()]);
     await expect.poll(hasCredential).toBe(false);
     if (info.project.name === "macOS")

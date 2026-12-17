@@ -62,7 +62,7 @@ export function NotificationsMenu({
   const { accounts } = useSavedAccounts();
   const name = accountLabel(accounts, session?.address);
   const password = accounts.some(
-    (a) => a.id === session?.address && !a.passkeyOnly,
+    (a) => a.id === session?.address && !a.passkeyOnly && !a.hasPin,
   );
   const weak = useWeakDevicePassword() && password;
   if (!session?.vault.access) return null;

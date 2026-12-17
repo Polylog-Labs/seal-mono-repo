@@ -50,7 +50,7 @@ test("the desktop footer follows long content and aligns with Settings when lock
   await shot(page, info.project.name + "-Footer");
 });
 
-test("the phone tab bar reaches the bottom before and after scrolling @phone", async ({
+test("the phone tab bar keeps its platform inset before and after scrolling @phone", async ({
   page,
 }, info) => {
   if (info.project.name === "iPhone") await mockAppleBridge(page);
@@ -59,12 +59,38 @@ test("the phone tab bar reaches the bottom before and after scrolling @phone", a
   await expect(page.locator("main > footer")).toBeHidden();
   const tabs = page.locator(".mobile-nav");
   await expect(tabs).toBeVisible();
+  const ios = info.project.name === "iPhone";
+  if (ios) {
+    // WebKit falls back to the same capsule until UIKit acknowledges the bar.
+    const shape = await tabs.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      return {
+        width: innerWidth - box.width,
+        height: box.height,
+        radius: parseFloat(getComputedStyle(el).borderRadius),
+      };
+    });
+    expect(shape.width).toBe(32);
+    expect(shape.height).toBe(64);
+    expect(shape.radius).toBeGreaterThanOrEqual(shape.height / 2);
+    const header = await page.locator(".topbar.topnav").evaluate((el) => {
+      const material = getComputedStyle(el, "::before");
+      return [
+        material.backgroundImage,
+        material.maskImage,
+        material.backdropFilter,
+      ];
+    });
+    expect(header[0]).toContain("linear-gradient");
+    expect(header[1]).toContain("linear-gradient");
+    expect(header[2]).toContain("blur(");
+  }
   const inset = () =>
     tabs.evaluate((el) => innerHeight - el.getBoundingClientRect().bottom);
-  expect(await inset()).toBeCloseTo(0, 0);
+  expect(await inset()).toBeCloseTo(ios ? 12 : 0, 0);
   await page.evaluate(() =>
     window.scrollTo(0, document.documentElement.scrollHeight),
   );
   await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(0);
-  expect(await inset()).toBeCloseTo(0, 0);
+  expect(await inset()).toBeCloseTo(ios ? 12 : 0, 0);
 });

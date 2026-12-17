@@ -1,5 +1,5 @@
 import { popupType } from "../../../shared/apple-webkit";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowDownUp, ChevronRight, Ellipsis, History } from "lucide-react";
 import { Modal } from "./Modal";
 import { navigation, type Page } from "./navigation";
@@ -17,6 +17,7 @@ const tabIcons: Partial<Record<Page, typeof History>> = {
 };
 export function MobileNavigation({
   page,
+  ready,
   items = navigation,
   incoming,
   locked = false,
@@ -24,6 +25,7 @@ export function MobileNavigation({
   onNavigateIntent,
 }: {
   page: Page;
+  ready: boolean;
   items?: readonly (typeof navigation)[number][];
   incoming: number;
   /** An action is running: its panel stays open, and so does the page. */
@@ -31,6 +33,21 @@ export function MobileNavigation({
   navigate: (page: Page) => void;
   onNavigateIntent?: (page: Page) => void;
 }) {
+  const bar = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (import.meta.env.VITE_SHELL !== "app" || !ready) return;
+    const nav = bar.current;
+    if (!nav || document.documentElement.dataset.nativeOs !== "ios") return;
+    let stop: (() => void) | undefined;
+    let live = true;
+    void import("../platform/ios-tabs").then(({ syncIPhoneTabs }) => {
+      if (live) stop = syncIPhoneTabs(nav);
+    });
+    return () => {
+      live = false;
+      stop?.();
+    };
+  }, [ready]);
   const [moreOpen, setMoreOpen] = useState(false);
   const primary = primaryPages
     .map((page) => items.find((item) => item.page === page))
@@ -66,7 +83,7 @@ export function MobileNavigation({
   }
   return (
     <>
-      <nav className="mobile-nav" aria-label={t("Mobile navigation")}>
+      <nav ref={bar} className="mobile-nav" aria-label={t("Mobile navigation")}>
         <div className="mobile-tabs">
           {primary.map((item) => {
             const label = say(

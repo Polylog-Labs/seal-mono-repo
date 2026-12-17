@@ -6,7 +6,8 @@ import type { AccountAccess } from "../../use-account-access";
 import type { Config, Session } from "../../types";
 import { nextAccountName } from "../../account-names";
 import { touchDevice } from "./AccountFlowParts";
-import { appShell } from "../../platform/shell";
+import { ChangePin } from "./ChangePin";
+import { appShell, iPhoneApp } from "../../platform/shell";
 import { CreateAccountFlow, RecoveryFileSteps } from "./CreateAccountFlow";
 import { RestoreAccountFlow } from "./RestoreAccountFlow";
 import { AccountWelcomeChoices, UnlockAccount } from "./UnlockAccount";
@@ -40,6 +41,7 @@ export type AccountPanel =
   | "create"
   | "restore"
   | "change-password"
+  | "pin"
   | "check-password"
   | "backup"
   | "restore-backup"
@@ -55,6 +57,7 @@ const titles: Record<AccountPanel, [string, string?]> = {
     en("Restore your account"),
     en("Your recovery words, on any device or SEAL site."),
   ],
+  pin: [en("Account PIN")],
   "change-password": [en("Change device password")],
   "check-password": [en("Do you still know your device password?")],
   backup: [
@@ -110,10 +113,18 @@ export function AccountDock({
     }
   }, [panel]);
   // An account picked in the switcher is for this unlock only.
-  const { prefer } = access;
+  const { prefer, pinOnLaunch, setPinOnLaunch, state } = access;
   useEffect(() => {
+    if (pinOnLaunch && state === "locked") {
+      if (!panel) {
+        prefer(pinOnLaunch);
+        setPanel("open");
+        return;
+      }
+      setPinOnLaunch(undefined);
+    }
     if (panel !== "open") prefer(undefined);
-  }, [panel, prefer]);
+  }, [panel, prefer, pinOnLaunch, setPinOnLaunch, setPanel, state]);
   if (!panel) return null;
   const session = access.session;
   const close = () => {
@@ -125,7 +136,12 @@ export function AccountDock({
    */
   const finish = () => {
     const open = access.session;
-    if (!passkeys || !open?.vault.access || passkeyOffered(open.address))
+    if (
+      iPhoneApp() ||
+      !passkeys ||
+      !open?.vault.access ||
+      passkeyOffered(open.address)
+    )
       return setPanel(undefined);
     notePasskeyOffered(open.address);
     void readAccessRecord(open.address)
@@ -147,6 +163,7 @@ export function AccountDock({
   const needsSession =
     panel === "change-password" ||
     panel === "check-password" ||
+    panel === "pin" ||
     panel === "backup" ||
     panel === "recovery-file" ||
     panel === "passkey" ||
@@ -166,35 +183,39 @@ export function AccountDock({
     (appShell ||
       (touchDevice() &&
         /iPhone|iPod|Android.*Mobile/.test(navigator.userAgent)));
-  const passkeyOnly = unlockable.some((account) => account.passkeyOnly);
+  const noPassword = unlockable.some(
+    (account) => account.passkeyOnly || account.hasPin,
+  );
   const [title, subtitle] =
     panel === "open" && !unlockable.length
       ? [
           t("Your private account"),
           t("Create one, or restore a file you saved."),
         ]
-      : panel === "open" && switching
-        ? [
-            t("Switch account"),
-            openName === undefined
-              ? t(
-                  "It still has a password of its own. Enter it once; from then on your device password opens it. The open account stays one click away.",
-                )
-              : t(
-                  "It still has a password of its own. Enter it once; from then on your device password opens it. {account} stays one click away.",
-                  { account: openName },
-                ),
-          ]
-        : panel === "passkey" || panel === "passkey-offer"
-          ? [unlockWithPasskeyLabel(), ""]
-          : panel === "open"
-            ? [
-                t("Unlock your account"),
-                t(
-                  "Your account is saved on this device. Enter your device password to decrypt it.",
-                ),
-              ]
-            : [say(titles[panel][0]), say(titles[panel][1] ?? "")];
+      : panel === "open" && switching && noPassword
+        ? [t("Switch account"), ""]
+        : panel === "open" && switching
+          ? [
+              t("Switch account"),
+              openName === undefined
+                ? t(
+                    "It still has a password of its own. Enter it once; from then on your device password opens it. The open account stays one click away.",
+                  )
+                : t(
+                    "It still has a password of its own. Enter it once; from then on your device password opens it. {account} stays one click away.",
+                    { account: openName },
+                  ),
+            ]
+          : panel === "passkey" || panel === "passkey-offer"
+            ? [unlockWithPasskeyLabel(), ""]
+            : panel === "open"
+              ? [
+                  t("Unlock your account"),
+                  t(
+                    "Your account is saved on this device. Enter your device password to decrypt it.",
+                  ),
+                ]
+              : [say(titles[panel][0]), say(titles[panel][1] ?? "")];
   const saved = selectedAccount(config);
   const preferred =
     access.preferred ?? (saved?.kind === "private" ? saved.address : undefined);
@@ -203,7 +224,7 @@ export function AccountDock({
       key={panel}
       title={panel === "create" && created ? t("Your account is ready") : title}
       subtitle={
-        panel === "open" && ((mobileUnlock && !switching) || passkeyOnly)
+        panel === "open" && ((mobileUnlock && !switching) || noPassword)
           ? undefined
           : subtitle
       }
@@ -221,6 +242,7 @@ export function AccountDock({
             config={config}
             accounts={unlockable}
             preferred={preferred}
+            skipPrompt={!!pinOnLaunch}
             onBusy={setBusy}
             claim={access.claim}
             onUnlocked={async (next, key, unlockedWith) => {
@@ -246,7 +268,7 @@ export function AccountDock({
           config={config}
           device={device}
           hasDevicePassword={access.accounts.some(
-            (account) => !account.passkeyOnly,
+            (account) => !account.passkeyOnly && !account.hasPin,
           )}
           mobilePasskeys={mobileSignup ? passkeys : false}
           nextName={nextAccountName(access.accounts)}
@@ -317,6 +339,17 @@ export function AccountDock({
           offer={panel === "passkey-offer"}
           onBusy={setBusy}
           done={() => setPanel(undefined)}
+        />
+      )}
+      {panel === "pin" && session && (
+        <ChangePin
+          session={session}
+          key={session.address}
+          onBusy={setBusy}
+          done={() => {
+            void access.refreshAccounts();
+            setPanel(undefined);
+          }}
         />
       )}
       {panel === "check-password" && session && (

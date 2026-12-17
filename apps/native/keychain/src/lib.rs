@@ -1,4 +1,5 @@
-//! The SEAL app's unlock secret, for Face ID and Touch ID unlock.
+//! The SEAL app's unlock secrets. On iPhone, an independent PIN can open the same account
+//! if biometric verification fails. See the pin module for its Keychain policy.
 //!
 //! The website unlocks an account with a passkey: its PRF output (WebAuthn hmac-secret) on a salt
 //! kept with the account wraps the account's vault key (apps/web/src/passkey-unlock.ts). The app's
@@ -13,7 +14,7 @@
 //!   key exactly as it does with a passkey.
 //!
 //! Enrolling another face or finger makes the item unreadable: the account then opens with its
-//! password, if it has one, or its 24 words, and Face ID can be turned on again.
+//! PIN, its legacy password if configured, or its 24 words.
 //!
 //! Unsigned macOS builds can unlock earlier development accounts. They offer
 //! device passwords for new accounts until the signed build has a Keychain entitlement.
@@ -61,6 +62,8 @@ pub enum Error {
     Cancelled,
     /// No secret under this id: forgotten, or another face or finger was enrolled since.
     Missing,
+    /// Wrong PIN or an active cooldown, in seconds until the next attempt.
+    PinRetry(u64),
     Failed(String),
 }
 
@@ -69,6 +72,7 @@ impl fmt::Display for Error {
         match self {
             Error::Unavailable(why) => write!(f, "unavailable: {why}"),
             Error::Cancelled => f.write_str("cancelled"),
+            Error::PinRetry(seconds) => write!(f, "pin-retry:{seconds}"),
             Error::Missing => f.write_str("missing"),
             Error::Failed(why) => write!(f, "failed: {why}"),
         }
@@ -94,6 +98,9 @@ fn check(id: &str, salt: Option<&[u8]>) -> Result<(), Error> {
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod apple;
+
+#[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
+pub mod pin;
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use apple::{forget, status};

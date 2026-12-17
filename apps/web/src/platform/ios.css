@@ -1,3 +1,5 @@
+@import "./ios-chrome.css";
+
 /* UIKit owns the page indicator. WebKit draws separate indicators for
    scrollable lists and sheets, including portals outside the app shell. */
 :root[data-native-os="ios"] {

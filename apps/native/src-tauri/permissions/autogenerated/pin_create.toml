@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pin-create"
+description = "Enables the pin_create command without any pre-configured scope."
+commands.allow = ["pin_create"]
+
+[[permission]]
+identifier = "deny-pin-create"
+description = "Denies the pin_create command without any pre-configured scope."
+commands.deny = ["pin_create"]

@@ -112,7 +112,7 @@ fn login_keychain(id: &str) -> PasswordOptions {
     PasswordOptions::new_generic_password(SERVICE, id)
 }
 
-fn keychain_error(error: security_framework::base::Error) -> Error {
+pub(super) fn keychain_error(error: security_framework::base::Error) -> Error {
     match error.code() {
         ERR_NOT_FOUND => Error::Missing,
         ERR_USER_CANCELED => Error::Cancelled,

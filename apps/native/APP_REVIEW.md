@@ -86,10 +86,14 @@ production user data out of screenshots, logs, review notes and support messages
   size, VoiceOver, keyboard, rotation, reduced motion and return from background. On Mac
   test the smallest window, full screen, keyboard focus, menu commands and cancel/replace
   in the Save panel.
-- [ ] Confirm a fresh install can start without granting permissions. Cancel enrollment, try
-  password creation, then test real Face ID or Touch ID, locked relaunch, inactivity, device
-  lock, changed biometric enrollment, and recovery from an independent backup. Verify no
-  sensitive snapshot in the iOS app switcher.
+- [ ] Confirm a fresh install can start without granting permissions. On iPhone, enter and confirm
+  a six-digit PIN with a leading zero. Check PIN-only setup and optional Face ID or Touch ID.
+  Cancel the biometric prompt on relaunch and unlock with the PIN. Check retry delays after
+  three wrong PINs across relaunch, inactivity lock, device lock and changed biometric enrollment.
+  Verify no sensitive snapshot in the iOS app switcher.
+- [ ] Upgrade a test account in place. Verify the existing unlock, add a PIN in Settings,
+  rotate it and reject the old PIN. Restore from an independently saved recovery PDF and set a
+  new PIN. Check the address, wallet and history. On Mac check password setup and Touch ID.
 - [ ] Check camera denial and retry, address scan and transfer between two devices. Verify
   the code on both screens. Test recovery export and cancellation, dropped connections,
   consent before automatic backup, turning it off, restore and clearing account data.
@@ -113,7 +117,8 @@ every feature. The sample balance alone cannot demonstrate funded mainnet flows.
    or reveal simulated balances. Open **Transfers** and claim the example payment. From
    **Settings**, switch back to the original network. The demo has separate balances.
 2. Choose **Get started** on iPhone or **Create account** on Mac to create a disposable
-   account. Choose a password if biometric unlock is unavailable. Keep its recovery words private.
+   account. On iPhone set a six-digit PIN and optionally enable biometrics. On Mac choose a
+   password if biometric unlock is unavailable. Keep your recovery words private.
 3. Open **Transfers → Receive** to see the account address and QR. **More → Settings**
    contains the account, backup and privacy controls. On Mac use the sidebar or ⌘,.
 4. Open **Settings → Advanced → Run proof benchmark**. This computes sample proofs

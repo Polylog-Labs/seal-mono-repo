@@ -16,6 +16,26 @@ function measure(target: Page, selector: string) {
       const { fontFamily, fontSize, color, backgroundColor, borderRadius } =
         getComputedStyle(el);
       const { x, y, width, height } = el.getBoundingClientRect();
+      // Native tabs float inside a capsule. Compare their labels and selected
+      // state here. apple-footer checks the platform-specific shape and inset.
+      if (el.matches(".mobile-tabs button"))
+        return {
+          text: el.textContent?.trim(),
+          label: el.getAttribute("aria-label"),
+          selected: el.getAttribute("aria-current"),
+          color,
+          fontFamily,
+          fontSize,
+        };
+      // Compare dock actions against the usable bottom edge. The iOS bar
+      // reserves another 8px above the glass for its shadow.
+      const bar = document
+        .querySelector(".mobile-nav")
+        ?.getBoundingClientRect();
+      const anchored =
+        bar?.height &&
+        el.matches(".funds-review .action-feedback .button, .swap-page-review");
+      const glass = document.documentElement.dataset.nativeOs === "ios";
       return {
         text: el.textContent?.trim(),
         fontFamily,
@@ -24,7 +44,7 @@ function measure(target: Page, selector: string) {
         backgroundColor,
         borderRadius,
         x,
-        y,
+        y: anchored ? bar.top - (glass ? 8 : 0) - y - height : y,
         width,
         height,
       };

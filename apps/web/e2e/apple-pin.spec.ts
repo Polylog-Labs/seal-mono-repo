@@ -1,0 +1,194 @@
+import { expect, test } from "./fixtures/test";
+import { mockAppleBridge } from "./fixtures/apple-bridge";
+import { accountDock, accountSignup } from "./fixtures/account-setup";
+import { confirmPin, enterPin } from "./fixtures/iphone-pin";
+import { FIXTURE_PASSWORD } from "./fixtures/account-access";
+import { fundedAccount } from "./fixtures/phone-reviews";
+import { installPool } from "./fixtures/seal-pool";
+import { navigateMobile } from "./mobile-navigation";
+import mock from "../test-support/fork-deployment.ts";
+
+// The exported recovery file stays in this page's memory. Never log its contents.
+test.use({ trace: "off", screenshot: "off" });
+test.beforeEach(async ({ page }) => mockAppleBridge(page));
+
+test(
+  "a recovery PDF replaces a forgotten PIN for the same account",
+  { tag: "@ios" },
+  async ({ page }) => {
+    await installPool(page, mock);
+    const dock = accountDock(page);
+    await accountSignup(page).click();
+    await enterPin(dock);
+    await enterPin(dock, "123456");
+    await expect(dock.getByRole("alert")).toContainText("didn’t match");
+    await confirmPin(dock);
+    const save = dock.getByRole("button", { name: "Save recovery file (PDF)" });
+    await expect(save).toBeVisible();
+    await page.evaluate(() => {
+      document.documentElement.dataset.exportResult = "completed";
+      const original = URL.createObjectURL;
+      URL.createObjectURL = (blob) => {
+        const url = original(blob);
+        if (!(blob instanceof Blob) || blob.type !== "application/pdf")
+          return url;
+        URL.createObjectURL = original;
+        document.addEventListener(
+          "select-recovery",
+          (event) => {
+            const picker = event.target as HTMLInputElement;
+            const data = new DataTransfer();
+            data.items.add(
+              new File([blob], "recovery.pdf", { type: "application/pdf" }),
+            );
+            picker.files = data.files;
+            picker.dispatchEvent(new Event("change", { bubbles: true }));
+          },
+          { once: true },
+        );
+        return url;
+      };
+    });
+    await save.click();
+    await dock.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(dock).toBeHidden();
+    const account = () =>
+      page.evaluate(() =>
+        Object.keys(sessionStorage).filter((key) =>
+          key.startsWith("fixture-pin-"),
+        ),
+      );
+    const previous = await account();
+    expect(previous).toHaveLength(1);
+    await navigateMobile(page, "Settings");
+    await page.getByRole("button", { name: "Lock", exact: true }).click();
+    await navigateMobile(page, "Overview");
+    await page
+      .getByRole("button", { name: "Unlock account", exact: true })
+      .click();
+    const identity = await dock
+      .locator(".account-picker-entry small")
+      .innerText();
+    await dock
+      .getByRole("button", { name: "Forgot PIN? Restore account" })
+      .click();
+    await dock
+      .locator('input[type="file"]')
+      .first()
+      .dispatchEvent("select-recovery", { bubbles: true });
+    await dock.getByRole("button", { name: "Continue", exact: true }).click();
+    await confirmPin(dock, "854103");
+    await dock.getByRole("button", { name: "Done", exact: true }).click();
+    await expect(dock).toBeHidden();
+    await expect.poll(account).not.toEqual(previous);
+    expect(await account()).toHaveLength(1);
+    await page.reload();
+    await expect(dock.locator(".account-picker-entry small")).toHaveText(
+      identity,
+    );
+    await enterPin(dock);
+    await expect(dock.getByRole("alert")).toHaveText(
+      "Incorrect PIN. Try again.",
+    );
+    await enterPin(dock, "854103");
+    await expect(dock).toBeHidden();
+  },
+);
+
+test(
+  "adding and changing an iPhone PIN preserves the existing vault",
+  { tag: "@ios" },
+  async ({ page }) => {
+    await fundedAccount(page);
+    const dock = accountDock(page);
+    await navigateMobile(page, "Settings");
+    await page.getByRole("button", { name: "Set up PIN" }).click();
+    await dock
+      .getByLabel("Current device password", { exact: true })
+      .fill(FIXTURE_PASSWORD);
+    await confirmPin(dock);
+    await expect(dock).toBeHidden();
+    await page.getByRole("button", { name: "Change PIN" }).click();
+    await enterPin(dock);
+    await confirmPin(dock, "462931");
+    await expect(dock).toBeHidden();
+    await page.reload();
+    await enterPin(dock);
+    await expect(dock.getByRole("alert")).toHaveText(
+      "Incorrect PIN. Try again.",
+    );
+    await enterPin(dock, "462931");
+    await expect(dock).toBeHidden();
+    await expect(page.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
+  },
+);
+
+test(
+  "a Face ID account created before PINs keeps its original unlock until setup succeeds",
+  { tag: "@ios" },
+  async ({ page }) => {
+    await page.addInitScript(() =>
+      document.addEventListener(
+        "readystatechange",
+        () => {
+          document.documentElement.dataset.biometry = "Face ID";
+        },
+        { once: true },
+      ),
+    );
+    await installPool(page, mock);
+    const dock = accountDock(page);
+    await accountSignup(page).click();
+    await confirmPin(dock);
+    await dock.getByRole("button", { name: "Do this later" }).click();
+    await expect(dock).toBeHidden();
+    // Model the app's previous release with exactly its v3 local access record.
+    // The account data and synthetic biometric credential are unchanged.
+    await page.evaluate(async () => {
+      const { savedAccessIds, readAccessRecord } = await import(
+        "/src/private-account.ts"
+      );
+      const { writeAccountStorage } = await import("/src/account-storage.ts");
+      const [id] = savedAccessIds();
+      const record = await readAccessRecord(id);
+      if (!record?.pin || !record.passkey)
+        throw new Error("Missing test credential");
+      sessionStorage.removeItem("fixture-pin-" + record.pin.credentialId);
+      const legacy = { ...record, version: 3, pin: undefined };
+      await writeAccountStorage(
+        "seal:account-access:" + id,
+        JSON.stringify(legacy),
+      );
+    });
+    await page.reload();
+    await expect(page.getByTestId("private-balance")).toContainText("$0");
+    await navigateMobile(page, "Settings");
+    await page.getByRole("button", { name: "Set up PIN" }).click();
+    const html = page.locator("html");
+    await html.evaluate((node) => {
+      node.setAttribute("data-cancel-biometry", "1");
+    });
+    await confirmPin(dock);
+    await expect(dock.getByRole("alert")).toBeVisible();
+    await page.reload();
+    await expect(page.getByTestId("private-balance")).toContainText("$0");
+    await navigateMobile(page, "Settings");
+    await page.getByRole("button", { name: "Set up PIN" }).click();
+    await confirmPin(dock);
+    await expect(dock).toBeHidden();
+    await page.addInitScript(() =>
+      document.addEventListener(
+        "readystatechange",
+        () => {
+          document.documentElement.dataset.cancelBiometry = "1";
+        },
+        { once: true },
+      ),
+    );
+    await page.reload();
+    await expect(html).toHaveAttribute("data-prompts", "1");
+    await enterPin(dock);
+    await expect(dock).toBeHidden();
+    await expect(page.getByTestId("private-balance")).toContainText("$0");
+  },
+);

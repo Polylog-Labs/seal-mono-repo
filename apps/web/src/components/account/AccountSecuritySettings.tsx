@@ -18,7 +18,7 @@ import { useWeakDevicePassword } from "../../weak-device-password";
 import type { Session } from "../../types";
 import { en, say, t } from "../../../../shared/i18n/core";
 import { recoveryKept } from "../../account-root";
-import { appShell } from "../../platform/shell";
+import { appShell, iPhoneApp } from "../../platform/shell";
 import "./account-dock.css";
 
 /**
@@ -237,7 +237,29 @@ export function AccountSecuritySettings({
             openPanel={openPanel}
             disabled={busy}
           />
-          {account?.passkeyOnly ? (
+          {iPhoneApp() && account && (
+            <div className="setting-row">
+              <div>
+                <strong>{t("Account PIN")}</strong>
+                <p>
+                  {account.hasPin
+                    ? t(
+                        "Use your six-digit PIN if biometric unlock is unavailable.",
+                      )
+                    : t("Set a six-digit PIN for this account on your iPhone.")}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="button secondary"
+                disabled={busy}
+                onClick={() => openPanel("pin")}
+              >
+                {account.hasPin ? t("Change PIN") : t("Set up PIN")}
+              </button>
+            </div>
+          )}
+          {account?.hasPin ? null : account?.passkeyOnly ? (
             <div className="setting-row">
               <div>
                 <strong>{passkeyUnlockTitle()}</strong>
