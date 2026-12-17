@@ -17,8 +17,8 @@
  *     recovers the same note from the file Alice exports after a restart.
  *  5. Alice pays Bob ETH from Aave, which Bob never claims: her reclaim is refused before seven
  *     days, then succeeds after time travel.
- *  6. Alice makes four USDC notes and withdraws more than two hold. The wallet consolidates
- *     first.
+ *  6. Alice makes four USDC notes. With memo uploads offline, her wallet consolidates
+ *     and withdraws more than two notes hold.
  *  7. Alice converts idle USDC (ETH on the launch profile) to Aave through ConvertAdapter.
  *  8. Recovery: a new wallet of Alice's words with no saved state and a new pool history rebuilds
  *     the same balances.
@@ -596,13 +596,21 @@ try {
     );
   }
 
-  say("6. automatic consolidation");
+  say("6. self-paid consolidation and withdrawal with memo uploads offline");
   for (let i = 0; i < 3; i++)
     await alice.deposit(aliceSigner, usdcPosition, parseUnits("100", 6), 1n);
   const view = await alice.sync();
   const notes = alice.spendable(view, usdcPosition);
   assert.ok(notes.length >= 4, "four USDC notes");
   const want = notes[0].shares + notes[1].shares + 1n;
+  let coverUploads = 0;
+  alice.options.memos = {
+    get: memos.get,
+    async put() {
+      coverUploads++;
+      throw new Error("Memo store offline");
+    },
+  };
   const merged = await alice.withdraw(
     aliceSigner,
     usdcPosition,
@@ -610,6 +618,8 @@ try {
     keys[0],
     1n,
   );
+  alice.options.memos = memos;
+  assert.equal(coverUploads, 2, "both actions attempted cover delivery");
   assert.equal(merged.consolidations.length, 1, "one consolidation first");
   await checkWithdrawal(
     merged.transactionHash,
