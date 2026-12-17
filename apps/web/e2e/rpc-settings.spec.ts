@@ -1,7 +1,8 @@
 import { serveOfflineRelayer } from "./fixtures/sepolia-network";
+import { saveLockedAccount } from "./fixtures/account-setup";
 import { expect, test } from "./fixtures/test";
 import { navigateMobile } from "./mobile-navigation";
-import deployed from "../test-support/sepolia-config.json" with { type: "json" };
+import deployed from "../test-support/fork-deployment.ts";
 import { accountCatalog } from "./fixtures/seal-pool";
 
 const custom = "https://custom-rpc.example/rpc?key=browser-test";
@@ -62,6 +63,7 @@ for (const width of [1440, 390]) {
         json: Array.isArray(body) ? body.map(reply) : reply(body),
       });
     });
+    await saveLockedAccount(page, deployed);
     await page.goto("/");
     if (width < 760) await navigateMobile(page, "Settings");
     else

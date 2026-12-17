@@ -118,9 +118,12 @@ for (const path of ["/", "/sandbox"]) {
       await prepare(page);
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      await page.goto(path);
-      await expect(page.locator(".overview-top")).toBeVisible();
-      for (const [route, label, selector] of pages) {
+      // Signed-out Overview ends at full-screen signup, so visit it last.
+      await page.goto(path === "/" ? "/?page=status" : path);
+      await expect(page.locator(".topbar h1")).toHaveText(
+        path === "/" ? "Status" : "Overview",
+      );
+      for (const [route, label, selector] of [...pages.slice(1), pages[0]]) {
         const frames = await firstFrames(page, label);
         expect(
           frames
@@ -128,8 +131,15 @@ for (const path of ["/", "/sandbox"]) {
             .flatMap((frame) => frame.loading),
           label,
         ).toEqual([]);
-        await expect(page.locator(".topbar h1")).toHaveText(label);
-        await expect(page.locator(selector).first()).toBeVisible();
+        if (path === "/" && route === "overview") {
+          await expect(accountSignup(page)).toBeVisible();
+          await expect(
+            page.locator(".overview-top, .overview-assets, .activity-panel"),
+          ).toHaveCount(0);
+        } else {
+          await expect(page.locator(".topbar h1")).toHaveText(label);
+          await expect(page.locator(selector).first()).toBeVisible();
+        }
         await expect(page.locator("[data-loading-fallback]")).toHaveCount(0);
         await page.screenshot({
           path: info.outputPath(`${route}-${width}.png`),
@@ -141,14 +151,7 @@ for (const path of ["/", "/sandbox"]) {
           label,
         ).toBe(true);
       }
-      await firstFrames(page, "Overview");
-      if (path === "/") {
-        // An unopened account has no figures to project.
-        await expect(
-          page.locator(".overview-assets, .activity-panel"),
-        ).toHaveCount(0);
-        await expect(accountSignup(page)).toBeVisible();
-      } else {
+      if (path === "/sandbox") {
         // Check the projection in a populated sandbox too, on both layouts.
         await expect(
           page.getByRole("region", { name: "Asset balances" }),

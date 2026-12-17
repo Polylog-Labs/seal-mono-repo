@@ -1,4 +1,4 @@
-import { unlockAccount } from "./fixtures/account-setup";
+import { saveLockedAccount, unlockAccount } from "./fixtures/account-setup";
 import { accountCatalog, emptySealPool, rpcUrl } from "./fixtures/seal-pool";
 import { expect, test, type Page } from "./fixtures/test";
 import deployed from "../test-support/fork-deployment.ts";
@@ -23,19 +23,6 @@ async function serveDeployment(page: Page) {
     }),
   );
   await emptySealPool(page, deployed);
-}
-
-/** Saves the fixture account in this browser; it stays locked. */
-async function saveAccount(page: Page) {
-  await page.goto("/sandbox");
-  await expect(page.locator(".app-shell")).toBeVisible();
-  await page.evaluate(async (config) => {
-    const path = "/e2e/fixtures/account-access.ts";
-    const { accountAccessFixture } = await import(/* @vite-ignore */ path);
-    const account = await accountAccessFixture(config);
-    await account.enroll();
-    account.close();
-  }, deployed);
 }
 
 /** Wrapped text narrower than this share of the page, and fields narrower than this, fail. */
@@ -91,7 +78,7 @@ for (const language of ["en", "ru"] as const) {
     }) => {
       await page.setViewportSize({ width: 390, height: 844 });
       await serveDeployment(page);
-      if (state !== "none") await saveAccount(page);
+      if (state !== "none") await saveLockedAccount(page, deployed);
       await page.goto("/");
       await expect(page.locator(".app-shell")).toBeVisible();
       // Unlocked in English; a reload keeps the account open.

@@ -7,6 +7,10 @@ import { navigateMobile } from "./mobile-navigation";
 import ethereum from "../public/preview-config.json" with { type: "json" };
 import deployed from "../test-support/sepolia-config.json" with { type: "json" };
 import { accountCatalog } from "./fixtures/seal-pool";
+import { accountSignup } from "./fixtures/account-setup";
+
+const trySandbox = (page: Page) =>
+  page.getByRole("button", { name: "Try sandbox mode", exact: true });
 
 /** The header says this is the sandbox: its pill, or on a phone the network button's flask. */
 const sandboxShown = (page: Page) =>
@@ -60,12 +64,10 @@ test("switches Sepolia and Sandbox repeatedly without reloading or wallet reques
   page,
 }) => {
   await page.goto("/");
-  await expect(
-    page.getByRole("button", { name: "Network: Sepolia", exact: true }),
-  ).toBeVisible();
+  await expect(accountSignup(page)).toBeVisible();
   const documentId = await page.evaluate(() => (window as any).__documentId);
   for (let pass = 0; pass < 2; pass++) {
-    await selectNetwork(page, "Sandbox");
+    await trySandbox(page).click();
     await expect(page).toHaveURL(/\/sandbox\?network=ethereum$/);
     await sandboxShown(page);
     await expect(page.getByTestId("private-balance")).toContainText(
@@ -85,9 +87,7 @@ test("switches Sepolia and Sandbox repeatedly without reloading or wallet reques
     await expect(page).toHaveURL(
       new RegExp(`:\\d+/\\?deployment=${deployed.deploymentId}$`),
     );
-    await expect(
-      page.getByRole("button", { name: "Network: Sepolia", exact: true }),
-    ).toBeVisible();
+    await expect(accountSignup(page)).toBeVisible();
     await expect(
       page.locator(".network-tag .network-logo-sandbox"),
     ).toHaveCount(0);
@@ -97,9 +97,7 @@ test("switches Sepolia and Sandbox repeatedly without reloading or wallet reques
   }
   expect(await page.evaluate(() => (window as any).__walletCalls)).toEqual([]);
   await page.reload();
-  await expect(
-    page.getByRole("button", { name: "Network: Sepolia", exact: true }),
-  ).toBeVisible();
+  await expect(accountSignup(page)).toBeVisible();
 });
 
 test("sandbox catalog loading does not contact real relayers before account selection", async ({
@@ -117,9 +115,7 @@ test("sandbox catalog loading does not contact real relayers before account sele
   await sandboxShown(page);
   expect(requests).toEqual([]);
   await selectNetwork(page, "Sepolia");
-  await expect(
-    page.getByRole("button", { name: "Network: Sepolia", exact: true }),
-  ).toBeVisible();
+  await expect(accountSignup(page)).toBeVisible();
   await expect.poll(() => requests.length).toBeGreaterThan(0);
 });
 
@@ -138,7 +134,7 @@ test("real accounts load while the optional sandbox catalog is stalled or unavai
     await route.abort();
   });
   try {
-    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await page.goto("/?page=status", { waitUntil: "domcontentloaded" });
     await expect(
       page.getByRole("button", { name: "Network: Sepolia", exact: true }),
     ).toBeVisible();
@@ -169,8 +165,9 @@ test("browser Back and Forward restore mode without reloading", async ({
   page,
 }) => {
   await page.goto("/");
-  await selectNetwork(page, "Sandbox");
+  await trySandbox(page).click();
   await selectNetwork(page, "Sepolia");
+  await expect(accountSignup(page)).toBeVisible();
   const documentId = await page.evaluate(() => (window as any).__documentId);
   await page.goBack();
   await sandboxShown(page);
@@ -178,9 +175,7 @@ test("browser Back and Forward restore mode without reloading", async ({
     page.getByRole("button", { name: "Network: Sandbox", exact: true }),
   ).toBeVisible();
   await page.goForward();
-  await expect(
-    page.getByRole("button", { name: "Network: Sepolia", exact: true }),
-  ).toBeVisible();
+  await expect(accountSignup(page)).toBeVisible();
   await expect(page.locator(".network-tag .network-logo-sandbox")).toHaveCount(
     0,
   );
@@ -247,6 +242,8 @@ test("Sepolia survives reload with blocked browser storage", async ({
   });
   await page.goto("/sandbox?network=ethereum");
   await selectNetwork(page, "Sepolia");
+  await expect(accountSignup(page)).toBeVisible();
+  await page.goto("/?page=status");
   await expect(
     page.getByRole("button", { name: "Network: Sepolia", exact: true }),
   ).toBeVisible();
@@ -290,7 +287,7 @@ test("Sepolia survives reload with blocked browser storage", async ({
 test("keyboard navigation skips unavailable Base and switches without reload", async ({
   page,
 }) => {
-  await page.goto("/");
+  await page.goto("/?page=status");
   const trigger = page.getByRole("button", {
     name: "Network: Sepolia",
     exact: true,

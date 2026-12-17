@@ -316,8 +316,7 @@ test("in the app, without an account: the pool's pace from every event read", as
   await page.route(`${config.relayerUrl}/**`, (route) =>
     route.fulfill({ status: 503, json: { error: "Offline fixture" } }),
   );
-  await page.goto("/");
-  await expect(page.locator(".overview-top")).toBeVisible();
+  await page.goto("/?page=status");
   await page
     .getByRole("button", { name: "Shield", exact: true })
     .first()
