@@ -192,6 +192,26 @@ describe("makers asked", () => {
     expect(pairListings([a, b], WETH, [USDC])).toEqual([]);
   });
 
+  it("uses the larger Aave share bound only for its sell position", () => {
+    const limit = 50_000n * 10n ** 6n;
+    const desk = listing(
+      ALICE,
+      [
+        [WETH, USDC],
+        [AWETH, USDC],
+      ],
+      limit,
+    );
+    const aaveLimit = limit * 1_000_000n;
+    desk.pairs[1].maxShares = aaveLimit.toString();
+    expect(makerFit([desk], WETH, [USDC], limit)).toBe("ok");
+    expect(makerFit([desk], WETH, [USDC], limit + 1n)).toBe("large");
+    expect(makerFit([desk], AWETH, [USDC], aaveLimit)).toBe("ok");
+    expect(makerFit([desk], AWETH, [USDC], aaveLimit + 1n)).toBe("large");
+    desk.pairs[1].maxShares = "unknown";
+    expect(makerPair([desk], AWETH, [USDC], 1n)).toBeUndefined();
+  });
+
   it("says before asking whether the pair is listed and the size fits", () => {
     const small = listing(ALICE, [[USDC, WETH]], 100n, 10n);
     const large = listing(BOB, [[USDC, WETH]], 50n, 20n);

@@ -497,6 +497,8 @@ export interface DepositAddressStatus {
 export interface RfqPair {
   sellPosition: Bytes32;
   buyPosition: Bytes32;
+  /** Overrides the desk maximum for a differently scaled sell position. */
+  maxShares?: Decimal;
 }
 
 export interface RfqMaker {
