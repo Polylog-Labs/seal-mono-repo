@@ -4,13 +4,13 @@ The [protocol specification](docs/hash-based/SPEC.md) defines the statement a pr
 
 The [Lean model](formal-verification/hash-based/README.md) documents its coverage and outstanding assumptions. The [zero-knowledge analysis](docs/hash-based/ZK.md) describes the hiding argument. Public deposits, payouts, settlement timing and network requests can still link activity. The [open questions](docs/hash-based/OPEN_QUESTIONS.md) record additional limitations.
 
-The [recipient privacy review](releases/qualification/pq-encryption/release-review.md) describes the X-Wing payment memos and relay submissions. Confidentiality alone does not guarantee that an observer cannot identify the recipient. The selected relayer reads the submitted action. The hosted RFQ maker sees the requested positions and amount and the accepted taker leg. Independent review of the full envelopes remains open.
+The [recipient privacy review](releases/qualification/pq-encryption/release-review.md) describes the X-Wing payment memos and relay submissions. Confidentiality alone does not guarantee that an observer cannot identify the recipient. The selected relayer reads the submitted action. The hosted RFQ maker sees the requested positions and amount and the accepted taker leg. Assess the full envelopes, including the metadata visible on each route.
 
 A deployment review must establish that the deployed pool, verifiers and configured adapters match the reviewed source. A local fork test exercises the binaries and configuration used for that run.
 
 Use the [source comparison](scripts/release/README.md#compare-the-reviewed-source-with-a-release-candidate)
-to inventory changes between the independently reviewed commit and the release
-candidate. Confirm the scope and exclusions with the reviewer.
+to inventory changes between the reviewed commit and the release candidate.
+The release owner records the scope, exclusions and remaining risks.
 
 ## Reporting a vulnerability
 

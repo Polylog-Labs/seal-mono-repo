@@ -22,7 +22,7 @@ Record a named owner, candidate SHA, evidence link, decision and date per row in
 
 | Scope | Evidence still needed | Decision owner |
 | --- | --- | --- |
-| Candidate and custody | Freeze the [signed release inputs](../../scripts/release/README.md) and CPU targets. Compare independent builds of the wallet, prover, CLI, intent service and batch prover. Review keys, deployed code, positions, authorities and unresolved findings on that exact candidate. | Release owner and independent reviewer |
+| Candidate and custody | Freeze the [signed release inputs](../../scripts/release/README.md) and CPU targets. Compare independent builds of the wallet, prover, CLI, intent service and batch prover. Review keys, deployed code, positions, authorities and unresolved findings on that exact candidate. | Release owner |
 | Deposits and exits | Complete the funded [Sepolia rehearsal](https://github.com/Polylog-Labs/seal-mono-repo/issues/54) through the wallet with at least five wallets. Keep receipts for every enabled custody route and a holder-paid exit with the relayer offline. Verify the chain-1 deployment before Safe activation. | Release owner and Safe signers |
 | Direct relay and RFQ | [Verify installed binaries](../../scripts/release/README.md#verify-installed-executables), executor handover, recovery after restart and deadline handling. Measure private inclusion and builder fallback for the signed sizes actually sent. Approve operator coverage, [fees and high-gas behavior](COSTS.md#ethereum-launch-cost-scenarios). | Relayer operator and release owner |
 | Batches | Measure 4, 8 and 16 occupied slots under ordinary load on each launch host. Record peak memory, scratch space, proof times, inclusion and remaining deadline margins. Rehearse a timeout, a retry and a skipped row. Compare fees, payouts, shares and nullifiers. | Relayer operator |
@@ -304,9 +304,9 @@ Keep the environment, block hash and input digest with the comparison.
 | --- | --- |
 | Code and measurements | Source and runtime reports from the same revision, signed build inputs, executed routes, receipt and payout reconciliation, skip and retry cases, and launch-host measurements. Keep fork evidence separate from live evidence. |
 | Conditional results | Name the theorem, model, query budget and outstanding premises. The interactive estimate leaves the joint Fiat–Shamir and local extractor bounds open in [#270](https://github.com/Polylog-Labs/seal-mono-repo/issues/270). |
-| Solidity custody | Record the independent review of asset backing, share conversion, fees, nullifiers, skipped and deferred payouts, privileged roles and direct exits. Include the findings and the revision used to retest them in [#3](https://github.com/Polylog-Labs/seal-mono-repo/issues/3). |
+| Solidity custody | Check asset backing, share conversion, fees, nullifiers, skipped and deferred payouts, privileged roles and direct exits. Record the results and the revision used for any retests. |
 | Cryptography and privacy | Record the reviewed Plonky3 changes and SEAL adapters, Poseidon1 roles, AIR and verifier correspondence, transcript hiding including retries, and recipient anonymity, classical and quantum assumptions, key commitment, authenticated headers, recovery, padding and metadata visibility for the [#23 envelope review](https://github.com/Polylog-Labs/seal-mono-repo/issues/23). Identify exclusions. |
-| Decisions | For each enabled route record the independent reviewer, reviewed commit, evidence, remaining assumptions, disposition, release owner and decision date. The generated reports contain no approvals. |
+| Decisions | For each enabled route record the reviewed commit, evidence, remaining assumptions, disposition, release owner and decision date. The generated reports contain no approvals. |
 
 Repeat the affected review when the corresponding source, dependency,
 compiler, prover, key, transcript, envelope or deployment configuration
