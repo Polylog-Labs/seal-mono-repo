@@ -81,6 +81,7 @@ import SealStark.KAbsorb
 import SealStark.BatchSettlementSoundness
 import SealStark.SettlementTree
 import SealStark.RecursiveExtraction
+import SealStark.ExtractionTraversal
 import SealStark.SettlementEffects
 import SealStark.SettlementSnapshot
 import SealStark.DirectSettlement

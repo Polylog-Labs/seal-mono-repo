@@ -28,7 +28,7 @@ inductive Site where
   | k
   | w
   | r
-  deriving Fintype
+  deriving DecidableEq, Fintype
 
 theorem occurrences : Fintype.card Site = 34 := by decide
 
