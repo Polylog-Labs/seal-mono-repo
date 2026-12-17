@@ -40,10 +40,10 @@ check-ethereum-candidate *args: check-launch-freeze
 
 # Collect finalized Sepolia runtime, receipt and hosted build evidence. Requires Anvil on 18545.
 [group('release')]
-check-sepolia-release: check-launch-freeze
+check-sepolia-release *args: check-launch-freeze
     @just --quiet build-sdk >&2
     @just --quiet build-contracts >&2
-    @{{node}} scripts/release/sepolia.ts
+    @{{node}} scripts/release/sepolia.ts "$@"
 
 # Cross-check finalized settlement calls and receipts using two public Sepolia providers.
 [group('release')]

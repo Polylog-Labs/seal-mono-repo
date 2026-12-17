@@ -159,3 +159,50 @@ Review `testnet-config.json`, `relayer-pins.json` and
 `deployment-receipts.json` before placing them in `config/sepolia`. Keep
 the signed journals private. Repeat the [release checks](MAINNET_RELEASE.md#candidate-manifest)
 and wallet exercise with the installed service before cutover.
+
+## Compare an RC2 deployment with the build
+
+Use a clean checkout with `sepolia-create-gas-rc2.json` in
+`seal-pool/packages/contracts/deployments/profiles`.
+Run `just build-contracts` to refresh the compiler inputs. Record the commit
+and keep the outputs of these comparisons separate from the signed journals.
+
+For a local rehearsal, run `just test-sepolia-fork --rc2 --keep`. When all
+five withdrawals finish, use the printed loopback address in another terminal.
+Set `ETHEREUM_SEPOLIA_RPC` to that address, then run
+
+```sh
+python3 -B scripts/hash-based/audit-sepolia-runtime.py --rc2 --rehearsal \
+  --run .local/sepolia-fork-rc2/run
+```
+
+The script checks the latest block on the local fork and records the
+origin height and hash. It evaluates the five data constructors with
+read-only calls to the same local Anvil. The result is marked
+`sepolia-fork` with `finalized: false`. Stop Anvil when done.
+
+For a separately approved deployment on public Sepolia, use an HTTPS
+read endpoint for `ETHEREUM_SEPOLIA_RPC`. Start an independent Anvil on
+loopback port 18545 for the data constructors and run the following
+comparison before copying any records into `config/sepolia`.
+
+```sh
+python3 -B scripts/hash-based/audit-sepolia-runtime.py --rc2 \
+  --run .local/sepolia-release-rc2
+```
+
+Repeat with another provider. At each finalized snapshot require the same
+pool, input digests, 51 canonical receipts, 28 rebuilt runtimes, eight
+external code pins, 48 configuration reads and 18 creation hashes.
+The public files are `testnet-config.json`, `relayer-pins.json` and
+`deployment-receipts.json`. The script reads only these three files from
+the run directory. It compares the pool creation checkpoint, each named
+contract, every position and both runtime inventories. The report also
+identifies the two deployment profiles by SHA-256.
+
+After review and cutover, `just check-sepolia-release --rc2` compares
+the promoted files with the finalized deployment, hosted wallet and
+relayer. It requires the launch freeze and rejects rehearsal reports.
+Omitting `--rc2` selects the original pins. Keep the funded wallet and
+recovery checks in [#1](https://github.com/Polylog-Labs/seal-mono-repo/issues/1)
+and [#54](https://github.com/Polylog-Labs/seal-mono-repo/issues/54) separate.
