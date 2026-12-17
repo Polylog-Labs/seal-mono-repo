@@ -4986,7 +4986,7 @@ export function PositionApp({
     );
     if (next) setDestination(next.id);
   }
-  // The header, Overview actions and first-deposit card share the Shield form.
+  // The header and both Overview deposit actions share the Shield form.
   function goToDeposit() {
     showDeposit(() => navigate("shield"));
   }
@@ -8093,18 +8093,27 @@ export function PositionApp({
       <AccountWelcome
         illustration={welcomeArt(illustrations.overview)}
         badge={t("GET STARTED")}
-        title={t("Make your first deposit.")}
+        title={t("Add funds to your account")}
         description={t(
-          "Your assets earn yield while they stay private. Swap, send or withdraw them whenever you like.",
+          "Deposit from your wallet or share your SEAL address to receive a private payment.",
         )}
         action={
-          <button
-            className="text-button"
-            disabled={accountBusy}
-            onClick={goToDeposit}
-          >
-            {t("Deposit assets")} <ArrowRight size={15} />
-          </button>
+          <div className="funding-actions">
+            <button
+              className="text-button"
+              disabled={accountBusy}
+              onClick={goToDeposit}
+            >
+              {t("Deposit assets")} <ArrowRight size={16} aria-hidden="true" />
+            </button>
+            <button
+              className="text-button"
+              disabled={accountBusy || !privateAddress}
+              onClick={() => openAction("address")}
+            >
+              {t("Share address")} <QrCode size={16} aria-hidden="true" />
+            </button>
+          </div>
         }
       />
     ) : (

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { t } from "../../../../shared/i18n/core";
 import type { PinSetup } from "../../pin-unlock";
 import { passkeyMethod } from "../../passkey-unlock";
@@ -12,11 +12,13 @@ export function SetPin({
   onConfirm,
   enableBiometrics = true,
   error,
+  children,
 }: {
   disabled: boolean;
   onConfirm: (choice: PinSetup) => void;
   enableBiometrics?: boolean;
   error?: string;
+  children?: ReactNode;
 }) {
   const [first, setFirst] = useState("");
   const [mismatch, setMismatch] = useState(false);
@@ -74,6 +76,7 @@ export function SetPin({
           <span aria-hidden="true" />
         </button>
       ) : null}
+      {children && <div className="pin-options">{!first && children}</div>}
     </div>
   );
 }

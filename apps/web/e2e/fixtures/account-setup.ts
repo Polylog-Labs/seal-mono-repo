@@ -2,6 +2,20 @@ import { readRecoverySheet } from "@seal-pool/sdk";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { mkdir, readFile } from "node:fs/promises";
 import { navigateMobile } from "../mobile-navigation";
+import type { Config } from "../../src/types";
+
+/** Save a locked account so the next visit opens the wallet without starting a sync. */
+export async function saveLockedAccount(page: Page, config: Config) {
+  await page.goto("/sandbox");
+  await expect(page.locator(".app-shell")).toBeVisible();
+  await page.evaluate(async (deployment) => {
+    const path = "/e2e/fixtures/account-access.ts";
+    const { accountAccessFixture } = await import(/* @vite-ignore */ path);
+    const account = await accountAccessFixture(deployment);
+    await account.enroll();
+    account.close();
+  }, config);
+}
 
 /** Writes step screenshots when SEAL_ACCOUNT_SHOTS names a directory. */
 export async function shot(page: Page, name: string) {

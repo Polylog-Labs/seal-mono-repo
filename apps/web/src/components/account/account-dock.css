@@ -521,6 +521,74 @@
 .account-flow .own-recovery-words > p {
   margin: 10px 0 0;
 }
+.words-editor h3:focus {
+  outline: none;
+}
+.words-entry {
+  min-width: 0;
+  display: grid;
+  padding: 16px 18px 4px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--input);
+}
+.words-entry:focus-within {
+  border-color: var(--blue);
+}
+.words-entry-bar,
+.words-entry-bar > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.words-entry-bar {
+  justify-content: space-between;
+}
+.words-entry[data-valid] [role="status"] {
+  color: var(--green);
+}
+.words-editor .words-entry textarea {
+  padding: 12px 0;
+  min-width: 0;
+  width: 100%;
+  border: 0;
+  box-shadow: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--text);
+  font:
+    400 17px/1.55 system-ui,
+    sans-serif;
+}
+.words-entry textarea[data-concealed] {
+  -webkit-text-security: disc;
+}
+.words-editor .words-entry .text-button {
+  justify-self: end;
+  min-height: 44px;
+  padding: 0 4px;
+  font-size: 15px;
+}
+.account-flow .words-hint p {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.words-hint svg {
+  flex: none;
+  margin-top: 2px;
+}
+.words-hint .form-error {
+  margin-bottom: 10px;
+  color: var(--danger-text);
+}
 .unlock-or {
   display: flex;
   align-items: center;

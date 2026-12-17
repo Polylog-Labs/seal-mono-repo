@@ -1,4 +1,5 @@
 import { expect, test } from "./fixtures/test";
+import { createRootPhrase } from "../src/account-root";
 import { mockAppleBridge } from "./fixtures/apple-bridge";
 import { accountDock, accountSignup } from "./fixtures/account-setup";
 import { confirmPin, enterPin } from "./fixtures/iphone-pin";
@@ -47,6 +48,7 @@ test(
         dock.getByRole("heading", { name: "Confirm your PIN" }),
       ).toBeVisible();
       await expect(wave).toBeVisible();
+      await expect(dock.locator(".pin-words-link")).toHaveCount(0);
       expect(await keys.boundingBox()).toEqual(initial);
       await dock.getByRole("button", { name: "Start over" }).click();
       await expect(
@@ -54,6 +56,61 @@ test(
       ).toBeVisible();
       expect(await keys.boundingBox()).toEqual(initial);
     }
+  },
+);
+
+test(
+  "custom words have a private step and change only when applied",
+  { tag: "@ios" },
+  async ({ page }) => {
+    await installPool(page, mock);
+    await accountSignup(page).click();
+    const dock = accountDock(page);
+    const link = dock.getByRole("button", {
+      name: "Use my own recovery words",
+    });
+    const back = dock.getByRole("button", { name: "Back", exact: true });
+    await expect(link).toBeVisible();
+    const navigation = await back.boundingBox();
+    await link.click();
+    const words = dock.getByLabel("24 recovery words (BIP39), in order");
+    const apply = dock.getByRole("button", { name: "Use these words" });
+    await expect(dock.locator(".pin-keys")).toBeHidden();
+    await expect(page.locator(".signup-wave")).toBeVisible();
+    await expect(apply).toBeDisabled();
+    await words.fill("one two three");
+    await expect(dock.locator(".words-entry-bar")).toContainText("3 / 24");
+    expect(await back.boundingBox()).toEqual(navigation);
+    await back.click();
+    await link.click();
+    await expect(words).toHaveValue("");
+    await words.fill("incorrect ".repeat(24));
+    await expect(apply).toBeDisabled();
+    await expect(dock.locator(".words-editor .form-error")).toBeVisible();
+    expect(await back.boundingBox()).toEqual(navigation);
+    await words.fill(createRootPhrase());
+    await expect(apply).toBeEnabled();
+    await dock.getByRole("button", { name: "Show", exact: true }).click();
+    await expect(words).not.toHaveAttribute("data-concealed");
+    await page.evaluate(() =>
+      window.dispatchEvent(new PageTransitionEvent("pagehide")),
+    );
+    await expect(words).toHaveAttribute("data-concealed", "true");
+    await apply.click();
+    await expect(words).toHaveCount(0);
+    const selected = dock.getByRole("button", {
+      name: "Using my recovery words",
+    });
+    await selected.click();
+    await words.clear();
+    await back.click();
+    await selected.click();
+    await expect(apply).toBeEnabled();
+    await dock
+      .getByRole("button", { name: "Generate new words instead" })
+      .click();
+    await expect(link).toBeVisible();
+    await expect(dock.locator(".pin-keys")).toBeVisible();
   },
 );
 

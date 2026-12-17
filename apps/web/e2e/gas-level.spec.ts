@@ -5,7 +5,12 @@ import gasReport from "../../../config/measured-gas.json" with { type: "json" };
 import { paymentAddress } from "../src/files";
 import { expect, test, type Page } from "./fixtures/test";
 import mock from "../test-support/fork-deployment.ts";
-import { installPool, rpcUrl, type PoolConfig } from "./fixtures/seal-pool";
+import {
+  installPool,
+  rpcUrl,
+  servePool,
+  type PoolConfig,
+} from "./fixtures/seal-pool";
 import { openPage, unlockAccount } from "./fixtures/account-setup";
 import { FIXTURE_PASSWORD } from "./fixtures/account-access";
 import { fundedSealPool } from "./fixtures/funded-pool";
@@ -227,8 +232,8 @@ async function reviewTransfer(page: Page) {
 
 async function gasPage(page: Page) {
   await ethereum(page);
-  await installPool(page, deployment);
-  await page.goto("/");
+  await servePool(page, deployment);
+  await page.goto("/?page=status");
   await openPage(page, "Gas");
   await expect(
     page.getByRole("heading", { name: "Gas station" }),

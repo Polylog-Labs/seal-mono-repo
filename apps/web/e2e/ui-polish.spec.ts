@@ -1,10 +1,15 @@
 import { navigateMobile } from "./mobile-navigation";
-import { openSandboxDeposit, unlockAccount } from "./fixtures/account-setup";
+import {
+  openSandboxDeposit,
+  saveLockedAccount,
+  unlockAccount,
+} from "./fixtures/account-setup";
 import {
   accountCatalog,
   emptySealPool,
   installPool,
   rpcUrl,
+  servePool,
 } from "./fixtures/seal-pool";
 import { fundedSealPool } from "./fixtures/funded-pool";
 import { expect, test, type Page } from "./fixtures/test";
@@ -253,7 +258,8 @@ test("pool amounts share a starting edge and form a centered desktop column", as
   page,
 }) => {
   await serveRates(page);
-  await installPool(page, mock);
+  await servePool(page, mock);
+  await page.goto("/?page=status");
   await page
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("button", { name: "Pool", exact: true })
@@ -351,15 +357,7 @@ for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 1000 });
     await serveRates(page);
     await serveDeployment(page);
-    await page.goto("/sandbox");
-    await expect(page.locator(".app-shell")).toBeVisible();
-    await page.evaluate(async (config) => {
-      const path = "/e2e/fixtures/account-access.ts";
-      const { accountAccessFixture } = await import(/* @vite-ignore */ path);
-      const account = await accountAccessFixture(config);
-      await account.enroll();
-      account.close();
-    }, deployed);
+    await saveLockedAccount(page, deployed);
     await page.goto("/");
     await expect(page.locator(".app-shell")).toBeVisible();
     // An unlock lives only in the page that made it: a new visit asks for the password again.
@@ -456,7 +454,7 @@ test("footer reaches the viewport bottom on short pages and follows long content
   await page.setViewportSize({ width: 1440, height: 1500 });
   await serveRates(page);
   await serveDeployment(page);
-  await page.goto("/");
+  await page.goto("/?page=status");
   await page
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("button", { name: "Shielded transfers" })
