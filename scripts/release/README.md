@@ -16,13 +16,14 @@ The root `VERSION` file identifies a source release. From a checkout or source a
 `just release-version` to print its version. Change that file in a reviewed PR for each new
 candidate or stable release. Every published version keeps its original tag.
 
-### 0.4.0-rc.2 Ethereum source candidate
+### 0.4.0-default
 
-This revision selects 22 root queries with 24-bit query grinding for the 16-slot
+The default prover uses 22 root queries with 24-bit query grinding for the 16-slot
 recursive Ethereum verifier. Use the matching CLI, relayer, root key, verifier
 data contracts and settlement contract together. The eight-slot native
-reference still uses 20 queries. Keep the existing Sepolia deployment on
-its matching RC0 binaries and configuration.
+reference still uses 20 queries. Use the [Sepolia deployment](../../docs/operations/SEPOLIA_SANDBOX.md)
+with its matching binaries and configuration. Keep the previous release
+available to withdraw notes held in the previous pool.
 
 Run `just check-ethereum-build` from the candidate checkout for the local build
 report. Rehearse the same Ethereum state with `just measure-gas --block NUMBER`

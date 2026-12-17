@@ -36,8 +36,6 @@ use super::{
 const MAX_PAGE: usize = 1_000;
 /// Logs kept at most. Past it the history stays complete up to where it stopped.
 const MAX_LOGS: usize = 250_000;
-/// Blocks read before they are published, so a long first read can be served as it grows.
-const STEP: u64 = 10_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -175,7 +173,7 @@ impl History {
     }
 
     async fn read_finalized(&self, rpc: &Rpc, first: u64) -> Result<()> {
-        let (finalized, ..) = block(rpc, json!("finalized")).await?;
+        let (finalized, finalized_hash, _) = block(rpc, json!("finalized")).await?;
         loop {
             let (next, full) = {
                 let kept = self.kept.read().expect("pool history");
@@ -187,9 +185,17 @@ impl History {
             if full || next > finalized {
                 return Ok(());
             }
-            let to = finalized.min(next.saturating_add(STEP - 1));
+            // Publish one full RPC range at a time. A later failure resumes at
+            // the first missing block without discarding earlier finalized logs.
+            let to = finalized.min(next.saturating_add(rpc::MAX_LOG_SPAN - 1));
             let logs = self.read(rpc, next, to).await?;
-            let (_, hash, _) = block(rpc, json!(format!("{to:#x}"))).await?;
+            let hash = if to == finalized {
+                finalized_hash
+            } else {
+                let (height, hash, _) = block(rpc, json!(format!("{to:#x}"))).await?;
+                ensure!(height == to, "Unexpected history checkpoint");
+                hash
+            };
             let mut kept = self.kept.write().expect("pool history");
             for log in &logs {
                 if let Some(memo) = memo_hash(log)
@@ -399,6 +405,47 @@ mod tests {
         assert_eq!(
             page.logs.iter().map(|l| l.block).collect::<Vec<_>>(),
             [12, 12, 12, 40, 60]
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_failed_range_resumes_after_the_last_complete_checkpoint() {
+        let pool = support::config().pool;
+        let (rpc, chain, server) = support::mock().await;
+        let end = rpc::MAX_LOG_SPAN;
+        chain
+            .block_number
+            .store(end + 10, std::sync::atomic::Ordering::SeqCst);
+        let mut invalid = log(pool, end + 1, 2, Some(901));
+        invalid["removed"] = json!(true);
+        chain.payment_logs.lock().unwrap().extend([
+            log(pool, end, 1, Some(900)),
+            invalid,
+            log(pool, end + 2, 3, Some(902)),
+        ]);
+        let history = History::new(pool, Some(1));
+        assert!(history.refresh(&rpc).await.is_err());
+        assert_eq!(
+            history.status(),
+            Some(json!({"through":end, "delayed":true}))
+        );
+        assert_eq!(history.page(0, 10).unwrap().logs.len(), 1);
+
+        // The first range is no longer available. The missing range is now valid.
+        *chain.payment_logs.lock().unwrap() = vec![
+            log(pool, end + 1, 2, Some(901)),
+            log(pool, end + 2, 3, Some(902)),
+        ];
+        history.refresh(&rpc).await.unwrap();
+        assert_eq!(
+            history.status(),
+            Some(json!({"through":end + 10, "delayed":false}))
+        );
+        let page = history.page(0, 10).unwrap();
+        assert_eq!(
+            page.logs.iter().map(|log| log.index).collect::<Vec<_>>(),
+            [1, 2, 3]
         );
         server.abort();
     }

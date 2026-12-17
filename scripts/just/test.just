@@ -320,7 +320,7 @@ test-seal-fork *args: build-sdk build-contracts
 test-sepolia-fork *args: build-sdk build-contracts
     {{node}} scripts/tests/integration/sepolia-aave-fork.ts "$@"
 
-# Replay the completed RC2 rehearsal offline with Geth's evm t8n and a read-only Sepolia origin.
+# Replay the completed Sepolia rehearsal offline with Geth's evm t8n and a read-only Sepolia origin.
 [group('fork')]
 test-sepolia-amsterdam:
     @just --quiet build-sdk >&2

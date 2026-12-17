@@ -507,8 +507,9 @@ curl --fail --max-time 10 -i -X OPTIONS -H "Origin: $APP_ORIGIN" -H 'Access-Cont
 
 Accept only when:
 
-- `/relay/info` reports `stack: "hash-based"` and the expected chain, pool, executor,
-  submission key, operations (`withdraw`, `transfer`, `consolidate`) and positions.
+- `/relay/info` reports `stack: "hash-based"` and the expected chain, pool, submission
+  key, operations (`withdraw`, `transfer`, `consolidate`) and positions. Its `relayer`
+  address must match the `executor` in the startup log.
 - `/archive/health` returns HTTP 200 with `readable: true` and `writable: true`.
 - `/archive/backup/info` returns HTTP 200 with the backup format and bucket size.
 - The service's log shows `public routes reach this relayer` shortly after start;

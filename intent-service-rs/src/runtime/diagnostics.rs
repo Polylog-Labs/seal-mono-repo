@@ -158,6 +158,7 @@ fn status(event: &str, fields: &Value) -> Option<Value> {
             "bind",
             "runtime",
             "subsidizeTestnetGas",
+            "testnetDispenser",
         ],
         "wallet balance" => &[
             "executor",
@@ -190,6 +191,7 @@ fn status(event: &str, fields: &Value) -> Option<Value> {
         "mirror process stopped; restarting" | "mirror process cannot start" => &["process"],
         "mirror part skipped" => &["part", "reason"],
         "public proxy check failed" => &["problems", "fix"],
+        "pool history delayed" => &["fix"],
         "shutdown" => &["stage", "boundSeconds", "abandoned"],
         "summary" => &[
             "windowSeconds",
@@ -219,6 +221,7 @@ fn status(event: &str, fields: &Value) -> Option<Value> {
         | "onion proof-of-work unavailable"
         | "mirror off"
         | "wallet balance unavailable"
+        | "pool history resumed"
         | "public proxy check skipped"
         | "public routes reach this relayer"
         | "database schema not applied"
@@ -304,6 +307,17 @@ pub fn log(event: &'static str, fields: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_reports_the_dispenser_switch_only_alongside_public_settings() {
+        for enabled in [false, true] {
+            let fields = json!({"testnetDispenser": enabled, "private": "redacted"});
+            assert_eq!(
+                status("intent service ready", &fields),
+                Some(json!({"testnetDispenser": enabled}))
+            );
+        }
+    }
 
     #[test]
     fn requests_leave_only_coarse_counters() {

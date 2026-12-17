@@ -49,15 +49,18 @@ async fn follow_finalized(api: &Api) {
         tick.tick().await;
         // A scan nothing waits on: it yields to signing, admission and quotes.
         match api.history.refresh(&api.rpc.background()).await {
-            Ok(()) => failing = false,
+            Ok(()) if failing => {
+                failing = false;
+                log("pool history resumed", json!({}));
+            }
             Err(_) if !failing => {
                 failing = true;
                 log(
                     "pool history delayed",
-                    json!({"reason":"eth_getLogs unavailable; apps read from their own RPC meanwhile"}),
+                    json!({"fix":"Retrying finalized history. If this persists, check that SEAL_RPC_URL serves pool logs from deployment."}),
                 );
             }
-            Err(_) => {}
+            _ => {}
         }
     }
 }

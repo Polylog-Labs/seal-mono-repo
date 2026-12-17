@@ -1,6 +1,6 @@
 import { describe, test } from "node:test";
 import { createHash } from "node:crypto";
-import { checkRelay, matchesRc2 } from "../../release/sepolia.ts";
+import { checkRelay, matchesDefaultProver } from "../../release/sepolia.ts";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { hexlify, toBeHex } from "ethers";
@@ -595,7 +595,7 @@ describe("Sepolia release", () => {
   });
 });
 
-test("RC2 release checks require the finalized deployment and all three public files", () => {
+test("Default prover release checks require the finalized deployment and all three public files", () => {
   const inputs = Object.fromEntries(
     [
       "testnet-config.json",
@@ -605,7 +605,7 @@ test("RC2 release checks require the finalized deployment and all three public f
   );
   const pool = JSON.parse(inputs["deployment-receipts.json"].toString()).pool;
   const report = {
-    profile: "rc2",
+    profile: "default",
     environment: "sepolia",
     finalized: true,
     pool,
@@ -616,7 +616,7 @@ test("RC2 release checks require the finalized deployment and all three public f
       ]),
     ),
   };
-  assert.equal(matchesRc2(report, pool.toLowerCase(), inputs), true);
+  assert.equal(matchesDefaultProver(report, pool.toLowerCase(), inputs), true);
   for (const changes of [
     { profile: "legacy" },
     { environment: "sepolia-fork" },
@@ -624,10 +624,16 @@ test("RC2 release checks require the finalized deployment and all three public f
     { pool: weth },
     { input_sha256: {} },
   ])
-    assert.equal(matchesRc2({ ...report, ...changes }, pool, inputs), false);
+    assert.equal(
+      matchesDefaultProver({ ...report, ...changes }, pool, inputs),
+      false,
+    );
   for (const name of Object.keys(inputs)) {
     assert.equal(
-      matchesRc2(report, pool, { ...inputs, [name]: Buffer.from("{}") }),
+      matchesDefaultProver(report, pool, {
+        ...inputs,
+        [name]: Buffer.from("{}"),
+      }),
       false,
     );
   }
