@@ -1,6 +1,11 @@
 import { AbiCoder, ZeroAddress, getAddress, id, type Provider } from "ethers";
 import { describe, it, expect } from "vitest";
-import { payoutAssets, readPayoutQuote } from "./payout.js";
+import {
+  grossForPayout,
+  payoutAssets,
+  readPayoutPreview,
+  readPayoutQuote,
+} from "./payout.js";
 import { positionId } from "./position.js";
 
 const addr = (pair: string) => getAddress("0x" + pair.repeat(20));
@@ -9,6 +14,35 @@ const relay = { executor: addr("a1"), publicFee: 1n };
 const ray = 10n ** 27n;
 
 describe("a payout with a public relay fee", () => {
+  it("adds the public fee once and finds the minimum gross even for two rounded burns", () => {
+    expect(grossForPayout(2n, undefined, recipient, relay)).toBe(3n);
+    expect(grossForPayout(2n, 2n * ray, recipient)).toBe(2n);
+    expect(grossForPayout(2n, 2n * ray, relay.executor, relay)).toBe(3n);
+    expect(() => grossForPayout(0n, ray, recipient, relay)).toThrow();
+    expect(() => grossForPayout(1n, ray - 1n, recipient, relay)).toThrow();
+    for (const index of [
+      ray,
+      ray + 1n,
+      (3n * ray) / 2n,
+      2n * ray,
+      4n * ray + 1n,
+    ]) {
+      for (let fee = 1n; fee <= 8n; fee++) {
+        for (let net = 1n; net <= 24n; net++) {
+          const offer = { ...relay, publicFee: fee };
+          const gross = grossForPayout(net, index, recipient, offer);
+          expect(
+            payoutAssets({ assets: gross, index }, recipient, offer) - fee,
+          ).toBeGreaterThanOrEqual(net);
+          const debit = (n: bigint) => (n * ray + index - 1n) / index;
+          expect(
+            gross - 1n < net + fee ||
+              debit(gross - 1n) < debit(net) + debit(fee),
+          ).toBe(true);
+        }
+      }
+    }
+  });
   it("reserves the fee first and never rounds a positive net to zero", () => {
     const quote = { assets: 3n, index: (3n * ray) / 2n };
     expect(payoutAssets(quote, recipient, relay)).toBe(2n);
@@ -91,11 +125,16 @@ describe("a withdrawal review uses public position values at one block", () => {
   }
   it("quotes direct and batch fees locally from a shared snapshot", async () => {
     const { rpc, calls } = node();
-    const quote = await readPayoutQuote(
+    const preview = await readPayoutPreview(
       { rpc, pool, chainId: 1n },
       position,
-      shares,
     );
+    const quote = preview.quote(shares);
+    // Two scaled debits need four gross units for two net, despite a fee of one.
+    expect(preview.sharesForNet(2n, recipient, relay)).toBe(4_000_000n);
+    expect(preview.sharesForNet(2n, recipient)).toBe(2_000_000n);
+    expect(() => preview.quote(101_000_000n)).toThrow("exceeds");
+    expect(() => preview.quote(-1n)).toThrow("Negative");
     expect(quote).toEqual({ assets: 3n, index: (3n * ray) / 2n });
     expect(payoutAssets(quote, recipient, relay)).toBe(2n);
     expect(payoutAssets(quote, recipient, { ...relay, publicFee: 0n })).toBe(
@@ -116,6 +155,12 @@ describe("a withdrawal review uses public position values at one block", () => {
     const { rpc, calls } = node();
     const live = "0x0B81B27C1F6Be9e38e3c26a1704733a8605525d3";
     const options = { rpc, pool: live, chainId: 11155111n };
+    const idle = await readPayoutPreview(options, positionId(token, "idle"));
+    const net = 5_000_000000n;
+    const direct = { ...relay, publicFee: 10_606000n };
+    expect(idle.sharesForNet(net, recipient, direct)).toBe(5_010_606000n);
+    expect(idle.sharesForNet(net, recipient, relay)).toBe(net + 1n);
+    expect(idle.sharesForNet(net, recipient)).toBe(net);
     expect(
       await readPayoutQuote(options, positionId(token, "idle"), shares),
     ).toEqual({ assets: shares });

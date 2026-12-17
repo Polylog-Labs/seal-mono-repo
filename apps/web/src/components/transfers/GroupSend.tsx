@@ -28,8 +28,11 @@ import {
   type GroupRowState,
   type GroupSlot,
 } from "../../group-send";
-import { useRelayBatch, type RelayBatchConfig } from "../../relay-batch";
-import { REVIEW_QUEUE_MS } from "../SettlementPicker";
+import {
+  REVIEW_QUEUE_MS,
+  useRelayBatch,
+  type RelayBatchConfig,
+} from "../../relay-batch";
 import {
   SealAddressChip,
   addressName,

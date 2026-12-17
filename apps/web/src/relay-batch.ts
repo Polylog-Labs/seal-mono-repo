@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { relayClient, type RelayBatchState } from "@seal-pool/sdk/stark";
 import type { Config } from "./types";
 
+/** One reading per Ethereum slot, shared by the gas notice and the open review. */
+export const REVIEW_QUEUE_MS = 12_000;
+
 /**
  * The deployment's relayer's batch queue (`GET /relay/batch`, checked by the SDK's
  * `validateRelayBatchState`): who waits, its coverage and forecasts, and the gas against its
@@ -18,7 +21,7 @@ const pending = new Map<string, Promise<RelayBatchState | undefined>>();
 
 const keyOf = (config: RelayBatchConfig) =>
   config.relayerUrl && config.sealPool && !config.preview
-    ? `${config.relayerUrl}|${config.sealPool.pool.toLowerCase()}`
+    ? `${config.chainId}|${config.relayerUrl}|${config.sealPool.pool.toLowerCase()}`
     : "";
 
 /**
@@ -63,34 +66,40 @@ export function clearRelayBatch() {
 }
 
 /**
- * The queue while `enabled`, read again every `everyMs` (the review every 12 s, a waiting slot's
- * card every 30 s, the gas notice every minute). Undefined until read, and when it can't be.
+ * Poll while visible. Recheck on return so a suspended tab needn't wait another interval.
  */
 export function useRelayBatch(
   config: RelayBatchConfig | undefined,
   everyMs: number,
   enabled = true,
 ): RelayBatchState | undefined {
-  const [state, setState] = useState<RelayBatchState>();
+  const [reading, setReading] = useState<{
+    key: string;
+    state?: RelayBatchState;
+  }>();
   const key = enabled && config ? keyOf(config) : "";
   useEffect(() => {
     if (!key || !config) {
-      setState(undefined);
+      setReading(undefined);
       return;
     }
     let active = true;
-    const refresh = () =>
-      void readRelayBatch(config, everyMs / 2).then(
-        (next) => active && setState(next),
-      );
+    const refresh = () => {
+      if (document.hidden) return;
+      void readRelayBatch(config, everyMs / 2).then((state) => {
+        if (active) setReading({ key, state });
+      });
+    };
     refresh();
     const timer = setInterval(refresh, everyMs);
+    document.addEventListener("visibilitychange", refresh);
     return () => {
       active = false;
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
     };
     // The config's identity changes on every render of some callers: its key is what counts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, everyMs]);
-  return state;
+  return reading?.key === key ? reading.state : undefined;
 }

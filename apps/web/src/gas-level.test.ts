@@ -23,29 +23,48 @@ describe("gas level", () => {
     expect(highGas(level(12n * GWEI, 10n * GWEI))).toBeUndefined();
     expect(highGas(level(9n * GWEI, 10n * GWEI))).toBeUndefined();
     expect(highGas(level(12n * GWEI + 1n, 10n * GWEI))).toEqual({
-      percent: 20,
+      multiple: 1.2,
+      fullWindow: true,
       gwei: "12",
       median: "10",
     });
     expect(highGas(level(12_400_000_000n, 9_100_000_000n))).toEqual({
-      percent: 36,
-      gwei: "12",
+      multiple: 1.36,
+      fullWindow: true,
+      gwei: "12.4",
       median: "9.1",
     });
     // Mainnet's gas is often under a gwei: the start price's tip and headroom don't count.
     expect(highGas(level(421_000_000n, 310_000_000n))).toEqual({
-      percent: 35,
-      gwei: "0.42",
+      multiple: 1.36,
+      fullWindow: true,
+      gwei: "0.421",
       median: "0.31",
     });
     expect(highGas(level(310_000_000n, 310_000_000n))).toBeUndefined();
   });
 
-  it("formats gwei to two significant digits, whole from 10", () => {
-    expect(gweiText(123_456_000_000n)).toBe("123");
-    expect(gweiText(12_600_000_000n)).toBe("13");
-    expect(gweiText(9_140_000_000n)).toBe("9.1");
-    expect(gweiText(41_234_567n)).toBe("0.041");
+  it("keeps four significant digits for gas comparisons", () => {
+    expect(gweiText(123_456_000_000n)).toBe("123.5");
+    expect(gweiText(12_600_000_000n)).toBe("12.6");
+    expect(gweiText(9_140_000_000n)).toBe("9.14");
+    expect(gweiText(41_234_567n)).toBe("0.04123");
+  });
+
+  it("compares raw wei and labels a partial history while it fills", () => {
+    const reading = level(778_134_762n, 124_501_562n);
+    expect(highGas(reading)).toEqual({
+      multiple: 6.25,
+      fullWindow: true,
+      gwei: "0.7781",
+      median: "0.1245",
+    });
+    const html = renderToStaticMarkup(
+      createElement(GasLevelNotice, { level: { ...reading, hours: 34 } }),
+    );
+    expect(html).toContain("6.25× the recent median of 0.1245 gwei");
+    expect(html).not.toContain("30-day");
+    expect(highGas({ ...reading, hours: 0 })).toBeUndefined();
   });
 
   it("groups the current price with the comparison and stays quiet within 20%", () => {
@@ -54,9 +73,9 @@ describe("gas level", () => {
         level: level(12_400_000_000n, 9_100_000_000n),
       }),
     );
-    expect(html).toContain("Gas is high");
-    expect(html).toContain("12 gwei");
-    expect(html).toContain("36% above the 30-day median of 9.1 gwei");
+    expect(html).toContain("Ethereum gas is high");
+    expect(html).toContain("12.4 gwei");
+    expect(html).toContain("1.36× the 30-day median of 9.1 gwei");
     expect(
       renderToStaticMarkup(
         createElement(GasLevelNotice, { level: level(11n * GWEI, 10n * GWEI) }),

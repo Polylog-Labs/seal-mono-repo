@@ -702,9 +702,7 @@ test("A landing draft opens its form after unlock, once, behind the recovery-fil
   await expect(page).toHaveURL(/:\d+\/$/);
   await unlock();
   const withdraw = page.getByRole("dialog", { name: "Withdraw", exact: true });
-  await expect(withdraw.getByLabel("Amount in position shares")).toHaveValue(
-    "5",
-  );
+  await expect(withdraw.getByLabel("Amount to receive")).toHaveValue("5");
   await expect(
     withdraw.getByRole("button", { name: "Select asset" }),
   ).toHaveText("USDC");
@@ -1299,6 +1297,7 @@ test("Shield MAX redeems the free shares after yield and editing it uses token u
   const input = card.getByLabel("Amount", { exact: true });
   await card.getByRole("button", { name: "MAX", exact: true }).click();
   await expect(input).toHaveValue("25.1");
+  await expect(card).toContainText("Full balance before fees");
   await card.getByText("Choose a wallet").click();
   await page.getByRole("button", { name: "Another address" }).click();
   await page
@@ -1323,9 +1322,18 @@ test("Shield MAX redeems the free shares after yield and editing it uses token u
   await review.getByRole("button", { name: "Close dialog" }).click();
   await expect(review).toHaveCount(0);
   await input.fill("10.04");
+  await expect(card).toContainText("Wallet receives");
   await withdraw.click();
-  await expect(review.locator("strong[title$='USDC shares']")).toHaveAttribute(
-    "title",
-    / · 10\.0 USDC shares$/,
+  await expect(review.locator(".review-amount strong")).toHaveText(
+    "10.04 USDC",
   );
+  await expect(review).toContainText(/Relay fee\s*0\.25 USDC/);
+  await expect(review).toContainText(/Total from balance\s*10\.29 USDC/);
+  await review.getByRole("button", { name: "Close dialog" }).click();
+  await input.fill("25.1");
+  await withdraw.click();
+  await expect(review).toContainText("Enter less or use MAX.");
+  await expect(
+    review.getByRole("button", { name: "Confirm withdrawal" }),
+  ).toHaveCount(0);
 });

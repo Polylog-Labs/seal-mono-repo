@@ -618,7 +618,7 @@ const actions: Record<
     async open(page) {
       await openAssetAction(page, "USDC", "Withdraw");
       const panel = reviewPanel(page, "Withdraw");
-      await panel.getByLabel("Amount in position shares").fill("10");
+      await panel.getByLabel("Amount to receive").fill("10");
       await panel.getByText("Choose a wallet").click();
       await panel.getByRole("button", { name: "Another address" }).click();
       await panel
@@ -632,9 +632,7 @@ const actions: Record<
     async kept(page) {
       // Back to the Withdraw panel, where the review was.
       const panel = reviewPanel(page, "Withdraw");
-      await expect(panel.getByLabel("Amount in position shares")).toHaveValue(
-        "10",
-      );
+      await expect(panel.getByLabel("Amount to receive")).toHaveValue("10");
       await expect(panel).toContainText(/dEaD/i);
       await panel.getByRole("button", { name: "Review withdrawal" }).click();
       return reviewPanel(page, "Review withdrawal");

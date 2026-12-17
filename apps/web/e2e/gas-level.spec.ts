@@ -35,7 +35,8 @@ const usdc = mock.walletDeployment!.positions.find(
 const GWEI = 1_000_000_000n;
 /** The relayer's 30-day median of hourly median base fees: 9.1 gwei. */
 const MEDIAN = 9_100_000_000n;
-const HIGH = /Gas is high\s*12 gwei\s*36% above the 30-day median of 9\.1 gwei/;
+const HIGH =
+  /Ethereum gas is high\s*12\.4 gwei\s*1\.36× the 30-day median of 9\.1 gwei/;
 
 /** Ethereum fee history and optional Chainlink ETH price, independent of the relayer. */
 async function ethereum(page: Page, ethUsd?: number) {
@@ -110,7 +111,7 @@ async function relayer(
     off?: boolean;
   } = {},
 ) {
-  const reads = { batch: 0 };
+  const reads = { batch: 0, base, median };
   const common = {
     chainId: String(mock.chainId),
     pool: mock.pool,
@@ -122,6 +123,7 @@ async function relayer(
       return route.fulfill({ json: { ...relayInfo.body, ...common } });
     if (path === "/relay/batch") {
       reads.batch++;
+      const { base, median } = reads;
       if (down) return route.fulfill({ status: 503, json: {} });
       if (off)
         return route.fulfill({ json: { enabled: false, reason: "off" } });
@@ -306,7 +308,9 @@ test("a relayed review says when gas is more than 20% over the relayer's 30-day 
   // Next base fee 12.4 gwei against a 9.1 gwei median.
   const reads = await relayer(page, { base: 12_400_000_000n });
   const terms = await reviewTransfer(page);
-  const note = terms.getByRole("note").filter({ hasText: "Gas is high" });
+  const note = terms
+    .getByRole("note")
+    .filter({ hasText: "Ethereum gas is high" });
   await expect(note).toHaveText(HIGH);
   expect(reads.batch).toBeGreaterThan(0);
   // The browser keeps no fee history of its own.
@@ -345,11 +349,31 @@ test("the Gas page shows the more expensive of both ETH conversion receipts", as
   );
 });
 
+test("an open gas page follows new base fees and the rolling median without a reload", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const readings = await relayer(page, {
+    base: 778_134_762n,
+    median: 124_501_562n,
+  });
+  await gasPage(page);
+  const notice = page.locator(".gas-level-notice");
+  await expect(notice).toContainText("6.25× the 30-day median of 0.1245 gwei");
+  readings.base = 500_000_000n;
+  readings.median = 125_000_000n;
+  await page.clock.fastForward(12_100);
+  await expect(notice).toContainText("4× the 30-day median of 0.125 gwei");
+  readings.base = 150_000_000n;
+  await page.clock.fastForward(12_100);
+  await expect(notice).toHaveCount(0);
+});
+
 test("the Gas page says so too", async ({ page }) => {
   await relayer(page, { base: 12_400_000_000n });
   await gasPage(page);
   await expect(
-    page.getByRole("note").filter({ hasText: "Gas is high" }),
+    page.getByRole("note").filter({ hasText: "Ethereum gas is high" }),
   ).toHaveText(HIGH);
   if (shots) await page.screenshot({ path: `${shots}/gas-page-high.png` });
 });

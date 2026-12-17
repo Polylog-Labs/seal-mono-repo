@@ -173,7 +173,7 @@ for (const [width, preview] of [
               ? "Deposit amount"
               : action === "Send"
                 ? "Amount to send"
-                : "Amount in position shares",
+                : "Amount to receive",
           ),
         ).toHaveValue("25.123456");
         await expect(

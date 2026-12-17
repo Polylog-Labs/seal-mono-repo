@@ -25,12 +25,18 @@ export interface PayoutQuote {
   index?: bigint;
 }
 
+type PayoutRelay = { executor: string; publicFee?: bigint };
+type PayoutSource = { rpc: Provider; pool: string; chainId: bigint };
+
+const debit = (value: bigint, index: bigint) =>
+  (value * RAY + index - 1n) / index;
+
 /** SealPool.previewPayout, including the fee. Two beneficiaries must fit
  * the scaled units of a single burn. One beneficiary takes the full quote. */
 export function payoutAssets(
   { assets, index }: PayoutQuote,
   recipient: string,
-  relay?: { executor: string; publicFee?: bigint },
+  relay?: PayoutRelay,
 ): bigint {
   const fee = relay?.publicFee ?? 0n;
   if (fee < 0n || fee > assets)
@@ -44,11 +50,35 @@ export function payoutAssets(
   )
     return assets;
   if (index < RAY) throw new Error("Invalid Aave income index");
-  const debit = (value: bigint) => (value * RAY + index - 1n) / index;
-  const net = ((debit(assets) - debit(fee)) * index) / RAY;
+  const net = ((debit(assets, index) - debit(fee, index)) * index) / RAY;
   if (net === 0n)
     throw new Error("The payout is too small to split after rounding.");
   return net + fee < assets ? net + fee : assets;
+}
+
+/** Smallest gross redemption whose payout covers both the recipient and the fee.
+ * Aave may have to round up twice, once for each beneficiary's scaled debit. */
+export function grossForPayout(
+  net: bigint,
+  index: bigint | undefined,
+  recipient: string,
+  relay?: PayoutRelay,
+): bigint {
+  const fee = relay?.publicFee ?? 0n;
+  if (net <= 0n || fee < 0n) throw new RangeError("Invalid payout amount");
+  const gross = net + fee;
+  if (
+    !relay ||
+    index === undefined ||
+    fee === 0n ||
+    getAddress(recipient) === getAddress(relay.executor)
+  )
+    return gross;
+  if (index < RAY) throw new Error("Invalid Aave income index");
+  const scaled = debit(net, index) + debit(fee, index);
+  // Smallest x such that ceil(x * RAY / index) >= scaled.
+  const required = ((scaled - 1n) * index) / RAY + 1n;
+  return required > gross ? required : gross;
 }
 
 /** Public totals used by both account displays and transaction previews. */
@@ -92,40 +122,61 @@ export async function readPositionTotals(
   };
 }
 
-/** Read a single snapshot for direct and batch fee offers. */
+/** A direct quote and every batch tier use the same block, even when their
+ * fees require different numbers of shares. All amounts stay local. */
+export async function readPayoutPreview(
+  { rpc, pool, chainId }: PayoutSource,
+  position: string,
+) {
+  const { token, mode } = positionOf(position);
+  let index: bigint | undefined;
+  let supply: bigint | undefined;
+  let numerator = 1n;
+  let denominator = 1n;
+  if (mode === "aave") {
+    const blockTag = await rpc.getBlockNumber();
+    const totals = await readPositionTotals(rpc, pool, position, blockTag);
+    supply = totals.totalSupply;
+    numerator = totals.totalAssets + 1n;
+    denominator = supply + AAVE_VIRTUAL_SHARES;
+    if (
+      token !== ZeroAddress &&
+      !(
+        chainId === 11155111n &&
+        pool.toLowerCase() === SEPOLIA_SINGLE_WITHDRAWAL
+      )
+    ) {
+      const market = await new Contract(pool, SEAL_POOL_ABI, rpc).aavePool({
+        blockTag,
+      });
+      index = await new Contract(
+        market,
+        ["function getReserveNormalizedIncome(address) view returns (uint256)"],
+        rpc,
+      ).getReserveNormalizedIncome(token, { blockTag });
+    }
+  }
+  return {
+    quote(shares: bigint): PayoutQuote {
+      if (shares < 0n) throw new RangeError("Negative shares");
+      if (supply !== undefined && shares > supply)
+        throw new RangeError(
+          "This amount exceeds the shares the pool holds in this position.",
+        );
+      const assets = (shares * numerator) / denominator;
+      return index === undefined ? { assets } : { assets, index };
+    },
+    sharesForNet(net: bigint, recipient: string, relay?: PayoutRelay) {
+      const gross = grossForPayout(net, index, recipient, relay);
+      return (gross * denominator + numerator - 1n) / numerator;
+    },
+  };
+}
+
 export async function readPayoutQuote(
-  { rpc, pool, chainId }: { rpc: Provider; pool: string; chainId: bigint },
+  source: PayoutSource,
   position: string,
   shares: bigint,
 ): Promise<PayoutQuote> {
-  const { token, mode } = positionOf(position);
-  if (shares < 0n) throw new RangeError("Negative shares");
-  if (mode === "idle") return { assets: shares };
-  const blockTag = await rpc.getBlockNumber();
-  const { totalSupply, totalAssets } = await readPositionTotals(
-    rpc,
-    pool,
-    position,
-    blockTag,
-  );
-  if (shares > totalSupply)
-    throw new RangeError(
-      "This amount exceeds the shares the pool holds in this position.",
-    );
-  const assets =
-    (shares * (totalAssets + 1n)) / (totalSupply + AAVE_VIRTUAL_SHARES);
-  if (
-    token === ZeroAddress ||
-    (chainId === 11155111n && pool.toLowerCase() === SEPOLIA_SINGLE_WITHDRAWAL)
-  )
-    return { assets };
-  const market = await new Contract(pool, SEAL_POOL_ABI, rpc).aavePool({
-    blockTag,
-  });
-  const index: bigint = await new Contract(
-    market,
-    ["function getReserveNormalizedIncome(address) view returns (uint256)"],
-    rpc,
-  ).getReserveNormalizedIncome(token, { blockTag });
-  return { assets, index };
+  return (await readPayoutPreview(source, position)).quote(shares);
 }
