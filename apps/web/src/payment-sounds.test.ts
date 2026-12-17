@@ -3,6 +3,7 @@ import {
   ARRIVAL_BURST_MS,
   ArrivalChime,
   HELD_CHIME_MS,
+  OrderFillChime,
   playArrivalSound,
 } from "./payment-sounds";
 
@@ -74,5 +75,35 @@ describe("the chime for payments that arrive by themselves", () => {
     io.at = HELD_CHIME_MS;
     rule.release();
     expect(io.play).not.toHaveBeenCalled();
+  });
+});
+
+describe("order fill notifications", () => {
+  it("stays silent for history, then plays once for a new fill even when the spend arrives first", () => {
+    const chime = new OrderFillChime();
+    const filled = { id: "0xAB", status: "filled" } as const;
+    expect(chime.update([filled])).toBe(false);
+    expect(chime.update([{ id: "0xab", status: "open" }])).toBe(false);
+    expect(chime.update([{ id: "0xab", status: "withdrawn" }])).toBe(false);
+    expect(chime.update([filled])).toBe(true);
+    expect(chime.update([filled])).toBe(false);
+  });
+
+  it("handles an immediate swap fill and clears cancelled or expired orders", () => {
+    const chime = new OrderFillChime();
+    for (const id of ["a", "b", "c"]) chime.published(id);
+    expect(
+      chime.update([
+        { id: "a", status: "expired" },
+        { id: "b", status: "cancelled" },
+      ]),
+    ).toBe(false);
+    const fill = {
+      id: "c",
+      status: "withdrawn",
+      fill: { credit: 1n },
+    } as const;
+    expect(chime.update([fill])).toBe(true);
+    expect(chime.update([fill])).toBe(false);
   });
 });

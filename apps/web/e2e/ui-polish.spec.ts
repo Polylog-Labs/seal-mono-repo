@@ -547,44 +547,81 @@ for (const mode of ["idle", "aave"] as const) {
   });
 }
 
-test("the phone Overview keeps signup, action tiles and edge-to-edge tabs together", async ({
+test("signup centers the account choices and both forms on the wave", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 440, height: 879 });
   await installPool(page, mock);
-  const top = page.locator(".overview-top");
-  const actions = top.getByRole("navigation", { name: "Account actions" });
-  const tabs = page.getByRole("navigation", { name: "Mobile navigation" });
-  await expect(top.locator(".balance-welcome")).toBeVisible();
-  await expect(
-    top.getByRole("link", { name: "Privacy policy" }),
-  ).toHaveAttribute("href", "https://sealpool.app/privacy");
-  await expect(top.locator(".balance-card-bottom")).toBeHidden();
-  await expect(
-    top.getByRole("region", { name: "Before you start" }),
-  ).toContainText("Keep your 24 words safe");
-  await expect(actions).toBeInViewport();
-  await expect(tabs).toBeInViewport();
-  const bounds = await tabs.boundingBox();
-  expect(bounds!.x).toBe(0);
-  expect(bounds!.width).toBe(440);
-  expect(bounds!.y + bounds!.height).toBe(879);
-  await expect(actions.getByRole("button")).toHaveText([
-    "Deposit",
-    "Swap",
-    "Send",
-    "Receive",
-    "Withdraw",
+  const card = page.locator(".account-signup");
+  const chrome = page.locator(
+    ".mobile-tabs, .mac-sidebar, .topnav, main > footer",
+  );
+  await expect(card.getByRole("heading")).toHaveText(
+    "Save, swap, and send privately",
+  );
+  await expect(page.locator(".signup-wave canvas.balance-flow")).toHaveCount(1);
+  await expect(card.getByRole("button")).toHaveText([
+    "Create account",
+    "Restore account",
+    "Try sandbox mode",
   ]);
   await expect(
-    top.locator(".balance-card + .quick-actions + .account-intro"),
-  ).toBeVisible();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
-    440,
-  );
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await expect(actions).toBeHidden();
-  await expect(tabs).toBeHidden();
+    card.getByRole("link", { name: "Privacy policy" }),
+  ).toHaveAttribute("href", "https://sealpool.app/privacy");
+  await expect(
+    card.getByRole("link", { name: "Terms of service" }),
+  ).toHaveAttribute("href", "https://sealpool.app/tos");
+  await page.evaluate(() => document.fonts.ready);
+  for (const [width, height] of [
+    [320, 568],
+    [440, 879],
+    [1440, 1000],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await expect(chrome).toHaveCount(0);
+    const initial = (await card.boundingBox())!;
+    expect(initial.x + initial.width / 2).toBeCloseTo(width / 2, 0);
+    expect(initial.y + initial.height / 2).toBeCloseTo(height / 2, 0);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBe(width);
+    for (const action of ["Create", "Restore"]) {
+      const opener = card.getByRole("button", {
+        name: action + " account",
+        exact: true,
+      });
+      await opener.click();
+      const panel = page.locator(".signup-dock .account-dock");
+      await expect(
+        panel.getByRole("heading", { name: action + " your account" }),
+      ).toBeVisible();
+      await expect(card).toBeHidden();
+      await expect(chrome).toHaveCount(0);
+      const box = (await panel.boundingBox())!;
+      expect(box.x + box.width / 2).toBeCloseTo(width / 2, 0);
+      if (width < 761)
+        await panel.getByRole("button", { name: "Back", exact: true }).click();
+      else {
+        const angle = () =>
+          panel.evaluate((node) =>
+            node.style.getPropertyValue("--card-edge-angle"),
+          );
+        await page.mouse.move(width - 10, height / 2);
+        await expect.poll(angle).not.toBe("");
+        const first = await angle();
+        await page.mouse.move(10, height / 2);
+        await expect.poll(angle).not.toBe(first);
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await expect.poll(angle).toBe("");
+        await page.keyboard.press("Escape");
+        await page.emulateMedia({ reducedMotion: "no-preference" });
+      }
+      await expect(opener).toBeVisible();
+    }
+  }
+  await card.getByRole("button", { name: "Try sandbox mode" }).click();
+  await expect(page.locator(".sandbox-shell")).toBeVisible();
+  await page.goBack();
+  await expect(card).toBeVisible();
 });
 
 test("only a completed pull refreshes the phone Overview", async ({ page }) => {
@@ -691,5 +728,59 @@ test("the language menu stays on a phone's screen", async ({ page }) => {
     expect(box.x + box.width).toBeLessThanOrEqual(width);
     await page.keyboard.press("Escape");
     await page.keyboard.press("Escape");
+  }
+});
+
+test.describe("mobile swap controls", () => {
+  test.use({ hasTouch: true, isMobile: true });
+  for (const lang of ["ru", "en"]) {
+    test(`swap and limit stay on one row without a stuck highlight in ${lang}`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: 393, height: 852 });
+      await serveRates(page);
+      await page.goto(`/sandbox?network=ethereum&lang=${lang}#swap`);
+      const header = page.locator(".swap-ticket-header");
+      const tabs = header.locator(".swap-order-tabs button");
+      await expect(tabs).toHaveCount(3);
+      await page.evaluate(() => document.fonts.ready);
+      if (lang === "ru") {
+        await expect(tabs.nth(2)).toHaveAccessibleName("Приватные котировки");
+        await expect(tabs.nth(2)).toHaveText("RFQ", { useInnerText: true });
+      }
+      for (const mode of [0, 1]) {
+        await tabs.nth(mode).tap();
+        for (const width of [320, 360, 375, 393, 430]) {
+          await page.setViewportSize({ width, height: 852 });
+          const centers = await header
+            .locator("button")
+            .evaluateAll((buttons) =>
+              buttons.map((button) => {
+                const rect = button.getBoundingClientRect();
+                return rect.y + rect.height / 2;
+              }),
+            );
+          expect(centers).toHaveLength(5);
+          expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1);
+          expect(
+            await header.evaluate((el) => el.scrollWidth - el.clientWidth),
+          ).toBe(0);
+        }
+      }
+      const toggle = header.locator(".swap-market-toggle");
+      for (const state of ["false", "true"]) {
+        await toggle.tap();
+        await expect(toggle).toHaveAttribute("aria-expanded", state);
+        await expect(toggle).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      }
+      if (lang === "ru") {
+        await page.setViewportSize({ width: 1440, height: 1000 });
+        await expect(
+          page.getByRole("button", {
+            name: "Подтверждение происхождения средств",
+          }),
+        ).toHaveText("PDF-отчёт");
+      }
+    });
   }
 });

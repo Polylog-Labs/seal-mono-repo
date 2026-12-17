@@ -230,6 +230,7 @@ export function AccountDock({
       }
       close={close}
       locked={busy}
+      pointerHighlight={panel === "create" || panel === "restore"}
       compact
       stable
       className={mobileUnlock ? "account-dock mobile-unlock" : "account-dock"}

@@ -19,7 +19,7 @@ import { WalletForkMismatchError } from "../rpc";
 import { walletNetworkReader } from "../wallet";
 import type { WalletNetworkSwitch } from "../use-wallet-network-switch";
 import { networkName } from "../network";
-import { exitMaximum, roundDepositSuggestion } from "../exit-linkage";
+import { roundDepositSuggestion } from "../exit-linkage";
 import { normalizeAmountInput } from "../math";
 import { parsePaymentAddress } from "../files";
 import { formatSwapAmount } from "../swap-amount";
@@ -446,17 +446,7 @@ export function PositionFundsEntry({
             }
             maximum={
               available !== undefined && available > 0n
-                ? () =>
-                    setAmount(
-                      formatUnits(
-                        // A public exit of the whole balance is often one deposit's exact
-                        // shares: leave random dust, and round what is taken.
-                        action === "withdraw"
-                          ? exitMaximum(available)
-                          : available,
-                        decimals,
-                      ),
-                    )
+                ? () => setAmount(formatUnits(available, decimals))
                 : undefined
             }
             disabled={busy}

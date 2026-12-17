@@ -403,6 +403,22 @@ main {
     linear-gradient(100deg, #0d192b24, #0d192b08 75%);
   pointer-events: none;
 }
+/* A fallback during GPU startup, with Reduce Motion, or without WebGPU. */
+:is(.signup-wave, .asset-page-summary)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: url("./components/wave-still.svg") center / 100% 100% no-repeat;
+  opacity: 0.5;
+  transition: opacity 900ms ease;
+}
+:is(.signup-wave, .asset-page-summary):has(
+    .balance-flow[data-ready="true"]
+  )::before {
+  opacity: 0;
+}
 .balance-flow {
   position: absolute;
   inset: 0;
@@ -1061,6 +1077,30 @@ main {
   padding: 22px 23px 18px;
   display: flex;
   flex-direction: column;
+}
+.asset-loading {
+  grid-column: 1 / -1;
+}
+.asset-loading-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) min(30%, 112px);
+  align-items: center;
+  gap: 12px;
+  padding: 12px 4px;
+}
+.asset-loading-row + .asset-loading-row {
+  border-top: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+}
+.asset-loading-row .balance-skeleton:first-child {
+  height: 32px;
+  border-radius: 50%;
+}
+.asset-loading-row .balance-skeleton:nth-child(2) {
+  width: min(85%, 120px);
+  height: 14px;
+}
+.asset-loading-row .balance-skeleton:last-child {
+  height: 14px;
 }
 .empty-assets {
   display: flex;
@@ -4604,7 +4644,12 @@ input::placeholder {
   color: var(--muted);
   font-size: 12px;
 }
-.swap-settings-toggle:hover,
+@media (hover: hover) and (pointer: fine) {
+  .swap-settings-toggle:hover {
+    color: var(--blue);
+    background: var(--blue-soft);
+  }
+}
 .swap-settings-toggle[aria-expanded="true"] {
   color: var(--blue);
   background: var(--blue-soft);

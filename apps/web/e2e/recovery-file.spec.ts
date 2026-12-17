@@ -6,6 +6,8 @@ import { installPool, rpcUrl } from "./fixtures/seal-pool";
 import { fundedSealPool } from "./fixtures/funded-pool";
 import {
   accountDock,
+  accountRestore,
+  accountSignup,
   createAccount,
   DEVICE_PASSWORD,
   openAccountDock,
@@ -72,11 +74,7 @@ async function restorePanel(page: Page, recoveryFile: string) {
     salt: 0n,
     recoveryHash: note.hint,
   });
-  const dock = await openAccountDock(page);
-  await dock
-    .getByRole("button", { name: /Restore with recovery words/ })
-    .click();
-  const panel = accountDock(page);
+  const panel = await openAccountDock(page, accountRestore(page));
   await expect(
     panel.getByRole("heading", { name: "Restore your account" }),
   ).toBeVisible();
@@ -172,10 +170,7 @@ test("skip without a download, then check the PDF from Receive without choosing 
   const dock = accountDock(page);
   const downloads: string[] = [];
   page.on("download", (d) => downloads.push(d.suggestedFilename()));
-  await page
-    .locator(".balance-card")
-    .getByRole("button", { name: "Create account", exact: true })
-    .click();
+  await accountSignup(page).click();
   await dock
     .getByLabel("Device password", { exact: true })
     .fill(DEVICE_PASSWORD);

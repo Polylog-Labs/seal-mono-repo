@@ -1,5 +1,6 @@
 import { popupType } from "../../../shared/apple-webkit";
 import { stableCentsAmount } from "../assets";
+import type { MarketSwap } from "../market-swap";
 import {
   formatSwapAmount,
   MAX_PROTOCOL_FEE_BPS,
@@ -9,7 +10,7 @@ import { useIntentFeeBps } from "../fee-policy";
 import { marketReceive, quoteNet } from "../trade-receive";
 import { feeTerms, reviewAmount } from "../order-terms";
 import { SwapDetail } from "./SwapDetail";
-import { SwapTicket } from "./SwapTicket";
+import { PrivateQuotesTab, SwapTicket } from "./SwapTicket";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useEarnOnSwap } from "../use-earn-preference";
 import { formatUnits, parseUnits } from "ethers";
@@ -96,6 +97,8 @@ interface Props {
   /** Spendable assets of every position, by position id. Unset until they are known. */
   balances?: Record<string, bigint>;
   busy: boolean;
+  /** The published swap visible beside the ticket, until its panel closes. */
+  followedSwap?: MarketSwap;
   opened: boolean;
   open: () => void;
   /** While `busy`: what the account is busy with, so a locked form says why. */
@@ -170,6 +173,7 @@ export function PositionSwapTicket({
   balance,
   balances,
   busy,
+  followedSwap,
   reviewing,
   onEdit,
   darkPool,
@@ -424,18 +428,30 @@ export function PositionSwapTicket({
       ? fundsShortfall(sellFunds, sell.id, sellAmount)
       : undefined;
   const insufficient = Boolean(shortfall);
+  // The unchanged ticket mirrors the order being watched. Its own hold is
+  // expected. Keep it out of spendable funds even while hiding the warning.
+  const watchingOwnHold =
+    mode === "market" &&
+    followedSwap?.sell.position === sell.id &&
+    followedSwap.buy.position === buy.id &&
+    followedSwap.sell.amount === amount &&
+    holdingOrders?.[sell.id]?.some(
+      (order) => order.id.toLowerCase() === followedSwap.id.toLowerCase(),
+    );
   const shortfallNote =
-    shortfall &&
-    shortfallCopy(shortfall, {
-      symbol: sell.symbol,
-      verb: "Sell",
-      // A stablecoin as money, to the cent; the balance line and the field keep every decimal.
-      amount: (units) => stableCentsAmount(units, sell.decimals, sell.symbol),
-      now: Date.now(),
-      cancel: Boolean(cancelOrder),
-      sendNow: Boolean(sendNow),
-      activity: Boolean(openActivity),
-    });
+    shortfall && !watchingOwnHold
+      ? shortfallCopy(shortfall, {
+          symbol: sell.symbol,
+          verb: "Sell",
+          // A stablecoin as money, to the cent; the balance line and the field keep every decimal.
+          amount: (units) =>
+            stableCentsAmount(units, sell.decimals, sell.symbol),
+          now: Date.now(),
+          cancel: Boolean(cancelOrder),
+          sendNow: Boolean(sendNow),
+          activity: Boolean(openActivity),
+        })
+      : undefined;
   /** Both positions hold some of the token: the ticket offers the other. */
   const splitFunds =
     opened &&
@@ -694,16 +710,14 @@ export function PositionSwapTicket({
             {t("Limit")}
           </button>
           {darkPool && (
-            <button
-              aria-pressed={mode === "rfq"}
+            <PrivateQuotesTab
+              active={mode === "rfq"}
               disabled={busy}
               onClick={() => {
                 setMode("rfq");
                 setSettings(false);
               }}
-            >
-              {t("Private quotes")}
-            </button>
+            />
           )}
         </div>
       }
@@ -1093,22 +1107,24 @@ export function PositionSwapTicket({
           ? say(activeReview.label)
           : !opened
             ? t("Open account")
-            : insufficient
-              ? shortfall?.over || sellFunds.length < 2
-                ? t("Insufficient {symbol} balance", { symbol: sell.symbol })
-                : t("Insufficient {symbol} · {position} balance", {
-                    symbol: sell.symbol,
-                    position: say(fundsName(shortfall!.chosen.mode)),
-                  })
-              : mode === "limit"
-                ? t("Review limit order")
-                : rfq
-                  ? rfq.asking
-                    ? t("Getting best quote…")
-                    : takeable
-                      ? t("Review trade")
-                      : t("Get best quote")
-                  : t("Review swap")}
+            : watchingOwnHold && insufficient
+              ? t("Swap in progress")
+              : insufficient
+                ? shortfall?.over || sellFunds.length < 2
+                  ? t("Insufficient {symbol} balance", { symbol: sell.symbol })
+                  : t("Insufficient {symbol} · {position} balance", {
+                      symbol: sell.symbol,
+                      position: say(fundsName(shortfall!.chosen.mode)),
+                    })
+                : mode === "limit"
+                  ? t("Review limit order")
+                  : rfq
+                    ? rfq.asking
+                      ? t("Getting best quote…")
+                      : takeable
+                        ? t("Review trade")
+                        : t("Get best quote")
+                    : t("Review swap")}
       </button>
       {busy && waiting && (
         <p className="swap-waiting" role="status">

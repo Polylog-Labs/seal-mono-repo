@@ -156,12 +156,17 @@ export function AssetList({
         tabIndex={compact ? 0 : undefined}
       >
         {loading && (
-          <div className="history-placeholder" role="status">
+          <div className="asset-loading" role="status">
             <span className="visually-hidden">
               {t("Updating your deposited assets")}
             </span>
-            <span className="balance-skeleton history-value-skeleton" />
-            <span className="balance-skeleton history-value-skeleton" />
+            {[0, 1].map((row) => (
+              <div className="asset-loading-row" aria-hidden="true" key={row}>
+                <span className="balance-skeleton" />
+                <span className="balance-skeleton" />
+                <span className="balance-skeleton" />
+              </div>
+            ))}
           </div>
         )}
         {unavailable && <p className="empty-assets">{say(unavailableLabel)}</p>}

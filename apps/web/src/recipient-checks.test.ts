@@ -54,6 +54,26 @@ describe("recipient checks", () => {
     expect(lookalike("withdraw", A, [A.toLowerCase()])).toBeUndefined();
   });
 
+  it("recognizes a delegated wallet without treating arbitrary contract code as a delegation", async () => {
+    const marker = "0xef0100" + "aB".repeat(20);
+    const check = (code: string) =>
+      recipientWarnings(
+        vault(),
+        "withdraw",
+        A,
+        { getCode: async () => code },
+        A,
+      );
+    expect(await check(marker)).toEqual([
+      { level: "caution", message: expect.stringContaining("delegates") },
+    ]);
+    for (const code of [marker.slice(0, -2), marker + "00", "0x6080604052"]) {
+      expect(await check(code)).toEqual([
+        { level: "warning", message: expect.stringContaining("contract code") },
+      ]);
+    }
+  });
+
   it("flags the first payment to a SEAL address", async () => {
     const address = "seal_eyJzcGVuZCI6IjEyMyJ9abcd";
     expect(

@@ -24,7 +24,9 @@ test("five orders are visible before scrolling and switching tabs preserves the 
 
 async function sandbox(page: Page) {
   await installPool(page, mock);
-  await page.getByRole("button", { name: "Try sandbox", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Try sandbox mode", exact: true })
+    .click();
   await expect(page.getByTestId("private-balance")).toContainText("$31,415.92");
 }
 

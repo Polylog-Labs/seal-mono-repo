@@ -14,8 +14,10 @@
     background var(--ease-fast),
     color var(--ease-fast);
 }
-.swap-order-tabs button:not([aria-pressed="true"]):not(:disabled):hover {
-  color: var(--text);
+@media (hover: hover) and (pointer: fine) {
+  .swap-order-tabs button:not([aria-pressed="true"]):not(:disabled):hover {
+    color: var(--text);
+  }
 }
 .swap-order-tabs button[aria-pressed="true"] {
   color: var(--text);
@@ -63,7 +65,12 @@
   color: var(--muted);
   cursor: pointer;
 }
-.limit-price-invert:hover,
+@media (hover: hover) and (pointer: fine) {
+  .limit-price-invert:hover {
+    color: var(--text);
+    background: var(--surface-soft);
+  }
+}
 .limit-price-invert[aria-pressed="true"] {
   color: var(--text);
   background: var(--surface-soft);
@@ -133,9 +140,12 @@
   margin: 0;
   border-radius: var(--radius-xl);
 }
-.swap-market-toggle[aria-expanded="true"] {
-  color: var(--blue);
-  background: var(--blue-soft);
+/* On phones the arrow shows the order book state without a latched tap highlight. */
+@media (max-width: 760px) {
+  .swap-ticket-controls .swap-market-toggle[aria-expanded="true"] {
+    color: var(--muted);
+    background: transparent;
+  }
 }
 /* Open: the book takes the card's height beside it, orders span both below. */
 .app-shell main > .swap-page.swap-page-with-market {

@@ -21,21 +21,23 @@ export async function shot(page: Page, name: string) {
 
 export const accountSignup = (page: Page) =>
   page
-    .locator(".balance-card")
+    .locator(".account-signup, .balance-card")
     .getByRole("button", { name: /^(Create account|Get started)$/ });
+
+export const accountRestore = (page: Page) =>
+  page
+    .locator(".account-signup, .balance-card")
+    .getByRole("button", { name: "Restore account", exact: true });
 
 export const accountDock = (page: Page) => page.locator(".modal.account-dock");
 
-/**
- * The Overview's way into the account dock: "Unlock account" when an account
- * is saved here but locked, otherwise "Already have an account? Open or
- * restore it". Other surfaces (a ticket, a dialog) still say "Open account".
- */
-export const accountOpener = (page: Page) =>
+/** A saved account opens its unlock panel. First visits go straight to the requested flow. */
+export const accountOpener = (page: Page, firstVisit = accountSignup(page)) =>
   page
     .getByRole("button", {
       name: /^(Unlock account|Already have an account\? Open or restore it|Open account)$/,
     })
+    .or(firstVisit)
     .first();
 
 /** The account dock from the Overview's opener, or from `opener`. */
@@ -192,7 +194,10 @@ export async function restoreAccount(
 ) {
   const dock = options.opened
     ? accountDock(page)
-    : await openAccountDock(page, options.opener);
+    : await openAccountDock(
+        page,
+        options.opener ?? accountOpener(page, accountRestore(page)),
+      );
   const restore = dock.getByRole("button", {
     name: /Restore with recovery words|Use your recovery words/,
   });
@@ -241,12 +246,12 @@ export async function openPage(page: Page, name: string) {
   else await navigateMobile(page, name);
 }
 
-/** Opens the detailed deposit panel from an Overview card or asset row. */
+/** Opens the detailed deposit panel from an activity shortcut or asset row. */
 export async function openOverviewDeposit(page: Page) {
   await openPage(page, "Overview");
   await page
     .getByRole("main")
-    .getByRole("button", { name: /^Deposit (assets|an asset|[A-Z][A-Z0-9]*)$/ })
+    .getByRole("button", { name: /^Deposit (an asset|[A-Z][A-Z0-9]*)$/ })
     .first()
     .click();
   const panel = page.getByRole("dialog", { name: "Deposit", exact: true });

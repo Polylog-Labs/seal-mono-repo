@@ -1,0 +1,388 @@
+.signup-wave {
+  position: fixed;
+  inset: 0;
+  isolation: isolate;
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 8% 42%, #102b51, transparent 50%),
+    radial-gradient(ellipse at 95% 55%, #0c294c, transparent 50%), #050c19;
+}
+/* Web views without WebGPU keep a slow moving current behind the whole signup flow. */
+@media (prefers-reduced-motion: no-preference) {
+  .signup-wave:not(:has(.balance-flow[data-ready="true"]))::before {
+    inset: -6% -18%;
+    animation: signup-current 16s ease-in-out infinite alternate;
+  }
+}
+@keyframes signup-current {
+  from {
+    transform: translate3d(-10%, -3%, 0);
+  }
+  to {
+    transform: translate3d(10%, 3%, 0);
+  }
+}
+.signup-wave .balance-flow[data-ready="true"] {
+  opacity: 0.52;
+}
+.signup-wave::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(ellipse 32% 52% at center, #040b18a8, transparent),
+    linear-gradient(#030814a8, transparent 46%, #020712b8);
+}
+.signup-wave[data-leaving] {
+  z-index: 70;
+}
+
+.signup-layout {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
+  min-height: 100dvh;
+  padding: calc(24px + var(--safe-top)) calc(20px + var(--safe-right))
+    calc(24px + var(--safe-bottom)) calc(20px + var(--safe-left));
+}
+.signup-layout > main {
+  margin: 0;
+  padding: 0;
+  width: min(100%, 390px);
+  min-width: 0;
+}
+.signup-dock {
+  width: min(100%, 460px);
+  min-width: 0;
+}
+.signup-dock .account-flow,
+.signup-dock .account-step {
+  gap: 18px;
+}
+.signup-dock .account-dock .modal-header {
+  margin-bottom: 20px;
+}
+.signup-dock .account-dock h2 + .modal-subtitle {
+  margin-top: 8px;
+}
+@media (min-width: 761px) {
+  .signup-dock .dock-panel > .modal.account-dock {
+    padding: 28px;
+  }
+}
+@media (max-width: 760px) {
+  .signup-layout:has(> .signup-dock > .dock-panel:not([hidden])) {
+    padding-inline: calc(12px + var(--safe-left)) calc(12px + var(--safe-right));
+  }
+  .signup-dock .dock-panel[data-page] > .modal.account-dock {
+    padding: 8px 16px 20px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    background: var(--surface);
+  }
+  .signup-dock .panel-page-bar {
+    background: var(--surface);
+    min-height: 52px;
+    padding-top: 6px;
+    margin-bottom: 4px;
+  }
+  .signup-dock .account-flow,
+  .signup-dock .account-step {
+    gap: 14px;
+  }
+}
+.signup-dock:not(:has(> .dock-panel:not([hidden]))),
+.signup-layout:has(> .signup-dock > .dock-panel:not([hidden])) > main {
+  display: none;
+}
+
+.account-signup {
+  color: #f7faff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.signup-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font:
+    800 44px/1 "Manrope",
+    var(--sans);
+  letter-spacing: -0.075em;
+}
+.signup-brand img {
+  width: 74px;
+  height: 74px;
+}
+.account-signup h1 {
+  margin: 20px 0 36px;
+  max-width: 17ch;
+  font:
+    750 clamp(31px, 4vw, 40px) / 1.14 "Manrope",
+    var(--sans);
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.signup-actions {
+  display: grid;
+  gap: 12px;
+  width: min(100%, 350px);
+}
+.account-signup button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 12px 18px;
+  border-radius: 999px;
+  font: 650 16px/1.35 var(--sans);
+  letter-spacing: -0.015em;
+  border: 1px solid #a5c8f46b;
+  color: #f6f9ff;
+  background: #102444b3;
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease;
+}
+.account-signup .signup-create {
+  background: #f4f8ff;
+  color: #092d66;
+  border-color: transparent;
+}
+.account-signup .signup-sandbox {
+  margin-top: 10px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 550;
+  gap: 7px;
+  background: transparent;
+  border-color: transparent;
+  color: #c4daf7;
+}
+.account-signup .legal-links {
+  justify-content: center;
+  margin-top: 22px;
+  column-gap: 24px;
+  color: #a3b9d6;
+  font-size: 13px;
+}
+.account-signup .legal-links a {
+  color: inherit;
+  text-decoration-color: #a3b9d675;
+}
+.account-signup :is(a, button):focus-visible {
+  outline: 3px solid #75baff;
+  outline-offset: 3px;
+}
+@media (hover: hover) {
+  .account-signup .signup-create:hover:enabled {
+    background: #dbeaff;
+  }
+  .account-signup .signup-restore:hover:enabled {
+    background: #183761;
+    border-color: #a5c8f49c;
+  }
+  .account-signup .signup-sandbox:hover:enabled,
+  .account-signup .legal-links a:hover {
+    color: white;
+  }
+}
+
+/* On iPhone the first PIN belongs to the welcome screen. Keep the wave
+   behind the keys while the account and the system theme are changing. */
+.signup-dock[data-theme="blue"] {
+  color-scheme: dark;
+  background: transparent;
+  --muted: #b5c8df;
+  --blue: #93c6ff;
+  & .dock-panel[data-page] > .modal.account-dock {
+    background: #0c192de8;
+    border-color: #b7d7ff30;
+  }
+  & .panel-page-bar {
+    position: relative;
+    margin: 0;
+    padding: 0;
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    text-align: center;
+    background: transparent;
+  }
+  & .dock-panel .panel-page-bar::before {
+    content: none;
+  }
+  & .panel-page-bar h2 {
+    font-size: 17px;
+  }
+  & .panel-page-bar .panel-back {
+    color: var(--text);
+    border-radius: 50%;
+    background: #e2efff14;
+    border: 1px solid #d9ebff26;
+  }
+  &
+    .dock-panel[data-page]
+    > .modal.account-dock:has(.pin-setup, .recovery-step) {
+    padding: 0 8px;
+    background: transparent;
+    border: 0;
+  }
+  /* Keep the navigation bar on the wave when setup moves from PIN to recovery. */
+  & .account-dock:has(.recovery-step) .panel-page-bar {
+    margin-bottom: clamp(16px, 3.5dvh, 36px);
+  }
+  & .account-dock .recovery-step {
+    gap: clamp(14px, 2dvh, 22px);
+    font-family: system-ui, sans-serif;
+    & h3 {
+      flex-direction: column;
+      gap: 14px;
+      font-size: clamp(23px, 6.6vw, 29px);
+      line-height: 1.16;
+      letter-spacing: -0.035em;
+      text-align: center;
+      text-wrap: balance;
+    }
+    & h3 svg {
+      width: 64px;
+      height: 64px;
+      padding: 15px;
+      border-radius: 50%;
+      background: #9dccff21;
+      stroke-width: 1.7;
+    }
+    & h3 + p {
+      margin: -6px auto 0;
+      text-align: center;
+      text-wrap: balance;
+      font-size: 16px;
+      max-width: 38ch;
+    }
+    & .recovery-words-panel {
+      background: #102540cc;
+      border-color: #cce3ff33;
+      border-radius: 22px;
+    }
+    & .recovery-words-toggle[aria-expanded="false"] {
+      font:
+        600 17px/1.25 system-ui,
+        sans-serif;
+      gap: 9px;
+      color: #eaf4ff;
+    }
+    & .recovery-words-head > span,
+    & .field-note,
+    & .account-warning {
+      font-size: 14px;
+      line-height: 1.4;
+    }
+    & .account-warning {
+      gap: 10px;
+      padding: 14px 16px;
+      border-radius: 18px;
+      border-color: #ffd16438;
+      background: #302916eb;
+    }
+    & .field-note {
+      text-align: center;
+      text-wrap: pretty;
+    }
+    & .recovery-actions {
+      gap: 6px;
+      margin-top: clamp(0px, 2dvh - 12px, 12px);
+    }
+    & .recovery-actions .button {
+      border-radius: 999px;
+      min-height: 52px;
+      font:
+        600 17px/1.25 system-ui,
+        sans-serif;
+    }
+    & .recovery-actions .button.primary {
+      color: #092d66;
+      background: #f4f8ff;
+      border-color: transparent;
+      box-shadow: none;
+    }
+    & .recovery-actions .text-button {
+      color: #c4daf7;
+      font:
+        500 16px/1.25 system-ui,
+        sans-serif;
+    }
+    & button:enabled:active {
+      opacity: 0.72;
+    }
+  }
+  & .pin-setup {
+    /* Keep the same keypad position with and without Face ID. */
+    grid-template-rows: auto minmax(48px, auto);
+  }
+  & .pin-pad {
+    --key-size: clamp(46px, min(8.4dvh, 18vw), 78px);
+    padding-top: clamp(8px, 3.5dvh, 36px);
+    gap: clamp(10px, 2dvh, 20px);
+  }
+  & .pin-pad h3 {
+    font-size: clamp(23px, 6.6vw, 29px);
+    letter-spacing: -0.035em;
+  }
+  & .pin-detail {
+    grid-row: 2;
+    font-size: 15px;
+    max-width: 30ch;
+  }
+  & .pin-dots {
+    gap: 18px;
+    margin-bottom: clamp(6px, 1.8dvh, 18px);
+  }
+  & .pin-keys > button:not(:last-child) {
+    background: #b5d5ff1a;
+    border: 1px solid #d0e5ff26;
+  }
+  & .pin-keys > button:active:enabled {
+    background: #bddfff52;
+  }
+  & .own-recovery-words > button {
+    justify-content: center;
+    gap: 6px;
+    color: var(--muted);
+  }
+  @media (max-height: 760px) {
+    & .account-dock .recovery-step {
+      gap: 10px;
+      & h3 {
+        gap: 10px;
+      }
+      & h3 svg {
+        width: 42px;
+        height: 42px;
+        padding: 9px;
+      }
+      & h3 + p {
+        font-size: 15px;
+      }
+      & .account-warning {
+        padding-block: 11px;
+      }
+    }
+    & .pin-pad {
+      padding-top: 4px;
+      gap: 7px;
+    }
+    & .pin-dots {
+      margin-bottom: 2px;
+    }
+    & .account-flow {
+      gap: 6px;
+    }
+  }
+}
+@media (max-height: 760px) {
+  .signup-layout:has(.signup-dock[data-theme="blue"] .recovery-step) {
+    padding-block: calc(10px + var(--safe-top)) calc(10px + var(--safe-bottom));
+  }
+}

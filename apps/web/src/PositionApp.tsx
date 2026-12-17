@@ -31,6 +31,7 @@ import {
   AccountPreferences,
   AccountWelcome,
   FirstVisit,
+  AccountSignup,
   ActivityPanel,
   ActivityRows,
   ActivityTotals,
@@ -78,7 +79,11 @@ import { SettingsPage } from "./components/SettingsPage";
 import { AboutPanel } from "./components/AboutPanel";
 import { EthereumWalletsSettings } from "./components/EthereumWallets";
 import { keptWallets } from "./ethereum-wallets";
-import { playPaymentSound, usePaymentSounds } from "./payment-sounds";
+import {
+  OrderFillChime,
+  playPaymentSound,
+  usePaymentSounds,
+} from "./payment-sounds";
 import {
   Suspense,
   lazy,
@@ -463,11 +468,7 @@ import { PaymentFileButton } from "./components/PaymentFileButton";
 import { PaymentDocument } from "./components/PaymentDocument";
 import { appShell } from "./platform/shell";
 import { useMacApp } from "./platform/use-mac-app";
-import {
-  useMobileLayout,
-  usePhoneLayout,
-  usePhonePage,
-} from "../../shared/use-phone-layout";
+import { usePhoneLayout, usePhonePage } from "../../shared/use-phone-layout";
 import { useAutoBackup } from "./account-auto-backup";
 import { CombineNotesCard } from "./components/CombineNotesCard";
 import {
@@ -884,6 +885,10 @@ export function PositionApp({
   // The market swap the Swap page follows: its fill from the adapter's events, its listing from
   // the relayer's book, its transaction and the balance from the account's sync.
   const marketSwap = useMarketSwap();
+  const orderChime = useMemo(() => new OrderFillChime(), [wallet]);
+  useEffect(() => {
+    if (orderChime.update(intentRows)) playPaymentSound();
+  }, [intentRows, orderChime]);
   useMarketSwapFeed({
     wallet,
     rows: intentRows,
@@ -958,6 +963,7 @@ export function PositionApp({
   );
   /** The account step open in the side dock: unlock, setup, restore… */
   const [accountPanel, setAccountPanel] = useState<AccountPanel>();
+  const [signupStarted, setSignupStarted] = useState(false);
   /**
    * The SEAL app: how many account copies it keeps (account-folder-backup.ts). A copy with no
    * saved account (the app's web storage was cleared) still counts as an account here.
@@ -1241,6 +1247,8 @@ export function PositionApp({
     error?: string;
   }>();
   const [assetTransferAmount, setAssetTransferAmount] = useState(false);
+  // The Shield card takes tokens. The advanced position form takes shares.
+  const [shieldWithdrawal, setShieldWithdrawal] = useState<"amount" | "max">();
   /**
    * A send opened with its asset and amount set (a payment request, a landing link): the panel
    * picks the position that covers the amount, also once the balances arrive, until one is picked
@@ -2039,7 +2047,7 @@ export function PositionApp({
     setSyncing(true);
     const task = syncAccount(next);
     pendingSync.current = task;
-    void task
+    return task
       .catch((failure) => {
         if (mount.current && !next.locked && syncAttempt.current === next)
           showSyncError(failure);
@@ -2049,14 +2057,14 @@ export function PositionApp({
         if (mount.current && syncAttempt.current === next) setSyncing(false);
       });
   }
-  function retryBalanceSync() {
+  async function retryBalanceSync() {
     const next = access.session;
     if (!next || next.locked || working.current || pendingSync.current) return;
     clearSyncError();
-    startBalanceSync(next);
+    await startBalanceSync(next);
   }
   // Paint the new session in its loading state immediately. Otherwise the
-  // first frame after unlock shows the retry panel before a sync has begun.
+  // first frame after unlock says the balance is unavailable before a sync has begun.
   useLayoutEffect(() => {
     const next = access.session;
     if (syncAttempt.current !== next) clearSyncError();
@@ -2429,6 +2437,10 @@ export function PositionApp({
       {address.slice(-4)}
     </span>
   );
+  // Show every character, including on touch screens where a hover title is unavailable.
+  const withdrawalAddress = (address: string) => (
+    <span className="review-withdrawal-address">{address}</span>
+  );
   const reviewFields = (
     title: string,
     amountText: string,
@@ -2755,7 +2767,7 @@ export function PositionApp({
         details: [
           { label: en("From"), value: liveLabel(selected) },
           ...(recipient.trim()
-            ? [{ label: en("To"), value: fromWallet(recipient.trim()) }]
+            ? [{ label: en("To"), value: withdrawalAddress(recipient.trim()) }]
             : []),
         ],
         note: WITHDRAWAL_PUBLIC,
@@ -3132,27 +3144,30 @@ export function PositionApp({
       });
     } else {
       const requestedTransfer = operation === "send" && assetTransferAmount;
+      const withdrawal =
+        operation === "withdraw" ? shieldWithdrawal : undefined;
+      const useFullBalance =
+        (assetYieldConversion && convertAll) || withdrawal === "max";
       // Beside the sync: the amount in shares (from public totals) and an order's protocol fee.
-      const sharesBeside =
-        assetYieldConversion && convertAll
-          ? undefined
-          : requestedTransfer || assetYieldConversion
+      const sharesBeside = useFullBalance
+        ? undefined
+        : requestedTransfer || assetYieldConversion || withdrawal === "amount"
+          ? besideSync(() =>
+              previewWithdraw(
+                wallet,
+                source,
+                parseUnits(amount, selected.decimals),
+              ),
+            )
+          : operation === "order"
             ? besideSync(() =>
-                previewWithdraw(
+                previewDeposit(
                   wallet,
                   source,
                   parseUnits(amount, selected.decimals),
                 ),
               )
-            : operation === "order"
-              ? besideSync(() =>
-                  previewDeposit(
-                    wallet,
-                    source,
-                    parseUnits(amount, selected.decimals),
-                  ),
-                )
-              : undefined;
+            : undefined;
       // The protocol fee is the intent adapter's, read now: never assumed.
       const feeBpsBeside =
         operation === "order" && orderType !== "rfq" && relayAvailable
@@ -3255,7 +3270,7 @@ export function PositionApp({
       const available = freeShares(wallet, source);
       const shares: bigint = sharesBeside
         ? await sharesBeside()
-        : assetYieldConversion && convertAll
+        : useFullBalance
           ? available
           : parseUnits(amount, shareDecimals);
       if (shares <= 0n) throw new Error("Enter a positive amount.");
@@ -3678,6 +3693,7 @@ export function PositionApp({
           await viaRelayer(() => publishSealIntent(config, placed.intent));
           // Accepted: a reload from here on doesn't send it again.
           wallet.intentPublished(placed.id);
+          orderChime.published(placed.id);
           // A swap stays on the Swap page, step by step, until it fills or expires.
           if (marketOrder)
             setMarketSwap(
@@ -4098,7 +4114,8 @@ export function PositionApp({
             return min;
           };
           const minAssets = minimum(assets, fee);
-          // In the token: the shares entered are in its tooltip.
+          // The payout is in tokens. Keep the exact share count in the tooltip.
+          const withdrawnShares = formatUnits(shares, shareDecimals);
           const withdrawn = reviewAmount(
             assets - fee,
             selected.decimals,
@@ -4148,7 +4165,7 @@ export function PositionApp({
                 units: slotFee,
                 review: {
                   amount: arrives.text,
-                  amountTitle: en`${arrives.title ?? arrives.text} · ${amount} ${selected.symbol} shares`,
+                  amountTitle: en`${arrives.title ?? arrives.text} · ${withdrawnShares} ${selected.symbol} shares`,
                   terms: withdrawTerms(
                     slotMinimum,
                     slotFee,
@@ -4174,12 +4191,13 @@ export function PositionApp({
               en("Withdrawal terms"),
               en("Confirm withdrawal"),
             ),
-            amountTitle: en`${withdrawn.title ?? withdrawn.text} · ${amount} ${selected.symbol} shares`,
+            amountTitle: en`${withdrawn.title ?? withdrawn.text} · ${withdrawnShares} ${selected.symbol} shares`,
+            convertedAssets: withdrawal ? assets : undefined,
             submissionMethod: method,
             relayed: method === "relayer",
             details: [
               { label: en("From"), value: liveLabel(selected) },
-              { label: en("To"), value: fromWallet(address) },
+              { label: en("To"), value: withdrawalAddress(address) },
             ],
             note: WITHDRAWAL_PUBLIC,
             noticesBeforeConfirm: [WITHDRAWAL_HISTORY_NOTICE],
@@ -4283,7 +4301,6 @@ export function PositionApp({
                 chosenRelay(),
               );
               wallet.linkExpiry(sent.commitment, expiresAt);
-              if (!sent.batch) playPaymentSound("sent");
               // The entry names the link's payment, so Activity reads where the link stands.
               return {
                 link: paymentLinkUrl(sent.file, expiresAt),
@@ -4508,7 +4525,6 @@ export function PositionApp({
                     paymentAddress(receiver),
                     paying,
                   );
-              if (!sent.batch) playPaymentSound("sent");
               // Keep the shareable file even when the compact link works.
               const link = (() => {
                 try {
@@ -4851,6 +4867,16 @@ export function PositionApp({
         // A batched payment's link or file works once it settles: news, not a warning.
         const note =
           queued && (shared || sharedFile) ? BATCH_LINK_NOTICE : undefined;
+        // Pending batches and orders sound only on settlement. An RFQ is already settled.
+        if (
+          !queued &&
+          !undelivered &&
+          !control?.signal.aborted &&
+          (operation !== "order" || review.rfq) &&
+          review.action !== "refresh"
+        ) {
+          playPaymentSound();
+        }
         if (operation === "deposit") setCelebratedAt(Date.now());
         setCompleted({
           title: outcome[0],
@@ -4944,6 +4970,7 @@ export function PositionApp({
   function selectOperation(next: Operation) {
     setOperation(next);
     setAssetTransferAmount(false);
+    setShieldWithdrawal(undefined);
     setSendAuto(false);
     setUnwrapWeth(Boolean(config.walletDeployment?.eth));
     setConvertAll(false);
@@ -4958,6 +4985,10 @@ export function PositionApp({
         candidate.underlying === position.underlying,
     );
     if (next) setDestination(next.id);
+  }
+  // The header, Overview actions and first-deposit card share the Shield form.
+  function goToDeposit() {
+    showDeposit(() => navigate("shield"));
   }
   function navigate(next: Page) {
     if (busy && !busyNavigable) return;
@@ -5040,7 +5071,7 @@ export function PositionApp({
       async () => {
         // An earlier stack's file is refused with its own message (`seal-errors.ts`).
         const { onChain } = await importPaymentFile(readPaymentText(text).file);
-        if (onChain) playPaymentSound("received");
+        if (onChain) playPaymentSound();
         else
           setCollectNotice(
             en("Payment file saved. Waiting for network confirmation."),
@@ -5100,7 +5131,7 @@ export function PositionApp({
           );
           return;
         }
-        playPaymentSound("received");
+        playPaymentSound();
         setCompleted({
           title: en("Payment received"),
           amountLabel: kind === "direct" ? en("Received") : en("To claim"),
@@ -5500,7 +5531,7 @@ export function PositionApp({
       now: Date.now,
       changed: () => {},
       collected: ({ note }) => {
-        playPaymentSound("received");
+        playPaymentSound();
         setCollectNotice(
           en`Payment collected: ${noteAmount(note.note.asset, note.note.value)} is in your balance.`,
         );
@@ -6194,7 +6225,7 @@ export function PositionApp({
             to,
             relay,
           );
-          playPaymentSound("sent");
+          playPaymentSound();
           await record(sent.transactionHash ?? "", row);
         }),
       until: batchUntil,
@@ -6302,7 +6333,7 @@ export function PositionApp({
     await saveVault(session).catch(() => {});
     render((n) => n + 1);
     if (!label) return;
-    playPaymentSound(label.entry?.kind === "receive" ? "received" : "sent");
+    playPaymentSound();
     setCollectNotice(batchSettledNotice(label.title, label.amount));
     if (wallet) void showBalances(wallet, session).catch(() => {});
     const memo = record?.request?.memo;
@@ -6724,7 +6755,6 @@ export function PositionApp({
           txHash: result.transactionHash ?? "",
         });
         await saveVault(session!);
-        playPaymentSound("received");
       }
     }, [en("Claim payment"), en("Claim terms")]);
   const conversionTicket = session && operation === "convert" && (
@@ -7770,7 +7800,6 @@ export function PositionApp({
       // A folder copy matters here only if device storage has no account.
       (appShell && !savedCount && appCopies === undefined));
   // There are no positions to list or project until the account is open.
-  const mobile = useMobileLayout();
   const desktop = !usePhonePage();
   const signedOutOverview = !access.session;
   const savedLocked =
@@ -7829,24 +7858,14 @@ export function PositionApp({
     typeof requestError !== "string"
       ? requestError.sync
       : "";
-  const balanceRetry = status.kind === "retry" && (
-    <div className="balance-retry">
-      <button
-        className="button primary"
-        disabled={accountBusy || refreshing}
-        onClick={retryBalanceSync}
-      >
-        <RefreshCw size={16} aria-hidden="true" />
-        {t("Retry balance sync")}
-      </button>
-      {inlineSyncError && (
-        <details>
-          <summary>{t("Details")}</summary>
-          {say(inlineSyncError)}
-        </details>
-      )}
-    </div>
-  );
+  // Refresh also retries a failed first sync when the account client
+  // could not finish opening. The phone's pull gesture uses the same action.
+  const refreshOverview =
+    status.kind === "retry"
+      ? retryBalanceSync
+      : session
+        ? refreshQuietly
+        : undefined;
   const accountBalance = (
     <BalanceCard
       balance={accountFigures.balance}
@@ -7862,7 +7881,6 @@ export function PositionApp({
       valuationComplete={accountFigures.valuationComplete}
       ratesLoading={accountFigures.ratesLoading}
       unavailable={accountFigures.unavailable}
-      unavailableAction={mobile && balanceRetry}
       loading={accountOpening || balancesLoading}
       valuationNote={
         !balancesShown || hidden
@@ -8034,19 +8052,7 @@ export function PositionApp({
           </span>
         }
       />
-    ) : status.kind === "retry" ? (
-      mobile ? null : (
-        <AccountWelcome
-          illustration={welcomeArt(illustrations.overview)}
-          badge={t("PRIVATE SAVINGS")}
-          title={t("Your private account")}
-          description={t(
-            "Your balances haven’t loaded. Try again to read them from the chain.",
-          )}
-          action={balanceRetry}
-        />
-      )
-    ) : status.kind === "collect" ? (
+    ) : status.kind === "retry" ? null : status.kind === "collect" ? (
       <AccountWelcome
         badge={t("PAYMENT RECEIVED")}
         title={
@@ -8095,7 +8101,7 @@ export function PositionApp({
           <button
             className="text-button"
             disabled={accountBusy}
-            onClick={() => openAction("deposit")}
+            onClick={goToDeposit}
           >
             {t("Deposit assets")} <ArrowRight size={15} />
           </button>
@@ -9509,8 +9515,18 @@ export function PositionApp({
       {transactionBody}
     </section>
   );
+  // A session can open before the recovery and passkey steps are finished.
+  const signup =
+    page === "overview" &&
+    !detailToken &&
+    !landingDraft &&
+    !linkedPayment &&
+    !claim &&
+    (firstVisit || (signupStarted && !!accountPanel));
+
   return (
     <AppShell
+      signup={signup}
       config={config}
       page={page}
       held={bootHeld}
@@ -9520,7 +9536,7 @@ export function PositionApp({
           ? { symbol: detailToken.symbol, back: detail.back }
           : undefined
       }
-      onRefresh={session ? refreshQuietly : undefined}
+      onRefresh={refreshOverview}
       onLock={session && !busy ? lockAccount : undefined}
       pages={pages}
       onNavigate={navigate}
@@ -9541,7 +9557,7 @@ export function PositionApp({
               if (desktopSetup) {
                 setAccountPanel("create");
               } else if (access.session || access.state === "opening-local") {
-                showDeposit(() => navigate("shield"));
+                goToDeposit();
               } else {
                 openAction("deposit");
               }
@@ -9653,7 +9669,16 @@ export function PositionApp({
             }
           />
         )}
-        {page === "overview" && !detailToken && (
+        {signup && (
+          <AccountSignup
+            disabled={accountBusy}
+            open={(panel) => {
+              setSignupStarted(true);
+              setAccountPanel(panel);
+            }}
+          />
+        )}
+        {!signup && page === "overview" && !detailToken && (
           <>
             <AccountOverview
               balance={accountBalance}
@@ -9663,8 +9688,7 @@ export function PositionApp({
                     disabled={busy}
                     onAction={(action) => {
                       if (action !== "deposit") quickPages.go(action);
-                      else if (access.session)
-                        showDeposit(() => navigate("shield"));
+                      else if (access.session) goToDeposit();
                       // On first visit, create the account before depositing.
                       else openAction("deposit");
                     }}
@@ -9753,11 +9777,11 @@ export function PositionApp({
                     heading={t("Your assets")}
                     headerAction={
                       <>
-                        {session && (
+                        {refreshOverview && (
                           <RefreshBalances
                             busy={busy}
-                            refreshing={refreshing}
-                            onRefresh={refreshQuietly}
+                            refreshing={refreshing || balancesLoading}
+                            onRefresh={refreshOverview}
                           />
                         )}
                         {growthToggle}
@@ -9937,6 +9961,7 @@ export function PositionApp({
                 session && wallet && relaySpends ? swapRelayFee : undefined
               }
               reviewing={orderSubmit}
+              followedSwap={actionModal ? followedSwap : undefined}
               darkPool={
                 rfq.offered
                   ? {
@@ -10062,11 +10087,15 @@ export function PositionApp({
             onCancelOrder={setCancelling}
             onActivity={() => navigate("activity")}
             onSendNow={sendWaitingNow}
-            onWithdraw={(symbol, value, to, position) => {
+            onWithdraw={(symbol, value, to, position, all) => {
               const from =
                 positions.find((p) => p.id === position) ??
                 sourceFor(symbol, value);
-              openAction("withdraw");
+              // Back to details returns to the token input on Shield.
+              selectOperation("withdraw");
+              setCompleted(undefined);
+              setActionDialog(undefined);
+              setShieldWithdrawal(all ? "max" : "amount");
               if (from) setSource(from.id);
               setAmount(value);
               setRecipient(to);
@@ -10543,7 +10572,7 @@ export function PositionApp({
           close={() => setActionDialog(undefined)}
         />
       )}
-      {/* A background read must not cover setup or its own retry card. */}
+      {/* A background read must not cover setup or the balance status. */}
       {!actionModal &&
         !receiveModal &&
         !inlineSyncError &&
@@ -10692,7 +10721,10 @@ export function PositionApp({
         config={config}
         access={access}
         panel={accountPanel}
-        setPanel={setAccountPanel}
+        setPanel={(panel) => {
+          if (!panel) setSignupStarted(false);
+          setAccountPanel(panel);
+        }}
         beforeMerge={() => setReview(undefined)}
         onOpened={(next) => {
           if (next === session) rebuildMerged(next);

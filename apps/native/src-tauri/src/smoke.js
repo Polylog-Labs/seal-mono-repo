@@ -73,7 +73,7 @@
         waitFor(
           () =>
             document.querySelector(
-              ".app-shell:not(.app-shell-held) .balance-welcome button",
+              ".app-shell:not(.app-shell-held) .account-signup .signup-create",
             )?.offsetHeight > 0,
           30000,
         ),
@@ -85,6 +85,14 @@
         );
       await check("navigation", async () => {
         const { os } = report.checks.nativeInfo.value;
+        const actions = document.querySelectorAll(".account-signup button");
+        if (
+          actions.length !== 3 ||
+          Array.from(actions).some((button) => button.offsetHeight < 44) ||
+          document.querySelector(".mobile-tabs, .topnav, .mac-sidebar")
+        )
+          throw new Error("missing or undersized signup action, or visible navigation");
+        document.querySelector(".signup-sandbox").click();
         const phone = innerWidth <= 760;
         const selector = phone
           ? ".mobile-tabs button"

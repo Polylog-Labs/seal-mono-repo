@@ -79,7 +79,7 @@ const receive = limit
     });
 const start = receive.start;
 const received = 99_640000000000000000n;
-const BALANCE = 5_000_000000n;
+const BALANCE = params.has("all") ? sold : 5_000_000000n;
 const ID = `0x${"5a".repeat(32)}`;
 const FILL_TX = `0x${"ab".repeat(32)}`;
 const seconds = BigInt(Math.floor(t0 / 1000));
@@ -275,6 +275,19 @@ function Fixture() {
           balance={BALANCE - held}
           balances={{ [sell.id]: BALANCE - held, [buy.id]: 0n }}
           heldByOrders={{ [sell.id]: held }}
+          holdingOrders={{
+            [sell.id]: held
+              ? [
+                  {
+                    id: ID,
+                    assets: held,
+                    expiresAt: Number(terms.expiresAt) * 1000,
+                  },
+                ]
+              : [],
+          }}
+          cancelOrder={() => {}}
+          followedSwap={panel ? swap : undefined}
           busy={false}
           opened
           open={() => {}}

@@ -206,31 +206,6 @@
   .app-shell[data-layout="desktop"] .balance-card-spacer {
     flex-basis: 0;
   }
-  /* Keep the failed sync and its retry together at the minimum window height. */
-  .app-shell[data-layout="desktop"] .peace-card:has(.balance-retry) {
-    justify-content: center;
-    & .privacy-mascot {
-      display: none;
-    }
-    & .peace-text {
-      padding-block: 20px;
-      width: 100%;
-    }
-    & h2 {
-      max-width: none;
-      font-size: 23px;
-      letter-spacing: -0.025em;
-      margin-top: 12px;
-    }
-    & p {
-      max-width: 42ch;
-      color: var(--muted);
-    }
-    & .button {
-      white-space: normal;
-      max-width: 100%;
-    }
-  }
   .app-shell[data-layout="desktop"] .overview-top .peace-text .text-button {
     white-space: normal;
     text-align: start;
@@ -364,9 +339,6 @@
   /* The address already has a slot beside Receive. Let the QR renderer
      choose whole device pixels per module within a smaller square. */
   .app-shell[data-layout="desktop"] .transfers-page {
-    & .shield-main {
-      grid-template-columns: minmax(0, min(470px, 48%)) minmax(0, 1fr);
-    }
     & .shield-dock .modal.position-receive-dialog {
       padding: 18px 20px;
     }

@@ -38,6 +38,7 @@ interface Frame {
   cover: boolean;
   balance: string | null;
   layout: Record<string, { width: number; height: number; top: number } | null>;
+  signup: boolean;
   badge: boolean;
   sideCard: boolean;
   orders: string | null;
@@ -104,6 +105,7 @@ async function watchFrames(page: Page) {
                   }),
             }
           : {},
+        signup: shown(document.querySelector(".account-signup")),
         badge: shown(document.querySelector('[data-testid="balance-sync"]')),
         sideCard: shown(sideCard),
         orders: shown(orders)
@@ -224,14 +226,14 @@ test("slow settings and wallet code show one uninterrupted boot screen", async (
     },
   );
   await page.goto("/");
-  await expect(page.locator(".overview-top .balance-card")).toBeVisible();
+  await expect(page.locator(".account-signup")).toBeVisible();
   await expect
-    .poll(async () => (await read()).frames.at(-1)?.balance)
+    .poll(async () => (await read()).frames.at(-1)?.signup)
     .toBeTruthy();
   const { frames } = await read();
   const start = frames.findIndex((frame) => frame.progress);
   expect(start).toBeGreaterThanOrEqual(0);
-  const end = frames.findIndex((frame) => frame.balance !== null);
+  const end = frames.findIndex((frame) => frame.signup);
   expect(frames.slice(start, end).filter((frame) => !frame.progress)).toEqual(
     [],
   );

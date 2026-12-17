@@ -26,11 +26,15 @@ final class SEALUITests: XCTestCase {
     XCTAssertTrue(element.waitForExistence(timeout: 10))
     // Larger Text can add several screens between settings sections on an SE.
     for _ in 0..<28 {
-      if element.isHittable && element.frame.midY < page.frame.maxY - 96 {
+      // Settings keeps its scroll position when returning from the share sheet.
+      // Leave room for both the fixed header and the floating tab bar.
+      let y = element.frame.midY
+      let above = y < page.frame.minY + 96
+      if !above && y < page.frame.maxY - 96 && element.isHittable {
         return
       }
-      let from = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.73))
-      let to = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.32))
+      let from = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: above ? 0.32 : 0.73))
+      let to = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: above ? 0.73 : 0.32))
       from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
     }
     XCTAssertTrue(element.isHittable)
@@ -45,7 +49,7 @@ final class SEALUITests: XCTestCase {
     app.launch()
     let page = app.webViews.firstMatch
     XCTAssertTrue(page.waitForExistence(timeout: 20))
-    let start = page.buttons["Get started"].firstMatch
+    let start = page.buttons["Create account"].firstMatch
     XCTAssertTrue(start.waitForExistence(timeout: 20))
     // WKWebView can publish the accessibility label one frame before
     // the control has an actionable frame.
@@ -92,6 +96,7 @@ final class SEALUITests: XCTestCase {
       let (app, page, start) = launchAtWelcome()
       defer { app.terminate() }
       start.tap()
+      XCTAssertFalse(app.tabBars.firstMatch.exists)
       let zero = page.buttons["0"].firstMatch
       checkTarget(zero, "0")
       capture("Choose a PIN")
@@ -122,12 +127,35 @@ final class SEALUITests: XCTestCase {
       defer { device.orientation = .portrait }
 
       let (app, page, start) = launchAtWelcome()
-      XCTAssertTrue(page.buttons["Quick settings"].firstMatch.isHittable)
-      // WKWebView can give a link the accessibility frame of just its text.
-      for name in ["SEAL home", "Privacy policy", "Terms of service"] {
+      checkTarget(start, "Create account")
+      let restore = page.buttons["Restore account"].firstMatch
+      checkTarget(restore, "Restore account")
+      let tryDemo = page.buttons["Try sandbox mode"].firstMatch
+      checkTarget(tryDemo, "Try sandbox mode")
+      for name in ["Privacy policy", "Terms of service"] {
         checkTarget(page.links[name].firstMatch, name)
       }
       let tabs = app.tabBars.firstMatch
+      XCTAssertFalse(tabs.exists)
+      XCTAssertFalse(page.buttons["Quick settings"].firstMatch.exists)
+      XCTAssertFalse(page.buttons["More"].firstMatch.exists)
+      capture("Welcome")
+      restore.tap()
+      let goBack = page.buttons["Back"].firstMatch
+      checkTarget(goBack, "Back")
+      let typeWords = page.buttons["Type the words instead"].firstMatch
+      checkTarget(typeWords, "Type the words instead")
+      capture("Restore")
+      typeWords.tap()
+      XCTAssertTrue(page.textViews.firstMatch.waitForExistence(timeout: 5))
+      goBack.tap()
+      checkTarget(tryDemo, "Try sandbox mode")
+      tryDemo.tap()
+      let controls = page.descendants(matching: .any)
+      let demo = page.buttons["Network: Sandbox"].firstMatch
+      XCTAssertTrue(demo.waitForExistence(timeout: 10))
+      XCTAssertTrue(page.buttons["Quick settings"].firstMatch.isHittable)
+      checkTarget(page.links["SEAL home"].firstMatch, "SEAL home")
       XCTAssertTrue(tabs.waitForExistence(timeout: 10))
       XCTAssertEqual(tabs.buttons.count, 4)
       for name in ["Overview", "Transfers", "Activity", "More"] {
@@ -135,7 +163,6 @@ final class SEALUITests: XCTestCase {
         checkTarget(tab, name)
         XCTAssertEqual(tab.isSelected, name == "Overview", name)
       }
-      capture("Welcome")
 
       // WKWebView must expose dialog openers as buttons to assistive technology.
       let swap = page.buttons["Swap"].firstMatch
@@ -146,21 +173,7 @@ final class SEALUITests: XCTestCase {
       }
       capture("Swap")
       tabs.buttons["Overview"].firstMatch.tap()
-      XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 5))
-
-      // WKWebView uses a tauri://localhost origin. Only bundled networks
-      // belong here. No developer links, credentials or funding are needed.
-      let controls = page.descendants(matching: .any)
-      let network = page.buttons["Network: Sepolia"].firstMatch
-      XCTAssertTrue(network.waitForExistence(timeout: 5))
-      network.tap()
-      let sandbox = controls.matching(NSPredicate(format: "label CONTAINS 'Demo funds'")).firstMatch
-      XCTAssertTrue(sandbox.waitForExistence(timeout: 5))
-      XCTAssertFalse(
-        controls.matching(NSPredicate(format: "label CONTAINS 'Devnet fork'")).firstMatch.exists)
-      sandbox.tap()
-      let demo = page.buttons["Network: Sandbox"].firstMatch
-      XCTAssertTrue(demo.waitForExistence(timeout: 10))
+      XCTAssertTrue(demo.waitForExistence(timeout: 5))
       // WebKit exposes an aria-pressed toggle to iOS as a switch.
       let hide = page.switches["Hide balance"].firstMatch
       // The rolling wheels expose a single dollar amount to VoiceOver.
@@ -184,13 +197,14 @@ final class SEALUITests: XCTestCase {
       XCTAssertTrue(hide.wait(for: \.isHittable, toEqual: true, timeout: 10))
       XCTAssertTrue(amount.waitForExistence(timeout: 5))
       demo.tap()
+      XCTAssertFalse(
+        controls.matching(NSPredicate(format: "label CONTAINS 'Devnet fork'")).firstMatch.exists)
       let testnet = controls.matching(NSPredicate(format: "label CONTAINS 'Test funds'")).firstMatch
       XCTAssertTrue(testnet.waitForExistence(timeout: 5))
       testnet.tap()
       XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 10))
 
       start.tap()
-      let goBack = page.buttons["Back"].firstMatch
       XCTAssertTrue(goBack.waitForExistence(timeout: 5))
       XCTAssertTrue(goBack.wait(for: \.isHittable, toEqual: true, timeout: 5))
       capture("Create")
@@ -212,6 +226,8 @@ final class SEALUITests: XCTestCase {
       XCTAssertGreaterThan(page.frame.width, page.frame.height)
       capture("Landscape")
       device.orientation = .portrait
+      checkTarget(tryDemo, "Try sandbox mode")
+      tryDemo.tap()
       let more = tabs.buttons["More"].firstMatch
       XCTAssertTrue(more.wait(for: \.isHittable, toEqual: true, timeout: 5))
       XCTAssertGreaterThan(more.frame.midY, page.frame.midY)
@@ -222,12 +238,7 @@ final class SEALUITests: XCTestCase {
       capture("More")
       settings.tap()
       XCTAssertTrue(page.staticTexts["Appearance"].firstMatch.waitForExistence(timeout: 5))
-      // Settings also offers a round trip without any wallet or real transaction.
-      let tryDemo = page.buttons["Try sandbox"].firstMatch
-      reveal(tryDemo, in: page)
-      checkTarget(tryDemo, "Try sandbox")
-      tryDemo.tap()
-      XCTAssertTrue(demo.waitForExistence(timeout: 10))
+      tabs.buttons["Overview"].firstMatch.tap()
       XCTAssertTrue(amount.waitForExistence(timeout: 5))
       let send = page.buttons["Send"].firstMatch
       reveal(send, in: page)
@@ -238,15 +249,6 @@ final class SEALUITests: XCTestCase {
       let transfers = tabs.buttons["Transfers"].firstMatch
       XCTAssertTrue(transfers.wait(for: \.isSelected, toEqual: true, timeout: 5))
       capture("DemoSend")
-      more.tap()
-      XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
-      settings.tap()
-      let back = page.buttons["Switch to Sepolia"].firstMatch
-      reveal(back, in: page)
-      checkTarget(back, "Switch to Sepolia")
-      back.tap()
-      XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 10))
-      XCTAssertFalse(amount.exists)
       more.tap()
       XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
       settings.tap()
@@ -263,6 +265,8 @@ final class SEALUITests: XCTestCase {
       run.tap()
       let stop = page.buttons["Stop after current proof"].firstMatch
       if stop.waitForExistence(timeout: 4) {
+        // The second row of actions can sit behind the floating tab bar.
+        reveal(stop, in: page)
         stop.tap()
       }
       let export = page.buttons["Export proofs and timings"].firstMatch
@@ -282,8 +286,13 @@ final class SEALUITests: XCTestCase {
       }
       XCTAssertTrue(files.waitForNonExistence(timeout: 5))
       XCTAssertTrue(export.wait(for: \.isHittable, toEqual: true, timeout: 5))
-      tabs.buttons["Overview"].firstMatch.tap()
-      XCTAssertTrue(start.waitForExistence(timeout: 5))
+      let back = page.buttons["Switch to Sepolia"].firstMatch
+      reveal(back, in: page)
+      checkTarget(back, "Switch to Sepolia")
+      back.tap()
+      XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 10))
+      XCTAssertFalse(amount.exists)
+      XCTAssertTrue(tabs.waitForNonExistence(timeout: 5))
     #else
       throw XCTSkip("Use an empty iPhone simulator.")
     #endif

@@ -6,6 +6,32 @@ import { useCardHighlight } from "../use-card-highlight";
 import { t } from "../../../shared/i18n/core";
 import "./swap-ticket.css";
 
+export function PrivateQuotesTab({
+  active,
+  disabled,
+  onClick,
+}: {
+  active: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  const label = t("Private quotes");
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <span className="quotes-label">{label}</span>
+      <span className="quotes-abbreviation" aria-hidden="true">
+        RFQ
+      </span>
+    </button>
+  );
+}
+
 export function SwapTicket({
   mode,
   controls,

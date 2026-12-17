@@ -25,7 +25,9 @@ export function NavigationButton({
       onTouchStart={() => onNavigateIntent?.(item.page)}
     >
       <item.icon size={18} aria-hidden="true" />
-      <span>{say("navLabel" in item ? item.navLabel : item.label)}</span>
+      <span>
+        {say("navLabel" in item ? item.navLabel : item.label, "navigation")}
+      </span>
       {item.page === "notes" && incoming > 0 && (
         <>
           <span className="nav-count" aria-hidden="true">

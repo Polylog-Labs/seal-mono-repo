@@ -73,8 +73,6 @@ export interface BalanceCardProps {
   ratesLoading?: boolean;
   unavailable?: boolean;
   unavailableLabel?: string;
-  /** A failed first sync needs a retry in reach of the missing balance. */
-  unavailableAction?: ReactNode;
   /** No account is open: the card keeps its layout, with a lock for figures. */
   locked?: boolean;
   /** Opens or unlocks the account from the locked balance. */
@@ -282,7 +280,7 @@ export function BalanceCard(props: BalanceCardProps) {
               width={84}
               height={84}
             />
-            <h2>{t("Save, swap and send privately")}</h2>
+            <h2>{t("Save, swap, and send privately")}</h2>
           </>
         ) : (
           (account ?? (
@@ -391,10 +389,9 @@ export function BalanceCard(props: BalanceCardProps) {
         )}
       </div>
       {firstVisit && <LegalLinks />}
-      {props.unavailableAction ||
-        (!compact && (
-          <DesktopBalanceSummary {...props} rate={rate} daily={daily} />
-        ))}
+      {!compact && (
+        <DesktopBalanceSummary {...props} rate={rate} daily={daily} />
+      )}
     </section>
   );
 }

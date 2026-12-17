@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./fixtures/test";
 import mock from "../test-support/fork-deployment.ts";
-import { installPool } from "./fixtures/seal-pool";
+import { servePool } from "./fixtures/seal-pool";
 
 const ADDRESS = "0x04e700000000000000000000000000000000c8c6";
 
@@ -76,7 +76,8 @@ test("several browser wallets (Brave): Connect asks which one, then connects it"
     ["Brave Wallet", "com.brave.wallet"],
     ["MetaMask", "io.metamask"],
   ]);
-  await installPool(page, mock);
+  await servePool(page, mock);
+  await page.goto("/?page=notes");
   const header = page.getByRole("banner");
   await header.getByRole("button", { name: "Connect wallet" }).click();
   const menu = page.getByRole("menu", { name: "Choose a wallet" });
@@ -100,10 +101,11 @@ test("connecting a wallet keeps the page in place: the pill says Connecting…, 
   page,
 }) => {
   await wallets(page, [["MetaMask", "io.metamask"]], 1500);
-  await installPool(page, mock);
+  await servePool(page, mock);
+  await page.goto("/?page=notes");
   const header = page.getByRole("banner");
-  const sections = page.locator("main :is(.balance-card, .account-intro)");
-  await expect(sections).toHaveCount(2);
+  const sections = page.locator(".transfers-page");
+  await expect(sections).toHaveCount(1);
   const layout = () =>
     sections.evaluateAll((cards) =>
       cards.map((card) => {
@@ -119,14 +121,14 @@ test("connecting a wallet keeps the page in place: the pill says Connecting…, 
   await expect(
     header.getByRole("button", { name: "Connecting…" }),
   ).toBeDisabled();
-  await expect(sections).toHaveCount(2);
+  await expect(sections).toHaveCount(1);
   expect(await layout()).toEqual(before);
   await expect(
     header.getByRole("button", { name: /^MetaMask · 0x04e7…/i }),
   ).toBeVisible();
   expect(await page.evaluate(() => (window as any).__opened)).toEqual([]);
   expect(await page.evaluate(() => sessionStorage.getItem("loads"))).toBe("1");
-  await expect(sections).toHaveCount(2);
+  await expect(sections).toHaveCount(1);
   expect(await layout()).toEqual(before);
 });
 
@@ -134,7 +136,8 @@ test("a disconnected browser wallet can reconnect from the phone header", async 
   page,
 }) => {
   await wallets(page, [["MetaMask", "io.metamask"]]);
-  await installPool(page, mock);
+  await servePool(page, mock);
+  await page.goto("/?page=notes");
   const header = page.getByRole("banner");
   const connect = header.getByRole("button", { name: "Connect wallet" });
   const connected = header.getByRole("button", {
@@ -158,7 +161,8 @@ test("the wallet chooser closes with Escape and connects nothing", async ({
     ["Brave Wallet", "com.brave.wallet"],
     ["MetaMask", "io.metamask"],
   ]);
-  await installPool(page, mock);
+  await servePool(page, mock);
+  await page.goto("/?page=notes");
   const trigger = page
     .getByRole("banner")
     .getByRole("button", { name: "Connect wallet" });

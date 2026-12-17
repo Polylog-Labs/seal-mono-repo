@@ -116,6 +116,13 @@ export async function fundedSealPool(
       const [position] = coder.decode(["uint256"], args);
       return position >> 160n ? uint(vault.supply) : undefined;
     }
+    if (at === pool && method === selector("aavePool()"))
+      return coder.encode(["address"], [aavePool]);
+    if (
+      at === aavePool &&
+      method === selector("getReserveNormalizedIncome(address)")
+    )
+      return uint(10n ** 27n);
     if (at === pool && method === selector("aTokenOf(address)"))
       return coder.encode(["address"], [aToken]);
     if (at === aToken && method === selector("balanceOf(address)"))

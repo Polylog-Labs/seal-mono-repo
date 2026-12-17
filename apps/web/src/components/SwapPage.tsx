@@ -16,7 +16,7 @@ import { useUsdPrices } from "../prices";
 import { readSwapEstimate } from "../swap-estimate";
 import { formatSwapAmount, maxPoolSwapAmount } from "../swap-amount";
 import { formatUnits } from "ethers/utils";
-import { SwapTicket } from "./SwapTicket";
+import { PrivateQuotesTab, SwapTicket } from "./SwapTicket";
 import { canEarn } from "../swap-asset";
 import { useEarnOnSwap } from "../use-earn-preference";
 import { LimitPricePanel } from "./trade/LimitPricePanel";
@@ -392,17 +392,14 @@ export function SwapPage({
             {t("Limit")}
           </button>
           {privateQuotes && (
-            <button
-              type="button"
-              aria-pressed={kind === "rfq"}
+            <PrivateQuotesTab
+              active={kind === "rfq"}
               disabled={disabled}
               onClick={() => {
                 setSettings(false);
                 setKind("rfq");
               }}
-            >
-              {t("Private quotes")}
-            </button>
+            />
           )}
         </div>
       }

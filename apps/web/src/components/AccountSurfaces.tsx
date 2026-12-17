@@ -1,3 +1,4 @@
+import { LegalLinks } from "./LegalLinks";
 import { CloseLabel } from "./CloseLabel";
 import { useId, useState, type ReactNode } from "react";
 import {
@@ -10,6 +11,7 @@ import {
   ExternalLink,
   FlaskConical,
   KeyRound,
+  RotateCcw,
   Lock,
   ShieldCheck,
   TrendingUp,
@@ -113,14 +115,58 @@ export function AccountWelcome({
   );
 }
 
-/** Use the network switcher's normal disconnect and history handling. */
+export function AccountSignup({
+  disabled,
+  open,
+}: {
+  disabled: boolean;
+  open: (panel: "create" | "restore") => void;
+}) {
+  return (
+    <section className="account-signup" aria-labelledby="signup-title">
+      <div className="signup-brand">
+        <img
+          src="/illustrations/seal-privacy.webp"
+          alt=""
+          width="74"
+          height="74"
+        />
+        <span>
+          seal<span className="brand-dot">.</span>
+        </span>
+      </div>
+      <h1 id="signup-title">{t("Save, swap, and send privately")}</h1>
+      <div className="signup-actions">
+        <button
+          type="button"
+          className="signup-create"
+          disabled={disabled}
+          onClick={() => open("create")}
+        >
+          {t("Create account")} <ArrowRight size={18} aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="signup-restore"
+          disabled={disabled}
+          onClick={() => open("restore")}
+        >
+          <RotateCcw size={17} aria-hidden="true" /> {t("Restore account")}
+        </button>
+      </div>
+      <SandboxSwitch placement="signup" disabled={disabled} />
+      <LegalLinks />
+    </section>
+  );
+}
+
 /** Use only the networks this build offers. A demo-only build has no account to return to. */
 function SandboxSwitch({
   disabled,
   placement,
 }: {
   disabled: boolean;
-  placement: "welcome" | "account" | "sandbox";
+  placement: "welcome" | "signup" | "account" | "sandbox";
 }) {
   const deployments = useDeployments();
   const [switching, setSwitching] = useState(false);
@@ -157,7 +203,17 @@ function SandboxSwitch({
   };
   return (
     <>
-      {placement === "welcome" ? (
+      {placement === "signup" ? (
+        <>
+          <button type="button" className="signup-sandbox" {...action}>
+            <CirclePlay size={18} aria-hidden="true" />
+            {t("Try sandbox mode")}
+          </button>
+          <span hidden id={description}>
+            {detail}
+          </span>
+        </>
+      ) : placement === "welcome" ? (
         <button
           className="try-sandbox"
           type="button"

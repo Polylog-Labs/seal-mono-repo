@@ -276,20 +276,22 @@ export function RestoreAccountFlow({
             );
           }}
         >
-          <span className="account-step-icon">
-            <KeyRound size={22} />
-          </span>
-          <p className="account-lede">
-            {touchDevice()
-              ? t(
-                  "Choose your recovery file, or type your 24 recovery words. They are read on this device only.",
-                )
-              : t(
-                  "Drop your recovery file here, or type your 24 recovery words. They are read on this device only.",
-                )}
-          </p>
+          <div className="restore-instructions">
+            <span className="account-step-icon">
+              <KeyRound size={22} />
+            </span>
+            <p className="account-lede">
+              {touchDevice()
+                ? t(
+                    "Choose your recovery file, or type your 24 recovery words. They are read on this device only.",
+                  )
+                : t(
+                    "Drop your recovery file here, or type your 24 recovery words. They are read on this device only.",
+                  )}
+            </p>
+          </div>
           {typing ? (
-            <label className="field">
+            <label className="field recovery-phrase-field">
               <span>{t("Your 24 recovery words, in order")}</span>
               <textarea
                 rows={4}

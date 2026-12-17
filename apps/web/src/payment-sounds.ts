@@ -1,10 +1,18 @@
 import { useEffect, useState } from "react";
+import type { ListedOrder } from "./order-history";
+import successSound from "./action-success.mp3";
 
 const preferenceKey = "seal:payment-sounds";
 let memoryPreference = true;
 let context: AudioContext | undefined;
-let implementation: Promise<typeof import("./sound-synthesis")> | undefined;
-export type PaymentSound = "received" | "sent";
+let recording: Promise<AudioBuffer> | undefined;
+let playing: AudioBufferSourceNode | undefined;
+
+async function loadRecording(audio: AudioContext) {
+  const response = await fetch(successSound);
+  if (!response.ok) throw new Error("Could not load the notification sound");
+  return audio.decodeAudioData(await response.arrayBuffer());
+}
 
 export function soundsEnabled() {
   try {
@@ -14,18 +22,19 @@ export function soundsEnabled() {
   }
 }
 
-/** Call during a tap/key event. No audio implementation or media loads at boot. */
+/** Call during a tap/key event. The bundled recording loads once, after a gesture. */
 export function preparePaymentSounds() {
   if (!soundsEnabled()) return;
   try {
     context ??= new AudioContext();
-    implementation ??= import("./sound-synthesis").catch((error) => {
-      implementation = undefined;
-      throw error;
-    });
-    void implementation.catch(() => {});
+    if (!recording) {
+      recording = loadRecording(context);
+      void recording.catch(() => {
+        recording = undefined;
+      });
+    }
     // A chime a sync found while sound wasn't allowed yet plays now, once.
-    if (context.state === "suspended")
+    if (context.state !== "running")
       void context
         .resume()
         .then(() => arrivals.release())
@@ -36,14 +45,24 @@ export function preparePaymentSounds() {
   }
 }
 
-export function playPaymentSound(sound: PaymentSound) {
-  if (!soundsEnabled() || !context || !implementation || document.hidden)
-    return;
+export function playPaymentSound() {
+  if (!soundsEnabled() || !context || !recording || document.hidden) return;
   const audio = context;
-  void implementation
-    .then(({ play }) => {
-      if (soundsEnabled() && audio.state === "running" && !document.hidden)
-        play(audio, sound);
+  void recording
+    .then((buffer) => {
+      if (!soundsEnabled() || audio.state !== "running" || document.hidden)
+        return;
+      // A batch can finish several payments in a single tick. Play one clear cue.
+      if (playing) return;
+      const source = audio.createBufferSource();
+      source.buffer = buffer;
+      source.connect(audio.destination);
+      source.onended = () => {
+        source.disconnect();
+        playing = undefined;
+      };
+      source.start();
+      playing = source;
     })
     .catch(() => {});
 }
@@ -58,11 +77,14 @@ export function usePaymentSounds() {
     window.addEventListener("pointerdown", prepare, {
       passive: true,
     });
+    // Touchscreens may withhold user activation until the finger lifts.
+    window.addEventListener("pointerup", prepare);
     window.addEventListener("keydown", prepare);
     return () => {
       window.removeEventListener("storage", update);
       window.removeEventListener("seal:sound-preference", update);
       window.removeEventListener("pointerdown", prepare);
+      window.removeEventListener("pointerup", prepare);
       window.removeEventListener("keydown", prepare);
     };
   }, []);
@@ -78,8 +100,32 @@ export function usePaymentSounds() {
       setEnabled(next);
       window.dispatchEvent(new Event("seal:sound-preference"));
       if (next) preparePaymentSounds();
+      else playing?.stop();
     },
   };
+}
+
+/** Follow only orders opened in this session. Re-reading old fills stays silent. */
+export class OrderFillChime {
+  private readonly pending = new Set<string>();
+
+  published(id: string) {
+    this.pending.add(id.toLowerCase());
+  }
+
+  update(rows: readonly Pick<ListedOrder, "id" | "status" | "fill">[]) {
+    let filled = false;
+    for (const row of rows) {
+      const id = row.id.toLowerCase();
+      if (row.fill || row.status === "filled") {
+        if (this.pending.delete(id)) filled = true;
+      } else if (row.status === "open") this.pending.add(id);
+      // A sync can see the note spent ("withdrawn") before the fill event arrives.
+      else if (row.status === "cancelled" || row.status === "expired")
+        this.pending.delete(id);
+    }
+    return filled;
+  }
 }
 
 /** Payments found within this long of the last chime are part of its burst: no second chime. */
@@ -133,10 +179,8 @@ export class ArrivalChime {
 const arrivals = new ArrivalChime({
   enabled: soundsEnabled,
   ready: () =>
-    context?.state === "running" &&
-    implementation !== undefined &&
-    !document.hidden,
-  play: () => playPaymentSound("received"),
+    context?.state === "running" && recording !== undefined && !document.hidden,
+  play: playPaymentSound,
   now: () => Date.now(),
 });
 

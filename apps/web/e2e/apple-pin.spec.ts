@@ -13,6 +13,51 @@ test.use({ trace: "off", screenshot: "off" });
 test.beforeEach(async ({ page }) => mockAppleBridge(page));
 
 test(
+  "signup keeps the iPhone keypad on the wave through PIN confirmation",
+  { tag: "@ios" },
+  async ({ page }) => {
+    await installPool(page, mock);
+    await accountSignup(page).click();
+    const dock = accountDock(page);
+    const keys = dock.locator(".pin-keys");
+    const wave = page.locator(".signup-wave");
+    await expect(wave).toBeVisible();
+    await expect(page.locator(".mobile-nav")).toHaveCount(0);
+    await expect(keys).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    for (const [width, height, top, bottom] of [
+      [320, 568, 20, 0],
+      [393, 852, 54, 34],
+      [440, 956, 62, 34],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await page.evaluate(
+        ([top, bottom]) => {
+          const style = document.documentElement.style;
+          style.setProperty("--safe-top", top + "px");
+          style.setProperty("--safe-bottom", bottom + "px");
+        },
+        [top, bottom],
+      );
+      await expect(keys).toBeInViewport({ ratio: 1 });
+      const initial = (await keys.boundingBox())!;
+      expect(initial.y + initial.height).toBeLessThan(height - bottom);
+      await enterPin(dock);
+      await expect(
+        dock.getByRole("heading", { name: "Confirm your PIN" }),
+      ).toBeVisible();
+      await expect(wave).toBeVisible();
+      expect(await keys.boundingBox()).toEqual(initial);
+      await dock.getByRole("button", { name: "Start over" }).click();
+      await expect(
+        dock.getByRole("heading", { name: "Create a six-digit PIN" }),
+      ).toBeVisible();
+      expect(await keys.boundingBox()).toEqual(initial);
+    }
+  },
+);
+
+test(
   "a recovery PDF replaces a forgotten PIN for the same account",
   { tag: "@ios" },
   async ({ page }) => {
