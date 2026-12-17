@@ -4,6 +4,7 @@ import type { PinSetup } from "../../pin-unlock";
 import { passkeyMethod } from "../../passkey-unlock";
 import { PasskeyIcon, usePasskeySupport } from "./PasskeyUnlock";
 import { PinPad } from "./PinPad";
+import { useHideOnBackground } from "./use-hide-on-background";
 
 /** Creation, restoration and a change in Settings all require a second entry. */
 export function SetPin({
@@ -19,6 +20,7 @@ export function SetPin({
 }) {
   const [first, setFirst] = useState("");
   const [mismatch, setMismatch] = useState(false);
+  useHideOnBackground(() => setFirst(""));
   const available = usePasskeySupport();
   const method = passkeyMethod();
   const [useBiometrics, setUseBiometrics] = useState(enableBiometrics);
@@ -32,6 +34,7 @@ export function SetPin({
   return (
     <div className="pin-setup">
       <PinPad
+        key={first ? "confirm" : "create"}
         title={first ? t("Confirm your PIN") : t("Create a six-digit PIN")}
         detail={
           first

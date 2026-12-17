@@ -20,6 +20,22 @@ test(
     const dock = accountDock(page);
     await accountSignup(page).click();
     await enterPin(dock);
+    await enterPin(dock, "12");
+    await dock.getByRole("button", { name: "Start over" }).click();
+    const filled = dock.locator(".pin-dots [data-filled]");
+    await expect(filled).toHaveCount(0);
+    await enterPin(dock);
+    await enterPin(dock, "34");
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new PageTransitionEvent("pagehide", { persisted: true }),
+      );
+    });
+    await expect(filled).toHaveCount(0);
+    await expect(
+      dock.getByRole("heading", { name: "Create a six-digit PIN" }),
+    ).toBeVisible();
+    await enterPin(dock);
     await enterPin(dock, "123456");
     await expect(dock.getByRole("alert")).toContainText("didn’t match");
     await confirmPin(dock);

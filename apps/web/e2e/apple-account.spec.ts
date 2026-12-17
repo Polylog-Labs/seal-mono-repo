@@ -337,6 +337,14 @@ for (const method of ["Face ID", "PIN"]) {
           dock.getByRole("button", { name: "Unlock with Face ID" }),
         ).toBeEnabled();
       }
+      // Automatic unlock can open before Overview paints its first frame.
+      // Visit the locked card explicitly to measure its visible layout.
+      await dock.getByRole("button", { name: "Back", exact: true }).click();
+      await expect(html).toHaveAttribute("data-locked-card", "1");
+      await page
+        .getByRole("button", { name: "Unlock account", exact: true })
+        .click();
+      if (biometric) await expect(html).toHaveAttribute("data-prompts", "2");
       await enterPin(dock);
       await expect(dock).toBeHidden();
       await expect(page.getByTestId("private-balance")).toContainText("$0");

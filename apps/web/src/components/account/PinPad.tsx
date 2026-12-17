@@ -1,6 +1,7 @@
 import { Delete } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { t } from "../../../../shared/i18n/core";
+import { useHideOnBackground } from "./use-hide-on-background";
 import "./pin-pad.css";
 
 const digits = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
@@ -23,6 +24,7 @@ export function PinPad({
   error?: string;
 }) {
   const [value, setValue] = useState("");
+  useHideOnBackground(() => setValue(""));
   function type(key: string) {
     if (disabled) return;
     if (key === "Backspace") return setValue(value.slice(0, -1));

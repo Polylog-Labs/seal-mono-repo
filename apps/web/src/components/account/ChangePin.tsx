@@ -12,6 +12,7 @@ import { Working } from "./AccountFlowParts";
 import { SecretField } from "./PasswordFields";
 import { PinPad } from "./PinPad";
 import { SetPin } from "./SetPin";
+import { useHideOnBackground } from "./use-hide-on-background";
 
 /** Existing installs retain their current method until a verified replacement commits. */
 export function ChangePin({
@@ -25,6 +26,7 @@ export function ChangePin({
 }) {
   const [record, setRecord] = useState<AccessRecord>();
   const [current, setCurrent] = useState("");
+  useHideOnBackground(() => setCurrent(""));
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
