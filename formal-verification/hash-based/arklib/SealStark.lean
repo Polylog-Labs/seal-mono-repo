@@ -62,6 +62,7 @@ import SealStark.SettlementInputs
 import SealStark.AcceptedStatements
 import SealStark.OrdinaryNullifier
 import SealStark.EmptyLeaf
+import SealStark.NoteBinding
 import SealStark.ProverCoins
 import SealStark.ProverSampling
 import SealStark.TraceRows
