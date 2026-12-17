@@ -134,6 +134,34 @@ fn fresh_testnet_initializes_the_pool_without_an_existing_relayer() {
     for field in ["feePrecommitment", "feeViewingPublicKey"] {
         assert!(config.get(field).is_none(), "{field}");
     }
+    // The operator dashboard can verify fee openings using this private file alone.
+    let exported = Command::new(env!("CARGO_BIN_EXE_seal-intent-service"))
+        .args(["--env", ".env", "export-fees", "fees.json"])
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        exported.status.success(),
+        "Fee export failed: {}",
+        String::from_utf8_lossy(&exported.stderr)
+    );
+    let contents = fs::read_to_string(root.join("fees.json")).unwrap();
+    assert_eq!(
+        fs::metadata(root.join("fees.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    assert!(!contents.contains(&values["SEAL_FEE_SPEND_KEY"]));
+    let fees: Value = serde_json::from_str(&contents).unwrap();
+    assert_eq!(fees["chainId"], config["chainId"]);
+    assert_eq!(fees["pool"], pool);
+    assert_eq!(fees["executor"], config["executor"]);
+    assert_eq!(fees["feePublicKey"].as_str().unwrap().len(), 66);
+    assert!(fees["exportedAt"].as_u64().unwrap() > 1_000_000_000_000);
+    assert_eq!(fees["notes"], json!([]));
     // Without the seed nothing starts, and none is created.
     let text = String::from_utf8(saved.clone()).unwrap();
     let without: String = text

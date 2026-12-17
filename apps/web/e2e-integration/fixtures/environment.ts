@@ -12,6 +12,7 @@ export const environment = JSON.parse(
   readFileSync(process.env.SEAL_APP_INTEGRATION!, "utf8"),
 ) as {
   url: string;
+  directory: string;
   relayerUrl: string;
   executor: string;
   routeSolver: string;

@@ -163,7 +163,8 @@ test("more relayers are checked, added, kept and removed", async ({ page }) => {
   await expect(list).toContainText("Removed extra.example.test.");
 });
 
-for (const width of [1280, 390]) {
+// At 1021px and above the sidebar replaces the desktop More menu.
+for (const width of [1020, 390]) {
   test(`More opens the relayer directory at ${width}px, including a cached peer after an outage`, async ({
     page,
   }) => {
@@ -198,7 +199,8 @@ for (const width of [1280, 390]) {
           }),
     );
     await installPool(page, deployment);
-    await page.goto("/");
+    // The first-visit signup at / has no navigation. Open the wallet shell first.
+    await page.goto("/?page=settings");
     await expect
       .poll(() =>
         page.evaluate(() =>
@@ -228,7 +230,7 @@ for (const width of [1280, 390]) {
     expect(labels).toEqual(
       expect.arrayContaining(["Proof of funds", "Gas", "Relayers", "Status"]),
     );
-    if (width === 1280) {
+    if (width === 1020) {
       const cells = await menu.getByRole("button").evaluateAll((buttons) =>
         buttons.map((button) => {
           const { x, y } = button.getBoundingClientRect();
@@ -252,6 +254,9 @@ for (const width of [1280, 390]) {
     await menu.getByRole("button", { name: "Relayers" }).click();
     const table = page.getByRole("table", { name: "Public zkIntent relayers" });
     await expect(table.getByRole("row")).toHaveCount(3);
+    await expect(
+      page.getByRole("link", { name: "Relayer dashboard" }),
+    ).toHaveAttribute("href", "/maker");
     await expect(
       page.getByRole("link", { name: "Run your own relayer" }),
     ).toHaveAttribute(

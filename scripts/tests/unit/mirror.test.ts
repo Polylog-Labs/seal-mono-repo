@@ -48,6 +48,10 @@ test("mirrors serve the same pages and worker scripts as the hosted app", () => 
       "/app/",
       "/verify",
       "/verify/",
+      "/maker",
+      "/maker/",
+      "/stats",
+      "/stats/",
     ],
   );
   assert.ok(rewrites.every((r) => r.destination === "/index.html"));
@@ -83,7 +87,7 @@ test("mirrors serve the same pages and worker scripts as the hosted app", () => 
   );
   assert.equal(
     redirectsFile(rewrites),
-    "/testnet /index.html 200\n/testnet/ /index.html 200\n/sandbox /index.html 200\n/sandbox/ /index.html 200\n/app /index.html 200\n/app/ /index.html 200\n/verify /index.html 200\n/verify/ /index.html 200\n",
+    "/testnet /index.html 200\n/testnet/ /index.html 200\n/sandbox /index.html 200\n/sandbox/ /index.html 200\n/app /index.html 200\n/app/ /index.html 200\n/verify /index.html 200\n/verify/ /index.html 200\n/maker /index.html 200\n/maker/ /index.html 200\n/stats /index.html 200\n/stats/ /index.html 200\n",
   );
 });
 

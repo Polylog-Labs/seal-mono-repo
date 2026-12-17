@@ -33,6 +33,25 @@ seal-cli/target/release/seal --config deployment.json --db wallet.json --key-fil
 
 Keep the wallet file and its signing key backed up. The words alone cannot recover a maker payment. [Check recovery from an encrypted export](../../seal-cli/README.md#recover-a-maker-payment) before using the account for live fills.
 
+## Check balances and RFQ fills
+
+Open the [relayer dashboard](https://app.sealpool.app/maker) on a trusted device. Check the network and pool before importing. The relayer's public status and the private maker account are independent. Selecting a relayer does not grant access to its maker.
+
+1. On the maker host, use the same deployment, database and key file as the running maker. Choose a fresh output path.
+
+   ```sh
+   seal --config deployment.json --db wallet.json --key-file account.key account export maker-account.json
+   ```
+
+2. Select **Import maker account** and open the encrypted `maker-account.json` with the maker's recovery file or its 24 words. Keep the database and signing key on the host. Anyone with the words can spend funds. Only enter them in a trusted build of the app.
+3. Check the block number and export time. Balances include unspent notes, with reserved amounts called out separately. Aave positions show shares and, when the pool totals are available, their estimated token value at that block. **RFQ fills** shows the maker's payment after change and the payment received, matched to the settlement on the configured RFQ adapter.
+
+The dashboard reads the export locally. It never imports into the wallet or sends the file, words or private amounts to the relayer. It reads public pool history and position totals from the configured RPC. Opening a transaction link tells the explorer which public transaction you selected.
+
+After trading, refresh the pool history and import a new export. Use **Clear private data** to close the private view. Reloading, leaving the page or reaching the wallet's inactivity timeout also clears it. Protect the exports on disk separately.
+
+Relayer fees have a [separate export](../operations/SIMPLE_RELAYER.md#fee-history). The maker's trading spread is outside the relayer fee total.
+
 ## Ethereum USDC and USDT
 
 Use [the stablecoin maker profile](../../config/maker.usdc-usdt.ethereum.json) for both directions between the Ethereum launch pool's USDC and USDT Aave positions. It pays from private inventory. It needs no DEX account or API key. The [public filler](../operations/SIMPLE_RELAYER.md#solver) is a separate role and can run on the same relayer.

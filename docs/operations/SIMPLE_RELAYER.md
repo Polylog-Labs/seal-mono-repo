@@ -141,6 +141,22 @@ to twelve seconds before the signed deadline while the host clock still allows a
 seconds. The test calls the pool with the actual transfer proof and requires the relayer to
 return HTTP 422 without recording the intent or using an executor nonce.
 
+### Fee history
+
+The [relayer dashboard](https://app.sealpool.app/maker) shows public health, the executor's ETH balance, maker status and open quote count when the relayer reports them. Use **Change relayer** to select a relayer URL, or enter the executor address to read fees while the service is offline. This choice applies only to the dashboard.
+
+**Fees earned** groups gross fees by UTC day and asset. Pick seven days, thirty days or the full history. Longer histories combine adjacent days. Select a bar to see its dates and exact total. Public fees include pool payouts to the executor, sponsored deposits, deposit address sweeps and rescues of listed assets. Gas costs and RFQ spreads are excluded.
+
+To include private transfer and consolidation fees, run this on the relayer host with its private environment and a new output path.
+
+```sh
+seal-intent-service --env .env export-fees fees.json
+```
+
+Choose **Import fee notes** and open `fees.json`. Keep this file private. It contains fee note openings along with the network, pool, executor, fee public key and export time. Re-export with the current service if an older file lacks those fields. Keep the environment and fee spending key on the host.
+
+The dashboard rebuilds commitments locally and counts a fee when it matches the third output of a settled pool transaction. Unmatched notes are excluded. Claiming a fee later does not subtract it from earnings. Idle note shares and public payouts in the same token add together. Aave fee notes are reported separately in shares. Refresh and import a new file to include later fees. For private inventory and fills, [import the maker account](../guides/MAKER.md#check-balances-and-rfq-fills).
+
 ## Running on a fresh host
 
 `make init` and `make run` prepare the host before they build. On a new VPS

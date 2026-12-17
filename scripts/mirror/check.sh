@@ -63,6 +63,8 @@ check_wasm() {
 check / index.html
 check /app index.html
 check /verify index.html
+check /maker index.html
+check /stats index.html
 wasm=("$site"/prover/*/pkg/seal_wasm_bg.wasm)
 [[ ${#wasm[@]} = 1 && -f ${wasm[0]} ]] || { echo "Expected one browser prover." >&2; exit 1; }
 prover=${wasm[0]%/pkg/seal_wasm_bg.wasm}

@@ -19,8 +19,8 @@ function address(value: unknown): string | undefined {
     : undefined;
 }
 
-export async function relayBookHealth(
-  config: Config,
+async function readRelayHealth(
+  config: Pick<Config, "chainId" | "pool">,
   url: string,
   signal: AbortSignal,
 ) {
@@ -38,6 +38,46 @@ export async function relayBookHealth(
     address(health.pool) !== config.pool.toLowerCase()
   )
     throw new Error("Different deployment");
+  return health;
+}
+
+/** Only the operational fields of the public health response belong on /maker.
+ * Private inventory always comes from the operator's account file. */
+export async function operatorHealth(
+  config: Pick<Config, "chainId" | "pool">,
+  url: string,
+  signal: AbortSignal,
+) {
+  const health = await readRelayHealth(config, url, signal);
+  const executor = address(health.executor?.address);
+  if (!executor) throw new Error("Missing executor");
+  const balance = health.executor.balanceEth;
+  const quotes = health.maker?.openQuotes;
+  return {
+    executor,
+    live: health.ok === true,
+    paused: health.signingPaused === true,
+    funding: health.executor.fundingRequired === true,
+    gas:
+      typeof balance === "string" && /^\d{1,60}(\.\d{1,18})?$/.test(balance)
+        ? balance
+        : undefined,
+    paper: health.maker?.paper === true,
+    maker:
+      typeof health.maker?.state === "string"
+        ? String(health.maker.state)
+        : undefined,
+    quotes:
+      Number.isSafeInteger(quotes) && quotes >= 0 ? Number(quotes) : undefined,
+  };
+}
+
+export async function relayBookHealth(
+  config: Config,
+  url: string,
+  signal: AbortSignal,
+) {
+  const health = await readRelayHealth(config, url, signal);
   const open = health.book?.open;
   const contract = address(health.solver?.contract);
   const filler = address(health.solver?.address);

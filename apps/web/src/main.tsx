@@ -51,6 +51,15 @@ const VerifyStatementPage = React.lazy(
   () => import("./components/VerifyStatementPage"),
 );
 const verifying = /^\/verify\/?$/.test(location.pathname);
+// Public pool stats and the local operator view both run outside the wallet session.
+const MakerPage =
+  import.meta.env.VITE_SHELL === "web" && /^\/maker\/?$/.test(location.pathname)
+    ? React.lazy(() => import("./dashboard/MakerPage"))
+    : null;
+const StatsPage =
+  import.meta.env.VITE_SHELL === "web" && /^\/stats\/?$/.test(location.pathname)
+    ? React.lazy(() => import("./dashboard/StatsPage"))
+    : null;
 // The public dispenser is a separate page. It never starts the wallet, and
 // native, sandbox-only and mainnet builds omit the page and its worker.
 const DispenserPage =
@@ -62,15 +71,14 @@ const DispenserPage =
 /** Renders everything again in a newly chosen language, keeping all state. */
 function App() {
   useLocale();
-  if (DispenserPage)
-    return (
-      <React.Suspense fallback={null}>
-        <DispenserPage />
-      </React.Suspense>
-    );
-  return verifying ? (
+  const Page =
+    MakerPage ??
+    StatsPage ??
+    DispenserPage ??
+    (verifying ? VerifyStatementPage : null);
+  return Page ? (
     <React.Suspense fallback={null}>
-      <VerifyStatementPage />
+      <Page />
     </React.Suspense>
   ) : (
     <Bootstrap />
