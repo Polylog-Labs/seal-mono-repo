@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { defineConfig, devices } from "@playwright/test";
+import { isAddress, ZeroAddress } from "ethers";
 
 /**
  * The hash-based app's core flows in the real UI against a running `just dev-fork --maker off`:
@@ -31,6 +32,8 @@ const url = String(stack.webUrl).replace(/\/$/, "");
 if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(url))
   throw new Error("The fork specs run only against a local web app.");
 if (!config.sealPool) throw new Error("This fork has no hash-based pool.");
+if (!isAddress(stack.executor) || stack.executor === ZeroAddress)
+  throw new Error("Restart `just dev-fork` to get the local relayer executor.");
 const environment = resolve(directory, "app-ui-fork.json");
 writeFileSync(
   environment,
@@ -39,8 +42,7 @@ writeFileSync(
       url,
       rpcUrl: stack.rpcUrl,
       relayerUrl: stack.relayerUrl,
-      executor: "0x0000000000000000000000000000000000000000",
-      reserve: "0x0000000000000000000000000000000000000000",
+      executor: stack.executor,
       directory,
       routeSolver: config.sealPool.routeSolver,
       maker: stack.maker,

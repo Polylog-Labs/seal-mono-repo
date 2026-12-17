@@ -652,6 +652,7 @@ export async function startForkEnvironment(
       forkHash,
       rpcUrl,
       relayerUrl: service.url,
+      executor: service.runtime.executor,
       webUrl: webPort ? `http://127.0.0.1:${webPort}/` : undefined,
       chainId,
       pool: poolAddress,
