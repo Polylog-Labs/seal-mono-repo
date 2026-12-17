@@ -12,7 +12,11 @@ Test tokens have no real value.
   then paste the new link into the dispenser. Review the amount and
   consent to public distribution. The relayer receives the payment code.
   Never paste a wallet backup or a private key.
-  Finalization can take several minutes. Retry with the same link if necessary.
+  The relayer can take several minutes to see a confirmed payment in its
+  finalized history. After you choose **Donate link**, keep the tab open.
+  If the relayer is still waiting for the transfer, the page retries once a
+  minute for up to 30 minutes. Choose **Stop**, uncheck consent, edit the
+  link or leave Donate to cancel retries.
 - **Receive** runs a short puzzle locally when you choose **Get a payment link**.
   The tab keeps a random receipt in session storage. If the response gets lost,
   refresh the same tab to recover the assignment. **Forget link** removes the
