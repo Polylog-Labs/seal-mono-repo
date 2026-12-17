@@ -70,9 +70,10 @@ made natively instead of in WebAssembly.
   Locking the account or returning to the app does not prompt again. On Mac, Touch ID waits
   until you choose Unlock or an action that requires the account. Both apps wait for WebKit
   to lay out the first screen, with a seven-second fallback if the bridge doesn't answer.
-- **iPhone navigation.** The app uses native Liquid Glass tabs on iOS 26 and later and a system
-  blur on older versions. A web fallback covers startup. The header fades into the scroll area
-  and honors Reduce Transparency.
+- **iPhone navigation.** Apple’s standard `UITabBar` reports its height to the page so the last
+  control stays above the bar and home indicator. Web tabs cover startup and remain available
+  if the native bar is unavailable. The header fades into the scroll area and honors Reduce
+  Transparency.
 - **Sharing payments.** On iPhone, use the system share sheet. On Mac, choose Share payment file
   for AirDrop, Mail, an installed sharing extension, or Save. The Mac receipt also offers Telegram
   when the desktop client is available. It opens a recipient chooser with the address payment link.

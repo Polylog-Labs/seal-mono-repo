@@ -61,7 +61,7 @@ test("the phone tab bar keeps its platform inset before and after scrolling @pho
   await expect(tabs).toBeVisible();
   const ios = info.project.name === "iPhone";
   if (ios) {
-    // WebKit falls back to the same capsule until UIKit acknowledges the bar.
+    // The web fallback remains usable while waiting for UIKit.
     const shape = await tabs.evaluate((el) => {
       const box = el.getBoundingClientRect();
       return {

@@ -14,6 +14,7 @@
 		3AD15045A954B8C1D86C0AA0 /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4B1527B2600AD402E9BF9371 /* WebKit.framework */; };
 		421CD8705C4BBFF8449DB912 /* MetalKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 47DA1A890FC2F79965E80459 /* MetalKit.framework */; };
 		432D8168CDDE7346EBD39B73 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = A54662DF2B9F9D1611EC522A /* LaunchScreen.storyboard */; };
+		52BD9FB6326495FE473D3A77 /* TabBarBridge.mm in Sources */ = {isa = PBXBuildFile; fileRef = 6E1269167FAA0AB418D6D24A /* TabBarBridge.mm */; };
 		53CF9965BB9E7DDD6FF8B056 /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 9EBCC03670EBAE8B02EB48BE /* libapp.a */; };
 		569E5BB97DD24421A9A6D16A /* assets in Resources */ = {isa = PBXBuildFile; fileRef = 203081DD0208A992CAA34A25 /* assets */; };
 		6D5087C719468E6E72466E67 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 116BAFFA6CAD3CDDCE4608FC /* Security.framework */; };
@@ -21,7 +22,6 @@
 		87F5117A7E43175E3BF6F0CF /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A76578F528DC16DAA1BEE00B /* UIKit.framework */; };
 		A658364D29ED1181FB81A053 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = C44EAED1242F30A52CBF159C /* PrivacyInfo.xcprivacy */; };
 		B0907EAACFCB21DFF8D1A458 /* SEALUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 003EF198B96A8952051FB12E /* SEALUITests.swift */; };
-		B6694D0324B7827404616336 /* GlassTabs.mm in Sources */ = {isa = PBXBuildFile; fileRef = 606FCFA4122D89B908524AC5 /* GlassTabs.mm */; };
 		B6AD21F049CAB7FA9C8D092C /* seal-build-inputs.json in Resources */ = {isa = PBXBuildFile; fileRef = 112F54006EBEEECFC03313F2 /* seal-build-inputs.json */; };
 		E382DE266F0969B82E8C62BF /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = D47516EF182CB27B70C6961E /* Assets.xcassets */; };
 /* End PBXBuildFile section */
@@ -48,18 +48,18 @@
 		47DA1A890FC2F79965E80459 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
 		4B1527B2600AD402E9BF9371 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		5F3A241F81AEB0A434FC057D /* smoke.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = smoke.js; sourceTree = "<group>"; };
-		606FCFA4122D89B908524AC5 /* GlassTabs.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = GlassTabs.mm; sourceTree = "<group>"; };
 		60DF920FA86681758060D5B3 /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
 		6A1C177D0B993C04E646A546 /* ru */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		6CBB06E0DAF085D2F387B719 /* main.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = main.mm; sourceTree = "<group>"; };
+		6E1269167FAA0AB418D6D24A /* TabBarBridge.mm */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.objcpp; path = TabBarBridge.mm; sourceTree = "<group>"; };
 		7B28438E9D46E9BDA0887586 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		81DA0B40FAF6609CF9DF88E0 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
 		8203BD8B26BD5CD1CD8B3FEF /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
+		84B57ED22F8A0A7F62E7A020 /* TabBarBridge.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = TabBarBridge.h; sourceTree = "<group>"; };
 		91F13AD1D6276B4B2252BADE /* ko */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ko; path = ko.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		92FD51E8CC7D363EE4137964 /* pt-BR */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "pt-BR"; path = "pt-BR.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		9EBCC03670EBAE8B02EB48BE /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
 		9EF96281EA83F3F14C1D8ADD /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
-		9FE532A4C708D7F09461E846 /* GlassTabs.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GlassTabs.h; sourceTree = "<group>"; };
 		A06D3CF0FA8C01DCB24A49F8 /* SEALUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = SEALUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A2D1579CCAB2DCE9C2622C81 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
 		A54662DF2B9F9D1611EC522A /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
@@ -129,9 +129,9 @@
 		62A7496287150CCCB4BFC833 /* seal-app */ = {
 			isa = PBXGroup;
 			children = (
-				9FE532A4C708D7F09461E846 /* GlassTabs.h */,
-				606FCFA4122D89B908524AC5 /* GlassTabs.mm */,
 				6CBB06E0DAF085D2F387B719 /* main.mm */,
+				84B57ED22F8A0A7F62E7A020 /* TabBarBridge.h */,
+				6E1269167FAA0AB418D6D24A /* TabBarBridge.mm */,
 				CB7BA619E298E661F0C2E81B /* bindings */,
 			);
 			path = "seal-app";
@@ -347,7 +347,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				B6694D0324B7827404616336 /* GlassTabs.mm in Sources */,
+				52BD9FB6326495FE473D3A77 /* TabBarBridge.mm in Sources */,
 				11FD4EE0AEF93736B7A1D3F9 /* main.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

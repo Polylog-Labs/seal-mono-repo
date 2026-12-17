@@ -1,9 +1,11 @@
 @media (max-width: 760px) {
   :root[data-native-os="ios"] {
     --tab-gap: max(12px, var(--safe-bottom) - 10px);
-    --mobile-nav-space: calc(72px + var(--tab-gap));
+    --mobile-nav-space: calc(
+      var(--ios-tab-height, 64px + var(--tab-gap)) + 8px
+    );
 
-    /* Match UIKit's footprint until the native bar acknowledges this page. */
+    /* Keep tabs usable while waiting for UIKit or if the bridge is unavailable. */
     & .app-shell .mobile-nav {
       inset: auto 16px var(--tab-gap);
       max-width: 500px;

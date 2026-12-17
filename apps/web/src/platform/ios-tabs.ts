@@ -1,7 +1,8 @@
 /** UIKit renders the controls. Keep the same navigation handlers, translation
  * and keyboard rules as the web shell, including its fallback when unavailable. */
 interface TabsHost {
-  postMessage(state: object): Promise<boolean>;
+  /** The native bar's height in points, or zero while hidden. */
+  postMessage(state: object): Promise<number>;
 }
 
 function tabsHost(): TabsHost | undefined {
@@ -15,19 +16,26 @@ export function syncIPhoneTabs(nav: HTMLElement) {
   const root = document.documentElement;
   const buttons = () => Array.from(nav.querySelectorAll("button"));
   let version = 0;
+  function setHeight(height: number) {
+    const shown = Number.isFinite(height) && height > 0;
+    nav.toggleAttribute("data-native-tabs", shown);
+    if (shown) root.style.setProperty("--ios-tab-height", `${height}px`);
+    else root.style.removeProperty("--ios-tab-height");
+  }
   function update() {
+    const request = ++version;
     const host = tabsHost();
-    if (!host) return;
+    if (!host) return setHeight(0);
     const list = buttons();
     const visible = nav.getClientRects().length && !nav.closest("[inert]");
     const selected = list.findIndex((button) =>
       button.classList.contains("active"),
     );
-    const request = ++version;
     const state = visible
       ? {
           tabs: list.map((button) => button.getAttribute("aria-label")),
           selected,
+          locked: nav.hasAttribute("data-locked"),
           dark: root.dataset.theme === "blue",
           badge: nav.querySelector(".nav-count")?.textContent,
           count: nav.querySelector("#incoming-mobile")?.textContent,
@@ -35,9 +43,9 @@ export function syncIPhoneTabs(nav: HTMLElement) {
       : {};
     void host
       .postMessage(state)
-      .catch(() => false)
-      .then((shown) => {
-        if (request === version) nav.toggleAttribute("data-native-tabs", shown);
+      .catch(() => 0)
+      .then((height) => {
+        if (request === version) setHeight(height);
       });
   }
   function tap(event: Event) {
@@ -45,6 +53,7 @@ export function syncIPhoneTabs(nav: HTMLElement) {
     if (
       nav.hasAttribute("data-native-tabs") &&
       !nav.closest("[inert]") &&
+      !nav.hasAttribute("data-locked") &&
       Number.isInteger(index)
     )
       buttons()[index]?.click();
@@ -54,7 +63,7 @@ export function syncIPhoneTabs(nav: HTMLElement) {
     subtree: true,
     childList: true,
     characterData: true,
-    attributeFilter: ["class", "aria-label", "inert"],
+    attributeFilter: ["class", "aria-label", "inert", "data-locked"],
   });
   observer.observe(root, { attributeFilter: ["data-theme", "data-keyboard"] });
   if (nav.parentElement)
@@ -63,7 +72,7 @@ export function syncIPhoneTabs(nav: HTMLElement) {
   size.observe(nav);
   function hide() {
     version++;
-    nav.removeAttribute("data-native-tabs");
+    setHeight(0);
     void tabsHost()
       ?.postMessage({})
       .catch(() => {});

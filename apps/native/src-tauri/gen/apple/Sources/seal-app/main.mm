@@ -1,5 +1,5 @@
 #include "bindings/bindings.h"
-#import "GlassTabs.h"
+#import "TabBarBridge.h"
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 
@@ -7,7 +7,7 @@
 // scrolling, bounce and gesture recognizers alone.
 static void hidePageIndicators(UIView *view) {
     if ([view isKindOfClass:WKWebView.class]) {
-        installGlassTabs((WKWebView *)view);
+        installTabBar((WKWebView *)view);
         UIScrollView *page = ((WKWebView *)view).scrollView;
         page.showsVerticalScrollIndicator = NO;
         page.showsHorizontalScrollIndicator = NO;

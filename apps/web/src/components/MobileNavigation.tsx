@@ -83,7 +83,12 @@ export function MobileNavigation({
   }
   return (
     <>
-      <nav ref={bar} className="mobile-nav" aria-label={t("Mobile navigation")}>
+      <nav
+        ref={bar}
+        className="mobile-nav"
+        aria-label={t("Mobile navigation")}
+        data-locked={locked || undefined}
+      >
         <div className="mobile-tabs">
           {primary.map((item) => {
             const label = say(
