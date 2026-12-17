@@ -1037,8 +1037,8 @@ non-symmetric 128-bit pattern and the maximum value.
 The Rust tests compare tagged and mixed inputs, the slot tree, representative leaf
 widths, quintic draws across a refill, new observations, witness checks and
 bit sampling against the native implementations. The vectors check
-implementation agreement. The remaining security arguments, the joint client
-privacy analysis in [ZK.md](ZK.md) and independent review remain open.
+implementation agreement. The remaining security arguments and the joint
+client privacy analysis in [ZK.md](ZK.md) remain open.
 
 ## 7. Against Plonky3's estimator
 

@@ -4,8 +4,8 @@ SealPool holds ETH and tokens in idle and Aave positions. A wallet proves
 that it can spend a note and that value is conserved. The pool checks the
 proof, records spent nullifiers and appends the new commitments.
 
-> The protocol has not completed independent review. Do not deposit real funds.
-> The [release checklist](../operations/MAINNET_RELEASE.md) lists the remaining decisions.
+> Use test assets on [Sepolia](../protocol/DEPLOYMENTS.md#sepolia). Do not deposit real funds.
+> See the [deployment guide](../operations/MAINNET_RELEASE.md#launch-decision) for release decisions.
 
 ## What you can do
 
