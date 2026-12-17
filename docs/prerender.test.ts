@@ -165,13 +165,74 @@ test("the solver payload and order terms in the spec match the SDK ABI", async (
   }
 });
 
-test("Sepolia guides match registered assets and lending modes", async () => {
-  const { sealPool } = JSON.parse(
+const { sealPool, chainId, relayerUrl } = JSON.parse(
+  await readFile(
+    new URL("../config/sepolia/testnet-config.json", import.meta.url),
+    "utf8",
+  ),
+);
+
+test("Sepolia deployment tables match the wallet and relayer", async () => {
+  const { rfqCalldata } = JSON.parse(
     await readFile(
-      new URL("../config/sepolia/testnet-config.json", import.meta.url),
+      new URL("../config/sepolia/relayer-pins.json", import.meta.url),
       "utf8",
     ),
   );
+  const deployment = await readFile(
+    new URL("protocol/DEPLOYMENTS.md", import.meta.url),
+    "utf8",
+  );
+  const tables = marked.lexer(deployment).filter((t) => t.type === "table");
+  const network = Object.fromEntries(
+    tables[0].rows.map(([label, value]) => [
+      label.text,
+      value.text.replaceAll("`", ""),
+    ]),
+  );
+  assert.equal(network["Chain ID"], String(chainId));
+  assert.equal(
+    network["Deployment block"],
+    sealPool.deploymentBlock.toLocaleString("en-US"),
+  );
+  assert.equal(network.Relayer, relayerUrl);
+  const contracts = tables
+    .filter((t) => t.header[0].text === "Contract")
+    .flatMap((t) =>
+      t.rows.map(([name, value]) => [
+        name.text.replaceAll("`", ""),
+        value.text.replaceAll("`", ""),
+      ]),
+    );
+  assert.equal(new Set(contracts.map(([name]) => name)).size, contracts.length);
+  assert.deepEqual(Object.fromEntries(contracts), {
+    SealPool: sealPool.pool,
+    "Hasher (Poseidon1)": sealPool.hasher,
+    "Transact verifier": sealPool.transactVerifier,
+    "Transact constraints": sealPool.transactStage,
+    "Consolidate verifier": sealPool.consolidateVerifier,
+    "Consolidate constraints": sealPool.consolidateStage,
+    BatchSettlement: sealPool.batchSettlement,
+    "Sixteen-slot root verifier": sealPool.aggregateVerifier,
+    "Pool manager": sealPool.poolManager,
+    "Intent adapter": sealPool.intentAdapter,
+    "RFQ adapter": sealPool.rfqAdapter,
+    "Deposit adapter (sponsored deposits)": sealPool.depositAdapter,
+    "Conversion adapter": sealPool.convertAdapter,
+    "Call adapter": sealPool.callAdapter,
+    "Route solver": sealPool.routeSolver,
+    "Deposit-address factory": sealPool.depositAddressFactory,
+    "Deposit-address implementation": sealPool.depositAddressImplementation,
+    "RFQ calldata": rfqCalldata,
+  });
+  assert.ok(
+    deployment.includes(
+      `https://sepolia.etherscan.io/address/${sealPool.aavePool}`,
+    ),
+  );
+});
+
+test("Sepolia guides match registered assets and lending modes", async () => {
   const assets = new Map();
   for (const { symbol, mode, token } of sealPool.positions) {
     if (!assets.has(symbol))

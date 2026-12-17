@@ -50,6 +50,12 @@ This checks request support only. Rehearse the actual payout with the operator's
 `gasHeadroomBps` setting. The default is 12,500, so a 19,770,340 estimate reaches
 the 24,000,000 ceiling. At 12,000 the same estimate gives 23,724,408.
 
+After settlement, run `just check-sepolia-batches "$from" "$to"` over a finalized
+range containing the batch. Use at most 50,000 blocks, starting at or after
+the [deployment block](../protocol/DEPLOYMENTS.md#sepolia). The command compares
+receipts and pool events across both configured providers. An empty range of
+settlements or a mismatch fails the check.
+
 ## Rehearse without a funded account
 
 Run `just test-sepolia-fork` from a clean checkout with the pinned tools and
