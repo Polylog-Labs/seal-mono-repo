@@ -315,7 +315,12 @@ for (const width of [390, 1440]) {
         ...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'),
       ].every((link) => link.sheet !== null),
     );
-    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    // The document can keep waiting for the held module. After layout,
+    // wait for the individual faces requested by the static page.
+    await card.evaluate((element) => element.getBoundingClientRect().width);
+    await page.waitForFunction(() =>
+      [...document.fonts].every((face) => face.status !== "loading"),
+    );
     const before = await card.boundingBox();
     const input = card.getByRole("textbox", { name: "Amount", exact: true });
     await input.fill("25.5");
