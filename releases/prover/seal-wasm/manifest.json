@@ -32,7 +32,7 @@
     "crates/Cargo.toml": "eb65a859fa72daff7791c86c2107e9eb8c475125ade577cb5aa022500d07ffd1",
     "crates/rust-toolchain.toml": "17638b9b334b9c88565e37e34374a6fcb1fe2985c503ddb63aed43b4cbdbbf95",
     "crates/seal-agg/Cargo.toml": "711f2fd7caf44998f529b22cecd9ec23b993af7f2d558d6e10fe584e38b26cce",
-    "crates/seal-agg/src/batch.rs": "e3ab9908bd9aefc0ffd5b16ee1ddfa4928a6d06af86758b6fffa291d0a5ac05a",
+    "crates/seal-agg/src/batch.rs": "ed48ce788e6b101637f71dfd6a07f3e96624000ebe1a0b4b422be86efc82ddc8",
     "crates/seal-agg/src/bin/batch-bench.rs": "30e7cfe09592b3ec53f27f13c6817cf287bd0528391fd989694302dbda7f1a13",
     "crates/seal-agg/src/cfg.rs": "06a6c151f357e04717e96d34e527587277015c8378108890760096580a6f8e1d",
     "crates/seal-agg/src/child.rs": "479ecdc1af9b0a0a136b5e2086b7597f33ba4ff03f4f76e0340df07ab53b2128",
