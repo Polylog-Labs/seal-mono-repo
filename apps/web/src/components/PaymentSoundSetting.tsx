@@ -12,7 +12,9 @@ export function PaymentSoundSetting() {
     <div className="setting-row payment-sound-setting">
       <div>
         <strong>{t("Payment sounds")}</strong>
-        <p>{t("A soft chime for received payments and a swoosh when sent.")}</p>
+        <p>
+          {t("Play a sound when a payment arrives or a transaction succeeds.")}
+        </p>
       </div>
       <div className="scanner-actions">
         <button
@@ -30,7 +32,7 @@ export function PaymentSoundSetting() {
           disabled={!enabled}
           onClick={() => {
             preparePaymentSounds();
-            playPaymentSound("received");
+            playPaymentSound();
           }}
         >
           {t("Preview sound")}

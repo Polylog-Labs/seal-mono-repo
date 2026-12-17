@@ -4,6 +4,7 @@ import { en, say, t } from "../../../shared/i18n/core";
 import { usePhonePage } from "../../../shared/use-phone-layout";
 import { registerDock } from "../dock";
 import { FirstFrame } from "../platform/FirstFrame";
+import { iPhoneApp } from "../platform/shell";
 import { useMacApp } from "../platform/use-mac-app";
 import type { Config } from "../types";
 import { useOnlineStatus } from "../use-online-status";
@@ -13,6 +14,7 @@ import { AppToolbar } from "./AppToolbar";
 import { BootScreen } from "./BootScreen";
 import { MobileNavigation } from "./MobileNavigation";
 import { PullToRefresh } from "./PullToRefresh";
+import { SignupWave } from "./SignupWave";
 import { ToolbarActions } from "./ToolbarActions";
 import type { Page } from "./navigation";
 import { useMacMenu } from "./use-mac-menu";
@@ -42,6 +44,7 @@ export function AppShell({
   pages,
   held: bootHeld = false,
   faceIdPending = false,
+  signup = false,
   onRefresh,
   onLock,
   children,
@@ -71,6 +74,7 @@ export function AppShell({
    * yet, so its sections appear together (useBootHold). */
   held?: boolean;
   faceIdPending?: boolean;
+  signup?: boolean;
   children: ReactNode;
 }) {
   const online = useOnlineStatus();
@@ -93,7 +97,14 @@ export function AppShell({
     depositAction,
   });
   const { destination, navigating, items, navigate } = nav;
-  useMacMenu({ mac, nav, held, navigationLocked, onLock, onRefresh });
+  useMacMenu({
+    mac,
+    nav,
+    held,
+    navigationLocked: navigationLocked || signup,
+    onLock,
+    onRefresh,
+  });
   // Inline order tickets own portals. They must receive fresh action state while
   // a review is open, including cancellation and confirmation/remount updates.
   return (
@@ -103,6 +114,7 @@ export function AppShell({
       data-sidebar={sidebar && collapsed ? "collapsed" : undefined}
       className={`app-shell ${sandbox ? "sandbox-shell" : ""}${held ? " app-shell-held" : ""}`}
     >
+      <SignupWave active={signup} />
       {faceIdPending ? (
         <div
           className="boot-screen boot-cover"
@@ -116,11 +128,13 @@ export function AppShell({
       ) : (
         <FirstFrame />
       )}
-      <a className="skip-link" href="#main-content">
-        {t("Skip to content")}
-      </a>
+      {!signup && (
+        <a className="skip-link" href="#main-content">
+          {t("Skip to content")}
+        </a>
+      )}
 
-      {sidebar && (
+      {!signup && sidebar && (
         <AppSidebar
           nav={nav}
           celebration={celebration}
@@ -129,27 +143,29 @@ export function AppShell({
         />
       )}
       <div className="main-column">
-        <AppToolbar
-          nav={nav}
-          config={config}
-          asset={asset}
-          celebration={celebration}
-          notifications={notifications}
-        >
-          <ToolbarActions
+        {!signup && (
+          <AppToolbar
             nav={nav}
             config={config}
-            online={online}
-            sandbox={sandbox}
-            environment={environment}
-            onDeposit={asset ? undefined : onDeposit}
-            depositAction={depositAction}
-            walletButton={walletButton}
+            asset={asset}
+            celebration={celebration}
             notifications={notifications}
-          />
-        </AppToolbar>
-        <div className="app-body">
-          {page === "overview" && !asset && onRefresh && (
+          >
+            <ToolbarActions
+              nav={nav}
+              config={config}
+              online={online}
+              sandbox={sandbox}
+              environment={environment}
+              onDeposit={asset ? undefined : onDeposit}
+              depositAction={depositAction}
+              walletButton={walletButton}
+              notifications={notifications}
+            />
+          </AppToolbar>
+        )}
+        <div className={signup ? "signup-layout" : "app-body"}>
+          {!signup && page === "overview" && !asset && onRefresh && (
             <PullToRefresh onRefresh={onRefresh} />
           )}
           <main id="main-content" aria-busy={navigating}>
@@ -173,24 +189,27 @@ export function AppShell({
             )}
             {children}
 
-            <AppFooter nav={nav} />
+            {!signup && <AppFooter nav={nav} />}
           </main>
           <aside
             ref={registerDock}
-            className="side-dock"
+            className={signup ? "signup-dock" : "side-dock"}
+            data-theme={signup && iPhoneApp() ? "blue" : undefined}
             aria-label={t("Details")}
           />
         </div>
       </div>
-      <MobileNavigation
-        ready={!held}
-        page={destination}
-        items={items}
-        incoming={incoming}
-        locked={navigationLocked}
-        navigate={navigate}
-        onNavigateIntent={onNavigateIntent}
-      />
+      {!signup && (
+        <MobileNavigation
+          ready={!held}
+          page={destination}
+          items={items}
+          incoming={incoming}
+          locked={navigationLocked}
+          navigate={navigate}
+          onNavigateIntent={onNavigateIntent}
+        />
+      )}
     </div>
   );
 }

@@ -62,14 +62,21 @@ export function mountPointerHighlight(
     current = target = restingAngle;
     host.style.removeProperty("--card-edge-angle");
   };
+  // Only paint the rim when the host can actually follow a pointer.
+  const syncMotion = () => {
+    reset();
+    host.toggleAttribute("data-pointer-highlight", motion.matches);
+  };
+  syncMotion();
   region.addEventListener("pointermove", move, { passive: true });
   region.addEventListener("pointerleave", leave);
-  motion.addEventListener("change", reset);
+  motion.addEventListener("change", syncMotion);
 
   return () => {
     reset();
     region.removeEventListener("pointermove", move);
     region.removeEventListener("pointerleave", leave);
-    motion.removeEventListener("change", reset);
+    motion.removeEventListener("change", syncMotion);
+    host.removeAttribute("data-pointer-highlight");
   };
 }

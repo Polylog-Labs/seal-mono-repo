@@ -575,8 +575,7 @@ export default function PreviewApp({
       await navigator.locks.request(`seal-demo:${accrualScope}`, commit);
     else commit();
     setCelebration(Date.now());
-    if (operation.kind === "send") playPaymentSound("sent");
-    if (operation.kind === "receive") playPaymentSound("received");
+    if (operation.kind !== "cancel") playPaymentSound();
     return true;
   }
   function combineDemoPosition(key: DemoPositionKey) {
@@ -588,6 +587,7 @@ export default function PreviewApp({
         key,
       ),
     });
+    playPaymentSound();
     notify(
       key.endsWith(":aave")
         ? en`Sandbox ${key.replace(":aave", "")} · Aave notes combined`
@@ -609,6 +609,7 @@ export default function PreviewApp({
       idleBalances: { ...current.idleBalances, [token]: next },
     });
     setAssetYield(undefined);
+    playPaymentSound();
     notify(
       earn
         ? en`Sandbox ${token} is earning through Aave`
@@ -1086,7 +1087,7 @@ export default function PreviewApp({
                   );
                   setAccount(next);
                   setCelebration(Date.now());
-                  playPaymentSound("received");
+                  playPaymentSound();
                 }}
               />
             )}

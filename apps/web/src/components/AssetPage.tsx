@@ -15,6 +15,7 @@ import { blendedAssetApy, dailyAssetEarnings } from "../asset-yield";
 import { formatTokenAmount, formatTokenNumber } from "../token-amount";
 import type { TokenSymbol } from "../types";
 import { appShell } from "../platform/shell";
+import { FlowingBackground } from "./FlowingBackground";
 import { TokenBadge } from "./TokenBadge";
 import { yieldActionTitle } from "./AssetYield";
 import "./asset-page.css";
@@ -135,6 +136,7 @@ export function AssetPage({
   return (
     <section className="asset-page" aria-labelledby="asset-name">
       <div className="asset-page-summary">
+        <FlowingBackground />
         <div className="asset-page-identity">
           <TokenBadge symbol={symbol} />
           <div>

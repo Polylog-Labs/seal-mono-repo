@@ -33,6 +33,7 @@
     overflow-wrap: anywhere;
   }
   :is(
+      .account-signup,
       .balance-welcome,
       .earning-status,
       .legal-links,
@@ -79,6 +80,7 @@
   :is(
       .account-flow,
       .account-intro,
+      .account-signup,
       .balance-welcome,
       .transfer-mode,
       .account-activity-filters

@@ -453,7 +453,7 @@ test("an account unlocked with a passkey moves to another tab without the passwo
 });
 
 for (const mobile of [true, false])
-  test(`the first visit offers signup on the balance card on ${mobile ? "iPhone" : "desktop"}`, async ({
+  test(`the first visit offers signup on ${mobile ? "iPhone" : "desktop"}`, async ({
     browser,
   }) => {
     const { defaultBrowserType: _, ...phone } = devices["iPhone 15"];
@@ -466,23 +466,23 @@ for (const mobile of [true, false])
       const page = await context.newPage();
       const platform = await authenticator(page);
       await installPool(page, mock);
-      const card = page.locator(".overview-top .balance-card");
-      const title = card.getByText("Open an account", { exact: true });
+      const card = page.locator(".account-signup");
       const start = card.getByRole("button", {
-        name: mobile ? "Get started" : "Create account",
+        name: "Create account",
+        exact: true,
+      });
+      const restore = card.getByRole("button", {
+        name: "Restore account",
         exact: true,
       });
       await expect(start).toBeVisible();
+      await expect(restore).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
-      const b = (await start.boundingBox())!;
-      if (mobile) {
-        const a = (await title.boundingBox())!;
-        expect(b.x).toBeGreaterThan(a.x + a.width);
-        expect(Math.abs(b.y + b.height / 2 - a.y - a.height / 2)).toBeLessThan(
-          2,
-        );
-      } else await expect(title).toHaveCount(0);
-      expect(b.height).toBeGreaterThanOrEqual(44);
+      const a = (await start.boundingBox())!;
+      const b = (await restore.boundingBox())!;
+      expect(Math.min(a.height, b.height)).toBeGreaterThanOrEqual(44);
+      expect(b.y).toBeGreaterThan(a.y + a.height);
+      expect(b.width).toBe(a.width);
       await shot(page, "welcome");
       if (mobile) {
         await page.setViewportSize({ width: 320, height: 680 });
@@ -532,7 +532,9 @@ for (const mobile of [true, false])
       ).toHaveCount(0);
       await lockAccount(page);
       await page.reload();
-      await expect(card.getByText("Balance locked")).toBeVisible();
+      await expect(
+        page.locator(".balance-card").getByText("Balance locked"),
+      ).toBeVisible();
       await expect(start).toHaveCount(0);
       await openAccountDock(page);
       const unlock = dock.getByRole("button", { name: "Unlock with Face ID" });
@@ -582,8 +584,8 @@ test("an iPhone can retry confirmation without registering a second passkey", as
     const platform = await authenticator(page);
     await installPool(page, mock);
     await page
-      .locator(".balance-card")
-      .getByRole("button", { name: "Get started" })
+      .locator(".account-signup")
+      .getByRole("button", { name: "Create account", exact: true })
       .tap();
     const dock = accountDock(page);
     await page.setViewportSize({ width: 852, height: 393 });
@@ -613,8 +615,8 @@ test("mobile signup can fall back to a password after passkey cancellation", asy
     const platform = await authenticator(page);
     await installPool(page, mock);
     await page
-      .locator(".balance-card")
-      .getByRole("button", { name: "Get started" })
+      .locator(".account-signup")
+      .getByRole("button", { name: "Create account", exact: true })
       .tap();
     const dock = accountDock(page);
     await platform.refuse(true);
@@ -649,8 +651,10 @@ test("a phone without passkey encryption can still create an account with a pass
     const page = await context.newPage();
     await authenticator(page, false);
     await installPool(page, mock);
-    const card = page.locator(".overview-top .balance-card");
-    await card.getByRole("button", { name: "Get started" }).tap();
+    const card = page.locator(".account-signup");
+    await card
+      .getByRole("button", { name: "Create account", exact: true })
+      .tap();
     const dock = accountDock(page);
     await dock.getByRole("button", { name: "Continue with a passkey" }).tap();
     await expect(dock.getByRole("alert")).toContainText(
@@ -663,7 +667,7 @@ test("a phone without passkey encryption can still create an account with a pass
     ).toBeVisible();
     await dock.getByRole("button", { name: "Back", exact: true }).tap();
     await card
-      .getByRole("button", { name: "Restore with recovery words" })
+      .getByRole("button", { name: "Restore account", exact: true })
       .tap();
     await expect(
       dock.getByRole("heading", { name: "Restore your account" }),

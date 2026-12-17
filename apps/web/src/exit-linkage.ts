@@ -19,11 +19,6 @@ export function exitWarnings({
   return matches ? [{level: "warning", kind: "privacy", message: EXACT_CREDIT_WARNING}] : [];
 }
 
-/** A uniform random number in [0, 1), from the browser's secure generator. */
-export function secureRandom(): number {
-  return crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
-}
-
 /** `value` rounded down to `digits` significant digits, in its own base units. Every token's
  * display unit is a power of ten of them, so the shown amount is rounded the same way. */
 export function roundDown(value: bigint, digits: number): bigint {
@@ -32,28 +27,6 @@ export function roundDown(value: bigint, digits: number): bigint {
   if (length <= digits) return value;
   const scale = 10n ** BigInt(length - digits);
   return (value / scale) * scale;
-}
-
-/** Fewest and most basis points of the balance that "Max" leaves behind on a public exit. */
-export const EXIT_DUST_BPS = { min: 10, max: 100 } as const;
-
-/**
- * "Max" for a public exit: the balance less a random 0.1–1%, rounded down to three significant
- * digits. The exact balance is often one deposit's exact shares, which would link the exit to it;
- * what stays behind remains in the private balance.
- */
-export function exitMaximum(
-  available: bigint,
-  random: () => number = secureRandom,
-): bigint {
-  if (available <= 0n) return 0n;
-  const span = EXIT_DUST_BPS.max - EXIT_DUST_BPS.min + 1;
-  const bps = BigInt(
-    EXIT_DUST_BPS.min + Math.min(span - 1, Math.floor(random() * span)),
-  );
-  const dust = (available * bps + 9_999n) / 10_000n;
-  const left = available - (dust > 0n ? dust : 1n);
-  return roundDown(left > 0n ? left : 0n, 3);
 }
 
 /**

@@ -4,7 +4,7 @@ import { DEPOSIT_ADDRESS_FACTORY_ABI, depositAddressOf } from "@seal-pool/sdk";
 import mock from "../test-support/fork-deployment.ts";
 import {
   accountDock,
-  openOverviewDeposit,
+  openAssetAction,
   setupCode,
   unlockAccount,
 } from "./fixtures/account-setup";
@@ -453,8 +453,10 @@ test("where the relayer doesn't sweep deposit addresses, the screen says to swee
 test("the Deposit panel offers an address beside the wallet, and says why for a token it can't take", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 440, height: 956 });
   await openFundedAccount(page);
-  const panel = await openOverviewDeposit(page);
+  await openAssetAction(page, "USDC", "Deposit");
+  const panel = page.getByRole("dialog", { name: "Deposit", exact: true });
   const from = panel.getByRole("group", { name: "Deposit from" });
   await expect(panel.getByLabel("Deposit amount")).toBeVisible();
   await from.getByRole("button", { name: "Send to an address" }).click();
@@ -466,6 +468,20 @@ test("the Deposit panel offers an address beside the wallet, and says why for a 
       .getByRole("region", { name: "Deposit address" })
       .locator(".exchange-deposit-code"),
   ).toHaveText(/^0x[0-9a-fA-F]{40}$/);
+  const copy = panel.getByRole("button", { name: "Copy address" });
+  const recovery = panel.locator(".deposit-rescue > summary");
+  for (const width of [440, 375]) {
+    await page.setViewportSize({ width, height: 844 });
+    const button = (await copy.boundingBox())!;
+    const icon = (await recovery.boundingBox())!;
+    expect(icon.y).toBeCloseTo(button.y, 0);
+    expect(icon.height).toEqual(button.height);
+    expect(icon.width).toBeGreaterThanOrEqual(44);
+    expect(icon.x - button.x - button.width).toBeGreaterThanOrEqual(8);
+    await recovery.click();
+    await expect(panel.locator(".deposit-rescue fieldset")).toBeVisible();
+    await recovery.click();
+  }
   await panel.getByRole("button", { name: "Select asset" }).click();
   await page.getByRole("option", { name: /WBTC/ }).click();
   await expect(

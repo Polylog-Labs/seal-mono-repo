@@ -620,8 +620,13 @@ describe("the swap ticket", () => {
     );
   const tabs = (html: string) =>
     [
-      ...html.matchAll(/<button aria-pressed="(?:true|false)"[^>]*>([^<]+)</g),
-    ].map((m) => m[1]);
+      ...html.matchAll(
+        /<button([^>]*\baria-pressed="(?:true|false)"[^>]*)>(.*?)<\/button>/g,
+      ),
+    ].map(
+      ([, attributes, text]) =>
+        attributes.match(/aria-label="([^"]+)"/)?.[1] ?? text,
+    );
 
   it("has three tabs when the deployment has an RFQ adapter, two without", () => {
     expect(tabs(ticket("market", view()))).toEqual([

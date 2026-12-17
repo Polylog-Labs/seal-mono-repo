@@ -18,6 +18,7 @@
   text-align: center;
 }
 .exchange-deposit-controls {
+  --deposit-control-size: 48px;
   position: relative;
   display: grid;
   gap: 10px;
@@ -27,7 +28,13 @@
 }
 .exchange-deposit-controls.with-recovery > .copy-control,
 .exchange-deposit-controls.with-recovery > .button {
-  width: calc(100% - 50px);
+  width: calc(100% - var(--deposit-control-size) - 8px);
+}
+/* Keep the copy (or next address) action level with the recovery control,
+   including inside a transaction form and while the recovery fields are open. */
+.exchange-deposit-address .exchange-deposit-controls .button.full-width {
+  margin-top: 0;
+  min-height: var(--deposit-control-size);
 }
 .exchange-deposit-label {
   margin: 0;
@@ -70,8 +77,9 @@
 .deposit-rescue > summary.button {
   display: grid;
   place-items: center;
-  width: 42px;
-  min-height: 42px;
+  width: var(--deposit-control-size, 44px);
+  min-height: var(--deposit-control-size, 44px);
+  border-radius: 12px;
   padding: 0;
   cursor: pointer;
   list-style: none;

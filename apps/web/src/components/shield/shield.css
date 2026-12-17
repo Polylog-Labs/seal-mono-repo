@@ -52,7 +52,8 @@
  */
 .shield-main {
   display: grid;
-  grid-template-columns: minmax(0, 470px) minmax(0, 1fr);
+  /* A desktop wallet side panel can leave less than 900px for both columns. */
+  grid-template-columns: minmax(0, min(470px, 48%)) minmax(0, 1fr);
   align-items: stretch;
   gap: 20px;
 }
@@ -143,6 +144,13 @@
 }
 
 /* ---------- the card ---------- */
+.shield-account:not([data-pointer-highlight]) {
+  --card-edge-gradient: none;
+  --edge-shadow: none;
+}
+.shield-account:not([data-pointer-highlight]) .shield-card {
+  border-color: var(--border);
+}
 .shield-account {
   --card-edge-gradient: conic-gradient(
     from var(--card-edge-angle, 315deg),

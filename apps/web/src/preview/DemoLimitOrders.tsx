@@ -1,3 +1,4 @@
+import { playPaymentSound } from "../payment-sounds";
 import { en, say, t } from "../../../shared/i18n/core";
 import { useEffect, useRef, useState, type Ref } from "react";
 import { ArrowRight, Check, Info, ShieldCheck } from "lucide-react";
@@ -265,6 +266,7 @@ export function DemoLimitOrders({
     setError("");
     try {
       commit((state) => settleDemoOrder(state, id, action));
+      if (action === "fill") playPaymentSound();
     } catch (cause) {
       setError(
         cause instanceof Error

@@ -112,12 +112,11 @@ If legal or security obligations prevent providing a review account, obtain Appl
 approval before relying on demo mode in its place. Confirm that reviewers can exercise
 every feature. The sample balance alone cannot demonstrate funded mainnet flows.
 
-1. On first launch choose **Try sandbox**, or open the network menu and select **Sandbox**.
+1. On first launch choose **Try sandbox mode**.
    From an existing account choose **Settings → Try sandbox**. Use the eye button to hide
    or reveal simulated balances. Open **Transfers** and claim the example payment. From
    **Settings**, switch back to the original network. The demo has separate balances.
-2. Choose **Get started** on iPhone or **Create account** on Mac to create a disposable
-   account. On iPhone set a six-digit PIN and optionally enable biometrics. On Mac choose a
+2. Choose **Create account** to create a disposable account. On iPhone set a six-digit PIN and optionally enable biometrics. On Mac choose a
    password if biometric unlock is unavailable. Keep your recovery words private.
 3. Open **Transfers → Receive** to see the account address and QR. **More → Settings**
    contains the account, backup and privacy controls. On Mac use the sidebar or ⌘,.

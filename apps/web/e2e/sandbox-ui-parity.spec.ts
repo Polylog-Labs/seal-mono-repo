@@ -285,35 +285,23 @@ async function expectNetworkUi(page: Page, offers: { limitOrders: boolean }) {
       .getByRole("button", { name, exact: true })
       .click();
   };
+  const card = page.locator(".account-signup");
+  await expect(card).toBeVisible();
+  for (const name of ["Create account", "Restore account", "Try sandbox mode"])
+    await expect(card.getByRole("button", { name, exact: true })).toBeEnabled();
   await expect(
-    page.getByRole("heading", { name: "Overview", exact: true }),
-  ).toBeVisible();
-  // Signed out, the phone keeps the same deposit tile as a funded account.
-  if (page.viewportSize()!.width <= 760) {
-    await expect(
-      page.getByRole("region", { name: "Before you start" }),
-    ).toBeVisible();
-    await expect(
-      page
-        .getByRole("navigation", { name: "Account actions" })
-        .getByRole("button", { name: "Deposit", exact: true }),
-    ).toBeEnabled();
-  } else {
-    await expect(
-      page.getByRole("button", { name: "Create account", exact: true }),
-    ).toBeEnabled();
+    page.getByRole("navigation", { name: "Account actions" }),
+  ).toHaveCount(0);
+  if (page.viewportSize()!.width > 760)
     await expect(
       page.getByRole("button", {
         name: /^(Get started|Deposit|Deposit assets)$/,
       }),
     ).toHaveCount(0);
-  }
-  await expect(
-    page.getByRole("button", {
-      name: "Already have an account? Open or restore it",
-    }),
-  ).toBeEnabled();
 
+  const url = new URL(page.url());
+  url.searchParams.set("page", "notes");
+  await page.goto(url.href);
   await go("Swap");
   const ticket = page.getByRole("region", { name: "Swap assets" });
   const orders = page.getByRole("region", { name: "Your limit orders" });
@@ -401,9 +389,7 @@ for (const width of [390, 1440]) {
     );
     await page.goto("/#overview");
     await expect(page.locator(".app-shell")).toBeVisible();
-    await expect(
-      page.getByRole("heading", { name: "Overview", exact: true }),
-    ).toBeVisible();
+    await expect(page.locator(".account-signup")).toBeVisible();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "blue");
     await page.screenshot({
       path: `/tmp/seal-position-overview-${width}.png`,
@@ -463,7 +449,7 @@ test("Sepolia limit orders need the intent adapter and an order hub", async ({
     ],
   ] as const) {
     deployment = next;
-    await page.goto("/?network=sepolia");
+    await page.goto("/?network=sepolia&page=notes");
     await page
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("button", { name: "Swap", exact: true })
@@ -517,6 +503,9 @@ for (const width of [390, 1280]) {
     await name.click();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("USDT");
+    await expect(
+      page.locator(".asset-page-summary canvas.balance-flow"),
+    ).toHaveCount(1);
     await expect(earn).toHaveCount(0);
     await expect(totals).toContainText("4.08%");
     await expect(details.getByText("0.00% APY", { exact: true })).toBeVisible();

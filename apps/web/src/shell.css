@@ -1200,7 +1200,7 @@ button.balance-locked:hover {
 .app-shell .shield-page {
   container: shield-page / inline-size;
 }
-@container shield-page (max-width: 900px) {
+@container shield-page (width < 760px) {
   .app-shell .shield-main {
     grid-template-columns: minmax(0, 1fr);
     gap: 18px;
@@ -1232,7 +1232,7 @@ button.balance-locked:hover {
     margin-inline: auto;
   }
 }
-@container shield-page (max-width: 900px) {
+@container shield-page (width < 760px) {
   .app-shell .shield-main .shield-account {
     width: 100%;
     max-width: 520px;

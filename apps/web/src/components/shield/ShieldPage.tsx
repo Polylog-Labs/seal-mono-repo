@@ -249,12 +249,13 @@ export function ShieldPage({
   /** The deployment's network: pool activity links its transactions on its explorer. */
   chainId?: number;
   onDeposit: (symbol: TokenSymbol, amount: string) => void;
-  /** `position`: the one the withdrawal pays from, when `funds` named it. */
+  /** Max spends all free shares of the chosen position, even when its token price changes. */
   onWithdraw: (
     symbol: TokenSymbol,
     amount: string,
     to: string,
     position?: string,
+    all?: boolean,
   ) => void;
   /** Opens an open order's cancellation. */
   onCancelOrder?: (id: string) => void;
@@ -278,6 +279,7 @@ export function ShieldPage({
     focusDeposit,
     () => () => {
       setAction("deposit");
+      setAmount((previous) => (typeof previous === "string" ? previous : ""));
       const card = highlight.current;
       if (!card) return;
       const reducedMotion = window.matchMedia(
@@ -301,7 +303,8 @@ export function ShieldPage({
   const [symbol, setSymbol] = useState<TokenSymbol>(
     tokens.includes("USDC") ? "USDC" : tokens[0],
   );
-  const [amount, setAmount] = useState("");
+  // An edit replaces Max, even if the amount typed happens to match the balance.
+  const [entry, setAmount] = useState<string | { max: string }>("");
   // No default destination: the connected wallet is the one most likely to have deposited,
   // and a withdrawal to it is public. The person picks one.
   const [to, setTo] = useState("");
@@ -311,9 +314,16 @@ export function ShieldPage({
   );
   const token = action === "withdraw" ? funds?.[symbol] : undefined;
   const from = token && spendFrom(token.positions, picked[symbol]);
+  const all = typeof entry !== "string" && entry.max === from?.id;
+  const amount =
+    typeof entry === "string"
+      ? entry
+      : all && from && token
+        ? formatUnits(freeFunds(from), token.decimals).replace(/\.0$/, "")
+        : "";
   const inTokens = (units: bigint) =>
     Number(formatUnits(units, token?.decimals ?? 18));
-  /** As Max fills it: rounded down. */
+  /** Short labels round down. The input keeps every token decimal. */
   const shown = (units: bigint) =>
     formatAssetUnits(Number(maxInputNumber(inTokens(units), 8)) || 0, symbol);
   const balance = shielded[symbol] ?? 0;
@@ -415,8 +425,7 @@ export function ShieldPage({
     if (way.kind === "activity") return onActivity?.();
     if (way.kind === "sendNow") return onSendNow?.(way.id);
     setPicked((current) => ({ ...current, [symbol]: way.position }));
-    if (way.amount !== undefined)
-      setAmount(maxInputNumber(inTokens(way.amount), 8));
+    if (way.amount !== undefined) setAmount({ max: way.position });
   };
   const available =
     action === "deposit"
@@ -632,7 +641,10 @@ export function ShieldPage({
             <ActionCard
               actions={["deposit", "withdraw"]}
               value={action}
-              onChange={(next) => setAction(next as ShieldAction)}
+              onChange={(next) => {
+                if (action !== next && all) setAmount("");
+                setAction(next as ShieldAction);
+              }}
               className="shield-card"
               animateHeight
             >
@@ -641,7 +653,7 @@ export function ShieldPage({
                   event.preventDefault();
                   if (!ready || toAddress) return;
                   if (action === "deposit") onDeposit(symbol, amount);
-                  else onWithdraw(symbol, amount, to, from?.id);
+                  else onWithdraw(symbol, amount, to, from?.id, all);
                 }}
               >
                 <div className="shield-card-heading">
@@ -767,7 +779,11 @@ export function ShieldPage({
                             className="swap-half shield-max-chip"
                             disabled={disabled || !(available > 0)}
                             onClick={() =>
-                              setAmount(maxInputNumber(available, 8))
+                              setAmount(
+                                from
+                                  ? { max: from.id }
+                                  : maxInputNumber(available, 8),
+                              )
                             }
                           >
                             {t("MAX")}
@@ -810,12 +826,13 @@ export function ShieldPage({
                                 positions={token.positions}
                                 chosen={from.id}
                                 amount={shown}
-                                onChoose={(p) =>
+                                onChoose={(p) => {
+                                  if (all && p.id !== from.id) setAmount("");
                                   setPicked((current) => ({
                                     ...current,
                                     [symbol]: p.id,
-                                  }))
-                                }
+                                  }));
+                                }}
                                 disabled={disabled}
                               />
                             </div>

@@ -37,14 +37,13 @@ test("the first frame reserves the welcome art while it decodes", async ({
   });
   const loaded = installPool(page, mock);
   const start = accountSignup(page);
-  const art = page.locator(".balance-welcome-art");
+  const art = page.locator(".signup-brand img");
   const layout = async () =>
     Promise.all([
-      page.locator(".overview-top .balance-card").boundingBox(),
+      page.locator(".account-signup").boundingBox(),
       art.boundingBox(),
       start.boundingBox(),
-      page.locator(".balance-restore").boundingBox(),
-      page.locator(".topnav").boundingBox(),
+      page.locator(".signup-restore").boundingBox(),
     ]);
   let first;
   try {
@@ -69,32 +68,31 @@ test("first visit offers signup and recovery without requiring biometrics", asyn
   page,
 }, info) => {
   await installPool(page, mock);
-  const card = page.locator(".overview-top .balance-card");
+  const card = page.locator(".account-signup");
   const start = accountSignup(page);
-  await expect(start).toHaveAccessibleName(
-    info.project.name === "macOS" ? "Create account" : "Get started",
-  );
+  await expect(start).toHaveAccessibleName("Create account");
   await expect(start).toBeInViewport({ ratio: 1 });
   await expect(
-    card.getByRole("button", { name: "Restore with recovery words" }),
+    card.getByRole("button", { name: "Restore account" }),
   ).toBeVisible();
-  if (info.project.name === "macOS") {
-    await expect(page.locator(".mac-sidebar")).toHaveCSS("position", "fixed");
-    await expect(page.locator(".balance-card")).toBeInViewport({ ratio: 1 });
-    const initial = page.viewportSize()!;
-    for (const width of [initial.width, 800, 380]) {
-      await page.setViewportSize({ width, height: initial.height });
-      await expect(
-        page.getByRole("button", {
-          name: /^(Create account|Get started|Deposit|Deposit assets|Connect wallet)$/,
-        }),
-      ).toHaveCount(1);
-      await expect(start).toBeInViewport({ ratio: 1 });
-      await expect(page.locator(".try-sandbox")).toBeVisible();
-    }
-    await page.setViewportSize(initial);
-    await expect(page.locator(".mac-sidebar")).toBeVisible();
+  await expect(page.locator(".signup-wave")).toHaveCount(1);
+  await expect(page.locator(".mac-sidebar, .topnav, .mobile-tabs")).toHaveCount(
+    0,
+  );
+  const initial = page.viewportSize()!;
+  for (const width of info.project.name === "macOS"
+    ? [initial.width, 800, 380]
+    : [initial.width]) {
+    await page.setViewportSize({ width, height: initial.height });
+    await expect(start).toBeInViewport({ ratio: 1 });
+    await expect(
+      card.getByRole("button", { name: "Try sandbox mode" }),
+    ).toBeInViewport({ ratio: 1 });
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
   }
+  await page.setViewportSize(initial);
   await expect(page.locator(".overview-assets, .activity-panel")).toHaveCount(
     0,
   );
@@ -221,18 +219,7 @@ test("network picker only offers usable destinations and can return from the dem
     page.getByRole("button", { name: "Network: " + name, exact: true });
   const options = page.getByRole("menuitemradio");
   const balance = page.getByTestId("private-balance");
-  await expect(network("Sepolia")).not.toHaveAttribute("aria-controls");
-  await network("Sepolia").click();
-  await expect(network("Sepolia")).toHaveAttribute(
-    "aria-controls",
-    "network-menu",
-  );
-  await expect(page.locator("#network-menu")).toBeVisible();
-  await expect(options).toHaveCount(2);
-  await expect(options.first()).toContainText("Sandbox");
-  await expect(options.last()).toContainText("Sepolia");
-  await shot(page, info.project.name + "-Networks");
-  await options.first().click();
+  await page.getByRole("button", { name: "Try sandbox mode" }).click();
   await expect(network("Sandbox")).toBeVisible();
   await expect(balance).toContainText("$31,415.92");
   if (info.project.name === "macOS") {
@@ -243,12 +230,19 @@ test("network picker only offers usable destinations and can return from the dem
   }
   await expect(balance.locator(".micro-digits")).toHaveText(/^\d{6}$/);
   await shot(page, info.project.name + "-Demo");
+  await expect(network("Sandbox")).not.toHaveAttribute("aria-controls");
   await network("Sandbox").click();
+  await expect(network("Sandbox")).toHaveAttribute(
+    "aria-controls",
+    "network-menu",
+  );
+  await expect(page.locator("#network-menu")).toBeVisible();
   await expect(options).toHaveCount(2);
+  await expect(options.first()).toContainText("Sandbox");
+  await expect(options.last()).toContainText("Sepolia");
+  await shot(page, info.project.name + "-Networks");
   await options.last().click();
-  await expect(network("Sepolia")).toBeVisible();
-  if (info.project.name === "macOS")
-    await expect(page.locator(".environment-mode-pill")).toHaveText("Testnet");
+  await expect(network("Sepolia")).toHaveCount(0);
   await expect(accountSignup(page)).toBeVisible();
   await expect(page.getByText(/\$31,415/)).toHaveCount(0);
 });
@@ -278,7 +272,9 @@ test("the Overview bottom edge yields slightly and respects Reduce Motion @phone
 }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await installPool(page, mock);
-  await page.getByRole("button", { name: "Try sandbox", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Try sandbox mode", exact: true })
+    .click();
   const main = page.locator("#main-content");
   await expect(main.getByTestId("asset-USDT")).toBeVisible();
   await page.evaluate(() =>
@@ -341,7 +337,9 @@ test("the seal ring gives fourteen stronger bumps while advancing and one full i
 }, info) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await installPool(page, mock);
-  await page.getByRole("button", { name: "Try sandbox", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Try sandbox mode", exact: true })
+    .click();
   const card = page.locator(".overview-top > .balance-card");
   await expect(card.locator(".micro-digits")).toHaveText(/^\d{6}$/);
   const html = page.locator("html");
@@ -413,7 +411,10 @@ test("a first visit can try a demo without a wallet or network access", async ({
     (route) => route.abort(),
   );
   await installPool(page, mock);
-  const demo = page.getByRole("button", { name: "Try sandbox", exact: true });
+  const demo = page.getByRole("button", {
+    name: "Try sandbox mode",
+    exact: true,
+  });
   await expect(demo).toHaveAccessibleDescription(/demo funds/);
   await demo.click();
   const balance = page.getByTestId("private-balance");
@@ -459,7 +460,7 @@ test(
     await page.setViewportSize({ width: 320, height: 667 });
     await installPool(page, mock);
     await page
-      .getByRole("button", { name: "Try sandbox", exact: true })
+      .getByRole("button", { name: "Try sandbox mode", exact: true })
       .click();
     await navigateMobile(page, "Activity");
     const row = page.locator(".account-activity-list .activity-row").first();
@@ -521,7 +522,7 @@ test(
     await page.setViewportSize({ width: 320, height: 667 });
     await installPool(page, mock);
     await page
-      .getByRole("button", { name: "Try sandbox", exact: true })
+      .getByRole("button", { name: "Try sandbox mode", exact: true })
       .click();
     await navigateMobile(page, "Pool");
     const total = page.getByTestId("pool-balance");
@@ -653,7 +654,9 @@ test("payment and yield labels are readable in both appearances", async ({
     (route) => route.abort(),
   );
   await installPool(page, mock);
-  await page.getByRole("button", { name: "Try sandbox", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Try sandbox mode", exact: true })
+    .click();
   await expect(page.getByTestId("private-balance")).toContainText("$31,415.92");
   const mac = info.project.name === "macOS";
   if (mac) {
@@ -1409,7 +1412,7 @@ test(
     await page.setViewportSize({ width: 360, height: 667 });
     await installPool(page, mock);
     await page
-      .getByRole("button", { name: "Try sandbox", exact: true })
+      .getByRole("button", { name: "Try sandbox mode", exact: true })
       .click();
     const network = page.locator(".topnav .network-name");
     await expect(network).toBeVisible();

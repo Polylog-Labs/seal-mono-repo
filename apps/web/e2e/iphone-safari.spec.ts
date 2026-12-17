@@ -321,7 +321,9 @@ for (const width of [375, 390])
     await installPool(page, mock);
     await expectPhoneFit(page, "first visit");
     const start = await openAccountDock(page);
-    await start.getByRole("button", { name: /Create a new account/ }).click();
+    await expect(
+      start.getByRole("heading", { name: "Create your account" }),
+    ).toBeVisible();
     await expectPhoneFit(page, "account setup");
     await createAccount(page, {
       opened: true,

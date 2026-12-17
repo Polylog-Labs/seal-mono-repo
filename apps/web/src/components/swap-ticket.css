@@ -6,6 +6,31 @@
   gap: 2px;
   margin-inline-start: auto;
 }
+.swap-ticket-controls .swap-settings-toggle {
+  justify-content: center;
+}
+.quotes-abbreviation {
+  display: none;
+}
+/* Leave both touch targets on the tab row, including for longer translations. */
+@media (max-width: 480px) {
+  .swap-order-tabs:is(:lang(ru), :lang(es), :lang(pt), :lang(ja))
+    .quotes-label {
+    display: none;
+  }
+  .swap-order-tabs:is(:lang(ru), :lang(es), :lang(pt), :lang(ja))
+    .quotes-abbreviation {
+    display: inline;
+  }
+}
+@media (max-width: 374px) {
+  .quotes-label {
+    display: none;
+  }
+  .quotes-abbreviation {
+    display: inline;
+  }
+}
 /* A swap's arithmetic under the amounts, top to bottom: the quote, each fee, the expected. */
 .swap-breakdown {
   display: grid;

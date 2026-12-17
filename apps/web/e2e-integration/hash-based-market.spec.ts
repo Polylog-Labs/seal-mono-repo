@@ -175,7 +175,8 @@ test("a native ETH deposit stays in ETH and swaps to USDC through Uniswap V3", a
     .browser()!
     .newPage({ baseURL: environment.url });
   try {
-    await visitor.goto("/");
+    // The first visit opens signup. Status exposes public navigation without an account.
+    await visitor.goto("/?page=status");
     await visitor
       .getByRole("navigation", { name: "Main navigation" })
       .getByRole("button", { name: "Activity", exact: true })

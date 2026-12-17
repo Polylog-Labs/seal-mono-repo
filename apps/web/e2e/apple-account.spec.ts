@@ -103,7 +103,7 @@ test(
     await installPool(page, mock);
     const dock = await startPasswordSetup(page);
     const tabs = page.locator(".mobile-tabs");
-    await expect(tabs).toBeVisible();
+    await expect(tabs).toHaveCount(0);
     await dock.getByLabel("Device password", { exact: true }).focus();
     // iPhone SE with Larger Text. The visible area remains short while
     // WebKit scrolls all the way to the bottom of the layout viewport.
@@ -121,7 +121,7 @@ test(
     await pan(231);
     await expect(tabs).toBeHidden();
     await dock.getByLabel("Device password", { exact: true }).blur();
-    await expect(tabs).toBeVisible();
+    await expect(tabs).toHaveCount(0);
   },
 );
 
@@ -204,7 +204,28 @@ test("recovery stays available when the first network sync fails", async ({
   const later = dock.getByRole("button", { name: "Do this later" });
   const save = dock.getByRole("button", { name: /^Save recovery file/ });
   await expect(later).toBeVisible();
+  await expect(page.locator(".signup-wave")).toHaveCount(1);
+  await expect(page.locator(".mac-sidebar, .mobile-tabs, .topnav")).toHaveCount(
+    0,
+  );
   await expect(dock.locator(".recovery-word")).toHaveCount(0);
+  if (info.project.name === "iPhone") {
+    const back = dock.getByRole("button", { name: "Back", exact: true });
+    const title = dock.getByRole("heading", { name: "Your account is ready" });
+    await expectReachable(back);
+    const bar = (await back.boundingBox())!;
+    const label = (await title.boundingBox())!;
+    const step = (await dock.locator(".recovery-step").boundingBox())!;
+    expect(bar.width).toBeGreaterThanOrEqual(44);
+    expect(bar.height).toBeGreaterThanOrEqual(44);
+    expect(
+      Math.abs(bar.y + bar.height / 2 - label.y - label.height / 2),
+    ).toBeLessThan(1);
+    expect(
+      Math.abs(label.x + label.width / 2 - page.viewportSize()!.width / 2),
+    ).toBeLessThan(1);
+    expect(step.y - bar.y - bar.height).toBeGreaterThanOrEqual(16);
+  }
   await shot(page, info.project.name + "-Recovery");
   await expectReachable(save);
   await expectReachable(later);
@@ -218,43 +239,24 @@ test("recovery stays available when the first network sync fails", async ({
   } finally {
     release();
   }
-  const retry = page.getByRole("button", { name: "Retry balance sync" });
-  await expect(retry).toBeVisible();
+  await expect(page.getByTestId("private-balance")).toHaveText(
+    "Balance unavailable",
+    { timeout: 30000 },
+  );
+  await expect(
+    page.locator(".signup-wave, .overview-top .peace-card"),
+  ).toHaveCount(0);
   await expect(reminder).toHaveAttribute("role", "alert");
   await expect(reminder).toContainText("Protect your funds");
-  await expectReachable(retry);
   await expect(
     page.getByRole("dialog", { name: "Request status" }),
   ).toHaveCount(0);
-  const details = page.locator(".balance-retry details");
-  await expect(details).toContainText(/RPC|network|request/i);
-  await shot(page, info.project.name + "-Retry");
-  if (info.project.name === "macOS") {
-    // At the minimum window height, both the action and its explanation
-    // should be reachable without scrolling past the unavailable balance.
-    for (const width of [1280, 1021, 800, 380]) {
-      await page.setViewportSize({ width, height: 600 });
-      await expectReachable(retry);
-      await expectReachable(details.locator("summary"));
-      if (width > 760)
-        await expect(page.locator(".overview-top")).toBeInViewport({
-          ratio: 1,
-        });
-    }
-    await page.setViewportSize({ width: 800, height: 600 });
-    await page.emulateMedia({ colorScheme: "dark" });
-    await shot(page, info.project.name + "-Retry");
-  }
-  await details.locator("summary").click();
-  await expect(details).toHaveAttribute("open", "");
-  expect(
-    await details.evaluate((el) => el.scrollWidth - el.clientWidth),
-  ).toBeLessThanOrEqual(0);
-  await details.locator("summary").click();
+  const refresh = page.getByRole("button", { name: "Refresh balances" });
+  await expect(refresh).toBeEnabled();
   offline = false;
-  await retry.click();
+  // On phones this is also the keyboard equivalent of pull-to-refresh.
+  await refresh.press("Enter");
   await expect(page.getByTestId("private-balance")).toContainText("$0");
-  await expect(details).toHaveCount(0);
   await expect(reminder).toHaveCount(0);
 });
 
@@ -422,7 +424,10 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await page
       .getByRole("button", { name: "Deposit assets", exact: true })
       .click();
-    const deposit = page.getByRole("dialog", { name: "Deposit", exact: true });
+    const deposit = page.locator(".shield-page .shield-card");
+    await expect(
+      deposit.getByRole("tab", { name: "Deposit", exact: true }),
+    ).toHaveAttribute("aria-selected", "true");
     await deposit.getByRole("button", { name: "Connect wallet" }).click();
     const make = page.getByRole("button", {
       name: /^Create a transparent EOA/,
@@ -430,9 +435,14 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await make.click();
     await expect(make).toBeHidden();
     await expect(copies).toHaveAttribute("data-copies", "2");
-    await deposit
-      .getByRole("button", { name: /^(Back|Close dialog)$/ })
-      .click();
+    if (await page.locator(".mac-sidebar").isVisible()) {
+      await page
+        .locator(".mac-sidebar")
+        .getByRole("button", { name: "Overview" })
+        .click();
+    } else {
+      await navigateMobile(page, "Overview");
+    }
   }
 
   test("disconnect keeps the same Ethereum wallet available from the header and Settings", async ({

@@ -34,6 +34,7 @@ export function Modal({
   className = "",
   footer,
   active = true,
+  pointerHighlight = false,
   minimizable = false,
   actions,
   previousHeight,
@@ -51,6 +52,7 @@ export function Modal({
   className?: string;
   footer?: ReactNode;
   active?: boolean;
+  pointerHighlight?: boolean;
   minimizable?: boolean;
   actions?: Omit<ActionNavigation, "onChange"> & {
     onChange: (action: AccountAction, dialog?: HTMLDivElement) => void;
@@ -63,7 +65,7 @@ export function Modal({
   const tabs = actions?.actions ?? FUNDS_ACTIONS;
   const showActions =
     actions && !actions.disabled && tabs.includes(actions.value);
-  const ref = useCardHighlight<HTMLDivElement>(active && swap);
+  const ref = useCardHighlight<HTMLDivElement>(active && pointerHighlight);
   const dock = useDock();
   const phonePage = usePhonePage();
   useSmoothHeight(ref, active && smoothHeight && !phonePage, dock);

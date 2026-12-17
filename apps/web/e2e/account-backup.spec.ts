@@ -1,24 +1,19 @@
-import { expect, test, type Locator, type Page } from "./fixtures/test";
+import { expect, test, type Page } from "./fixtures/test";
 import { fakeRelayer, installBackupRelayer } from "./fixtures/backup-relayer";
 import {
   accountDock,
+  accountRestore,
   createAccount,
   recoveryWords,
 } from "./fixtures/account-setup";
 
 async function settings(page: Page) {
-  await page.goto(appUrl());
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const section = page.getByRole("region", { name: "Account and backup" });
   await expect(section).toBeVisible();
   return section;
 }
 
-/** Setup as a person does it: device password, recovery file saved and checked. */
-async function create(page: Page, section: Locator) {
-  await section.getByRole("button", { name: /Get started/ }).click();
-  return createAccount(page, { opened: true });
-}
 const appUrl = () =>
   new URL(
     "/",
@@ -31,8 +26,9 @@ test("an account backs up by itself and restores on a wiped browser from its rec
   test.setTimeout(240_000);
   const store = fakeRelayer();
   await installBackupRelayer(page, store);
+  await page.goto(appUrl());
+  const { file } = await createAccount(page);
   const section = await settings(page);
-  const { file } = await create(page, section);
 
   // Backup is on from the start: the first copy goes out at once.
   await expect.poll(() => store.writes.length, { timeout: 30_000 }).toBe(1);
@@ -63,11 +59,8 @@ test("an account backs up by itself and restores on a wiped browser from its rec
     storageTypes: "all",
   });
   await page.evaluate(() => sessionStorage.clear());
-  const empty = await settings(page);
-  await empty.getByRole("button", { name: /Get started/ }).click();
-  await accountDock(page)
-    .getByRole("button", { name: /Restore with recovery words/ })
-    .click();
+  await page.goto(appUrl());
+  await accountRestore(page).click();
   const restore = accountDock(page);
   await restore
     .getByLabel("Your recovery file", { exact: true })
@@ -93,7 +86,7 @@ test("an account backs up by itself and restores on a wiped browser from its rec
   await restore.getByRole("button", { name: "Done", exact: true }).click();
   await expect(accountDock(page)).toHaveCount(0);
   // Backup carries on, each copy in a fresh slot.
-  const again = page.getByRole("region", { name: "Account and backup" });
+  const again = await settings(page);
   await expect(again).toContainText(/Automatic backup\s*On/);
   await expect(again).toContainText(
     "Your 24 words restore this account anywhere",
@@ -109,8 +102,9 @@ test("turning automatic backup off stops uploads; turning it on resumes them", a
   test.setTimeout(240_000);
   const store = fakeRelayer();
   await installBackupRelayer(page, store);
+  await page.goto(appUrl());
+  await createAccount(page);
   const section = await settings(page);
-  await create(page, section);
   await expect.poll(() => store.writes.length, { timeout: 30_000 }).toBe(1);
   await section.getByRole("button", { name: "Turn off", exact: true }).click();
   await expect(

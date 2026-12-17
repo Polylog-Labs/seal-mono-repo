@@ -242,7 +242,7 @@ export const accountCatalog = (url: URL) =>
   );
 
 /** Serves `config` as the app configuration, with its RPC intercepted, and opens the app. */
-export async function installPool(
+export async function servePool(
   page: Page,
   config: PoolConfig,
   testTokenGuardian?: string,
@@ -259,5 +259,14 @@ export async function installPool(
   );
   if (!live)
     await emptySealPool(page, config, testTokenGuardian, [], resultFor);
+}
+
+export async function installPool(
+  page: Page,
+  config: PoolConfig,
+  testTokenGuardian?: string,
+  resultFor?: RpcResult,
+) {
+  await servePool(page, config, testTokenGuardian, resultFor);
   await page.goto("/");
 }
