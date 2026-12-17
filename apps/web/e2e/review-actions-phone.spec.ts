@@ -29,7 +29,7 @@ test("on a phone the Withdraw panel's Review withdrawal stays in reach, above th
   await inReach(action, "as the panel opens");
   // Safari and Chrome shrink only the visual viewport for a keyboard: as a 300 px one does.
   const keyboard = 300;
-  await panel.getByLabel("Amount in position shares").focus();
+  await panel.getByLabel("Amount to receive").focus();
   await page.evaluate((shown) => {
     const visual = window.visualViewport!;
     Object.defineProperty(visual, "height", {
@@ -103,7 +103,7 @@ test("Escape steps a Withdraw review back to its form, as its ✕ does; again, i
   await page.keyboard.press("Escape");
   await expect(review).toHaveCount(0);
   const panel = reviewPanel(page, "Withdraw");
-  await expect(panel.getByLabel("Amount in position shares")).toHaveValue("10");
+  await expect(panel.getByLabel("Amount to receive")).toHaveValue("10");
   await expect(panel).toContainText(/dEaD/i);
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RelayBatchLive, RelayBatchState } from "@seal-pool/sdk/stark";
-import { batchAdvice, batchQueueView, gasAboveMedian } from "./batch-advice";
+import { batchAdvice, batchQueueView, highGasMultiple } from "./batch-advice";
 import { gweiText } from "./gas-level";
 
 const GWEI = 1_000_000_000n;
@@ -153,7 +153,7 @@ describe("the review's recommendation", () => {
       why: "gas-high",
       text: [
         "No one else is waiting.",
-        "Gas is 30% above its 30-day median, so waiting may find a cheaper batch.",
+        "Gas is 1.3× the median. Waiting may lower your batch fee.",
         "A batch may not form in time; settling now costs 0.40 USDC.",
       ],
     });
@@ -170,9 +170,9 @@ describe("the review's recommendation", () => {
 
   it("judges the next base fee against the median of base fees", () => {
     const gas = (queue({ base: 12n * GWEI + 1n }) as RelayBatchLive).gas;
-    expect(gasAboveMedian(gas)).toBe(20);
-    expect(gasAboveMedian({ ...gas, median30dWei: 0n })).toBeUndefined();
-    expect(gasAboveMedian(undefined)).toBeUndefined();
+    expect(highGasMultiple(gas)).toBe(1.2);
+    expect(highGasMultiple({ ...gas, median30dWei: 0n })).toBeUndefined();
+    expect(highGasMultiple(undefined)).toBeUndefined();
   });
 });
 

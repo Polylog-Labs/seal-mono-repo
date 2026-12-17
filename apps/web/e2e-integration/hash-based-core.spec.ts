@@ -357,25 +357,39 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
   }
 });
 
+test("an idle withdrawal pays the typed amount to the wallet and charges the fee separately", async ({
+  browser,
+}) => {
+  await withdrawUsdc(browser, "relayer", "idle");
+});
+
 test("an Aave USDC withdrawal pays the relayer in underlying tokens", async ({
   browser,
 }) => {
-  await withdrawAaveUsdc(browser, "relayer");
+  await withdrawUsdc(browser, "relayer");
+});
+
+test("MAX redeems every deposited Aave share and deducts the relay fee once", async ({
+  browser,
+}) => {
+  await withdrawUsdc(browser, "relayer", "aave", "max");
 });
 
 test("an Aave USDC withdrawal sent by the wallet pays the full amount to the recipient", async ({
   browser,
 }) => {
-  await withdrawAaveUsdc(browser, "wallet");
+  await withdrawUsdc(browser, "wallet");
 });
 
-async function withdrawAaveUsdc(
+async function withdrawUsdc(
   browser: Browser,
   sender: "wallet" | "relayer",
+  mode: "idle" | "aave" = "aave",
+  amount: "100" | "max" = "100",
 ) {
   const alice = await person(browser, { USDC: "1000" });
   try {
-    const position = positionOf("USDC", "aave");
+    const position = positionOf("USDC", mode);
     const usdc = new Contract(
       position.token,
       [
@@ -384,7 +398,8 @@ async function withdrawAaveUsdc(
       ],
       rpc,
     );
-    await walletDeposit(alice.page, "USDC", "500", "aave");
+    const initialSupply = await POOL.totalShares(position.id);
+    await walletDeposit(alice.page, "USDC", "500", mode);
     await refreshUntil(alice.page, "USDC");
     const before = BigInt(await usdc.balanceOf(alice.wallet.address));
     const block = await rpc.getBlockNumber();
@@ -392,7 +407,9 @@ async function withdrawAaveUsdc(
       .getByRole("button", { name: "Withdraw USDC", exact: true })
       .click();
     const withdraw = dock(alice.page).getByRole("dialog", { name: "Withdraw" });
-    await withdraw.getByRole("textbox", { name: /^Amount/ }).fill("100");
+    if (amount === "max")
+      await withdraw.getByRole("button", { name: "MAX", exact: true }).click();
+    else await withdraw.getByRole("textbox", { name: /^Amount/ }).fill(amount);
     await withdraw.getByRole("button", { name: /^To / }).click();
     await withdraw.getByRole("option", { name: /Test wallet/ }).click();
     if (sender === "wallet") {
@@ -420,7 +437,14 @@ async function withdrawAaveUsdc(
     );
     expect(payout).toBeDefined();
     const { assets, fee, relayer } = POOL.interface.parseLog(payout!)!.args;
-    expect(assets).toBeGreaterThan(fee);
+    if (amount === "max") {
+      expect(await POOL.totalShares(position.id)).toBe(initialSupply);
+      expect(assets).toBeGreaterThan(fee);
+    } else {
+      // Yield can accrue between review and the mined block.
+      expect(assets - fee).toBeGreaterThanOrEqual(100_000000n);
+      expect(assets - fee).toBeLessThan(100_001000n);
+    }
     expect(BigInt(await usdc.balanceOf(alice.wallet.address)) - before).toBe(
       assets - fee,
     );
@@ -435,6 +459,10 @@ async function withdrawAaveUsdc(
     }
     expect(fee).toBeGreaterThan(0n);
     expect(receipt.from.toLowerCase()).toBe(environment.executor.toLowerCase());
+    if (mode === "idle") {
+      expect(assets).toBe(100_000000n + fee);
+      return;
+    }
     // SealPool._redeemAave withdraws the underlying directly from the reserve
     // to each beneficiary. Neither USDC transfer goes through idle pool funds.
     const reserve = await POOL.aTokenOf(position.token);

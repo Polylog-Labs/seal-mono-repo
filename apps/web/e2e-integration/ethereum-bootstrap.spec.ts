@@ -205,9 +205,8 @@ test("the built Ethereum wallet deposits, pays another holder and withdraws thro
     expect(payout.args.fee).toBe(BigInt(withdrawal.fee));
     const paid = (await rpc.getBalance(bob.wallet.address)) - balanceBefore;
     expect(payout.args.recipient).toBe(bob.wallet.address);
-    expect(payout.args.assets).toBe(parseEther("0.1"));
-    expect(paid).toBe(payout.args.assets - payout.args.fee);
-    expect(paid).toBeGreaterThan(0n);
+    expect(payout.args.assets).toBe(parseEther("0.1") + payout.args.fee);
+    expect(paid).toBe(parseEther("0.1"));
     await closeReceipt(alice.page);
     await walletDeposit(alice.page, "ETH", "0.2", "aave");
     const supply = await receipt(

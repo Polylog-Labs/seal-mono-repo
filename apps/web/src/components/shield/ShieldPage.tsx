@@ -721,6 +721,13 @@ export function ShieldPage({
                     <div className="shield-amount">
                       <div className="shield-amount-label">
                         <label htmlFor="shield-amount">{t("Amount")}</label>
+                        {action === "withdraw" && (
+                          <span>
+                            {all
+                              ? t("Full balance before fees")
+                              : t("Wallet receives")}
+                          </span>
+                        )}
                       </div>
                       <div className="shield-amount-row">
                         <input

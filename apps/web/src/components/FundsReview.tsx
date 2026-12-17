@@ -247,7 +247,13 @@ export interface ReviewChoice {
     review?: Partial<
       Pick<
         ActionReviewDetails,
-        "terms" | "note" | "proofNote" | "amount" | "amountTitle" | "caption"
+        | "terms"
+        | "note"
+        | "proofNote"
+        | "amount"
+        | "amountTitle"
+        | "caption"
+        | "recipientCheck"
       >
     >;
   }[];
@@ -296,10 +302,8 @@ export function ActionReview({
   const [recipientName, setRecipientName] = useState(
     initialRecipientName ?? "",
   );
-  const warnings = review.recipientCheck?.warnings ?? [];
-  const aboutAddress = warnings.some((warning) => warning.kind !== "privacy");
-  const aboutPrivacy = warnings.some((warning) => warning.kind === "privacy");
-  const [acknowledged, setAcknowledged] = useState(false);
+  const [acknowledged, setAcknowledged] =
+    useState<ActionReviewDetails["recipientCheck"]>();
   const progressRegion = useRef<HTMLElement>(null);
   const choiceName = useId();
   const [picked, setPicked] = useState(0);
@@ -312,6 +316,10 @@ export function ActionReview({
   const way = choice?.options[picked] ?? choice?.options[0];
   const [settled, setSettled] = useState<SettlementShown>({});
   const shown = { ...review, ...way?.review, ...settled.review };
+  // Each fee can spend a different share count and change the privacy check.
+  const warnings = shown.recipientCheck?.warnings ?? [];
+  const aboutAddress = warnings.some((warning) => warning.kind !== "privacy");
+  const aboutPrivacy = warnings.some((warning) => warning.kind === "privacy");
   // A relayed action's review says when gas is high: its fee is priced at the gas price now.
   const gasLevel = useGasLevel(Boolean(review.relayed));
   useEffect(() => {
@@ -506,8 +514,12 @@ export function ActionReview({
                 <label className="recipient-acknowledge">
                   <input
                     type="checkbox"
-                    checked={acknowledged}
-                    onChange={(event) => setAcknowledged(event.target.checked)}
+                    checked={acknowledged === shown.recipientCheck}
+                    onChange={(event) =>
+                      setAcknowledged(
+                        event.target.checked ? shown.recipientCheck : undefined,
+                      )
+                    }
                   />
                   {aboutAddress
                     ? aboutPrivacy
@@ -526,11 +538,11 @@ export function ActionReview({
                 disabled={
                   busy ||
                   Boolean(settled.pending) ||
-                  (warnings.length > 0 && !acknowledged)
+                  (warnings.length > 0 && acknowledged !== shown.recipientCheck)
                 }
                 onClick={() => {
                   if (warnings.length)
-                    void review.recipientCheck
+                    void shown.recipientCheck
                       ?.remember()
                       .catch(() => undefined);
                   if (initialRecipientName === undefined) confirm();

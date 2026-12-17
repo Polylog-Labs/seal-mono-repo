@@ -355,7 +355,6 @@ import {
 import { useTheme } from "./use-theme";
 import {
   Contract,
-  getAddress,
   formatUnits,
   parseUnits,
   type Signer,
@@ -367,6 +366,7 @@ import {
   SEAL_POOL,
   relayOperation as relayOperationOf,
   payoutAssets,
+  readPayoutPreview,
   readPayoutQuote,
   type BatchSlotQueued,
   type BatchTier,
@@ -525,6 +525,11 @@ import {
 } from "./order-resume";
 import { aaveExitProblem } from "./aave-exit";
 import { preferEarning } from "./aave-payout";
+import {
+  settledWithdrawal,
+  withdrawalAmount,
+  withdrawalRequest,
+} from "./withdrawal";
 import {
   freeFunds,
   positionFunds,
@@ -1247,8 +1252,8 @@ export function PositionApp({
     error?: string;
   }>();
   const [assetTransferAmount, setAssetTransferAmount] = useState(false);
-  // The Shield card takes tokens. The advanced position form takes shares.
-  const [shieldWithdrawal, setShieldWithdrawal] = useState<"amount" | "max">();
+  // MAX spends the free shares of this position. Editing the amount drops MAX.
+  const [withdrawAll, setWithdrawAll] = useState<string>();
   /**
    * A send opened with its asset and amount set (a payment request, a landing link): the panel
    * picks the position that covers the amount, also once the balances arrive, until one is picked
@@ -2758,8 +2763,7 @@ export function PositionApp({
       return {
         ...draftFields(
           en("Review withdrawal"),
-          // What arrives after the fee: read with it.
-          "",
+          withdrawAll === source ? "" : enteredAmount(),
           en("Withdrawal terms"),
           waitsFor,
         ),
@@ -2772,9 +2776,16 @@ export function PositionApp({
         ],
         note: WITHDRAWAL_PUBLIC,
         terms: [
-          { label: en("Minimum receive"), value: pendingValue, emphasis: true },
+          {
+            label:
+              selected.mode === "aave"
+                ? en("Estimated payout")
+                : en("Wallet receives"),
+            value: pendingValue,
+            emphasis: true,
+          },
           feeRow,
-          { label: en("Paid out by"), value: en("SealPool") },
+          { label: en("Total from balance"), value: pendingValue },
         ],
       };
     const sendAs = sendMethod(sendMode, sendKind, recipient);
@@ -3144,14 +3155,15 @@ export function PositionApp({
       });
     } else {
       const requestedTransfer = operation === "send" && assetTransferAmount;
-      const withdrawal =
-        operation === "withdraw" ? shieldWithdrawal : undefined;
-      const useFullBalance =
-        (assetYieldConversion && convertAll) || withdrawal === "max";
+      const payoutBeside =
+        operation === "withdraw"
+          ? besideSync(() => readPayoutPreview(wallet.sdk.options, source))
+          : undefined;
+      const useFullBalance = assetYieldConversion && convertAll;
       // Beside the sync: the amount in shares (from public totals) and an order's protocol fee.
       const sharesBeside = useFullBalance
         ? undefined
-        : requestedTransfer || assetYieldConversion || withdrawal === "amount"
+        : requestedTransfer || assetYieldConversion
           ? besideSync(() =>
               previewWithdraw(
                 wallet,
@@ -3198,12 +3210,15 @@ export function PositionApp({
           )
         : undefined;
       // Back can leave a pending fee read without interrupting a sync, proof or submission.
-      const quoteFor = async (shares: bigint) => {
+      const quoteFor = async (
+        shares: bigint | ((relay: PositionActionRelay) => bigint),
+      ) => {
         if (!relayBeside) return;
         reviewSignal?.throwIfAborted();
         const direct = await untilAborted(relayBeside(), reviewSignal);
         reviewSignal?.throwIfAborted();
-        return untilAborted(newRootRelay(direct, source, shares), reviewSignal);
+        const spend = typeof shares === "function" ? shares(direct) : shares;
+        return untilAborted(newRootRelay(direct, source, spend), reviewSignal);
       };
       // A payment or withdrawal is also quoted on the batch route, where it is offered.
       const batchBeside =
@@ -3268,11 +3283,23 @@ export function PositionApp({
       }
       // What is free now: never notes an open order holds or an action in flight spends.
       const available = freeShares(wallet, source);
-      const shares: bigint = sharesBeside
-        ? await sharesBeside()
-        : useFullBalance
-          ? available
-          : parseUnits(amount, shareDecimals);
+      const withdrawal = payoutBeside
+        ? withdrawalRequest(
+            await payoutBeside(),
+            recipient,
+            withdrawAll === source
+              ? "max"
+              : parseUnits(amount, selected.decimals),
+            available,
+          )
+        : undefined;
+      const shares: bigint = withdrawal
+        ? withdrawal.sharesFor()
+        : sharesBeside
+          ? await sharesBeside()
+          : useFullBalance
+            ? available
+            : parseUnits(amount, shareDecimals);
       if (shares <= 0n) throw new Error("Enter a positive amount.");
       // Refused here, before any proof, in the token: what is free now and what waits to settle.
       if (shares > available)
@@ -4009,7 +4036,7 @@ export function PositionApp({
         // Said before the review, not after its confirm: no wallet can send it, nor the relayer.
         if (method === "wallet" && !connection && relayerDown)
           throw new RelayerUnreachableError();
-        const relay = await quoteFor(shares);
+        const relay = await quoteFor(withdrawal?.sharesFor ?? shares);
         const actionSigner = () => (relay ? undefined : signer());
         const feeShares = relay?.fee?.shares ?? 0n;
         // The batch route beside the direct one (`batchOffer`): offered only when its default slot
@@ -4018,7 +4045,14 @@ export function PositionApp({
           relay && batchBeside
             ? await untilAborted(
                 optionalBatchQuote(
-                  batchBeside().then((batch) => gateFor(batch, shares)),
+                  batchBeside().then((batch) =>
+                    gateFor(
+                      batch,
+                      batch && withdrawal
+                        ? withdrawal.sharesFor(batch.relay)
+                        : shares,
+                    ),
+                  ),
                 ),
                 reviewSignal,
               )
@@ -4089,94 +4123,95 @@ export function PositionApp({
               label: en("Network gas"),
               value: en("Paid in ETH"),
             };
-        if (operation === "withdraw") {
-          // Never a default destination: the funding wallet, the obvious one, is the one most
-          // likely to have deposited, and a withdrawal to it is public.
-          const destinationAddress = recipient.trim();
-          if (!destinationAddress)
-            throw new Error("Choose the address this withdrawal goes to.");
-          const address = getAddress(destinationAddress);
-          const payout = await readPayoutQuote(
-            wallet.sdk.options,
-            source,
-            shares,
+        if (withdrawal) {
+          const { address } = withdrawal;
+          const direct = withdrawal.price(relay);
+          const exitProblem = await aaveExitProblem(
+            config,
+            selected,
+            direct.assets,
           );
-          const fee = relay?.publicFee ?? 0n;
-          const assets = payoutAssets(payout, address, relay);
-          const exitProblem = await aaveExitProblem(config, selected, assets);
           if (exitProblem) throw new Error(exitProblem);
-          const minimum = (gross: bigint, charge: bigint) => {
-            const min = (gross * 995n) / 1000n;
-            if (min <= charge)
-              throw new Error(
-                "The withdrawal is too small to cover its relay fee.",
-              );
-            return min;
-          };
-          const minAssets = minimum(assets, fee);
-          // The payout is in tokens. Keep the exact share count in the tooltip.
-          const withdrawnShares = formatUnits(shares, shareDecimals);
-          const withdrawn = reviewAmount(
-            assets - fee,
-            selected.decimals,
-            selected.symbol,
-            "nearest",
+          const check = await recipientCheck(
+            session,
+            "withdraw",
+            address,
+            connection?.signer.provider ?? undefined,
+            connection?.address,
           );
-          const withdrawTerms = (
-            grossMinimum = minAssets,
-            paid = fee,
-            feeTerm: { label: string; value: string } = relayTerm,
-            settles?: ReturnType<typeof batchTerm>,
-          ) => [
-            {
-              label: en("Minimum receive"),
-              value: `${reviewedAmount(grossMinimum - paid, selected.decimals, selected.symbol, "down")} ${selected.symbol}`,
-              emphasis: true,
-            },
-            feeTerm,
-            ...(settles ? [settles] : []),
-            {
-              label: en("Paid out by"),
-              value: payout.index === undefined ? en("SealPool") : en("Aave"),
-            },
-          ];
-          // Each batch slot pays its own fee out of the payout: what arrives follows it.
+          const tokens = (units: bigint, rounding: AmountRounding) =>
+            withdrawalAmount(selected, units, rounding);
+          const describe = (plan: typeof direct, window?: BatchWindow) => {
+            const arrives = reviewAmount(
+              plan.net,
+              selected.decimals,
+              selected.symbol,
+              "down",
+            );
+            const fee = tokens(plan.fee, "up");
+            const display = tokens(plan.net, "down");
+            const review = {
+              amount: display,
+              amountTitle: en`${arrives.title ?? arrives.text} · ${formatUnits(plan.shares, shareDecimals)} ${selected.symbol} shares`,
+              terms: [
+                {
+                  label:
+                    selected.mode === "aave"
+                      ? en("Estimated payout")
+                      : en("Wallet receives"),
+                  value: display,
+                  title: arrives.title,
+                  emphasis: true,
+                },
+                relay ? { label: en("Relay fee"), value: fee } : relayTerm,
+                {
+                  label: en("Total from balance"),
+                  value: tokens(plan.debit, "up"),
+                  title: reviewAmount(
+                    plan.debit,
+                    selected.decimals,
+                    selected.symbol,
+                    "up",
+                  ).title,
+                },
+                ...(window ? [batchTerm(window)] : []),
+                {
+                  label: en("Paid out by"),
+                  value: plan.split ? en("Aave") : en("SealPool"),
+                },
+              ],
+              recipientCheck: check && {
+                ...check,
+                warnings: [
+                  ...check.warnings,
+                  ...exitWarnings({
+                    logs: wallet.view?.logs ?? [],
+                    position: source,
+                    shares: plan.shares,
+                  }),
+                ],
+              },
+            };
+            return {
+              fee,
+              units: plan.fee,
+              review,
+              spends: plan.shares,
+              use: { plan, display },
+            };
+          };
+          const now = describe(direct);
           const withdrawSettlement = await batchOffer({
             gate,
             now: en("Withdraw now"),
-            direct: {
-              fee: relayTerm.value,
-              units: fee,
-              review: { terms: withdrawTerms() },
-            },
+            direct: now,
             slot: async (slotRelay, window) => {
-              const slotFee = slotRelay.publicFee ?? 0n;
-              const feeText = `${reviewedAmount(slotFee, selected.decimals, selected.symbol, "up")} ${selected.symbol}`;
-              const slotAssets = payoutAssets(payout, address, slotRelay);
-              const slotMinimum = minimum(slotAssets, slotFee);
-              const arrives = reviewAmount(
-                slotAssets - slotFee,
-                selected.decimals,
-                selected.symbol,
-                "nearest",
-              );
-              return {
-                fee: feeText,
-                units: slotFee,
-                review: {
-                  amount: arrives.text,
-                  amountTitle: en`${arrives.title ?? arrives.text} · ${withdrawnShares} ${selected.symbol} shares`,
-                  terms: withdrawTerms(
-                    slotMinimum,
-                    slotFee,
-                    { label: en("Relay fee"), value: feeText },
-                    batchTerm(window),
-                  ),
-                },
-                use: { display: arrives.text, minAssets: slotMinimum },
-                // Its fee comes out of the payout: the notes hold the amount alone.
-                spends: shares,
-              };
+              const plan = withdrawal.price(slotRelay);
+              if (!slotRelay.newRoot && wallet.commitsRoot(source, plan.shares))
+                throw new Error(
+                  "The relayer's fee doesn't cover these notes yet: ask it for a new quote.",
+                );
+              return describe(plan, window);
             },
             hold: {
               spend: "withdrawal",
@@ -4187,12 +4222,12 @@ export function PositionApp({
           setReview({
             ...reviewFields(
               en("Review withdrawal"),
-              withdrawn.text,
+              now.review.amount,
               en("Withdrawal terms"),
               en("Confirm withdrawal"),
             ),
-            amountTitle: en`${withdrawn.title ?? withdrawn.text} · ${withdrawnShares} ${selected.symbol} shares`,
-            convertedAssets: withdrawal ? assets : undefined,
+            ...now.review,
+            convertedAssets: direct.assets,
             submissionMethod: method,
             relayed: method === "relayer",
             details: [
@@ -4200,39 +4235,42 @@ export function PositionApp({
               { label: en("To"), value: withdrawalAddress(address) },
             ],
             note: WITHDRAWAL_PUBLIC,
+            caption:
+              selected.mode === "aave"
+                ? en(
+                    "Aave yield and rounding can change the final payout slightly.",
+                  )
+                : undefined,
             noticesBeforeConfirm: [WITHDRAWAL_HISTORY_NOTICE],
-            // The contract check asks the funding wallet's own node, never the app's RPC.
-            recipientCheck: await recipientCheck(
-              session,
-              "withdraw",
-              address,
-              connection?.signer.provider ?? undefined,
-              connection?.address,
-              exitWarnings({
-                logs: wallet.view?.logs ?? [],
-                position: source,
-                shares,
-              }),
-            ),
-            terms: withdrawTerms(),
             settlement: withdrawSettlement?.offer,
             execute: async () => {
               const choice = withdrawSettlement?.chosen();
+              const { plan, display } = choice?.use ?? now.use;
+              const chosen = choice?.relay ?? relay;
               const sent = await wallet.withdraw(
                 await actionSigner(),
                 source,
-                shares,
+                plan.shares,
                 address,
-                choice?.use.minAssets ?? minAssets,
-                choice?.relay ?? relay,
+                plan.minAssets,
+                // If the inputs now need a costlier quote, return to review.
+                // The SDK must never substitute a new fee after confirmation.
+                chosen && { ...chosen, requote: undefined },
               );
-              // Queued for a batch: it settles later, its activity entry with it.
-              return sent.batch
-                ? {
-                    batch: sent.batch,
-                    display: choice?.use.display,
-                  }
-                : sent;
+              if (sent.batch)
+                return { batch: sent.batch, display, entryAmount: plan.assets };
+              const paid = settledWithdrawal(
+                wallet.view?.logs ?? [],
+                sent.transactionHash,
+                source,
+                address,
+                plan.shares,
+              );
+              return {
+                hash: sent.transactionHash,
+                entryAmount: paid?.assets,
+                received: paid && tokens(paid.net, "down"),
+              };
             },
           });
         } else if (sendAs === "link") {
@@ -4711,6 +4749,15 @@ export function PositionApp({
           result && typeof result === "object" && "batch" in result
             ? (result.batch as BatchSlotQueued | undefined)
             : undefined;
+        // A batch can have a different fee and therefore a different MAX payout.
+        const queuedAmount =
+          queued &&
+          result &&
+          typeof result === "object" &&
+          "display" in result &&
+          typeof result.display === "string"
+            ? result.display
+            : undefined;
         // The account's sync saw it in the pool. A payment to an address is then delivered: the
         // memo store must hold its message for the recipient's account to find it.
         const undelivered =
@@ -4770,11 +4817,6 @@ export function PositionApp({
               ? result.activityId
               : undefined;
           const id = hash || named || crypto.randomUUID();
-          // What a batched one carries, when its route changed it (a Max payment's amount).
-          const display =
-            result && typeof result === "object" && "display" in result
-              ? (result.display as string | undefined)
-              : undefined;
           const entryAmount =
             result && typeof result === "object" && "entryAmount" in result
               ? (result.entryAmount as bigint | undefined)
@@ -4794,7 +4836,10 @@ export function PositionApp({
                   : shareDecimals,
               )
             ).toString(),
-            detail: (queued && display) || review.amount,
+            detail:
+              queuedAmount ||
+              (operation === "withdraw" && received) ||
+              review.amount,
             ...(destination ? { recipient: destination } : {}),
           };
           // A batched one is recorded once it settles: until then it waits in Activity.
@@ -4882,7 +4927,7 @@ export function PositionApp({
           title: outcome[0],
           amountLabel: received ? en("Received") : outcome[1],
           description: outcome[2],
-          amount: received ?? review.amount,
+          amount: received ?? queuedAmount ?? review.amount,
           explorer: hash
             ? transactionExplorerUrl(config.chainId, hash)
             : undefined,
@@ -4970,7 +5015,7 @@ export function PositionApp({
   function selectOperation(next: Operation) {
     setOperation(next);
     setAssetTransferAmount(false);
-    setShieldWithdrawal(undefined);
+    setWithdrawAll(undefined);
     setSendAuto(false);
     setUnwrapWeth(Boolean(config.walletDeployment?.eth));
     setConvertAll(false);
@@ -6419,20 +6464,55 @@ export function PositionApp({
         const operation = relayOperationOf(record.operation);
         if (operation !== "transfer" && operation !== "withdraw")
           throw new Error("This action can’t be sent again from this device.");
-        const relay = await fundsRelay(config, operation, at, wallet.chainTime);
+        // Sending a queued withdrawal again spends the original shares. The
+        // new fee changes what the wallet gets, so show it before confirming.
+        const witness = record.resend.witness;
+        const withdrawal =
+          operation === "withdraw"
+            ? withdrawalRequest(
+                await readPayoutPreview(wallet.sdk.options, at),
+                witness.recipient ?? "",
+                "max",
+                BigInt(witness.publicOut ?? "0"),
+              )
+            : undefined;
+        const view = wallet.view;
+        const newRoot = Boolean(
+          withdrawal &&
+            view &&
+            wallet.sdk
+              .notes(view)
+              .some(
+                (n) =>
+                  record.nullifiers.includes(n.nf) &&
+                  !view.committedRoot(n.index + 1),
+              ),
+        );
+        const relay = await fundsRelay(
+          config,
+          operation,
+          at,
+          wallet.chainTime,
+          newRoot,
+        );
+        const plan = withdrawal?.price(relay);
+        const display = plan
+          ? withdrawalAmount(held, plan.net, "down")
+          : amountText;
         const fee =
           operation === "withdraw"
-            ? `${reviewedAmount(relay.publicFee ?? 0n, held.decimals, held.symbol, "up")} ${held.symbol}`
+            ? withdrawalAmount(held, relay.publicFee ?? 0n, "up")
             : positionSharesText(
                 held,
                 relay.fee?.shares ?? 0n,
                 balances[held.id],
                 "up",
               );
+        const replacement = sendNowReview(title, fee);
         setReview({
           ...reviewFields(
             en("Send it now"),
-            amountText,
+            display,
             en("Send now terms"),
             en("Send now"),
           ),
@@ -6440,16 +6520,67 @@ export function PositionApp({
           submissionMethod: "relayer",
           relayed: true,
           action: "sendNow",
-          ...sendNowReview(title, fee),
+          ...replacement,
+          ...(plan && withdrawal
+            ? {
+                details: [
+                  ...replacement.details,
+                  {
+                    label: en("To"),
+                    value: withdrawalAddress(withdrawal.address),
+                  },
+                ],
+                terms: [
+                  {
+                    label:
+                      held.mode === "aave"
+                        ? en("Estimated payout")
+                        : en("Wallet receives"),
+                    value: display,
+                    emphasis: true,
+                  },
+                  ...replacement.terms,
+                  {
+                    label: en("Total from balance"),
+                    value: withdrawalAmount(held, plan.debit, "up"),
+                  },
+                ],
+                caption: en(
+                  "The same shares pay the new fee. Check the updated payout.",
+                ),
+              }
+            : {}),
           execute: async () => {
-            const out = await wallet.sendNow(record.id, relay);
+            const out = await wallet.sendNow(
+              record.id,
+              withdrawal ? { ...relay, requote: undefined } : relay,
+            );
             const label = session.vault.batchSlots?.[record.id];
             const hash = out.transactionHash ?? "";
+            const paid =
+              plan &&
+              withdrawal &&
+              settledWithdrawal(
+                wallet.view?.logs ?? [],
+                hash,
+                at,
+                withdrawal.address,
+                plan.shares,
+              );
+            const actual = paid
+              ? withdrawalAmount(held, paid.net, "down")
+              : display;
             if (label?.entry) {
               const entryId = label.entry.id ?? (hash || record.id);
               if (!session.vault.activity.some((item) => item.id === entryId))
                 session.vault.activity.unshift({
                   ...label.entry,
+                  ...(plan
+                    ? {
+                        detail: actual,
+                        amount: (paid?.assets ?? plan.assets).toString(),
+                      }
+                    : {}),
                   id: entryId,
                   timestamp: Date.now(),
                   txHash: hash,
@@ -6460,7 +6591,7 @@ export function PositionApp({
               ...session.vault.batchSlots,
               [record.id]: {
                 title,
-                amount: amountText,
+                amount: actual,
                 token: (row.label?.token ?? held.symbol) as TokenSymbol,
                 queuedAt: row.label?.queuedAt ?? record.createdAt,
                 deadline: Number(record.deadline),
@@ -6468,7 +6599,7 @@ export function PositionApp({
               },
             };
             await saveVault(session).catch(() => {});
-            return { hash: out.transactionHash };
+            return { hash: out.transactionHash, received: paid && actual };
           },
         });
       },
@@ -9375,6 +9506,10 @@ export function PositionApp({
       config={config}
       position={selected}
       choose={(p, byHand) => {
+        if (withdrawAll && p.id !== source) {
+          setWithdrawAll(undefined);
+          setAmount("");
+        }
         setSource(p.id);
         if (byHand) setSendAuto(false);
       }}
@@ -9396,7 +9531,12 @@ export function PositionApp({
       onActivity={() => navigate("activity")}
       onSendNow={sendWaitingNow}
       amount={amount}
-      setAmount={setAmount}
+      setAmount={(value, max) => {
+        setAmount(value);
+        if (fundsAction === "withdraw")
+          setWithdrawAll(max ? source : undefined);
+      }}
+      withdrawAll={withdrawAll === source}
       recipient={recipient}
       setRecipient={setRecipient}
       recentDestinations={recentDestinations}
@@ -9443,12 +9583,14 @@ export function PositionApp({
       // What the position can pay now: an open order's notes can't go into this.
       balance={
         balances[source] &&
-        (fundsAction === "send" && assetTransferAmount
+        (fundsAction === "withdraw" ||
+        (fundsAction === "send" && assetTransferAmount)
           ? freeFunds(funds[source])
           : balances[source].shares - sharesHeld(source))
       }
       held={
-        fundsAction === "send" && assetTransferAmount
+        fundsAction === "withdraw" ||
+        (fundsAction === "send" && assetTransferAmount)
           ? funds[source]?.held
           : sharesHeld(source)
       }
@@ -10104,7 +10246,7 @@ export function PositionApp({
               selectOperation("withdraw");
               setCompleted(undefined);
               setActionDialog(undefined);
-              setShieldWithdrawal(all ? "max" : "amount");
+              setWithdrawAll(all ? from?.id : undefined);
               if (from) setSource(from.id);
               setAmount(value);
               setRecipient(to);

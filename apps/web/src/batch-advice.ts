@@ -33,15 +33,14 @@ export const LIKELY_COVERAGE_BPS = 5000;
 export const HIGH_GAS_PERCENT = 120n;
 
 /**
- * How far the next base fee is over its 30-day median, in whole percent, when it is more than
- * 20% over; undefined at or within 20%, or without a median yet. Base fee against the median of
- * base fees: the start price adds the tip and headroom, which the median has none of.
+ * Compare the base fees in wei before rounding the displayed multiple. The start price
+ * includes a tip and headroom, which the median doesn't include.
  */
-export function gasAboveMedian(gas?: RelayBatchGas) {
+export function highGasMultiple(gas?: RelayBatchGas) {
   const median = gas?.median30dWei;
-  if (!gas || !median || median <= 0n) return undefined;
+  if (!gas || !median || median <= 0n || !gas.hours) return undefined;
   if (gas.baseFeeWei * 100n <= median * HIGH_GAS_PERCENT) return undefined;
-  return Number(((gas.baseFeeWei - median) * 100n) / median);
+  return Number((gas.baseFeeWei * 100n + median / 2n) / median) / 100;
 }
 
 const others = (count: number) =>
@@ -100,14 +99,14 @@ export function batchAdvice({
       : en`Only ${queue.queued} others are waiting.`
     : en("No one else is waiting.");
   const sendNow = en`A batch may not form in time; settling now costs ${directFee}.`;
-  const high = gasAboveMedian(state.gas);
+  const high = highGasMultiple(state.gas);
   if (high !== undefined)
     return {
       pick: "direct",
       why: "gas-high",
       text: [
         waiting,
-        en`Gas is ${high}% above its 30-day median, so waiting may find a cheaper batch.`,
+        en`Gas is ${high}× the median. Waiting may lower your batch fee.`,
         sendNow,
       ],
     };

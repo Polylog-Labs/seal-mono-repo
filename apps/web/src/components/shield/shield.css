@@ -304,6 +304,11 @@
   color: var(--muted);
   font-size: 13px;
 }
+.shield-amount-label > span {
+  text-align: end;
+  font-size: 12px;
+  text-wrap: balance;
+}
 .shield-max {
   padding: 0;
   border: 0;
