@@ -67,6 +67,7 @@ import SealStark.ProverCoins
 import SealStark.ProverSampling
 import SealStark.TraceRows
 import SealStark.LogUpTranscript
+import SealStark.RootWitnessBus
 import SealStark.StatementReexport
 import SealStark.NonceSearch
 import SealStark.RootQueryRows

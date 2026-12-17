@@ -119,6 +119,61 @@ fn client_profiles() {
     }
 }
 
+/// The additive-column proof in RootLookupRows covers every interaction
+/// in the 16-slot key. Check the descriptors before conversion to the EVM
+/// program. Only the five payload lanes can depend on a variable trace.
+fn check_root_bus(aggregator: &Aggregator<Transact>, key: &RootKey) {
+    use p3_air::symbolic::{BaseEntry, BaseLeaf, SymbolicExpr};
+    use p3_lookup::Kind;
+    use seal_agg::cfg::F;
+
+    fn fixed(term: &SymbolicExpr<BaseLeaf<F>>, width: usize) {
+        let SymbolicExpr::Leaf(BaseLeaf::Variable(v)) = term else {
+            panic!("expected a preprocessed column")
+        };
+        assert!(matches!(v.entry, BaseEntry::Preprocessed { offset: 0 }));
+        assert!(v.index < width);
+    }
+
+    assert_eq!((key.num_buses, key.max_message_width), (1, 6));
+    let verifier = aggregator.root_verifier();
+    let lookups = &verifier.common_data().lookups;
+    assert_eq!(lookups.len(), key.tables.len());
+    let mut counts = Vec::new();
+    let mut locations = 0;
+    for (table, columns) in key.tables.iter().zip(lookups) {
+        assert_eq!(table.buses, vec![0; columns.len()]);
+        let mut terms = 0;
+        for (index, column) in columns.iter().enumerate() {
+            assert_eq!(column.column, index);
+            assert!(matches!(&column.kind, Kind::Global(name) if name == "WitnessChecks"));
+            assert!(column.flags.is_none(), "expected additive columns");
+            assert_eq!(column.elements.len(), column.multiplicities.len());
+            assert!(matches!(column.elements.len(), 1 | 2));
+            for (fields, weight) in column.elements.iter().zip(&column.multiplicities) {
+                assert_eq!(fields.len(), 6);
+                fixed(&fields[0], table.prep);
+                match weight {
+                    SymbolicExpr::Neg { x, .. } => fixed(x, table.prep),
+                    SymbolicExpr::Mul { x, y, .. } => {
+                        fixed(x, table.prep);
+                        fixed(y, table.prep);
+                    }
+                    x => fixed(x, table.prep),
+                }
+                terms += 1usize;
+            }
+        }
+        counts.push((columns.len(), terms));
+        locations += terms << table.log_n;
+    }
+    assert_eq!(
+        counts,
+        [(1, 1), (1, 1), (5, 10), (13, 17), (6, 6), (16, 16)]
+    );
+    assert_eq!(locations, 960_656);
+}
+
 #[test]
 #[ignore = "rebuilds both production padding towers"]
 fn settlement_profiles() {
@@ -140,6 +195,9 @@ fn settlement_profiles() {
         let agg = Aggregator::<Transact>::new(p, slots, Transact::padding_proof(&p)).unwrap();
         let key = RootKey::new(&agg.root_verifier(), &p.root);
         assert!(key.to_bytes() == bytes, "{slots}-slot key changed");
+        if slots == 16 {
+            check_root_bus(&agg, &key);
+        }
         let root = rigorous_bits(&key.fri, &key_tables(&key), Transcript::Keccak);
         let mut error = slots as f64 * (-c.sum_bits).exp2() + (-root.sum_bits).exp2();
         let check = |layer: &str, queries: usize, b: &Bound| {

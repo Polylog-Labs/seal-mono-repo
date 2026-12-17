@@ -472,6 +472,25 @@ bus as equality of integer multisets, both sides' relevant counts need
 non-wrapping bounds. Relating the emitted AIR selectors, weights and tuple
 expressions to those hypotheses and extracting the joint list remain open.
 
+The 16-slot root uses one `WitnessChecks` bus. The release key test
+[`settlement_profiles`](../../crates/seal-agg/tests/release_soundness.rs)
+checks 51 terms in 42 additive columns across six tables. The address
+and multiplicity of each term depend only on the current preprocessed row.
+[`RootLookupRows.Checked.total`](../../formal-verification/hash-based/arklib/SealStark/RootLookupRows.lean)
+turns the additive column and accumulator equations into the sum of fractions
+when all denominators are nonzero.
+
+[`RootWitnessBus.request_reads`](../../formal-verification/hash-based/arklib/SealStark/RootWitnessBus.lean)
+applies one first-request event to 48 fixed traces. It assumes a signed
+layout with a unique active writer per supplied address, total request
+weight at most 267,899 and at most 960,656 terms including inactive rows.
+Outside the event, a checked zero terminal sum forces all five lanes
+of every active read to equal the writer's payload. No additional union
+over addresses is needed. The descriptor test does not prove the weight
+cap or writer uniqueness. The argument still needs the fixed rows to
+satisfy those hypotheses, the constraints to imply `Checked`, and a joint
+list fixed before the first request.
+
 For the actual consecutive draws, `SealStark.LogUpTranscript.root_challenges`
 bounds the exceptional probability by 2^-126 + 2^-136 + (3c+3)/2^256
 for the Ethereum root. The first term is 2^-124 for the eight-slot reference.
