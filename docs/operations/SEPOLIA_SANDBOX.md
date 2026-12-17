@@ -74,6 +74,57 @@ rules here. Check the [Amsterdam gas limits](../../seal-pool/packages/contracts/
 on the selected build and use fresh estimates for unpinned calls. Never copy
 the fork's gas estimates or connection files into a live run.
 
+### Rehearse the 22-query RC2 candidate
+
+Keep the original creation pins and `config/sepolia` with the deployed pool.
+RC2 changes the creation code for `RootTransact16P100Data0`,
+`RootVerifierTransact16P100` and `BatchSettlement`. The pool fixes its
+settlement address at construction. RC2 therefore needs a new deployment
+with its own pool, verifier stack and pool-bound adapters. Leave the
+existing pool and its recovery path available.
+
+Use Node from `config/node-version`, Anvil 1.5.1 and Geth's
+[`evm` 1.17.11](https://github.com/ethereum/go-ethereum/releases/tag/v1.17.11)
+on `PATH`. The following commands need a read-only archive RPC and no funded account.
+
+```sh
+just test-sepolia-fork --rc2
+just test-sepolia-amsterdam
+```
+
+Record the printed fork height. In a fresh checkout of the same revision,
+repeat with a second provider and `--block <height>` on the first command.
+Compare the block hash, the 51 steps after restart and local recovery,
+and the five interest-bearing withdrawals. The fork uses
+`.local/sepolia-fork-rc2/run`. Stop Anvil before the second command so
+its fork cache is available. Keep that cache and the signed test journals private.
+
+The second command reads the origin header and six system contracts.
+Geth executes one transaction per synthetic Amsterdam block, starting
+from the cached accounts and storage, empty request queues and the fork
+base fee. It checks the [18 RC2 creation pins](../../seal-pool/packages/contracts/deployments/profiles/sepolia-create-gas-rc2.json)
+against the build and replays those creations at their exact signed limits.
+For the other steps it measures gas at the deployment ceiling, then
+repeats from the same state with 25% added using the local test account.
+It checks all 28 runtime hashes against the recovered receipts. Retain
+the output with the tested commit and tool versions. Live RPC estimates,
+fee checks and the launch freeze still apply.
+
+For a separately approved RC2 deployment, select `--rc2` for preflight
+and every subsequent invocation of `scripts/deploy/sepolia.ts`. The
+default RC2 deployment directory is `.local/sepolia-release-rc2`.
+Omitting the flag selects the original pins and directory. RC2 preserves
+the public RPC order in `config/sepolia/testnet-config.json`. An operator
+RPC override stays private. The journal binds the selected creation pins. Never copy a fork journal into a live run.
+
+Before cutover, archive the previous connection files, wallet, prover,
+service revision and recovery state. Drain the previous executor and maker.
+If acceptance fails, stop new submissions to the candidate, reconcile
+its pending transactions, restore the previous service and connection
+files together and verify withdrawals against the original pool. Preserve
+the candidate journals and withdrawal access for any notes already created
+there. Changing the wallet configuration cannot move notes between pools.
+
 ## Deployment
 
 Compare the existing release with the proposed build before scheduling a new

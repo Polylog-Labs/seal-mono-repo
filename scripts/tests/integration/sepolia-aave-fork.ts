@@ -8,7 +8,8 @@
  *     the corresponding Sepolia oracle prices it (`onchain-prices.ts`).
  *  3. After 30 days all positions are worth their deposit plus the rate's interest.
  *  4. Alice withdraws each, interest included, to fresh addresses.
- * The run directory (`.local/sepolia-fork/run`) holds the connection files the deploy wrote,
+ * The run directory (`.local/sepolia-fork/run` or `.local/sepolia-fork-rc2/run`
+ * with --rc2) holds the connection files the deploy wrote,
  * which the relayer's `make run` reads with `SEAL_TESTNET_RUN`. `--keep` leaves Anvil running.
  *
  * Upstream RPC: `SEAL_SEPOLIA_RPC_URL`, else `ETHEREUM_SEPOLIA_RPC`, else the profile's public RPC.
@@ -49,15 +50,20 @@ import {
 } from "../../lib/deploy-chain.ts";
 import { freePort } from "../../lib/local-postgres.ts";
 import { devKey } from "../../lib/position-fork.ts";
+import publicNetwork from "../../../config/sepolia/testnet-config.json" with { type: "json" };
 
 const { values } = parseArgs({
   options: {
+    rc2: { type: "boolean", default: false },
     keep: { type: "boolean", default: false },
     block: { type: "string" },
   },
 });
 const root = process.cwd();
-const directory = resolve(root, ".local/sepolia-fork");
+const directory = resolve(
+  root,
+  values.rc2 ? ".local/sepolia-fork-rc2" : ".local/sepolia-fork",
+);
 const run = join(directory, "run");
 const CHAIN_ID = 11155111;
 const DAYS = 30;
@@ -85,7 +91,7 @@ const profile: {
 const upstream =
   process.env.SEAL_SEPOLIA_RPC_URL ??
   process.env.ETHEREUM_SEPOLIA_RPC ??
-  profile.rpcUrl;
+  (values.rc2 ? publicNetwork.rpcUrl : profile.rpcUrl);
 async function anchor() {
   const height =
     values.block === undefined ? "finalized" : Number(values.block);
@@ -176,6 +182,7 @@ try {
         "scripts/deploy/sepolia.ts",
         "--broadcast",
         "--rehearse",
+        ...(values.rc2 ? ["--rc2"] : []),
         "--directory",
         run,
       ],
@@ -247,6 +254,10 @@ try {
   const web = JSON.parse(
     await readFile(join(run, "testnet-config.json"), "utf8"),
   );
+  if (values.rc2) {
+    assert.equal(web.rpcUrl, publicNetwork.rpcUrl);
+    assert.deepEqual(web.rpcFallbacks, publicNetwork.rpcFallbacks);
+  }
   const seal = web.sealPool;
   assert.equal(web.cappedAavePositions, undefined);
   assert.equal(web.aavePool, seal.aavePool);
