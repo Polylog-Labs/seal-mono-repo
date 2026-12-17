@@ -110,6 +110,20 @@ It checks all 28 runtime hashes against the recovered receipts. Retain
 the output with the tested commit and tool versions. Live RPC estimates,
 fee checks and the launch freeze still apply.
 
+To check the RC2 build against the live network with no signing key, run
+
+```sh
+just build-contracts
+node --experimental-strip-types scripts/deploy/sepolia.ts --rc2 --public-preflight
+```
+
+The command uses the pinned public deployer address for the balance check.
+It verifies the chain, fees, positions, prices, swap liquidity and creation
+pins. It reports the spend cap, leaves the journals alone and refuses
+`--broadcast` and `--rehearse`. It cannot establish signer access or
+release approval. Repeat the normal preflight with the operator environment
+before an approved deployment.
+
 For a separately approved RC2 deployment, select `--rc2` for preflight
 and every subsequent invocation of `scripts/deploy/sepolia.ts`. The
 default RC2 deployment directory is `.local/sepolia-release-rc2`.

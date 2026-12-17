@@ -8,7 +8,6 @@ import {
   Contract,
   ContractFactory,
   type TransactionRequest,
-  Wallet,
   formatEther,
   getCreateAddress,
   keccak256,
@@ -28,6 +27,7 @@ import {
   DeploymentJournal,
   lockDeploymentRun,
 } from "../lib/deploy-journal.ts";
+import { sepoliaDeployer } from "../lib/sepolia-deployer.ts";
 import { digestOf, sha256Hex } from "../lib/deploy-plan.ts";
 import { ethereumLaunchPositions } from "../lib/ethereum-listings.ts";
 import { readSealArtifact } from "../lib/seal-artifacts.ts";
@@ -52,6 +52,7 @@ const { values } = parseArgs({
     directory: { type: "string" },
     rc2: { type: "boolean", default: false },
     broadcast: { type: "boolean", default: false },
+    "public-preflight": { type: "boolean", default: false },
     // Deploy on a local Anvil fork of Sepolia (SEAL_SEPOLIA_RPC_URL), which runs no Amsterdam.
     rehearse: { type: "boolean", default: false },
   },
@@ -76,18 +77,14 @@ const creationPins: Record<
     "utf8",
   ),
 );
-const key = process.env.SEAL_TESTNET_PRIVATE_KEY;
-assert.ok(
-  key && /^(?:0x)?[0-9a-f]{64}$/i.test(key),
-  "Load SEAL_TESTNET_PRIVATE_KEY from the private deployment environment",
+const { address: deployer, wallet } = sepoliaDeployer(
+  {
+    publicPreflight: values["public-preflight"],
+    broadcast: values.broadcast,
+    rehearse: values.rehearse,
+  },
+  () => process.env.SEAL_TESTNET_PRIVATE_KEY,
 );
-const wallet = new Wallet(key.startsWith("0x") ? key : `0x${key}`);
-if (!values.rehearse)
-  assert.equal(
-    wallet.address,
-    "0x04E7aD617B38D9FCd9A65C8A1b30255350faC8C6",
-    "Unexpected Sepolia deployer",
-  );
 // Keep operator endpoints out of the public wallet record. Carry forward
 // only the published RPC order when creating the new pool's configuration.
 const publicRpc = values.rc2 ? publicNetwork.rpcUrl : profile.rpcUrl;
@@ -319,7 +316,7 @@ try {
       500_000n +
     BigInt(2 + reserves.length) * 16_777_216n;
   const maximumWei = gasBudget * maxFeePerGas + wrapWei;
-  const balance = await rpc.getBalance(wallet.address);
+  const balance = await rpc.getBalance(deployer);
   assert.ok(
     balance >= maximumWei,
     `The deployer must have at least ${formatEther(maximumWei)} Sepolia ETH`,
@@ -328,7 +325,13 @@ try {
     `Sepolia preflight passed at block ${block.number}. Spend cap ${formatEther(maximumWei)} ETH including ${formatEther(wrapWei)} ETH to wrap.`,
   );
 
+  if (values["public-preflight"])
+    console.log(
+      `Public checks only. Deployer ${deployer} has ${formatEther(balance)} Sepolia ETH. No signing key checked.`,
+    );
+
   if (values.broadcast) {
+    assert.ok(wallet, "A broadcast requires the deployment signer");
     lock = await lockDeploymentRun(directory);
     // A previous release used a lock directory. Never delete it or assume its writer stopped.
     assert.ok(
