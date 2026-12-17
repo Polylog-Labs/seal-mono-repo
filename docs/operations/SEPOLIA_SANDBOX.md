@@ -137,6 +137,18 @@ configuration still match. Preserve the previous complete release and keep
 withdrawals available for any older pool.
 
 Run `just check-launch-freeze`, `just check-stark-prover` and `just build-contracts`.
+
+For a read-only check without a signer, use the public Sepolia deployer address.
+
+```sh
+node --experimental-strip-types scripts/deploy/sepolia.ts --public-preflight
+```
+
+The command checks chain, fees, positions, prices, liquidity, creation
+hashes and the deployer's balance. It reports the spend cap without opening
+a journal. It rejects `--broadcast` and `--rehearse`. Repeat the operator
+preflight with the signer before an approved deployment.
+
 Load the private deployment environment with Node's `--env-file` and run
 `scripts/deploy/sepolia.ts` for a read-only preflight. It checks the Sepolia
 deployer, Ethereum position list, prices, funded swap pools, creation pins
