@@ -33,6 +33,23 @@
   content: "";
   flex: 0 0 6px;
 }
+/* The Pool keeps its balance label on phones. Put the refresh indicator
+   beside the title so the label and figure stay put as the vaults load. */
+.pool-balance-card .balance-sync {
+  position: static;
+  display: inline-flex;
+  margin-top: 0;
+  margin-inline-start: auto;
+  font-size: 13px;
+  color: #e3eefb;
+}
+@media (max-width: 380px) {
+  .pool-balance-card .balance-sync {
+    font-size: 11px;
+    padding-inline: 7px;
+    gap: 5px;
+  }
+}
 
 /* The card is dark in both themes. Size the invitation to the card, including beside a dock. */
 .balance-welcome {

@@ -462,12 +462,14 @@ describe("saved public pool data", () => {
     const saved = { totalUsd: 123.45, apr: 0.04, fetchedAt: Date.now() };
     storage.set(key, JSON.stringify(saved));
     expect(render()).toContain("Saved balance");
+    expect(render()).toContain("Syncing balance");
     expect(render()).toContain("$123.45");
     expect(render({ ...deployment, chainId: 8453 })).toContain(loading);
     expect(render({ ...deployment, pool: USDC_IDLE })).toContain(loading);
     for (const bad of [
       "not json",
       JSON.stringify({ ...saved, totalUsd: -1 }),
+      JSON.stringify({ ...saved, rateAt: saved.fetchedAt + 1 }),
       JSON.stringify({ ...saved, fetchedAt: Date.now() + 60_000 }),
     ]) {
       storage.set(key, bad);
@@ -475,6 +477,36 @@ describe("saved public pool data", () => {
     }
     vi.stubGlobal("localStorage", undefined);
     expect(render()).toContain(loading);
+  });
+
+  it("keeps the live Pool total while a failed rate read is retried, without renewing an old rate", () => {
+    const fetchedAt = Date.now();
+    const { id } = deployment.walletDeployment.positions.find(
+      (p) => p.symbol === "USDC" && p.mode === "aave",
+    )!;
+    const render = (rateAt: number) =>
+      renderToStaticMarkup(
+        createElement(PoolBalanceCard, {
+          config: deployment,
+          markets: {
+            vaults: {
+              [id]: { assets: 1000_000000n, feeBPS: 0, apr: 0.05, rateAt },
+            },
+            fetchedAt,
+            poolComplete: true,
+          },
+          prices: quotes({ USDC: 1 }, fetchedAt),
+          refreshPrices: () => {},
+        }),
+      );
+    const recent = render(fetchedAt - 60_000);
+    expect(recent).toContain("Syncing balance");
+    expect(recent).toContain("5.13%");
+    const stale = render(fetchedAt - PRICE_FRESH_AGE);
+    expect(stale).toContain("Syncing balance");
+    expect(stale).toContain("$1,000.00");
+    expect(stale).not.toContain("5.13%");
+    expect(render(fetchedAt)).not.toContain("Syncing balance");
   });
 
   it("are read back up to PRICE_SAVED_AGE, per deployment", () => {
