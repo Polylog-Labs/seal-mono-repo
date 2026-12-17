@@ -1617,7 +1617,16 @@ export class PositionWallet {
       await this.landed(id, commitments, options.deadline);
     } else {
       if (!options.signer) throw new Error("Give a signer or a relayer");
-      await this.options.memos?.put(options.memo);
+      // A holder can exit even if a previously reachable memo store goes
+      // offline. Withdrawals and their input consolidations carry only cover.
+      // Still publish it, but keep recipient delivery on the awaited path.
+      const publish = async () => this.options.memos?.put(options.memo);
+      if (
+        options.operation === "withdraw" ||
+        options.operation === "consolidate"
+      )
+        void publish().catch(() => {});
+      else await publish();
       transactionHash = await this.send(options.signer, call, id);
       this.progress("syncing");
       await this.sync();
