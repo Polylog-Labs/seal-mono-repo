@@ -1652,6 +1652,17 @@ mod tests {
         Arc::new(Api::new(config, rpc, pool, [7; 32], [8; 32]))
     }
 
+    #[tokio::test]
+    async fn startup_proxy_check_accepts_the_relay_info_response() {
+        let api = test_api(|_| {});
+        let executor = api.config.executor;
+        let Json(body) = info(State(api)).await;
+        assert_eq!(
+            crate::runtime::public_check::problem("/relay/info", 200, Some(&body), executor),
+            None
+        );
+    }
+
     #[test]
     fn work_grows_one_bit_per_doubling_of_admitted_writes_and_falls_back_when_idle() {
         assert_eq!(work_difficulty(16, 20, 300, 0), 16);
