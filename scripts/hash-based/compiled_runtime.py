@@ -54,19 +54,18 @@ def verify_artifact_sources(artifact):
             raise ValueError(f"Build artifact differs from candidate source {name}")
 
 
-def compiled_runtime(name, values, local_evm, *, verify_sources=False):
-    contract = name.split()[0]
-    artifact = candidate_artifact(name)
-    if verify_sources:
-        verify_artifact_sources(artifact)
+def compiler_profile(artifact):
     settings = artifact["metadata"]["settings"]
     via_ir, runs = bool(settings.get("viaIR")), settings["optimizer"]["runs"]
-    profile = dict(solc=artifact["metadata"]["compiler"]["version"], via_ir=via_ir,
-                   optimizer_runs=runs, evm_version=settings["evmVersion"])
-    if "P100TData" in contract or contract.startswith("RootTransact16P100Data"):
-        image = cast("call", "--rpc-url", local_evm, "--create", artifact["bytecode"]["object"])
-        return image, profile
+    return dict(
+        solc=artifact["metadata"]["compiler"]["version"],
+        via_ir=via_ir,
+        optimizer_runs=runs,
+        evm_version=settings["evmVersion"],
+    )
 
+
+def immutable_layout(name, artifact):
     runtime = artifact["deployedBytecode"]
     refs = runtime.get("immutableReferences", {})
     names = {
@@ -86,11 +85,29 @@ def compiled_runtime(name, values, local_evm, *, verify_sources=False):
             raise ValueError(f"{name}: cannot reconcile the Solidity AST and immutable references")
         offset = offsets.pop()
         names = {str(int(key) - offset): label for key, label in names.items()}
-    if {names[key] for key in refs} != set(values):
+    layout = {names[key]: locations for key, locations in refs.items()}
+    if len(layout) != len(refs):
+        raise ValueError(f"{name}: duplicate immutable name")
+    return layout
+
+
+def compiled_runtime(name, values, local_evm, *, verify_sources=False):
+    contract = name.split()[0]
+    artifact = candidate_artifact(name)
+    if verify_sources:
+        verify_artifact_sources(artifact)
+    profile = compiler_profile(artifact)
+    if "P100TData" in contract or contract.startswith("RootTransact16P100Data"):
+        image = cast("call", "--rpc-url", local_evm, "--create", artifact["bytecode"]["object"])
+        return image, profile
+
+    runtime = artifact["deployedBytecode"]
+    layout = immutable_layout(name, artifact)
+    if set(layout) != set(values):
         raise ValueError(f"{name}: candidate immutable declarations differ from the supplied values")
     code = bytearray.fromhex(runtime["object"][2:])
-    for key, locations in refs.items():
-        value = values[names[key]]
+    for key, locations in layout.items():
+        value = values[key]
         if isinstance(value, str):
             value = int(value, 16)
         for location in locations:
