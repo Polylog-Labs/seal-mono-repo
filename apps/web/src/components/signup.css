@@ -194,6 +194,10 @@
 
 /* On iPhone the first PIN belongs to the welcome screen. Keep the wave
    behind the keys while the account and the system theme are changing. */
+.signup-dock[data-theme="blue"]:has(.pin-setup, .recovery-step) {
+  /* Leave Back in place as the keyboard, word count and messages change. */
+  align-self: start;
+}
 .signup-dock[data-theme="blue"] {
   color-scheme: dark;
   background: transparent;
@@ -346,10 +350,15 @@
   & .pin-keys > button:active:enabled {
     background: #bddfff52;
   }
-  & .own-recovery-words > button {
-    justify-content: center;
-    gap: 6px;
-    color: var(--muted);
+  & .words-entry {
+    background: #0a1a30db;
+    border-color: #cce3ff33;
+  }
+  & .words-entry:focus-within {
+    border-color: var(--blue);
+  }
+  & .words-editor .button.primary:disabled {
+    opacity: 0.48;
   }
   @media (max-height: 760px) {
     & .account-dock .recovery-step {
@@ -382,7 +391,9 @@
   }
 }
 @media (max-height: 760px) {
-  .signup-layout:has(.signup-dock[data-theme="blue"] .recovery-step) {
+  .signup-layout:has(
+      .signup-dock[data-theme="blue"] :is(.pin-setup, .recovery-step)
+    ) {
     padding-block: calc(10px + var(--safe-top)) calc(10px + var(--safe-bottom));
   }
 }

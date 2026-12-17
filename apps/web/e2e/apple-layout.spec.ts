@@ -133,7 +133,7 @@ test("first visit offers signup and recovery without requiring biometrics", asyn
 
 test(
   "the advanced recovery control conceals the words and keeps validation visible",
-  { tag: "@app" },
+  { tag: "@mac" },
   async ({ page }) => {
     await installPool(page, mock);
     await accountSignup(page).click();

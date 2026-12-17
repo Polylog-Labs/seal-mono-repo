@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Check,
+  ChevronRight,
   Download,
   FileCheck2,
+  KeyRound,
   Printer,
   ShieldAlert,
 } from "lucide-react";
@@ -52,6 +54,7 @@ import { appShell, iPhoneApp } from "../../platform/shell";
 import { RecoveryWordsSteps } from "./RecoveryWords";
 import {
   OwnRecoveryWords,
+  RecoveryWordsEditor,
   broughtWords,
   savedAccountFor,
 } from "./OwnRecoveryWords";
@@ -431,6 +434,8 @@ function RecoveryPdfSteps({
 /** A new account is usable before its optional recovery check. */
 export function CreateAccountFlow({
   config,
+  editingWords,
+  setEditingWords,
   device,
   hasDevicePassword,
   mobilePasskeys,
@@ -442,6 +447,8 @@ export function CreateAccountFlow({
   restore,
 }: {
   config: Config;
+  editingWords: boolean;
+  setEditingWords: (editing: boolean) => void;
   /** Words brought at signup already have an account: restore it from them instead. */
   restore?: (words: string) => void;
   /** The device password's key, held while an account is unlocked: nothing to type. */
@@ -492,6 +499,12 @@ export function CreateAccountFlow({
   const ownInvalid = appShell && !!own.trim() && !brought.phrase;
   /** The brought words already have a SEAL account: Restore keeps its history. */
   const [existing, setExisting] = useState(false);
+  function changeWords(value: string) {
+    setOwn(value);
+    setExisting(false);
+    setError("");
+    setEditingWords(false);
+  }
   /** Brought words with saved copies stop here, for Restore. */
   async function freshForBrought() {
     if (!brought.phrase) return true;
@@ -593,11 +606,31 @@ export function CreateAccountFlow({
   return (
     <div className="account-flow">
       {!created && usePin && (
-        <SetPin
-          disabled={!!working || ownInvalid || existing}
-          error={say(error)}
-          onConfirm={(setup) => void createWithPin(setup)}
-        />
+        <>
+          <div hidden={editingWords}>
+            <SetPin
+              disabled={!!working || ownInvalid || existing}
+              error={say(error)}
+              onConfirm={(setup) => void createWithPin(setup)}
+            >
+              <button
+                type="button"
+                className="pin-words-link"
+                disabled={!!working}
+                onClick={() => setEditingWords(true)}
+              >
+                {own ? <Check size={17} /> : <KeyRound size={17} />}
+                {own
+                  ? t("Using my recovery words")
+                  : t("Use my own recovery words")}
+                <ChevronRight size={16} />
+              </button>
+            </SetPin>
+          </div>
+          {editingWords && (
+            <RecoveryWordsEditor value={own} onApply={changeWords} />
+          )}
+        </>
       )}
       {!created && !usePin && mobilePasskeys === undefined && !pending && (
         <Working label={en("Waiting for your passkey…")} />
@@ -741,18 +774,18 @@ export function CreateAccountFlow({
           )}
         </form>
       )}
-      {appShell && !created && mobilePasskeys !== undefined && !pending && (
-        <OwnRecoveryWords
-          value={own}
-          onChange={(value) => {
-            setOwn(value);
-            setExisting(false);
-            setError("");
-          }}
-          disabled={!!working}
-        />
-      )}
-      {existing && brought.phrase && !created && (
+      {appShell &&
+        !usePin &&
+        !created &&
+        mobilePasskeys !== undefined &&
+        !pending && (
+          <OwnRecoveryWords
+            value={own}
+            onChange={changeWords}
+            disabled={!!working}
+          />
+        )}
+      {!editingWords && existing && brought.phrase && !created && (
         <div className="account-note" role="alert">
           <p>
             {t(

@@ -29,6 +29,24 @@
   }
 }
 
+.peace-text .funding-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 22px;
+  margin-top: 12px;
+}
+.peace-text .funding-actions .text-button {
+  min-height: 44px;
+  margin: 0;
+  max-width: 100%;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.funding-actions svg {
+  flex: none;
+}
+
 .account-intro {
   grid-area: privacy;
   align-content: center;
@@ -180,6 +198,24 @@
     font-weight: 650;
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+  /* The actions share the full width below the copy and the seal. */
+  .overview-top > .peace-card:has(.funding-actions) {
+    row-gap: 0;
+    & .peace-text {
+      display: contents;
+    }
+    & .privacy-mascot {
+      grid-area: 1 / 2 / 3 / 3;
+    }
+    & .funding-actions {
+      grid-column: 1 / -1;
+      margin: 0;
+      column-gap: 16px;
+    }
+    & .funding-actions .text-button {
+      font-size: 14px;
+    }
   }
   .overview-top > .peace-card .peace-text > .button.primary {
     margin-top: 2px;

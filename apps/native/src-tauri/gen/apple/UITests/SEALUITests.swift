@@ -208,7 +208,7 @@ final class SEALUITests: XCTestCase {
       XCTAssertTrue(goBack.waitForExistence(timeout: 5))
       XCTAssertTrue(goBack.wait(for: \.isHittable, toEqual: true, timeout: 5))
       capture("Create")
-      let ownWords = "Advanced: use my own recovery words"
+      let ownWords = "Use my own recovery words"
       let disclosure = page.buttons[ownWords].firstMatch
       reveal(disclosure, in: page)
       checkTarget(disclosure, ownWords)
@@ -217,6 +217,10 @@ final class SEALUITests: XCTestCase {
         NSPredicate(format: "label == '24 recovery words (BIP39), in order'")
       ).firstMatch
       XCTAssertTrue(words.waitForExistence(timeout: 5))
+      XCTAssertTrue(page.buttons["0"].firstMatch.waitForNonExistence(timeout: 5))
+      capture("Custom recovery words")
+      goBack.tap()
+      XCTAssertTrue(disclosure.waitForExistence(timeout: 5))
       if !goBack.isHittable { page.swipeDown() }
       XCTAssertTrue(goBack.wait(for: \.isHittable, toEqual: true, timeout: 5))
       goBack.tap()

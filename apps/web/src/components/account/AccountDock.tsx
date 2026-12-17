@@ -97,8 +97,12 @@ export function AccountDock({
 }) {
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState(false);
+  const [editingWords, setEditingWords] = useState(false);
   useEffect(() => {
-    if (panel !== "create") setCreated(false);
+    if (panel !== "create") {
+      setCreated(false);
+      setEditingWords(false);
+    }
   }, [panel]);
   const phone = usePhoneLayout();
   const passkeys = usePasskeySupport();
@@ -128,7 +132,9 @@ export function AccountDock({
   if (!panel) return null;
   const session = access.session;
   const close = () => {
-    if (!busy) setPanel(undefined);
+    if (busy) return;
+    if (panel === "create" && editingWords) setEditingWords(false);
+    else setPanel(undefined);
   };
   /**
    * The end of creating or restoring an account: where this browser can, passkey unlock is offered
@@ -222,7 +228,13 @@ export function AccountDock({
   return (
     <Modal
       key={panel}
-      title={panel === "create" && created ? t("Your account is ready") : title}
+      title={
+        panel === "create" && editingWords
+          ? t("Recovery words")
+          : panel === "create" && created
+            ? t("Your account is ready")
+            : title
+      }
       subtitle={
         panel === "open" && ((mobileUnlock && !switching) || noPassword)
           ? undefined
@@ -267,6 +279,8 @@ export function AccountDock({
       {panel === "create" && (
         <CreateAccountFlow
           config={config}
+          editingWords={editingWords}
+          setEditingWords={setEditingWords}
           device={device}
           hasDevicePassword={access.accounts.some(
             (account) => !account.passkeyOnly && !account.hasPin,

@@ -58,6 +58,15 @@ test("a phone's Overview has one row of action tiles, and its mobile lock badge 
 
   // A phone's account actions are one row of tiles under the balance, each opening its page.
   const top = page.locator(".overview-top");
+  const funding = top.locator(".funding-actions");
+  const deposit = funding.getByRole("button", { name: "Deposit assets" });
+  const share = funding.getByRole("button", { name: "Share address" });
+  await expect(share).toBeEnabled();
+  expect((await share.boundingBox())!.y).toBe((await deposit.boundingBox())!.y);
+  await share.click();
+  const address = page.getByRole("dialog", { name: "Your private address" });
+  await expect(address).toBeVisible();
+  await address.getByRole("button", { name: "Back", exact: true }).click();
   const tiles = top.getByRole("navigation", { name: "Account actions" });
   await expect(tiles).toHaveCount(1);
   await expect(tiles.getByRole("button")).toHaveText([
@@ -407,8 +416,14 @@ test("Overview keeps the balance full width on a failed first sync and the seal 
   await assets.getByRole("button", { name: "Refresh balances" }).click();
   await expect(page.getByTestId("private-balance")).toContainText("$0");
   await expect(
-    top.getByRole("heading", { name: "Make your first deposit." }),
+    top.getByRole("heading", { name: "Add funds to your account" }),
   ).toBeVisible();
+  await top.getByRole("button", { name: "Share address", exact: true }).click();
+  const address = page.getByRole("dialog", { name: "Your private address" });
+  await expect(
+    address.getByRole("button", { name: "My address", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await address.getByRole("button", { name: "Close dialog" }).click();
   const card = top.getByRole("button", { name: "Deposit assets", exact: true });
   const header = page
     .getByRole("banner")
@@ -1162,7 +1177,7 @@ async function watchZeroBalances(page: Page) {
       [".shield-balance", /^Shielded: \$0\.00(?![.\d])/],
       [".swap-balance", /^Balance: 0(\.0+)?(?![.\d])/],
       [".assets-panel", /No assets deposited yet/],
-      [".app-shell", /Make your first deposit/],
+      [".app-shell", /Add funds to your account/],
     ];
     const check = () => {
       for (const [selector, pattern] of zero)
