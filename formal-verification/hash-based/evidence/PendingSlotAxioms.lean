@@ -6,9 +6,9 @@ import SealStark.PendingStatement
 #print axioms SealStark.PathSchedule.Schedule.TransactOwner.nkp_active
 #print axioms SealStark.PathSchedule.Schedule.TransactOwner.Checks.preimage_at_cm
 #print axioms SealStark.PathSchedule.Schedule.TransactPending.owner_rows
-#print axioms SealStark.PathSchedule.Schedule.TransactPending.Checks.pending_at_key
-#print axioms SealStark.PathSchedule.Schedule.TransactPending.Checks.position
-#print axioms SealStark.PathSchedule.Schedule.TransactPending.Checks.keyRows
+#print axioms SealStark.PathSchedule.Schedule.TransactPending.SlotGates.pending_at_key
+#print axioms SealStark.PathSchedule.Schedule.TransactPending.SlotGates.position
+#print axioms SealStark.PathSchedule.Schedule.TransactPending.SlotGates.keyRows
 #print axioms SealStark.PathSchedule.Schedule.TransactPending.Checks.certified
 #print axioms SealStark.PathSchedule.Schedule.TransactPending.claim_refund
 
