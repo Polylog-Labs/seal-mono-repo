@@ -35,7 +35,7 @@
         self.layer.cornerRadius = 32;
     }
     _selection = [[UIView alloc] init];
-    _selection.backgroundColor = [UIColor.labelColor colorWithAlphaComponent:0.10];
+    _selection.backgroundColor = [UIColor.labelColor colorWithAlphaComponent:0.07];
     _selection.userInteractionEnabled = NO;
     [self.contentView addSubview:_selection];
     _stack = [[UIStackView alloc] init];
@@ -45,7 +45,7 @@
         UIButtonConfiguration *config = [UIButtonConfiguration plainButtonConfiguration];
         config.image = [UIImage systemImageNamed:symbol];
         config.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration
-            configurationWithPointSize:20 weight:UIImageSymbolWeightMedium];
+            configurationWithPointSize:17 weight:UIImageSymbolWeightRegular];
         config.imagePlacement = NSDirectionalRectEdgeTop;
         config.imagePadding = 3;
         config.contentInsets = NSDirectionalEdgeInsetsMake(2, 1, 2, 1);
@@ -125,7 +125,7 @@
         BOOL active = button.tag == self.current;
         NSString *title = tabs[button.tag];
         UIButtonConfiguration *config = button.configuration;
-        config.baseForegroundColor = active ? UIColor.systemBlueColor : UIColor.labelColor;
+        config.baseForegroundColor = active ? UIColor.systemBlueColor : [UIColor.labelColor colorWithAlphaComponent:0.8];
         config.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{
             NSFontAttributeName: [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold]
         }];

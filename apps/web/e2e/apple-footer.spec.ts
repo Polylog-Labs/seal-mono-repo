@@ -72,6 +72,9 @@ test("the phone tab bar keeps its platform inset before and after scrolling @pho
     });
     expect(shape.width).toBe(32);
     expect(shape.height).toBe(64);
+    const tab = tabs.getByRole("button").first();
+    await expect(tab.locator("svg")).toHaveCSS("width", "19px");
+    expect((await tab.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(shape.radius).toBeGreaterThanOrEqual(shape.height / 2);
     const header = await page.locator(".topbar.topnav").evaluate((el) => {
       const material = getComputedStyle(el, "::before");
