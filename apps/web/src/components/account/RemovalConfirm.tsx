@@ -69,7 +69,12 @@ export function RemovalConfirm({
     !!account &&
     checked &&
     !working &&
-    !!(passkey || (!account.passkeyOnly && password));
+    !!(
+      passkey ||
+      (account.hasPin
+        ? /^[0-9]{6}$/.test(password)
+        : !account.passkeyOnly && password)
+    );
   // The button that opened this group disappears. Keep keyboard navigation here
   // and reveal the controls if the new form grew past the bottom of the screen.
   useLayoutEffect(() => {
@@ -89,11 +94,19 @@ export function RemovalConfirm({
         ? appShell
           ? t("Waiting for Face ID or Touch ID…")
           : t("Waiting for your passkey…")
-        : t("Checking your device password…"),
+        : account?.hasPin
+          ? t("Checking your PIN…")
+          : t("Checking your device password…"),
     );
     setPassword("");
     try {
-      await verification.verify(passkey ? { passkey } : { password });
+      await verification.verify(
+        passkey
+          ? { passkey }
+          : account?.hasPin
+            ? { pin: password }
+            : { password },
+      );
       // The switcher can be dismissed while the platform prompt or password check runs.
       if (!root.current) return;
       if (verification.next) {
@@ -200,7 +213,8 @@ export function RemovalConfirm({
                 setError("");
               }}
             >
-              <KeyRound size={16} aria-hidden="true" /> {t("Device password")}
+              <KeyRound size={16} aria-hidden="true" />{" "}
+              {account?.hasPin ? t("PIN") : t("Device password")}
             </button>
           </div>
         )}
@@ -215,7 +229,26 @@ export function RemovalConfirm({
                 )}
           </p>
         )}
-        {known && !passkey && !account?.passkeyOnly && (
+        {known && !passkey && account?.hasPin && (
+          <label className="secret-field">
+            {t("Enter your PIN")}
+            <input
+              key={id}
+              type="password"
+              inputMode="numeric"
+              autoComplete="off"
+              maxLength={6}
+              value={password}
+              disabled={!!working}
+              onChange={(event) => {
+                setPassword(event.target.value.replace(/[^0-9]/g, ""));
+                setError("");
+                setUsePassword(true);
+              }}
+            />
+          </label>
+        )}
+        {known && !passkey && !account?.passkeyOnly && !account?.hasPin && (
           <SecretField
             key={id}
             label={t("Device password")}

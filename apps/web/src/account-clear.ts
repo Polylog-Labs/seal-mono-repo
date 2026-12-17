@@ -113,7 +113,7 @@ export async function removeAccountFromDevice(
     );
   const lower = id.toLowerCase();
   const names = (key: string) => key.toLowerCase().includes(lower);
-  const credentials = await verification.consume(id);
+  const { credentials, pins } = await verification.consume(id);
   // Remove only the verified account. An earlier build named copies by eight
   // digits; keep ambiguous legacy copies while another account shares them.
   if (import.meta.env.VITE_SHELL === "app") {
@@ -125,6 +125,7 @@ export async function removeAccountFromDevice(
     await native.forgetAccountCopies(id, !sharedPrefix);
     for (const credential of credentials)
       await native.biometricForget(credential);
+    for (const pin of pins) await native.pinForget(pin);
   }
   await deleteAccountStorage(names);
   if (import.meta.env.VITE_SHELL !== "app" && credentials.length) {
@@ -199,12 +200,13 @@ export function forgetRetiredKeys() {
  * password nothing can open the account again.
  */
 export async function clearAccountData(verification: RemovalVerification) {
-  const credentials = await verification.consume("all");
+  const { credentials, pins } = await verification.consume("all");
   if (import.meta.env.VITE_SHELL === "app") {
     const native = await import("./platform/native");
     await native.forgetAccountCopies();
     for (const credential of credentials)
       await native.biometricForget(credential);
+    for (const pin of pins) await native.pinForget(pin);
   }
   // Loaded on demand: main.tsx imports this file for forgetRetiredKeys, and a static import would
   // pull the account code into the entry chunk (see stale-release.ts).

@@ -118,7 +118,12 @@ test("first visit offers signup and recovery without requiring biometrics", asyn
   await expect(
     dock.getByRole("heading", { name: "Create your account" }),
   ).toBeVisible();
-  if (info.project.name !== "Safari") {
+  if (info.project.name === "iPhone") {
+    await expect(
+      dock.getByRole("heading", { name: "Create a six-digit PIN" }),
+    ).toBeVisible();
+    await expect(dock.locator(".pin-keys button")).toHaveCount(11);
+  } else if (info.project.name !== "Safari") {
     await expect(dock).toContainText("a password just for SEAL");
     await expect(
       dock.getByLabel("Device password", { exact: true }),
@@ -161,7 +166,7 @@ test(
 test(
   "startup works before the optional relayer answers",
   { tag: "@app" },
-  async ({ page }) => {
+  async ({ page }, info) => {
     // Keep discovery pending independently of network timeouts or runner load.
     // No public request should go out, even on a slow test host.
     await page.addInitScript(() => {
@@ -195,9 +200,12 @@ test(
     await page.evaluate(() =>
       window.dispatchEvent(new Event("release-discovery")),
     );
-    await expect(
-      dock.getByLabel("Device password", { exact: true }),
-    ).toBeEditable();
+    if (info.project.name === "iPhone")
+      await expect(dock.locator(".pin-keys button").first()).toBeEnabled();
+    else
+      await expect(
+        dock.getByLabel("Device password", { exact: true }),
+      ).toBeEditable();
   },
 );
 

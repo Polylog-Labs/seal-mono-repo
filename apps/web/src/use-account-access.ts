@@ -78,12 +78,16 @@ async function launchAccount(config: Config, accounts: SavedAccount[]) {
         );
   if (!account) return;
   const record = await readAccessRecord(account.id);
-  if (!record?.passkey) return;
+  if (!record?.passkey && !record?.pin) return;
   const native = await import("./platform/native");
   if ((await native.nativeInfo()).os !== "ios") return;
-  const status = await native.biometricStatus();
-  if (status.ready && status.method === "Face ID")
-    return { id: account.id, passkey: record.passkey };
+  const status = record.passkey
+    ? await native.biometricStatus().catch(() => null)
+    : null;
+  const passkey =
+    status?.ready && status.method === "Face ID" ? record.passkey : undefined;
+  if (passkey || record.pin)
+    return { id: account.id, passkey, hasPin: !!record.pin };
 }
 
 /** How often an open account checks that its unlock still counts (the auto-lock delay, a Lock elsewhere). */
@@ -116,6 +120,7 @@ export function useAccountAccess(
   const generation = useRef(0);
   const opening = useRef(false);
   const launch = useRef(!location.hash && !location.search);
+  const [pinOnLaunch, setPinOnLaunch] = useState<string>();
   const [faceIdPending, setFaceIdPending] = useState(false);
   const paused = useRef(false);
   const handoffChannel = useRef<BroadcastChannel | null>(null);
@@ -315,7 +320,8 @@ export function useAccountAccess(
           AbortSignal.timeout(1500),
         ).catch(() => undefined);
         if (attempt !== generation.current) return;
-        if (account && awaitingFirstFrame() && !document.hidden) {
+        if (account?.hasPin && !account.passkey) setPinOnLaunch(account.id);
+        if (account?.passkey && awaitingFirstFrame() && !document.hidden) {
           setFaceIdPending(true);
           try {
             const result = await openWithPasskey(
@@ -331,7 +337,9 @@ export function useAccountAccess(
             await opened(result.session, result.vaultKey);
             return;
           } catch {
-            // Cancelled or unavailable. Manual unlock also offers recovery.
+            // Never put up a second Face ID sheet when the PIN page appears.
+            if (account.hasPin && attempt === generation.current)
+              setPinOnLaunch(account.id);
           } finally {
             setFaceIdPending(false);
           }
@@ -647,6 +655,8 @@ export function useAccountAccess(
   return {
     session,
     faceIdPending,
+    pinOnLaunch,
+    setPinOnLaunch,
     setSession,
     opened,
     switchTo,

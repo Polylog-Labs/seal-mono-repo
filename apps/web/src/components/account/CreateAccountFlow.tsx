@@ -19,6 +19,7 @@ import {
 import { nextAccountName } from "../../account-names";
 import {
   deviceKeyFromPassword,
+  finishPinAccount,
   discardNewAccount,
   finishNewAccount,
   finishPasskeyAccount,
@@ -45,7 +46,9 @@ import {
   type NewPassword,
 } from "./PasswordFields";
 import type { DeviceKey } from "../../account-session";
-import { appShell } from "../../platform/shell";
+import { SetPin } from "./SetPin";
+import type { PinSetup } from "../../pin-unlock";
+import { appShell, iPhoneApp } from "../../platform/shell";
 import { RecoveryWordsSteps } from "./RecoveryWords";
 import {
   OwnRecoveryWords,
@@ -562,13 +565,44 @@ export function CreateAccountFlow({
       onBusy(false);
     }
   }
+  const usePin = iPhoneApp();
+  async function createWithPin(setup: PinSetup) {
+    if (working || ownInvalid) return;
+    setError("");
+    setWorking(en("Creating your account…"));
+    onBusy(true);
+    try {
+      if (!(await freshForBrought())) return;
+      const { session, vaultKey } = await finishPinAccount(
+        config,
+        nextName,
+        setup,
+        brought.phrase,
+      );
+      await keepBrought(session);
+      await onCreated(session, vaultKey);
+      setCreated(session);
+    } catch (failure) {
+      setError(accountError(failure));
+    } finally {
+      setWorking("");
+      onBusy(false);
+    }
+  }
   const showPasskey = !usePassword && (mobilePasskeys || pending);
   return (
     <div className="account-flow">
-      {!created && mobilePasskeys === undefined && !pending && (
+      {!created && usePin && (
+        <SetPin
+          disabled={!!working || ownInvalid || existing}
+          error={say(error)}
+          onConfirm={(setup) => void createWithPin(setup)}
+        />
+      )}
+      {!created && !usePin && mobilePasskeys === undefined && !pending && (
         <Working label={en("Waiting for your passkey…")} />
       )}
-      {!created && showPasskey && (
+      {!created && !usePin && showPasskey && (
         <div className="account-step account-passkey-signup">
           <span className="account-step-icon">
             <PasskeyIcon size={28} />
@@ -608,7 +642,7 @@ export function CreateAccountFlow({
           </button>
         </div>
       )}
-      {!created && !showPasskey && mobilePasskeys !== undefined && (
+      {!created && !usePin && !showPasskey && mobilePasskeys !== undefined && (
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -747,7 +781,7 @@ export function CreateAccountFlow({
         />
       )}
       {working && <Working label={working} />}
-      {error && (
+      {!usePin && error && (
         <p className="form-error" role="alert">
           {say(error)}
         </p>

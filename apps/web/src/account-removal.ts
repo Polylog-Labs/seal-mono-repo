@@ -2,6 +2,7 @@ import { en } from "../../shared/i18n/core";
 import { unwrapVaultKeyBytes, WrongPasswordError } from "./account-file";
 import { deriveWrappingKey } from "./account-kdf";
 import { initializeAccountStorage } from "./account-storage";
+import { pinVaultKey } from "./pin-unlock";
 import { passkeyVaultKey, type PasskeyUnlock } from "./passkey-unlock";
 import { readAccessRecord, sameKdf, savedAccessIds } from "./private-account";
 
@@ -16,7 +17,7 @@ const changed = () =>
 export class RemovalVerification {
   private readonly verified = new Map<
     string,
-    { method: "password" | "passkey"; wrap: string }
+    { method: "password" | "passkey" | "pin"; wrap: string }
   >();
 
   constructor(private readonly ids: readonly string[]) {}
@@ -25,9 +26,18 @@ export class RemovalVerification {
     return this.ids.find((id) => !this.verified.has(id));
   }
 
-  async verify(method: { password: string } | { passkey: PasskeyUnlock }) {
+  async verify(
+    method: { password: string } | { passkey: PasskeyUnlock } | { pin: string },
+  ) {
     const id = this.next;
     if (!id) throw changed();
+    if ("pin" in method) {
+      const saved = (await readAccessRecord(id))?.pin;
+      if (!saved) throw changed();
+      (await pinVaultKey(id, saved, method.pin)).fill(0);
+      this.verified.set(id, { method: "pin", wrap: JSON.stringify(saved) });
+      return;
+    }
     if ("passkey" in method) {
       // Start the platform prompt directly from the tap. A passkey covers only its account.
       (await passkeyVaultKey(id, method.passkey)).fill(0);
@@ -71,6 +81,7 @@ export class RemovalVerification {
     if (!ids.length || this.next || ids.length !== this.verified.size)
       throw changed();
     const credentials: string[] = [];
+    const pins: string[] = [];
     for (const id of ids) {
       const proof = this.verified.get(id);
       const record = await readAccessRecord(id);
@@ -81,8 +92,9 @@ export class RemovalVerification {
       )
         throw changed();
       if (record.passkey) credentials.push(record.passkey.credentialId);
+      if (record.pin) pins.push(record.pin.credentialId);
     }
-    return credentials;
+    return { credentials, pins };
   }
 
   /** The storage operation rechecks after the lock and uses up this confirmation. */

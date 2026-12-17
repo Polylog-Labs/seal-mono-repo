@@ -183,6 +183,7 @@ export function AppShell({
         </div>
       </div>
       <MobileNavigation
+        ready={!held}
         page={destination}
         items={items}
         incoming={incoming}

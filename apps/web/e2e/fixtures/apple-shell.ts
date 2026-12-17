@@ -123,6 +123,34 @@ mockIPC(
         if (device.noHaptics) throw new Error("Feedback unavailable");
         return;
       }
+      case "pin_create":
+      case "pin_unlock": {
+        const { id, pin, salt } = payload as {
+          id: string;
+          pin: string;
+          salt: number[];
+        };
+        // Synthetic test PINs only. The fixture persists a digest across reloads.
+        const digest = Array.from(
+          new Uint8Array(
+            await crypto.subtle.digest(
+              "SHA-256",
+              new TextEncoder().encode(id + pin),
+            ),
+          ),
+        );
+        const key = "fixture-pin-" + id;
+        if (command === "pin_create")
+          sessionStorage.setItem(key, JSON.stringify(digest));
+        if (sessionStorage.getItem(key) !== JSON.stringify(digest))
+          throw new Error("pin-retry:0");
+        return salt.map((byte, i) => byte ^ digest[i]);
+      }
+      case "pin_forget":
+        sessionStorage.removeItem(
+          "fixture-pin-" + (payload as { id: string }).id,
+        );
+        return;
       case "biometric_status":
         if (device.waitForBiometry)
           await new Promise((resolve) =>
@@ -151,7 +179,11 @@ mockIPC(
         return salt.slice();
       }
       case "biometric_forget":
-        sessionStorage.removeItem("test-credential");
+        if (
+          sessionStorage.getItem("test-credential") ===
+          (payload as { id: string }).id
+        )
+          sessionStorage.removeItem("test-credential");
         return;
       case "account_copies":
         return Array.from(copies.keys()).reverse();

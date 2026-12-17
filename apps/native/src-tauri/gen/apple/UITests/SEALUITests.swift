@@ -53,35 +53,63 @@ final class SEALUITests: XCTestCase {
     return (app, page, start)
   }
 
+  // Opt in on a disposable simulator. This flow saves a throwaway account.
+  #if SEAL_PIN_TEST && targetEnvironment(simulator)
+    @MainActor
+    func testPinRoundTrip() throws {
+      let (app, page, start) = launchAtWelcome()
+      defer { app.terminate() }
+      start.tap()
+      func enter(_ text: String) {
+        for digit in text {
+          let key = page.buttons[String(digit)].firstMatch
+          XCTAssertTrue(key.wait(for: \.isHittable, toEqual: true, timeout: 8))
+          key.tap()
+        }
+      }
+      let pin = "017294"
+      enter(pin)
+      enter(pin)
+      let later = page.buttons["Do this later"].firstMatch
+      XCTAssertTrue(later.waitForExistence(timeout: 30))
+      later.tap()
+      XCTAssertTrue(later.waitForNonExistence(timeout: 8))
+      app.terminate()
+      app.launch()
+      let forgot = page.buttons["Forgot PIN? Restore account"].firstMatch
+      XCTAssertTrue(forgot.waitForExistence(timeout: 30))
+      enter("987654")
+      XCTAssertTrue(
+        page.staticTexts["Incorrect PIN. Try again."].firstMatch.waitForExistence(timeout: 15))
+      enter(pin)
+      XCTAssertTrue(forgot.waitForNonExistence(timeout: 20))
+    }
+  #endif
+
   @MainActor
-  func testPasswordConfirmationFromKeyboard() throws {
+  func testPinSetupAndMismatch() throws {
     #if targetEnvironment(simulator)
       let (app, page, start) = launchAtWelcome()
       defer { app.terminate() }
       start.tap()
-      let first = page.secureTextFields["Device password"].firstMatch
-      if !first.waitForExistence(timeout: 3) {
-        page.buttons["Use a password instead"].firstMatch.tap()
+      let zero = page.buttons["0"].firstMatch
+      checkTarget(zero, "0")
+      capture("Choose a PIN")
+      zero.tap()
+      let delete = page.buttons["Delete digit"].firstMatch
+      checkTarget(delete, "Delete digit")
+      delete.tap()
+      for digit in "012345" {
+        page.buttons[String(digit)].firstMatch.tap()
       }
-      XCTAssertTrue(first.waitForExistence(timeout: 5))
-      let label = page.staticTexts["Device password"].firstMatch
-      XCTAssertTrue(label.waitForExistence(timeout: 5))
-      // The web view follows Larger Text up to twice the default body size.
-      let body = UIFont.preferredFont(forTextStyle: .body).pointSize
-      XCTAssertGreaterThanOrEqual(label.frame.height, min(body, 34) * 0.9)
-      first.tap()
-      first.typeText("a")
-      first.typeText("\n")
-      // The keyboard initially covers confirmation on an SE. Next must
-      // bring it into view and move input focus without a tap or a swipe.
-      let confirm = page.secureTextFields["Confirm device password"].firstMatch
-      XCTAssertTrue(confirm.wait(for: \.isHittable, toEqual: true, timeout: 5))
-      confirm.typeText("b")
-      XCTAssertTrue(page.staticTexts["Doesn’t match yet."].firstMatch.waitForExistence(timeout: 5))
-      let keyboard = app.keyboards.firstMatch
-      if keyboard.exists {
-        XCTAssertLessThanOrEqual(confirm.frame.maxY, keyboard.frame.minY)
+      XCTAssertTrue(page.staticTexts["Confirm your PIN"].firstMatch.waitForExistence(timeout: 5))
+      for digit in "012346" {
+        page.buttons[String(digit)].firstMatch.tap()
       }
+      XCTAssertTrue(
+        page.staticTexts["The PINs didn’t match. Try again."].firstMatch.waitForExistence(
+          timeout: 5))
+      XCTAssertFalse(app.keyboards.firstMatch.exists)
     #else
       throw XCTSkip("Use an empty iPhone simulator.")
     #endif
@@ -99,8 +127,13 @@ final class SEALUITests: XCTestCase {
       for name in ["SEAL home", "Privacy policy", "Terms of service"] {
         checkTarget(page.links[name].firstMatch, name)
       }
+      let tabs = app.tabBars.firstMatch
+      XCTAssertTrue(tabs.waitForExistence(timeout: 10))
+      XCTAssertEqual(tabs.buttons.count, 4)
       for name in ["Overview", "Transfers", "Activity", "More"] {
-        checkTarget(page.buttons[name].firstMatch, name)
+        let tab = tabs.buttons[name].firstMatch
+        checkTarget(tab, name)
+        XCTAssertEqual(tab.isSelected, name == "Overview", name)
       }
       capture("Welcome")
 
@@ -112,7 +145,7 @@ final class SEALUITests: XCTestCase {
         XCTAssertTrue(page.buttons[name].firstMatch.waitForExistence(timeout: 10), name)
       }
       capture("Swap")
-      page.buttons["Overview"].firstMatch.tap()
+      tabs.buttons["Overview"].firstMatch.tap()
       XCTAssertTrue(start.wait(for: \.isHittable, toEqual: true, timeout: 5))
 
       // WKWebView uses a tauri://localhost origin. Only bundled networks
@@ -179,7 +212,7 @@ final class SEALUITests: XCTestCase {
       XCTAssertGreaterThan(page.frame.width, page.frame.height)
       capture("Landscape")
       device.orientation = .portrait
-      let more = page.buttons["More"].firstMatch
+      let more = tabs.buttons["More"].firstMatch
       XCTAssertTrue(more.wait(for: \.isHittable, toEqual: true, timeout: 5))
       XCTAssertGreaterThan(more.frame.midY, page.frame.midY)
       more.tap()
@@ -201,6 +234,9 @@ final class SEALUITests: XCTestCase {
       checkTarget(send, "Send")
       send.tap()
       XCTAssertTrue(page.buttons["Review transfer"].firstMatch.waitForExistence(timeout: 10))
+      // The Send shortcut changes the route without a tap on the bar.
+      let transfers = tabs.buttons["Transfers"].firstMatch
+      XCTAssertTrue(transfers.wait(for: \.isSelected, toEqual: true, timeout: 5))
       capture("DemoSend")
       more.tap()
       XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 5))
@@ -246,7 +282,7 @@ final class SEALUITests: XCTestCase {
       }
       XCTAssertTrue(files.waitForNonExistence(timeout: 5))
       XCTAssertTrue(export.wait(for: \.isHittable, toEqual: true, timeout: 5))
-      page.buttons["Overview"].firstMatch.tap()
+      tabs.buttons["Overview"].firstMatch.tap()
       XCTAssertTrue(start.waitForExistence(timeout: 5))
     #else
       throw XCTSkip("Use an empty iPhone simulator.")

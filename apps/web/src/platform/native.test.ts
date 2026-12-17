@@ -204,7 +204,10 @@ describe.runIf(appShell)("installed app", () => {
     localStorage.setItem(key(id), "first");
     localStorage.setItem(key(other), "second");
     const verification = new RemovalVerification([id]);
-    vi.spyOn(verification, "consume").mockResolvedValue(["first"]);
+    vi.spyOn(verification, "consume").mockResolvedValue({
+      credentials: ["first"],
+      pins: ["pin-first"],
+    });
     const calls = vi.fn();
     mockIPC((cmd, args) => calls(cmd, args));
     await removeAccountFromDevice(id, verification);
@@ -213,7 +216,8 @@ describe.runIf(appShell)("installed app", () => {
       includeLegacy: false,
     });
     expect(calls).toHaveBeenCalledWith("biometric_forget", { id: "first" });
-    expect(calls).toHaveBeenCalledTimes(2);
+    expect(calls).toHaveBeenCalledWith("pin_forget", { id: "pin-first" });
+    expect(calls).toHaveBeenCalledTimes(3);
     expect(localStorage.getItem(key(other))).toBe("second");
   });
 
@@ -223,19 +227,26 @@ describe.runIf(appShell)("installed app", () => {
     mockIPC((cmd, args) => calls(cmd, args));
     await expect(clearAccountData(verification)).rejects.toThrow();
     expect(calls).not.toHaveBeenCalled();
-    vi.spyOn(verification, "consume").mockResolvedValue(["first", "second"]);
+    vi.spyOn(verification, "consume").mockResolvedValue({
+      credentials: ["first", "second"],
+      pins: ["pin-second"],
+    });
     await clearAccountData(verification);
     expect(calls.mock.calls).toEqual([
       ["account_copies_forget", { account: null, includeLegacy: true }],
       ["biometric_forget", { id: "first" }],
       ["biometric_forget", { id: "second" }],
+      ["pin_forget", { id: "pin-second" }],
     ]);
   });
 
   it("reports local copy removal failures before deleting the account record", async () => {
     localStorage.setItem(key(id), "present");
     const verification = new RemovalVerification([id]);
-    vi.spyOn(verification, "consume").mockResolvedValue(["first"]);
+    vi.spyOn(verification, "consume").mockResolvedValue({
+      credentials: ["first"],
+      pins: ["pin-first"],
+    });
     mockIPC(() => {
       throw new Error("Storage unavailable");
     });

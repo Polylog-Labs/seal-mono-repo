@@ -181,6 +181,24 @@ async fn biometric_forget(id: String) -> Result<(), String> {
     keychain(move || seal_app_keychain::forget(&id)).await
 }
 
+#[cfg(target_os = "ios")]
+#[tauri::command]
+async fn pin_create(id: String, pin: String, salt: Vec<u8>) -> Result<[u8; 32], String> {
+    keychain(move || seal_app_keychain::pin::create(&id, pin, &salt)).await
+}
+
+#[cfg(target_os = "ios")]
+#[tauri::command]
+async fn pin_unlock(id: String, pin: String, salt: Vec<u8>) -> Result<[u8; 32], String> {
+    keychain(move || seal_app_keychain::pin::unlock(&id, pin, &salt)).await
+}
+
+#[cfg(target_os = "ios")]
+#[tauri::command]
+async fn pin_forget(id: String) -> Result<(), String> {
+    keychain(move || seal_app_keychain::pin::forget(&id)).await
+}
+
 /// SEAL's own copies stay in the application data directory.
 fn copies_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     use tauri::Manager;
@@ -521,6 +539,12 @@ pub fn run() {
             biometric_create,
             biometric_unlock,
             biometric_forget,
+            #[cfg(target_os = "ios")]
+            pin_create,
+            #[cfg(target_os = "ios")]
+            pin_unlock,
+            #[cfg(target_os = "ios")]
+            pin_forget,
             account_copy_read,
             account_copy_write,
             account_copies,

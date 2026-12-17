@@ -243,6 +243,28 @@ export async function biometricUnlock(
   return new Uint8Array(out);
 }
 
+/** A native PIN check returns only the account wrapping material. */
+export async function pinOutput(
+  command: "pin_create" | "pin_unlock",
+  id: string,
+  pin: string,
+  salt: Uint8Array,
+) {
+  const out = await call<number[]>(command, {
+    id,
+    pin,
+    salt: Array.from(salt),
+  });
+  try {
+    if (out.length !== 32) throw new Error("Invalid native PIN response");
+    return new Uint8Array(out);
+  } finally {
+    out.fill(0);
+  }
+}
+
+export const pinForget = (id: string) => call<void>("pin_forget", { id });
+
 export function biometricForget(id: string) {
   return call<void>("biometric_forget", { id });
 }

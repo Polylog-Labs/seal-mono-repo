@@ -1,9 +1,13 @@
+import { SetPin } from "./SetPin";
+import { iPhoneApp } from "../../platform/shell";
+import type { PinSetup } from "../../pin-unlock";
 import { markBackupRestorePending } from "../../account-auto-backup";
 import { Suspense, lazy, useState } from "react";
 import { Check, KeyRound, QrCode } from "lucide-react";
 import {
   listAccountRecords,
   restorePrivateAccount,
+  restoreWithPin,
 } from "../../private-account";
 import { nextAccountName } from "../../account-names";
 import {
@@ -93,7 +97,7 @@ export function RestoreAccountFlow({
   onRestored: (
     session: Session,
     vaultKey: Uint8Array,
-    device: DeviceKey,
+    device?: DeviceKey,
   ) => Promise<void>;
   done: () => void;
   /** Picked before this panel opened (the unlock screen's file button). */
@@ -185,9 +189,59 @@ export function RestoreAccountFlow({
     setTyped("");
     setStep(1);
   }
+  const pin = iPhoneApp();
+  function restore(found: Found, setup?: PinSetup) {
+    return act(en("Restoring your account…"), async () => {
+      // App copies after the relayers' ones: `skippedCopies` indexes `found.backups`.
+      const files = [...found.backups.map((b) => b.text), ...found.appCopies];
+      const chosenFile = extra && (await readChosenFile(extra));
+      const options = {
+        current,
+        beforeMerge,
+        files,
+        chosenFile,
+        name: nextAccountName(await listAccountRecords()),
+      };
+      const result = setup
+        ? await restoreWithPin(config, found.phrase, setup, options)
+        : await restorePrivateAccount(
+            config,
+            found.phrase,
+            device ?? chosen.password,
+            options,
+          );
+      if (found.retry) await markBackupRestorePending(result.session);
+      found.phrase = "";
+      const newest = Math.max(
+        0,
+        ...found.backups.flatMap((b, i) =>
+          result.skippedCopies.has(i) ? [] : [b.storedAt],
+        ),
+      );
+      if (newest) recordBackup(result.session, newest, "relayer");
+      if (result.device) recordPasswordCheck(result.session.address);
+      setRestored({
+        merged: result.merged,
+        skipped: result.skipped,
+        reasons: [...new Set(result.skippedCopies.values())],
+      });
+      await onRestored(
+        result.session,
+        result.vaultKey,
+        result.device ?? undefined,
+      );
+      // A weak new password is allowed; SEAL keeps offering to change it.
+      if (!device && result.device)
+        noteDevicePassword(chosen.password, result.device.kdf);
+      setStep(2);
+    });
+  }
   return (
     <div className="account-flow">
-      <FlowSteps steps={STEPS} current={step} />
+      <FlowSteps
+        steps={pin ? [STEPS[0], en("PIN"), STEPS[2]] : STEPS}
+        current={step}
+      />
       {step === 0 && receiving && ReceiveAccount && (
         <Suspense fallback={null}>
           <ReceiveAccount
@@ -305,46 +359,7 @@ export function RestoreAccountFlow({
           className="account-step"
           onSubmit={(event) => {
             event.preventDefault();
-            void act(en("Restoring your account…"), async () => {
-              // App copies after the relayers' ones: `skippedCopies` indexes `found.backups`.
-              const files = [
-                ...found.backups.map((b) => b.text),
-                ...found.appCopies,
-              ];
-              const chosenFile = extra && (await readChosenFile(extra));
-              const result = await restorePrivateAccount(
-                config,
-                found.phrase,
-                device ?? chosen.password,
-                {
-                  current,
-                  beforeMerge,
-                  files,
-                  chosenFile,
-                  name: nextAccountName(await listAccountRecords()),
-                },
-              );
-              if (found.retry) await markBackupRestorePending(result.session);
-              found.phrase = "";
-              const newest = Math.max(
-                0,
-                ...found.backups.flatMap((b, i) =>
-                  result.skippedCopies.has(i) ? [] : [b.storedAt],
-                ),
-              );
-              if (newest) recordBackup(result.session, newest, "relayer");
-              recordPasswordCheck(result.session.address);
-              setRestored({
-                merged: result.merged,
-                skipped: result.skipped,
-                reasons: [...new Set(result.skippedCopies.values())],
-              });
-              await onRestored(result.session, result.vaultKey, result.device);
-              // A weak new password is allowed; SEAL keeps offering to change it.
-              if (!device)
-                noteDevicePassword(chosen.password, result.device.kdf);
-              setStep(2);
-            });
+            if (!pin) void restore(found);
           }}
         >
           <p className="account-lede">
@@ -360,7 +375,7 @@ export function RestoreAccountFlow({
           {found.backupNote && (
             <p className="field-note">{say(found.backupNote)}</p>
           )}
-          {device ? (
+          {pin ? null : device ? (
             <p>{t("Your device password will unlock this account.")}</p>
           ) : (
             <>
@@ -381,12 +396,20 @@ export function RestoreAccountFlow({
               disabled={!!working}
             />
           </details>
-          <button
-            className="button primary full-width"
-            disabled={(!device && !chosen.ready) || !!working}
-          >
-            {t("Restore account")}
-          </button>
+          {pin ? (
+            <SetPin
+              disabled={!!working}
+              error={say(error)}
+              onConfirm={(setup) => void restore(found, setup)}
+            />
+          ) : (
+            <button
+              className="button primary full-width"
+              disabled={(!device && !chosen.ready) || !!working}
+            >
+              {t("Restore account")}
+            </button>
+          )}
         </form>
       )}
       {step === 2 && restored && (
@@ -422,7 +445,7 @@ export function RestoreAccountFlow({
         </div>
       )}
       {working && <Working label={working} />}
-      {error && (
+      {error && !(step === 1 && pin) && (
         <p className="form-error" role="alert">
           {say(error)}
         </p>

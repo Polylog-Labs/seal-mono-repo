@@ -12,16 +12,23 @@ made natively instead of in WebAssembly.
   core. It then checks each proof with the verifier the browser's proof worker uses before the page
   gets it. In the app, `apps/web/src/stark-prover.ts` sends proofs there
   (`apps/web/src/platform/native.ts`). The synchronous helpers still use the pinned WASM build.
-- **Face ID and Touch ID.** When protected enrollment is available, new accounts can use
-  Face ID or Touch ID. A device password is also available. The website's
-  passkey unlock does the same job (`apps/web/src/passkey-unlock.ts`): a passkey's PRF output wraps
-  the account's vault key. In the app those 32 bytes come from `keychain/`
-  (`seal-app-keychain`) instead: HMAC-SHA256 of the account's salt under a random secret in a
-  Keychain item that only the current Face ID or Touch ID enrolment opens, kept on this device
-  only (never synced, never in a backup). Enrolling another face or finger closes it, and the
-  account then opens with its password (if set) or its 24 words. Unsigned Macs offer password
-  setup. Earlier login-keychain items still require a biometric prompt. Restore starts with the
-  device password and supports enabling biometrics afterwards.
+- **iPhone PIN.** Creating or restoring an account requires a six-digit PIN and confirmation.
+  Each account has its own PIN. Existing users can opt in under **Settings → Account and backup →
+  Set up PIN** after unlocking. Changing the PIN verifies the current unlock and keeps the vault.
+  The version 4 local record stores a wrap of the vault key, with a separate biometric wrap when
+  enabled. Neither is part of an exported account file.
+  The Keychain holds a random 32-byte private salt, a verifier and a retry counter in one
+  passcode-protected, device-only item. The native plugin derives separate verification and wrapping
+  values using PBKDF2-HMAC-SHA256 (600,000 rounds) and labeled HMACs. It records each attempt
+  before checking it. Three misses start a 30-second delay, doubling to an hour. This is local
+  throttling using the device clock. The PIN cannot restore the account on another phone.
+  **Forgot PIN? Restore account** takes the recovery PDF or 24 words. An encrypted account
+  copy alone is insufficient. Removing the iPhone passcode can invalidate local unlock credentials.
+- **Face ID and Touch ID.** A separate, device-only Keychain item is protected by the current
+  biometric enrollment. Its HMAC on the account salt wraps the same vault key as the PIN.
+  Enrollment changes invalidate biometric access. Use the PIN, an existing password, or the
+  recovery file or words. Unsigned Macs offer password setup. Earlier login-keychain items
+  still require a biometric prompt.
 - **The account lives in the app.** There is nothing to download. A few seconds after each
   change, the app saves the encrypted account file to its own data folder, through the website's
   folder auto-save (`account-folder-backup.ts`). It keeps the newest 30 per account, and a restore
@@ -58,10 +65,15 @@ made natively instead of in WebAssembly.
   doesn't open. The receiver then restores as from the words and an account file. An account too
   large for 255 codes (about 70 kB compressed) is moved with its account file instead.
 - **Opening a saved account.** On iPhone, a saved Face ID account asks once on launch while the
-  seal stays visible. Cancelling leaves the locked overview with a manual Unlock button.
+  seal stays visible. Cancelling opens the PIN pad for PIN accounts. Earlier accounts keep
+  their existing unlock options until the user sets up a PIN.
   Locking the account or returning to the app does not prompt again. On Mac, Touch ID waits
   until you choose Unlock or an action that requires the account. Both apps wait for WebKit
   to lay out the first screen, with a seven-second fallback if the bridge doesn't answer.
+- **iPhone navigation.** Apple’s standard `UITabBar` reports its height to the page so the last
+  control stays above the bar and home indicator. Web tabs cover startup and remain available
+  if the native bar is unavailable. The header fades into the scroll area and honors Reduce
+  Transparency.
 - **Sharing payments.** On iPhone, use the system share sheet. On Mac, choose Share payment file
   for AirDrop, Mail, an installed sharing extension, or Save. The Mac receipt also offers Telegram
   when the desktop client is available. It opens a recipient chooser with the address payment link.
@@ -106,15 +118,16 @@ npm run build:ui                           # bundle Sepolia UI, no signing neede
 npx tauri build --bundles app --no-sign --features smoke -- --locked
 npm run smoke:mac
 npm run check:apple -- target/release/bundle/macos/SEAL.app
-npm run build:ios:sim                     # unsigned simulator, bundled UI
+npm run build:ios:sim                     # simulator with local signing, bundled UI
 npm run build:ios:unsigned                # unsigned device build for inspection
 npm run check:apple -- \
   target/xcode-iphonesimulator/Build/Products/debug-iphonesimulator/SEAL.app \
   target/xcode-iphoneos/Build/Products/release-iphoneos/SEAL.app
 ```
 
-The unsigned builds in `scripts/build-ios.sh` link the locked Cargo library into the checked-in
-Xcode project. They work with a compatible simulator runtime even when the exact SDK patch
+The local builds in `scripts/build-ios.sh` link the locked Cargo library into the checked-in
+Xcode project. The simulator uses Xcode's local signing for a Keychain application identifier.
+The device verification build remains unsigned. Both work with a compatible simulator runtime even when the exact SDK patch
 version is unavailable. For a **development** build on a phone, configure your development team
 in Xcode and use `npm run build:ios` with the matching Tauri tools and runtime. See
 [the release checklist](APP_REVIEW.md) for production builds. All normal development commands
@@ -140,12 +153,17 @@ npm run test:ios -- "$SIMULATOR_UDID"
 
 Set `SIMULATOR_UDID` to a **fresh test iPhone simulator** with no accounts. XCUITest launches
 the packaged web view, checks the first-run and settings flows, portrait and landscape, tap
-targets and the native share sheet. It checks the keyboard’s Next key with two different
-letters and stops before creating an account. It saves screenshots in the test result. The separate
+targets and the native share sheet. It checks PIN entry, deletion and mismatched confirmation
+and stops before creating an account. It saves screenshots in the test result. The separate
 Playwright suite runs WebKit against both app and website builds with a simulated native bridge.
 It tests phone layout parity, desktop resizing, menus, approvals, biometric cancellation,
 backup consent, encrypted copies after wallet changes, account removal and recovery during a
 network outage. Use a real phone and signed Mac for hardware checks.
+
+Run `sh scripts/build-ios.sh test-pin "$SIMULATOR_UDID"` after building the UI on a separate,
+disposable simulator without accounts or enrolled biometrics. This opt-in check creates an
+account, relaunches the installed app and checks wrong and correct PINs against the iOS Keychain.
+It leaves the synthetic account on that simulator.
 
 Repeat the iPhone tests at the largest text size to check label scaling, recovery controls
 and dismissal of a full-height share sheet. The subshell restores the original text size.
