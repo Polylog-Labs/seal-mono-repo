@@ -74,6 +74,55 @@ contracts. Run `just test-contracts` for the default stateful invariants and
 `just test-contracts-invariants` for longer campaigns. Some suites require a fork.
 Check the skipped count. On a small host, run one proving or Forge job at a time.
 
+## Test the wallet on a local fork
+
+Use Foundry 1.5.1, Rust 1.94.1 and local PostgreSQL binaries. The launcher starts a
+private database, Anvil, the relayer and Vite. Use the public RPC for market
+quotes at the fork block to avoid slow reads through Anvil. The browser sees
+`SEAL_FORK_MARKET_RPC`, so keep credentials out of that URL.
+
+```sh
+profile=seal-pool/packages/contracts/deployments/profiles/ethereum.json
+SEAL_FORK_MARKET_RPC=$(jq -er .publicRpc "$profile") just dev-fork --maker live
+```
+
+Open the printed web URL and choose **Devnet fork**. The maker trades on local
+Anvil (chain 31337). Use the printed test keys only on this fork. Deposit in
+**Shield** to fund a private balance. Check the running stack with
+`jq '{webUrl, rpcUrl, relayerUrl, chainId, pool, executor}' .local/position-fork/stack.json`.
+
+Run the browser tests in a second terminal. To skip private quotes, start the fork
+with `--maker off` and omit `rfq.spec.ts`.
+
+```sh
+npx --no-install playwright install chromium
+npx --no-install playwright test -c apps/web/playwright.fork.config.ts hash-based-core.spec.ts rfq.spec.ts
+```
+
+Press Ctrl-C in the first terminal to stop. Each start creates a fresh pool.
+
+## Check the Sepolia relayer
+
+Follow the [wallet setup](../../README.md#run-the-sepolia-wallet-locally).
+Compare the relayer with the selected deployment before testing. The first
+check prints `true` on a match. For private quotes the maker should report
+`quoting`.
+
+```sh
+config=config/sepolia/testnet-config.json
+origin=$(jq -er .relayerUrl "$config")
+curl -fsS "$origin/relay/info" | jq -se --slurpfile config "$config" '
+  length == 1 and (.[0].chainId | tonumber) == $config[0].chainId and
+  (.[0].pool | ascii_downcase) == ($config[0].pool | ascii_downcase)'
+curl -fsS "$origin/relay/health" | jq -er '.maker.state'
+```
+
+For a local Sepolia relayer, follow the [operator runbook](../../docs/operations/SEPOLIA_SANDBOX.md).
+Serve the wallet and API on one HTTPS origin. Set `SEAL_TESTNET_RUN` to a
+directory under `.local/` with a copy of `testnet-config.json`. In that copy,
+set `relayerUrl` to the origin, enable `relayerDiscoverKey` and remove
+`relayerSubmissionKey` and `relayers`. See the [archived Caddy example](https://github.com/Polylog-Labs/seal-mono-repo/blob/a42e7304c96c3cc4d560d5976067d76609636596/localtesting.md#L72-L83).
+
 ## Integration and release runs
 
 [Integration tests](integration/) include local fork, relayer recovery and wallet exercises.
