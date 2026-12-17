@@ -23,6 +23,7 @@ try {
       viewport: { width: 390, height: 844 },
     });
     let donations = 0;
+    let donationStatus = 425;
     let proofs = 0;
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
@@ -33,7 +34,12 @@ try {
       )
         return route.abort();
       assert.equal(url.search, "");
-      if (url.pathname.endsWith("/donate")) donations++;
+      if (url.pathname.endsWith("/donate")) {
+        donations++;
+        assert(route.request().postDataJSON().code === code);
+        if (donationStatus)
+          return route.fulfill({ status: donationStatus, json: {} });
+      }
       const response = await route.fetch({
         url: local + url.pathname,
         maxRedirects: 0,
@@ -45,6 +51,7 @@ try {
     });
     const click = (name: string) =>
       page.getByRole("button", { name, exact: true }).click();
+    await page.clock.install();
     await page.goto(new URL("/testnet", origin).href);
     await page.getByText("No payments available").waitFor();
     await click("Donate");
@@ -60,10 +67,70 @@ try {
     await field.fill(link);
     assert(!(await consent.isChecked()));
     assert.equal(donations, 0);
+
+    // A wallet confirmation may precede the relayer's finalized history.
+    // Only retry the approved link, while the donor is still waiting.
+    const waitForHistory = async () => {
+      await consent.check();
+      await click("Donate link");
+      await page
+        .getByRole("status")
+        .filter({ hasText: /Waiting for the relayer/ })
+        .waitFor();
+    };
+    await waitForHistory();
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+      390,
+    );
+    await click("Stop");
+    assert(!(await consent.isChecked()));
+    await page.clock.fastForward(61_000);
+    assert.equal(donations, 1);
+    await waitForHistory();
+    await consent.uncheck();
+    await page.clock.fastForward(61_000);
+    assert.equal(donations, 2);
+    await waitForHistory();
+    await field.fill("invalid");
+    await field.fill(link);
+    await page.clock.fastForward(61_000);
+    assert.equal(donations, 3);
+    await waitForHistory();
+    await click("Receive");
+    await page.clock.fastForward(61_000);
+    assert.equal(donations, 4);
+    await click("Donate");
+    await field.fill(link);
+
+    // A suspended tab must not donate after the retry window. An ambiguous
+    // server error must never resubmit the link automatically.
+    await waitForHistory();
+    await page.clock.fastForward(31 * 60_000);
+    await page
+      .getByRole("alert")
+      .filter({ hasText: /Check the link/ })
+      .waitFor();
+    assert.equal(donations, 5);
+    donationStatus = 503;
     await consent.check();
     await click("Donate link");
+    await page
+      .getByRole("alert")
+      .filter({ hasText: /Couldn’t confirm/ })
+      .waitFor();
+    await page.clock.fastForward(61_000);
+    assert.equal(donations, 6);
+
+    donationStatus = 425;
+    await waitForHistory();
+    donationStatus = 0;
+    await page.clock.fastForward(61_000);
     await page.getByText("Payment donated", { exact: true }).waitFor();
-    assert.equal(donations, 1);
+    await page.clock.fastForward(61_000);
+    assert.equal(donations, 8);
+    // The loopback relayer issues real-time puzzle deadlines.
+    await page.clock.setSystemTime(new Date());
     await click("Receive");
     await click("Get a payment link");
     await click("Stop");

@@ -5,12 +5,14 @@ import { Unavailable, donate, payment } from "./api";
 import { PaymentDetails } from "./PaymentDetails";
 
 const example = "https://app.sealpool.app/#claim=…";
+const minute = 60_000;
+const claimWindow = 15 * minute;
 
 function reason(status: number) {
   switch (status) {
     case 425:
       return t(
-        "This transfer isn’t final yet. Wait a few minutes and try again.",
+        "The relayer couldn’t find this transfer in Sepolia’s finalized history. Check the link and try again.",
       );
     case 409:
       return t("This payment has already been donated.");
@@ -26,32 +28,53 @@ function reason(status: number) {
 export function DonatePayment() {
   const [input, change] = useState("");
   const [approved, approve] = useState(false);
-  const [error, setError] = useState<number>();
-  const [busy, setBusy] = useState(false);
-  const [complete, finish] = useState(false);
+  const [state, show] = useState<
+    "idle" | "checking" | "waiting" | "complete" | number
+  >("idle");
+  const busy = state === "checking";
   const attempt = useRef<AbortController | null>(null);
   useEffect(() => () => attempt.current?.abort(), []);
   const link = payment(input);
+  const error =
+    typeof state === "number" ? state : input && !link ? 400 : undefined;
 
-  async function submit() {
+  function stop() {
+    attempt.current?.abort();
+    approve(false);
+    show("idle");
+  }
+
+  async function submit(until = Date.now() + 30 * minute) {
     if (!approved || !link || busy) return;
+    attempt.current?.abort();
+    // A suspended tab can resume well after the scheduled check.
+    if (Date.now() + claimWindow >= link.expiresAt) return show(410);
+    if (Date.now() >= until) return show(425);
     const controller = new AbortController();
     attempt.current = controller;
-    setBusy(true);
-    setError(undefined);
+    const { signal } = controller;
+    show("checking");
     try {
-      await donate(link.code, controller.signal);
+      await donate(link.code, signal);
+      if (signal.aborted) return;
       change("");
       approve(false);
-      finish(true);
+      show("complete");
     } catch (error) {
-      setError(error instanceof Unavailable ? error.status : 0);
-    } finally {
-      setBusy(false);
+      if (signal.aborted) return;
+      const status = error instanceof Unavailable ? error.status : 0;
+      // Only 425 guarantees the relayer is still waiting for the transfer
+      // and has not stored the donation. Never replay an ambiguous request.
+      const deadline = Math.min(until, link.expiresAt - claimWindow);
+      if (status !== 425 || Date.now() + minute >= deadline)
+        return show(status);
+      show("waiting");
+      const timer = window.setTimeout(() => void submit(until), minute);
+      signal.onabort = () => window.clearTimeout(timer);
     }
   }
 
-  if (complete)
+  if (state === "complete")
     return (
       <section className="test-payment-panel">
         <h2 role="status">
@@ -59,7 +82,7 @@ export function DonatePayment() {
           {t("Payment donated")}
         </h2>
         <p>{t("Someone can now receive your link. Don’t share it again.")}</p>
-        <button className="button secondary full" onClick={() => finish(false)}>
+        <button className="button secondary full" onClick={() => show("idle")}>
           {t("Donate another payment")}
         </button>
       </section>
@@ -94,9 +117,8 @@ export function DonatePayment() {
           readOnly={busy}
           value={input}
           onChange={(e) => {
+            stop();
             change(e.target.value.trim());
-            approve(false);
-            setError(undefined);
           }}
         />
       </label>
@@ -108,7 +130,7 @@ export function DonatePayment() {
               type="checkbox"
               checked={approved}
               disabled={busy}
-              onChange={(e) => approve(e.target.checked)}
+              onChange={(e) => (e.target.checked ? approve(true) : stop())}
             />
             <span>
               {t(
@@ -118,17 +140,33 @@ export function DonatePayment() {
           </label>
         </>
       )}
-      {(error !== undefined || (input && !link)) && (
-        <p role="alert">{reason(error ?? 400)}</p>
+      {error !== undefined && <p role="alert">{reason(error)}</p>}
+      {state === "waiting" ? (
+        <>
+          <p role="status">
+            {t(
+              "Waiting for the relayer to see this transfer in Sepolia’s finalized history. Keep this tab open to retry every minute for up to 30 minutes.",
+            )}
+          </p>
+          <div className="test-payment-actions">
+            <button className="button secondary" onClick={stop}>
+              {t("Stop")}
+            </button>
+            <button className="button primary" onClick={() => void submit()}>
+              {t("Check again")}
+            </button>
+          </div>
+        </>
+      ) : (
+        <button
+          className="button primary full"
+          disabled={busy || !approved || !link}
+          onClick={() => void submit()}
+        >
+          <Gift size={18} />
+          {busy ? t("Checking payment…") : t("Donate link")}
+        </button>
       )}
-      <button
-        className="button primary full"
-        disabled={busy || !approved || !link}
-        onClick={() => void submit()}
-      >
-        <Gift size={18} />
-        {busy ? t("Checking payment…") : t("Donate link")}
-      </button>
     </section>
   );
 }
