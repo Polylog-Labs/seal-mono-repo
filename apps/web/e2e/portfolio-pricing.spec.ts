@@ -2,9 +2,18 @@ import { expect, test, type Page } from "./fixtures/test";
 import { AbiCoder, id } from "ethers";
 import oracles from "../../../config/relay-oracles.ethereum.json" with { type: "json" };
 import positionMocks from "../test-support/fork-deployment.ts";
-import { installPool, layerPoolRpc, rpcUrl } from "./fixtures/seal-pool";
+import {
+  installPool,
+  layerPoolRpc,
+  rpcUrl,
+  servePool,
+} from "./fixtures/seal-pool";
 import { fundedSealPool } from "./fixtures/funded-pool";
-import { openPage, unlockAccount } from "./fixtures/account-setup";
+import {
+  openPage,
+  saveLockedAccount,
+  unlockAccount,
+} from "./fixtures/account-setup";
 import { FIXTURE_PASSWORD } from "./fixtures/account-access";
 
 const coder = AbiCoder.defaultAbiCoder();
@@ -301,8 +310,9 @@ async function sepoliaOracle(page: Page, price: () => bigint | undefined) {
 test("Pool estimates yield from its recent total while the vaults sync, then reconciles", async ({
   page,
 }) => {
+  await servePool(page, positionMocks);
+  await saveLockedAccount(page, positionMocks);
   await page.clock.install();
-  await installPool(page, positionMocks);
   const pool = await fundedSealPool(page, positionMocks, []);
   const usdc = positionMocks.tokens.find((t) => t.symbol === "USDC")!;
   // Only the Aave USDC vault holds assets. The reserve pays 5% APR.
@@ -329,6 +339,7 @@ test("Pool estimates yield from its recent total while the vaults sync, then rec
       );
   });
   pool.earn(95000_000001n);
+  await page.goto("/");
   await openPage(page, "Pool");
   const card = page.locator(".pool-balance-card");
   const badge = card.getByTestId("balance-sync");
@@ -369,11 +380,12 @@ test("Pool keeps its last complete total across missing prices, a reload and a f
   page,
 }) => {
   await page.setViewportSize({ width: 440, height: 956 });
+  await servePool(page, positionMocks);
+  await saveLockedAccount(page, positionMocks);
   await page.clock.install();
-  await installPool(page, positionMocks);
   // Keep the chain head current when the browser's clock advances past a price's lifetime.
   await fundedSealPool(page, positionMocks, []);
-  // No private account. This pool holds 1 WETH and 500 USDC in its idle vaults.
+  // The account stays locked. This pool holds 1 WETH and 500 USDC in its idle vaults.
   const idle = (symbol: string) =>
     BigInt(
       positionMocks.walletDeployment.positions.find(
@@ -413,6 +425,7 @@ test("Pool keeps its last complete total across missing prices, a reload and a f
           : 0n;
     return answer(coder.encode(["uint256"], [amount]));
   });
+  await page.goto("/");
   await openPage(page, "Pool");
   const total = page.getByTestId("pool-balance");
   const status = page.locator(".pool-balance-card .earning-status");
