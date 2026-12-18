@@ -554,14 +554,10 @@ required) stays open for review.
   for both the Fiat–Shamir transcript and the Merkle leaves.
 * **PRG.** ChaCha12 keyed with 256 bits from the operating system, for masks and salts.
   `getrandom` must be sound on the platform, including `crypto.getRandomValues` in browsers.
-* **Plonky3's ZK mode is not audited** (SPEC §0.7). This document
-  checks the pinned source as read, not an audit.
 * **Implementation correspondence.** `ClientOpenings.dataOpenings` proves domain disjointness,
   budgets and observation coverage for these profiles. Verifier and prover refinement must
   still identify the AIR quotient at every observed point and match the serialized DEEP
   reductions and commitments to the model.
-* **External review.** The adapted argument in §5 should be reviewed, and the [HK24] equation
-  numbers confirmed against the paper (§1).
 * **Side channels are out of scope:** timing, memory, and the proof size. The size varies
   with collisions among the public query indices only (SPEC §0.8).
 

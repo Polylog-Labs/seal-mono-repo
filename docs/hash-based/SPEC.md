@@ -238,8 +238,7 @@ mask and salt generators to the ideal tapes. The batch client uses a Poseidon1
 transcript. The public aggregation layers receive client proofs and public slot values.
 
 The live proof configurations seed their mask and salt generators from system entropy,
-including `crypto.getRandomValues` for the browser prover (§7.4). The project
-records the upstream hiding mode as unaudited.
+including `crypto.getRandomValues` for the browser prover (§7.4).
 `seal_core::tests_zk` and `crates/seal-agg/tests/zk.rs` check the proof shapes and salt widths.
 
 ### 0.8 Calldata of a direct proof
@@ -3446,7 +3445,7 @@ on chain state that can change after the relayer admitted it (§B.4).
 
 **Root verification in separate transactions.** The native verifier can export the prefix through `CD_SIBLINGS` plus the input-tree and FRI-tree multiproofs. Each path transaction carries its roots, the original query indices as big-endian EVM words, the slot-major leaf digests and the sibling stream. The Solidity verifier sorts the indices and verifies that stream against the roots, requires exact consumption and stores a hash of the roots, indices and leaf digests in a namespace specific to that tree family and verifier deployment. The preprocessed input root is a key constant. The proof prefix regenerates its Fiat–Shamir indices from the public statement, performs all algebraic, FRI fold and duplicate-opening checks, reconstructs the two hashes and requires both path authentications. Either authentication may arrive first. A cached path alone authorizes no state change in the pool.
 
-The final call may verify the prefix and settle atomically or certify first and settle later. Pool eligibility, fees and deadlines are checked at settlement in both cases. The client proof and recursive relation are the same for both submission routes. This adds an implementation and deployment assumption around the immutable verifier/router pairing; the split verification path has not undergone an independent cryptographic audit.
+The final call may verify the prefix and settle atomically or certify first and settle later. Pool eligibility, fees and deadlines are checked at settlement in both cases. The client proof and recursive relation are the same for both submission routes. This adds an implementation and deployment assumption around the immutable verifier/router pairing.
 
 ### B.3 Alternative design for proving output appends inside a batch
 
