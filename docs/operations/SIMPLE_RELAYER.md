@@ -341,8 +341,10 @@ sponsorship is disabled.
 
 Register the address terms with `POST /relay/deposit-addresses`. New registrations require
 a listed idle position on every chain. The service derives the address using its configured
-factory and watches it for funding. Existing watches on older factories retain their original
-terms and still require a successful quote from that factory. Read the status from
+factory and watches it for funding. When sweeping is enabled, `GET /relay/info` reports
+the active factory as `depositAddresses.factory`. Existing watches on the configured
+previous factory retain their original terms and still require a successful quote
+from that factory. Read the status from
 `GET /relay/deposit-addresses/{address}`. A service with sweeping disabled returns
 `deposit_sweeps_off`.
 

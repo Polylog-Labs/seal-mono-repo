@@ -99,8 +99,10 @@ async function depositRelayer(page: Page, sweeps = true) {
  * Answers the deposit-address factory as the contract would: `quote` recomputes the address. An
  * address added to the returned `funded` holds 1 USDC from then on.
  */
-function depositAddressFactory() {
-  const factory = mock.walletDeployment.depositAddresses;
+function depositAddressFactory(
+  factory = mock.walletDeployment.depositAddresses,
+  fundFirst = false,
+) {
   const abi = new Interface(DEPOSIT_ADDRESS_FACTORY_ABI);
   const quoted = Object.assign([] as string[], { funded: new Set<string>() });
   function answer(q: RpcRequest) {
@@ -128,6 +130,7 @@ function depositAddressFactory() {
         rescuer: terms.rescuer,
       },
     });
+    if (fundFirst && !quoted.length) quoted.funded.add(account);
     quoted.push(account);
     return {
       jsonrpc: "2.0",
@@ -344,6 +347,36 @@ async function reopenAddress(page: Page) {
   if (await open.isVisible()) await unlockAccount(page, FIXTURE_PASSWORD, open);
   return exchange;
 }
+
+test("a previous factory's deposit stays recoverable while only the new address is registered", async ({
+  page,
+}) => {
+  const previousDepositAddressFactory = `0x${"ee".repeat(20)}`;
+  const registered = await depositRelayer(page);
+  const current = await openFundedAccount(page, {
+    ...relayed,
+    sealPool: { ...relayed.sealPool, previousDepositAddressFactory },
+  });
+  const previous = depositAddressFactory(previousDepositAddressFactory, true);
+  layerPoolRpc(page, previous.answer);
+  const exchange = await openAddress(page);
+  await expect.poll(() => registered.length).toBe(1);
+  await expect.poll(() => previous.quoted.funded.size).toBe(1);
+  const [original] = previous.quoted.funded;
+  const [{ address }] = registered;
+  expect(current).toContain(address);
+  expect(address).not.toBe(original);
+  await expect(exchange.locator(".exchange-deposit-code")).toHaveText(address);
+  await exchange.locator(".deposit-rescue > summary").click();
+  const waiting = exchange.locator(".exchange-deposit-pending");
+  await expect(waiting).toContainText(original);
+  await expect(waiting).toContainText("1 USDC");
+  await expect(waiting).toContainText("wallet to sweep");
+  await expect(
+    waiting.getByRole("button", { name: "Ask the relayer to sweep it" }),
+  ).toHaveCount(0);
+  expect(registered).toHaveLength(1);
+});
 
 test("exchange deposits wait for recovery confirmation while existing funds remain recoverable", async ({
   page,

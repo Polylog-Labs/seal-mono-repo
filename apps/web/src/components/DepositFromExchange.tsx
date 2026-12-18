@@ -22,6 +22,7 @@ import { depositRiskNotices } from "../deposit-risk";
 import { networkName } from "../network";
 import {
   depositAddressSlot,
+  depositFactories,
   depositSweeper,
   depositSweepStatus,
   depositSweepText,
@@ -609,17 +610,21 @@ export function DepositFromExchange({
     }
   }, [onSwept, sweeps]);
   const token = tokenName(position);
-  // Earlier factories may have issued addresses for other positions of the same asset.
+  // The previous factory can have deposits even in the same idle position.
   const unsupported = useRef(new Set<string>());
   const others = useMemo(
     () =>
-      (config.walletDeployment?.positions ?? []).filter(
-        (p) =>
-          p.symbol === position.symbol &&
-          p.id !== position.id &&
-          exchangeDepositFees(p),
+      depositFactories(config).flatMap((issuer) =>
+        (config.walletDeployment?.positions ?? [])
+          .filter(
+            (p) =>
+              p.symbol === position.symbol &&
+              (issuer !== factory || p.id !== position.id) &&
+              exchangeDepositFees(p),
+          )
+          .map((other) => ({ issuer, other, key: `${issuer}:${other.id}` })),
       ),
-    [config, position],
+    [config, factory, position],
   );
 
   // The address this browser showed last time, at once: the factory confirmed it then, and the
@@ -649,8 +654,8 @@ export function DepositFromExchange({
       publish: (state: DepositAddressState) => void,
     ) => {
       if (!factory || !fees || !vault) return;
-      const deriver = (of: PoolPosition) => {
-        const key = `${of.id}:${vault.keys.spendKeyHash}`;
+      const deriver = (of: PoolPosition, issuer: string) => {
+        const key = `${issuer}:${of.id}:${vault.keys.spendKeyHash}`;
         let derive = derivers.current.get(key);
         if (!derive) {
           derive = exchangeDepositDeriver(
@@ -658,14 +663,16 @@ export function DepositFromExchange({
             vault,
             of,
             exchangeDepositFees(of)!,
-            of.id === position.id ? "issue" : "recover",
+            issuer === factory && of.id === position.id
+              ? "issue"
+              : { recover: issuer },
           );
           derivers.current.set(key, derive);
           void derive.catch(() => derivers.current.delete(key));
         }
         return derive;
       };
-      const derive = await deriver(position);
+      const derive = await deriver(position, factory);
       const rpc = accountRpc(config);
       const read = (address: DepositAddress) =>
         readDepositAddress(rpc, factory, address);
@@ -697,8 +704,8 @@ export function DepositFromExchange({
       const verified =
         saved && (await derive(saved.index)).address === saved.address;
       if (saved && !verified) setCached(undefined);
-      const only = (of: PoolPosition) =>
-        mode === "poll" ? (polled.current.get(of.id) ?? []) : undefined;
+      const only = (key: string) =>
+        mode === "poll" ? (polled.current.get(key) ?? []) : undefined;
       const found = await findExchangeDepositAddress({
         derive,
         read,
@@ -708,7 +715,7 @@ export function DepositFromExchange({
           : 0,
         rotate: native,
         advance: advanceRequested.current,
-        only: only(position),
+        only: only(slot),
         onShown: async (state, index) => {
           if (recoveryRequired) return;
           await checkDepositAddresses(state.address.address);
@@ -731,27 +738,27 @@ export function DepositFromExchange({
         },
       });
       polled.current.set(
-        position.id,
+        slot,
         found.waiting.map((state) => state.address.index),
       );
       const elsewhere = await Promise.all(
-        others.map(async (other) => {
-          if (unsupported.current.has(other.id)) return [];
+        others.map(async ({ issuer, other, key }) => {
+          if (unsupported.current.has(key)) return [];
           try {
             const { waiting } = await findExchangeDepositAddress({
-              derive: await deriver(other),
-              read,
-              only: only(other),
+              derive: await deriver(other, issuer),
+              read: (address) => readDepositAddress(rpc, issuer, address),
+              only: only(key),
             });
             polled.current.set(
-              other.id,
+              key,
               waiting.map((state) => state.address.index),
             );
             return waiting;
           } catch (error) {
             // A factory's mode policy is immutable. Retry transient RPC failures.
             if (contractError(error)?.name === "IdlePositionRequired")
-              unsupported.current.add(other.id);
+              unsupported.current.add(key);
             return [];
           }
         }),
@@ -1105,7 +1112,7 @@ export function DepositFromExchange({
                 {/* The relayer sweeps it, but didn't answer: a wallet can, or it later. */}
                 {!sweeper && !signer && <RelayerDownNotice />}
                 <div className="exchange-deposit-actions">
-                  {idle && sweeper && !view && (
+                  {idle && sweeper && state.factory === factory && !view && (
                     <button
                       type="button"
                       className="button secondary"
@@ -1122,7 +1129,7 @@ export function DepositFromExchange({
                       onClick={() => {
                         setBusy(state.address.address);
                         setError("");
-                        sweepFromWallet(signer, config, state.address)
+                        sweepFromWallet(signer, config, state)
                           .then(() => setRound((value) => value + 1))
                           .catch((reason: unknown) =>
                             setError(

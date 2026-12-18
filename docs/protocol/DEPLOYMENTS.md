@@ -34,9 +34,11 @@
 | Conversion adapter                   | `0x10Ca94916bcCF72C459e7F7b9B885B9A6bb4cd14` |
 | Call adapter                         | `0xd09bbFE64A31356634CDf044507622A3785D9fA5` |
 | Route solver                         | `0xB2DE80659FE7B75787cE610231c4A73a79d49889` |
-| Deposit-address factory              | `0xF4a743064e2cf2121683155A24b361F7A732Fa2E` |
-| Deposit-address implementation       | `0xfBdd1ec5EB1EE7237DbDE28cDAbbac606b5197Dd` |
+| Deposit-address factory              | `0xBF541B3F034AD41f62424208f590261aA6575757` |
+| Deposit-address implementation       | `0x1Fdb9Dd011C15afc8319C459aF70131d10470241` |
 | RFQ calldata                         | `0xD168844C2b63E758830B4ED72bDfcBf79b870EE2` |
+
+The [factory deployed in block 12,364,463](https://sepolia.etherscan.io/tx/0x7d09c1c532e4a1f4bb681744e9a1d9f8900413744d460195ecd90534f391fddc) issues deposit addresses for idle positions. Addresses issued by the [previous factory](https://sepolia.etherscan.io/address/0xF4a743064e2cf2121683155A24b361F7A732Fa2E) still use that factory for sweeps and recovery. Both factories deposit into the same pool.
 
 ### Assets and positions
 

@@ -468,6 +468,7 @@ test("the deploy build verifies through the first public Sepolia RPC that serves
 describe("Sepolia release", () => {
   const commit = "abc1234".padEnd(40, "0");
   const pool = "0xabc";
+  const factory = "0xdEf";
   const target = { chainId: "11155111", pool: "0xAbC" };
   const health = {
     ...target,
@@ -482,7 +483,7 @@ describe("Sepolia release", () => {
     defaultTier: 8,
     windows: [3600],
   };
-  const info = { ...target, batch };
+  const info = { ...target, batch, depositAddresses: { factory: "0xDef" } };
 
   function replies(healthReply: unknown, infoReply: unknown): typeof fetch {
     return async (url, options) => {
@@ -498,12 +499,14 @@ describe("Sepolia release", () => {
     const result = await checkRelay(
       commit,
       pool,
+      factory,
       replies(health, { ...info, batch: longer }),
     );
     assert.deepEqual(result.info, {
       url: "https://intent.sealpool.app/relay/info",
       status: 200,
       sameDeployment: true,
+      sameFactory: true,
       matched: true,
       batch: longer,
     });
@@ -518,6 +521,7 @@ describe("Sepolia release", () => {
       const result = await checkRelay(
         commit,
         pool,
+        factory,
         replies({ ...health, commit: revision }, info),
       );
       assert.equal(result.health.status, 200);
@@ -530,13 +534,19 @@ describe("Sepolia release", () => {
     const bothShort = await checkRelay(
       short,
       pool,
+      factory,
       replies({ ...health, commit: short }, info),
     );
     assert.equal(bothShort.health.matched, false);
   });
 
   test("compare both public relayer responses to the same chain, pool and release", async () => {
-    const valid = await checkRelay(commit, pool, replies(health, info));
+    const valid = await checkRelay(
+      commit,
+      pool,
+      factory,
+      replies(health, info),
+    );
     assert.ok(valid.health.matched && valid.info.matched);
     for (const changes of [
       { commit: "abc" },
@@ -548,12 +558,15 @@ describe("Sepolia release", () => {
       const result = await checkRelay(
         commit,
         pool,
+        factory,
         replies({ ...health, ...changes }, info),
       );
       assert.ok(!result.health.matched && result.info.matched);
     }
     for (const changes of [
       { chainId: 1 },
+      { depositAddresses: undefined },
+      { depositAddresses: { factory: "0x111" } },
       { batch: null },
       { batch: { ...batch, windows: [] } },
       { batch: { ...batch, windows: [1800] } },
@@ -566,6 +579,7 @@ describe("Sepolia release", () => {
       const result = await checkRelay(
         commit,
         pool,
+        factory,
         replies(health, { ...info, ...changes }),
       );
       assert.ok(result.health.matched && !result.info.matched);
@@ -576,6 +590,7 @@ describe("Sepolia release", () => {
     const both = await checkRelay(
       commit,
       pool,
+      factory,
       replies(
         new Response("internal details", { status: 502 }),
         new Response("internal details", { status: 503 }),
@@ -587,6 +602,7 @@ describe("Sepolia release", () => {
     const one = await checkRelay(
       commit,
       pool,
+      factory,
       replies(new Error("internal details"), info),
     );
     assert.ok(!one.health.matched && one.info.matched);

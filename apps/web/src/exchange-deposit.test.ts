@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { AbiCoder, getAddress, toBeHex } from "ethers";
+import { AbiCoder, getAddress, toBeHex, type Signer } from "ethers";
 import { otherMode, type DepositAddress } from "@seal-pool/sdk";
 import {
   DepositSweepRefused,
   depositSweepRegistration,
   depositSweepStatus,
   depositSweepText,
+  depositSweeper,
   depositSweeperFromInfo,
   exchangeDepositFeeText,
   exchangeDepositFees,
@@ -18,6 +19,7 @@ import {
   registerDepositAddress,
   saveShownDepositAddress,
   shownDepositAddress,
+  sweepFromWallet,
   takesEth,
   watchDepositAddress,
   type DepositAddressState,
@@ -142,6 +144,7 @@ describe("deposit from an exchange", () => {
         address,
       ),
     ).resolves.toMatchObject({
+      factory: `0x${"99".repeat(20)}`,
       amount: 0n,
       deployed: false,
     });
@@ -171,6 +174,61 @@ describe("the relayer sweeps the address once funds arrive", () => {
     pool,
     depositAddresses: { factory, expireDays: 30, pollSeconds: 30 },
   };
+  const previous = getAddress(`0x${"98".repeat(20)}`);
+  const current = {
+    ...config,
+    sealPool: {
+      chainId: config.chainId,
+      deploymentBlock: 1,
+      positions: [],
+      pool,
+      depositAddressFactory: factory,
+      previousDepositAddressFactory: previous,
+    },
+  };
+
+  it("sends a manual sweep to the issuing factory and rejects unknown issuers", async () => {
+    const sendTransaction = vi.fn(async () => ({ wait: async () => true }));
+    const signer = {
+      getAddress: async () => `0x${"11".repeat(20)}`,
+      provider: {
+        getNetwork: async () => ({ chainId: BigInt(config.chainId) }),
+      },
+      sendTransaction,
+    } as unknown as Signer;
+    const state = { address, amount: 1n, cap: 0n, deployed: false };
+    for (const issuer of [previous, factory]) {
+      await sweepFromWallet(signer, current, { ...state, factory: issuer });
+      expect(sendTransaction).toHaveBeenLastCalledWith(
+        expect.objectContaining({ to: issuer }),
+      );
+    }
+    await expect(
+      sweepFromWallet(signer, current, { ...state, factory: pool }),
+    ).rejects.toThrow(/aren’t available/);
+    expect(sendTransaction).toHaveBeenCalledTimes(2);
+  });
+
+  it("requires the relayer to name the active factory after a replacement", async () => {
+    for (const offer of [
+      undefined,
+      { factory: previous },
+      info.depositAddresses,
+    ]) {
+      const request = vi.fn(async () =>
+        Response.json({
+          ...info,
+          stack: "hash-based",
+          depositAddresses: offer,
+        }),
+      );
+      const sweeper = await depositSweeper(current, request);
+      expect(sweeper?.factory).toBe(
+        offer?.factory === factory ? factory : undefined,
+      );
+      expect(request).toHaveBeenCalledTimes(1);
+    }
+  });
   const challenge = {
     admission: {
       token: `${Math.floor(Date.now() / 300_000)}.${"ab".repeat(32)}`,
@@ -526,6 +584,7 @@ describe("which address is shown", () => {
       read: async (address: DepositAddress) => {
         reads.push(address.index);
         return {
+          factory: `0x${"99".repeat(20)}`,
           address,
           amount: 0n,
           cap: 0n,

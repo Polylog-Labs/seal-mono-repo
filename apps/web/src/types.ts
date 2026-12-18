@@ -33,6 +33,8 @@ export interface SealPoolDeployment {
   convertAdapter?: string;
   routeSolver?: string;
   depositAddressFactory?: string;
+  /** Only for deposits and recovery at addresses issued before a factory replacement. */
+  previousDepositAddressFactory?: string;
   /**
    * `BatchSettlement`, the pool's batch verifier (its `rootVerifier`): where a deployment names
    * it, its relayer's batch route settles through it, and reviews offer that route

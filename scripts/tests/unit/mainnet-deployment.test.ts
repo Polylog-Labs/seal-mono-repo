@@ -137,7 +137,8 @@ const state = new Interface([
   "function registered(uint256) view returns(bool)",
   "function feeBps() view returns(uint16)",
 ]);
-const height = transactions[0].block + 100;
+// The factory may have been replaced long after the original pool deployment.
+const height = transactions.at(-1).block + 100;
 const finalized = height - 50;
 function atHead(block: unknown) {
   assert.ok(block === height || block === finalized);
