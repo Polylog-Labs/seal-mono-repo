@@ -98,7 +98,7 @@ abstract contract AdapterBase is SealPoolBase {
         returns (RfqAdapter.Leg memory l)
     {
         TransactPV.Statement memory s = stmt(id, fee);
-        s.cmOut[0] = note;
+        s.commitments[0] = note;
         l.relayer = rel;
         l.fee = fee;
         l.memoHash = keccak256(abi.encode("rfq memo", note));

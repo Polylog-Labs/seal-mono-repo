@@ -46,6 +46,10 @@ pragma solidity 0.8.36;
                             SEAL POOL - Built by Polylog Labs
 */
 
+import {Create2} from "@oz/utils/Create2.sol";
+import {MinimalProxy} from "../libraries/MinimalProxy.sol";
+import {Position} from "../libraries/Position.sol";
+import {TransactPV} from "../verifiers/TransactPV.sol";
 import {SealDepositAddress, DepositTerms, Rescue, depositFeeCap} from "./SealDepositAddress.sol";
 import {SealPool} from "../pool/SealPool.sol";
 
@@ -53,21 +57,14 @@ interface IERC20Fac {
     function balanceOf(address) external view returns (uint256);
 }
 
-/// @title Deposit addresses: one fresh, ordinary-looking address per deposit
-/// @notice An exchange can pay a deposit address like any address; anyone can then sweep it into a
-/// private note for its owner, for a capped fee. Each address is a `SealDepositAddress` minimal
-/// proxy with immutable arguments `abi.encode(terms)` at the CREATE2 address `addressOf(terms)`,
-/// deployed by the first `sweep` or `rescue` that needs it. An owner computes it off chain from
-/// the terms and this factory before anything is on chain. The factory checks the terms for both
-/// the address and the deployment, so an address whose sweep the pool would always refuse is
-/// never handed out. No owner, storage or upgrade. See docs/SPEC.md §4.12.
+/// @notice Predict and deploy deposit addresses bound to immutable sweep and rescue terms.
+/// @dev An address may receive funds before deployment. The same checks govern prediction
+/// and deployment, and positions remain registered permanently (SPEC §4.12).
 contract SealDepositAddressFactory {
-    /// The highest fee rate an address may allow: 10% of the amount swept.
+    /// The maximum rate is 10% of the amount swept.
     uint256 public constant MAX_FEE_BPS = 1000;
-    /// The CREATE2 salt of every address; the arguments already make each address unique.
+    /// The immutable arguments already distinguish CREATE2 addresses, so a fixed salt suffices.
     bytes32 public constant SALT = bytes32(0);
-    /// KoalaBear modulus: every 32-bit limb of a precommitment is below it (SPEC §1.4).
-    uint256 private constant P = 2_130_706_433;
 
     SealPool public immutable pool;
     /// The implementation every address delegates to, deployed by this factory's constructor.
@@ -109,46 +106,35 @@ contract SealDepositAddressFactory {
         implementation = address(new SealDepositAddress(pool_));
     }
 
-    /// @notice The clone arguments of the address with `terms`: `abi.encode(terms)`. Reverts for
-    /// terms no address may have.
+    /// @notice Validate the terms and encode the immutable arguments appended to the proxy.
     function argsOf(DepositTerms calldata terms) public view returns (bytes memory) {
-        if (terms.precommitment == bytes32(0) || !_isCanonical(terms.precommitment)) {
-            revert InvalidPrecommitment();
-        }
+        if (terms.precommitment == bytes32(0)) revert InvalidPrecommitment();
+        if (!TransactPV.isCanonicalDigest(terms.precommitment)) revert InvalidPrecommitment();
         if (terms.maxFeeBps > MAX_FEE_BPS) revert FeeRateTooHigh(terms.maxFeeBps);
         if (terms.rescuer == address(0)) revert MissingRescuer();
-        // forge-lint: disable-next-line(unsafe-typecast)
-        address token = address(uint160(terms.position));
-        uint256 mode = terms.position >> 160;
-        // Reverts for an unknown or disabled mode; a mismatch catches bits above the mode.
-        if (mode > 1 || pool.positionId(token, mode) != terms.position) revert BadPosition();
-        // Deposits accept listed positions only (SPEC §4.9): never hand out an address whose
-        // sweep would always revert. Listing is add-only, so a listed position stays listed.
+        address token = Position.token(terms.position);
+        uint256 mode = Position.mode(terms.position);
+        if (mode > Position.AAVE || pool.positionId(token, mode) != terms.position) revert BadPosition();
         if (!pool.registered(terms.position)) revert PositionNotRegistered(terms.position);
-        // As seal-pool-mono: on Ethereum mainnet an address deposits into idle positions only, so
-        // a frozen or capped Aave reserve can never hold a deposit in the address.
-        if (block.chainid == 1 && mode != 0) revert IdlePositionRequired(terms.position);
+        // A frozen or capped reserve must never strand a mainnet deposit before its sweep.
+        if (block.chainid == 1 && mode != Position.IDLE) revert IdlePositionRequired(terms.position);
         return abi.encode(terms);
     }
 
-    /// @notice The deposit address with `terms`, deployed or not.
+    /// @notice Predict the deposit address for these terms before or after deployment.
     function addressOf(DepositTerms calldata terms) public view returns (address) {
-        return _predict(argsOf(terms));
+        return _predict(MinimalProxy.initCodeWithArgs(implementation, argsOf(terms)));
     }
 
-    /// @notice What a sweep of the address would take now, and the largest fee it may pay.
+    /// @notice Return the current balance and maximum sweep fee for the bound token.
     function quote(DepositTerms calldata terms) external view returns (address account, uint256 amount, uint256 cap) {
         account = addressOf(terms);
-        // forge-lint: disable-next-line(unsafe-typecast)
-        address token = address(uint160(terms.position));
+        address token = Position.token(terms.position);
         amount = token == address(0) ? account.balance : IERC20Fac(token).balanceOf(account);
         cap = depositFeeCap(amount, terms);
     }
 
-    /// @notice Deploys the address if it has no code, then deposits its whole balance of the
-    /// position's token, less `fee`, into a new note for its precommitment and pays `fee` to the
-    /// caller. Anyone may sweep any address: a sweep can pay nobody but the pool and the caller's
-    /// capped fee.
+    /// @notice Deploy if needed, deposit the bound balance and pay the caller a capped fee.
     function sweep(
         DepositTerms calldata terms,
         uint256 fee
@@ -158,9 +144,7 @@ contract SealDepositAddressFactory {
         emit Swept(account, msg.sender, amount, fee, cm);
     }
 
-    /// @notice Deploys the address if it has no code, then moves its whole balance of a token its
-    /// position does not take, under the rescuer's EIP-712 signature. Anyone may submit a signed
-    /// rescue, for its fee.
+    /// @notice Deploy if needed and execute a signed rescue of an unbound asset.
     function rescue(
         DepositTerms calldata terms,
         Rescue calldata request,
@@ -171,48 +155,15 @@ contract SealDepositAddressFactory {
         emit Rescued(account, request.token, request.to, amount, request.fee, msg.sender);
     }
 
-    /// The address with `terms`, deployed first when it has no code. CREATE2 keeps whatever the
-    /// address received before it had code.
     function _deploy(DepositTerms calldata terms) private returns (address account) {
-        bytes memory args = argsOf(terms);
-        account = _predict(args);
+        bytes memory code = MinimalProxy.initCodeWithArgs(implementation, argsOf(terms));
+        account = _predict(code);
         if (account.code.length != 0) return account;
-        bytes memory code = _initCode(args);
-        address made;
-        assembly ("memory-safe") {
-            made := create2(0, add(code, 32), mload(code), 0)
-        }
-        if (made != account) revert DeployFailed();
+        if (MinimalProxy.deploy(code, SALT) != account) revert DeployFailed();
     }
 
-    function _predict(bytes memory args) private view returns (address) {
+    function _predict(bytes memory code) private view returns (address) {
         // forge-lint: disable-next-line(asm-keccak256)
-        bytes32 code = keccak256(_initCode(args));
-        // forge-lint: disable-next-line(asm-keccak256)
-        bytes32 h = keccak256(abi.encodePacked(hex"ff", address(this), SALT, code));
-        return address(uint160(uint256(h)));
-    }
-
-    /// OpenZeppelin Clones 5.2 `_cloneCodeWithImmutableArgs`: the 45-byte ERC-1167 proxy for
-    /// `implementation` with `args` appended (`args` is 192 bytes here, far below the limit).
-    function _initCode(bytes memory args) private view returns (bytes memory) {
-        return abi.encodePacked(
-            hex"61",
-            // forge-lint: disable-next-line(unsafe-typecast)
-            uint16(args.length + 45),
-            hex"3d81600a3d39f3363d3d373d3d3d363d73",
-            implementation,
-            hex"5af43d82803e903d91602b57fd5bf3",
-            args
-        );
-    }
-
-    /// Every 32-bit limb below the KoalaBear modulus (as SealPool._isCanonical).
-    function _isCanonical(bytes32 d) private pure returns (bool) {
-        uint256 x = uint256(d);
-        for (uint256 i = 0; i < 8; ++i) {
-            if ((x >> (32 * i)) & 0xffffffff >= P) return false;
-        }
-        return true;
+        return Create2.computeAddress(SALT, keccak256(code));
     }
 }

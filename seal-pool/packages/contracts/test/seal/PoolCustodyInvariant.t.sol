@@ -58,11 +58,11 @@ contract PoolAccountingInvariantTest is SealPoolBase {
         }
         address destination = !erc20 && defer ? address(payee) : recipient;
         TransactPV.Ctx memory context = ctxOf(destination, relayer, 0);
-        assertFalse(pool.nullifierSpent(spend.nf[0]));
-        assertFalse(pool.nullifierSpent(spend.nf[1]));
+        assertFalse(pool.nullifierSpent(spend.nullifiers[0]));
+        assertFalse(pool.nullifierSpent(spend.nullifiers[1]));
         send(pvOf(spend, context), context);
-        spent.push(spend.nf[0]);
-        spent.push(spend.nf[1]);
+        spent.push(spend.nullifiers[0]);
+        spent.push(spend.nullifiers[1]);
         if (erc20) {
             tokenShares -= amount;
         } else {
@@ -165,7 +165,7 @@ contract AaveCustodyInvariantTest is SealPoolBase {
         vm.expectRevert();
         send(pv, context);
         aave.setPaused(false);
-        assertFalse(pool.nullifierSpent(spend.nf[0]));
+        assertFalse(pool.nullifierSpent(spend.nullifiers[0]));
         assertEq(pool.nextIndex(), leaves);
     }
 

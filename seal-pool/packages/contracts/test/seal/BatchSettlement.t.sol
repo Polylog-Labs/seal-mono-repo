@@ -27,6 +27,8 @@ contract DigestVerifier is IRootVerifier {
 contract BatchSettlementTest is SealPoolBase {
     BatchSettlement settlement;
     bytes32 constant TAG = "seal/batch";
+    bytes32 constant SCOPE_TAG = "seal/scope";
+    bytes32 constant CONTEXT_TAG = "seal/transact-ctx-hint";
     uint256 constant E = 1 ether;
     /// Aave shares that redeem for about 10^21 token units here.
     uint256 constant AAVE_SHARES = 1e27;
@@ -170,27 +172,27 @@ contract BatchSettlementTest is SealPoolBase {
         settlement.settle(pool, proof, packed, slots);
     }
 
-    function nf(uint256[76] memory pv, uint256 i) internal pure returns (bytes32 d) {
-        uint256 x;
-        for (uint256 k; k < 8; ++k) {
-            x = x << 32 | pv[8 + 8 * i + k];
+    function nullifierAt(uint256[76] memory values, uint256 index) internal pure returns (bytes32) {
+        uint256 word;
+        for (uint256 i; i < 8; ++i) {
+            word = (word << 32) | values[8 + 8 * index + i];
         }
-        d = bytes32(x);
+        return bytes32(word);
     }
 
     /// Independent of TransactPV.encode: recompute SPEC §2.2 on the exact side data the pool receives.
     function checkBinding(uint256[76] memory pv, SealPool.BatchSlot memory slot) private view {
-        uint256 scope = uint256(keccak256(abi.encode(bytes32("seal/scope"), block.chainid, address(pool))));
+        uint256 scope = uint256(keccak256(abi.encode(SCOPE_TAG, block.chainid, address(pool))));
         uint256 ctx = uint256(
             keccak256(
                 abi.encode(
-                    bytes32("seal/transact-ctx-hint"),
+                    CONTEXT_TAG,
                     block.chainid,
                     address(pool),
                     slot.recipient,
                     slot.relayer,
                     slot.fee,
-                    bytes32("seal/batch"),
+                    TAG,
                     slot.memoHash,
                     slot.hint,
                     slot.expiry
@@ -222,8 +224,8 @@ contract BatchSettlementTest is SealPoolBase {
             uint256 leaves = pool.nextIndex();
             for (uint256 i; i < n; ++i) {
                 checkBinding(pvs[i], slots[i]);
-                assertFalse(pool.nullifierSpent(nf(pvs[i], 0)));
-                assertFalse(pool.nullifierSpent(nf(pvs[i], 1)));
+                assertFalse(pool.nullifierSpent(nullifierAt(pvs[i], 0)));
+                assertFalse(pool.nullifierSpent(nullifierAt(pvs[i], 1)));
             }
             // Both paths must pass exactly the active rows in order, excluding the padding suffix.
             vm.expectCall(address(pool), abi.encodeCall(SealPool.settleVerified, (statement, pvs, slots)), 2);
@@ -236,8 +238,8 @@ contract BatchSettlementTest is SealPoolBase {
             assertEq(pool.nextIndex(), leaves + 3 * n, "three outputs per settled row");
             for (uint256 i; i < n; ++i) {
                 assertEq(slots[i].recipient.balance, E / 10 - E / 1000, "net payout");
-                assertTrue(pool.nullifierSpent(nf(pvs[i], 0)));
-                assertTrue(pool.nullifierSpent(nf(pvs[i], 1)));
+                assertTrue(pool.nullifierSpent(nullifierAt(pvs[i], 0)));
+                assertTrue(pool.nullifierSpent(nullifierAt(pvs[i], 1)));
             }
 
             settlement.certify(proof, statement);
@@ -317,14 +319,14 @@ contract BatchSettlementTest is SealPoolBase {
         uint256 live;
         for (uint256 i; i < rows.length; ++i) {
             rows[i] = withdrawal(i);
-            if (expired & (1 << i) == 0) ++live;
+            if ((expired >> i) & 1 == 0) ++live;
         }
         (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
         uint256[76][] memory kept = new uint256[76][](live);
         SealPool.BatchSlot[] memory sides = new SealPool.BatchSlot[](live);
         uint256 next;
         for (uint256 i; i < rows.length; ++i) {
-            if (expired & (1 << i) != 0) {
+            if ((expired >> i) & 1 != 0) {
                 --slots[i].expiry;
                 rebind(pvs[i], slots[i]);
             } else {
@@ -351,10 +353,10 @@ contract BatchSettlementTest is SealPoolBase {
         assertEq(pool.totalShares(eth), beforeShares - live * E / 10);
         assertEq(relayer.balance, beforeFees + live * E / 1000);
         for (uint256 i; i < rows.length; ++i) {
-            bool paid = expired & (1 << i) == 0;
+            bool paid = (expired >> i) & 1 == 0;
             assertEq(fresh(i).balance, paid ? E / 10 - E / 1000 : 0);
-            assertEq(pool.nullifierSpent(nf(pvs[i], 0)), paid);
-            assertEq(pool.nullifierSpent(nf(pvs[i], 1)), paid);
+            assertEq(pool.nullifierSpent(nullifierAt(pvs[i], 0)), paid);
+            assertEq(pool.nullifierSpent(nullifierAt(pvs[i], 1)), paid);
         }
     }
 
@@ -376,7 +378,7 @@ contract BatchSettlementTest is SealPoolBase {
         // 2: one of its nullifiers spent directly first.
         TransactPV.Ctx memory direct = ctxOf(bob, relayer, 0);
         TransactPV.Statement memory spend = stmt(eth, E / 100);
-        spend.nf[1] = nf(pvs[2], 1);
+        spend.nullifiers[1] = nullifierAt(pvs[2], 1);
         send(TransactPV.encode(spend, address(pool), direct), direct);
         // 3 settles; 4 spends 3's second nullifier again: spent by an earlier row of the batch.
         for (uint256 k; k < 8; ++k) {
@@ -412,8 +414,8 @@ contract BatchSettlementTest is SealPoolBase {
         for (uint256 i; i < 7; ++i) {
             if (i != 3) assertEq(fresh(i).balance, 0, "skipped slot paid nothing");
         }
-        assertFalse(pool.nullifierSpent(nf(pvs[4], 1)), "a skipped row records nothing");
-        assertFalse(pool.nullifierSpent(nf(pvs[2], 0)), "a skipped row records nothing");
+        assertFalse(pool.nullifierSpent(nullifierAt(pvs[4], 1)), "a skipped row records nothing");
+        assertFalse(pool.nullifierSpent(nullifierAt(pvs[2], 0)), "a skipped row records nothing");
     }
 
     /// A skipped Aave withdrawal settles in a later batch once Aave pays again.
@@ -449,8 +451,8 @@ contract BatchSettlementTest is SealPoolBase {
         emit SealPool.BatchSlotSkipped(1, pool.SKIP_AAVE());
         settle(pvs, slots);
         assertEq(pool.nextIndex(), leaves + 6);
-        assertFalse(pool.nullifierSpent(nf(pvs[1], 0)));
-        assertFalse(pool.nullifierSpent(nf(pvs[1], 1)));
+        assertFalse(pool.nullifierSpent(nullifierAt(pvs[1], 0)));
+        assertFalse(pool.nullifierSpent(nullifierAt(pvs[1], 1)));
         assertEq(token.balanceOf(fresh(1)), 0);
         assertEq(token.balanceOf(fresh(2)), 0);
         assertEq(token.balanceOf(fresh(0)), 18);
@@ -465,8 +467,8 @@ contract BatchSettlementTest is SealPoolBase {
         settle(pvs, slots);
         settle(pvs, slots);
         assertEq(pool.nextIndex(), leaves + 9);
-        assertTrue(pool.nullifierSpent(nf(pvs[1], 0)));
-        assertTrue(pool.nullifierSpent(nf(pvs[1], 1)));
+        assertTrue(pool.nullifierSpent(nullifierAt(pvs[1], 0)));
+        assertTrue(pool.nullifierSpent(nullifierAt(pvs[1], 1)));
         assertEq(token.balanceOf(fresh(1)), paid - 7);
         assertEq(token.balanceOf(fresh(2)), 7);
         assertEq(token.balanceOf(relayer), 7);
@@ -497,8 +499,8 @@ contract BatchSettlementTest is SealPoolBase {
         assertEq(token.balanceOf(relayer), 0);
         assertEq(token.balanceOf(fresh(1)), 0);
         for (uint256 i; i < 2; ++i) {
-            assertFalse(pool.nullifierSpent(nf(pvs[i], 0)));
-            assertFalse(pool.nullifierSpent(nf(pvs[i], 1)));
+            assertFalse(pool.nullifierSpent(nullifierAt(pvs[i], 0)));
+            assertFalse(pool.nullifierSpent(nullifierAt(pvs[i], 1)));
         }
     }
 

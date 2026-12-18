@@ -29,7 +29,7 @@ contract SealPoolActionTest is SealPoolBase {
         _run(adapter, pvOf(s, c), c);
         assertEq(adapter.balance, 0.9 ether);
         assertEq(relayer.balance, 0.1 ether);
-        assertTrue(pool.nullifierSpent(s.nf[0]));
+        assertTrue(pool.nullifierSpent(s.nullifiers[0]));
         assertEq(pool.nextIndex(), 4);
     }
 

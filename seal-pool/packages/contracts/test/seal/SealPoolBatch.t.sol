@@ -65,7 +65,7 @@ contract SealPoolBatchTest is Test {
         );
         settlement = new BatchSettlement(IRootVerifier(root));
         address h = deployCode("Poseidon1KB16.sol:Poseidon1KB16");
-        address at = vm.parseJsonAddress(json, ".pool");
+        address poolAddress = vm.parseJsonAddress(json, ".pool");
         deployCodeTo(
             "SealPool.sol:SealPool",
             abi.encode(
@@ -77,9 +77,9 @@ contract SealPoolBatchTest is Test {
                 address(0),
                 address(this)
             ),
-            at
+            poolAddress
         );
-        pool = SealPool(payable(at));
+        pool = SealPool(payable(poolAddress));
         address t = vm.parseJsonAddress(json, ".token");
         deployCodeTo("MockERC20.sol:MockERC20", t);
         token = MockERC20(t);

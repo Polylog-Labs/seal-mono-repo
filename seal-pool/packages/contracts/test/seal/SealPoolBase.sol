@@ -107,11 +107,11 @@ abstract contract SealPoolBase is Test {
     /// Fresh nullifiers and output commitments against the committed current root.
     function stmt(uint256 id, uint256 publicOut) internal returns (TransactPV.Statement memory s) {
         s.root = pool.commitRoot();
-        s.nf[0] = digest(nonce++);
-        s.nf[1] = digest(nonce++);
-        s.cmOut[0] = digest(nonce++);
-        s.cmOut[1] = digest(nonce++);
-        s.cmOut[2] = digest(nonce++);
+        s.nullifiers[0] = digest(nonce++);
+        s.nullifiers[1] = digest(nonce++);
+        s.commitments[0] = digest(nonce++);
+        s.commitments[1] = digest(nonce++);
+        s.commitments[2] = digest(nonce++);
         s.pubPositionId = publicOut == 0 ? 0 : id;
         s.publicOut = publicOut;
     }

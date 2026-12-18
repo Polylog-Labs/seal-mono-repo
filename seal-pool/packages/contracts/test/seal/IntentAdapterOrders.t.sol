@@ -38,8 +38,8 @@ contract IntentAdapterOrdersTest is AdapterBase {
             for (uint256 k = 0; k < counts[g]; ++k) {
                 bool same = true;
                 for (uint256 i = 0; i < 8; ++i) {
-                    uint256 at = starts[g] + 8 * k + i;
-                    if (a.pv[at] != b.pv[at]) same = false;
+                    uint256 offset = starts[g] + 8 * k + i;
+                    if (a.pv[offset] != b.pv[offset]) same = false;
                 }
                 if (same) ++n;
             }
@@ -76,7 +76,7 @@ contract IntentAdapterOrdersTest is AdapterBase {
 
         // 2. Cancel one by spending its input note in a plain transfer.
         TransactPV.Statement memory s = stmt(0, 0);
-        s.nf[0] = nfOf(cancelled.pv, 0);
+        s.nullifiers[0] = nfOf(cancelled.pv, 0);
         TransactPV.Ctx memory c = ctxOf(address(0), address(0), 0);
         send(pvOf(s, c), c);
         vm.expectRevert(IntentAdapter.NullifierSpent.selector);
@@ -153,11 +153,11 @@ contract IntentAdapterOrdersTest is AdapterBase {
     {
         TransactPV.Statement memory s;
         s.root = pool.currentRoot();
-        s.nf[0] = nfOf(a.pv, 0);
-        s.nf[1] = nfOf(b.pv, 1);
-        s.cmOut[0] = digest(uint256(keccak256(abi.encode(b.terms.nonce, 0))));
-        s.cmOut[1] = digest(uint256(keccak256(abi.encode(b.terms.nonce, 1))));
-        s.cmOut[2] = digest(uint256(keccak256(abi.encode(b.terms.nonce, 2))));
+        s.nullifiers[0] = nfOf(a.pv, 0);
+        s.nullifiers[1] = nfOf(b.pv, 1);
+        s.commitments[0] = digest(uint256(keccak256(abi.encode(b.terms.nonce, 0))));
+        s.commitments[1] = digest(uint256(keccak256(abi.encode(b.terms.nonce, 1))));
+        s.commitments[2] = digest(uint256(keccak256(abi.encode(b.terms.nonce, 2))));
         s.pubPositionId = sellB;
         s.publicOut = b.terms.sellShares;
         TransactPV.Ctx memory c = TransactPV.Ctx(

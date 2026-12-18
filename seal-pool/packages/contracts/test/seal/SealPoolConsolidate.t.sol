@@ -34,17 +34,17 @@ contract SealPoolConsolidateTest is SealPoolBase {
         }
     }
 
-    function _put(uint256[93] memory pv, uint256 at, bytes32 d) internal pure {
+    function _put(uint256[93] memory pv, uint256 offset, bytes32 d) internal pure {
         uint256[8] memory l = TransactPV.digestLimbs(d);
         for (uint256 i = 0; i < 8; ++i) {
-            pv[at + i] = l[i];
+            pv[offset + i] = l[i];
         }
     }
 
-    function _digest(uint256[93] memory pv, uint256 at) internal pure returns (bytes32 d) {
+    function _digest(uint256[93] memory pv, uint256 offset) internal pure returns (bytes32 d) {
         uint256 x;
         for (uint256 i = 0; i < 8; ++i) {
-            x = (x << 32) | pv[at + i];
+            x = (x << 32) | pv[offset + i];
         }
         d = bytes32(x);
     }

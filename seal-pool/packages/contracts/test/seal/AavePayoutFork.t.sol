@@ -33,6 +33,7 @@ contract AavePayoutForkTest is Test {
     IAaveV3 internal constant MARKET = IAaveV3(0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2);
     uint256 internal constant ID = uint256(uint160(address(USDC))) | (1 << 160);
     uint256 internal constant RAY = 1e27;
+    bytes32 internal constant BATCH_TAG = "seal/batch";
     SealPool internal pool;
     ScaledUsdc internal receipt;
     address internal recipient = makeAddr("USDC recipient");
@@ -77,10 +78,10 @@ contract AavePayoutForkTest is Test {
         s.root = root;
         s.publicOut = supply / 3;
         s.pubPositionId = ID;
-        s.nf = [bytes32(uint256(2)), bytes32(uint256(3))];
-        s.cmOut = [bytes32(uint256(4)), bytes32(uint256(5)), bytes32(uint256(6))];
+        s.nullifiers = [bytes32(uint256(2)), bytes32(uint256(3))];
+        s.commitments = [bytes32(uint256(4)), bytes32(uint256(5)), bytes32(uint256(6))];
         TransactPV.Ctx memory c = TransactPV.Ctx(
-            recipient, relay, fee, batch ? bytes32("seal/batch") : bytes32(0),
+            recipient, relay, fee, batch ? BATCH_TAG : bytes32(0),
             bytes32(uint256(7)), bytes32(uint256(8)), block.timestamp + 1 hours
         );
         uint256[76][] memory rows = new uint256[76][](1);

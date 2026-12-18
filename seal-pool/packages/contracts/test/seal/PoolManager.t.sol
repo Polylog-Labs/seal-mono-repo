@@ -165,19 +165,19 @@ contract PoolManagerTest is AdapterBase {
     }
 
     function test_increase_waits_the_delay() public {
-        uint256 at = block.timestamp + 14 days;
+        uint256 availableAt = block.timestamp + 14 days;
         vm.expectEmit(address(intents));
-        emit IntentAdapter.FeeScheduled(10, at);
+        emit IntentAdapter.FeeScheduled(10, availableAt);
         vm.prank(manager);
         intents.setFee(10);
         assertEq(intents.feeBps(), 0, "not yet");
-        assertEq(intents.feeAvailableAt(), at);
-        vm.expectRevert(abi.encodeWithSelector(IntentAdapter.FeeNotReady.selector, at));
+        assertEq(intents.feeAvailableAt(), availableAt);
+        vm.expectRevert(abi.encodeWithSelector(IntentAdapter.FeeNotReady.selector, availableAt));
         intents.activateFee();
-        vm.warp(at - 1);
-        vm.expectRevert(abi.encodeWithSelector(IntentAdapter.FeeNotReady.selector, at));
+        vm.warp(availableAt - 1);
+        vm.expectRevert(abi.encodeWithSelector(IntentAdapter.FeeNotReady.selector, availableAt));
         intents.activateFee();
-        vm.warp(at);
+        vm.warp(availableAt);
         vm.expectEmit(address(intents));
         emit IntentAdapter.FeeChanged(10);
         vm.prank(bob); // anyone

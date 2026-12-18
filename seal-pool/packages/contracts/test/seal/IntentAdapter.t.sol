@@ -95,7 +95,7 @@ contract IntentAdapterTest is AdapterBase {
         Intent memory i = limit();
         // The owner spends the intent's input note in a plain transfer: same nullifier.
         TransactPV.Statement memory s = stmt(0, 0);
-        s.nf[0] = nfOf(i.pv, 0);
+        s.nullifiers[0] = nfOf(i.pv, 0);
         TransactPV.Ctx memory c = ctxOf(address(0), address(0), 0);
         send(pvOf(s, c), c);
         token.mint(solver, 20e18);

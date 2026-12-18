@@ -18,15 +18,15 @@ contract SealPoolTransactTest is SealPoolBase {
         vm.expectCall(address(verifier), abi.encodeCall(ITransactVerifier.verify, (hex"", pv)));
         vm.expectEmit(address(pool));
         emit SealPool.Transact(
-            s.nf[0], s.nf[1], s.cmOut[0], s.cmOut[1], s.cmOut[2], 1, c.memoHash, c.hint
+            s.nullifiers[0], s.nullifiers[1], s.commitments[0], s.commitments[1], s.commitments[2], 1, c.memoHash, c.hint
         );
         vm.prank(bob);
         send(pv, c);
         assertEq(recipient.balance, 0.99 ether);
         assertEq(relayer.balance, 0.01 ether);
         assertEq(address(pool).balance, 0);
-        assertTrue(pool.nullifierSpent(s.nf[0]));
-        assertTrue(pool.nullifierSpent(s.nf[1]));
+        assertTrue(pool.nullifierSpent(s.nullifiers[0]));
+        assertTrue(pool.nullifierSpent(s.nullifiers[1]));
         assertEq(pool.nextIndex(), 4, "all three outputs inserted");
         assertEq(pool.totalShares(0), 0);
     }
@@ -127,12 +127,12 @@ contract SealPoolTransactTest is SealPoolBase {
         send(pv, c);
         // One spent nullifier in either slot of a fresh proof.
         TransactPV.Statement memory t = stmt(0, 1 ether);
-        t.nf[0] = s.nf[1];
+        t.nullifiers[0] = s.nullifiers[1];
         pv = pvOf(t, c);
         vm.expectRevert(SealPool.AlreadySpent.selector);
         send(pv, c);
         t = stmt(0, 1 ether);
-        t.nf[1] = s.nf[0];
+        t.nullifiers[1] = s.nullifiers[0];
         pv = pvOf(t, c);
         vm.expectRevert(SealPool.AlreadySpent.selector);
         send(pv, c);
@@ -141,7 +141,7 @@ contract SealPoolTransactTest is SealPoolBase {
     function test_same_nullifier_twice_in_one_proof() public {
         depositEth(alice, 1 ether);
         TransactPV.Statement memory s = stmt(0, 1 ether);
-        s.nf[1] = s.nf[0];
+        s.nullifiers[1] = s.nullifiers[0];
         TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
         uint256[76] memory pv = pvOf(s, c);
         vm.expectRevert(SealPool.DuplicateNullifier.selector);
@@ -161,11 +161,11 @@ contract SealPoolTransactTest is SealPoolBase {
         vm.warp(eligible - 1);
         vm.expectRevert(SealPool.RefundTooEarly.selector);
         send(refund, context);
-        assertFalse(pool.nullifierSpent(spend.nf[0]));
+        assertFalse(pool.nullifierSpent(spend.nullifiers[0]));
 
         vm.warp(eligible);
         send(refund, context);
-        assertTrue(pool.nullifierSpent(spend.nf[0]));
+        assertTrue(pool.nullifierSpent(spend.nullifiers[0]));
         vm.expectRevert(SealPool.AlreadySpent.selector);
         send(claim, context);
     }
@@ -366,7 +366,7 @@ contract SealPoolTransactTest is SealPoolBase {
         uint256[76] memory pv = pvOf(s, c);
         vm.expectRevert("paused");
         send(pv, c);
-        assertFalse(pool.nullifierSpent(s.nf[0]));
+        assertFalse(pool.nullifierSpent(s.nullifiers[0]));
         aave.setPaused(false);
         send(pv, c);
         assertEq(token.balanceOf(recipient), 10e18);

@@ -58,8 +58,8 @@ contract AavePayeeTest is SealPoolBase {
             uint256[76] memory pv = pvOf(st, c);
             vm.expectRevert(SealPool.InvalidAavePayee.selector);
             send(pv, c);
-            assertFalse(pool.nullifierSpent(st.nf[0]));
-            assertFalse(pool.nullifierSpent(st.nf[1]));
+            assertFalse(pool.nullifierSpent(st.nullifiers[0]));
+            assertFalse(pool.nullifierSpent(st.nullifiers[1]));
             assertEq(pool.totalShares(id), shares);
             assertEq(token.balanceOf(recipient), 0);
             assertEq(token.balanceOf(address(pool)), 17);
@@ -81,8 +81,8 @@ contract AavePayeeTest is SealPoolBase {
         assertEq(pool.nextIndex(), leaves);
         assertEq(pool.totalShares(id), shares);
         assertEq(aToken.balanceOf(address(pool)), 100);
-        assertFalse(pool.nullifierSpent(st.nf[0]));
-        assertFalse(pool.nullifierSpent(st.nf[1]));
+        assertFalse(pool.nullifierSpent(st.nullifiers[0]));
+        assertFalse(pool.nullifierSpent(st.nullifiers[1]));
         vm.clearMockedCalls();
         send(pv, c);
         assertEq(token.balanceOf(recipient), 95);
@@ -101,7 +101,7 @@ contract AavePayeeTest is SealPoolBase {
         pool.previewPayout(id, burn, recipient, relayer, 1);
         vm.expectRevert(SealPool.AaveRedeemsZero.selector);
         send(pv, c);
-        assertFalse(pool.nullifierSpent(st.nf[0]));
+        assertFalse(pool.nullifierSpent(st.nullifiers[0]));
         assertEq(pool.totalShares(id), shares);
         withdraw(id, burn, recipient, address(0), 0);
         assertEq(token.balanceOf(recipient), 2);

@@ -160,7 +160,7 @@ contract RfqAdapterTest is AdapterBase {
     /// A plain transfer that spends `nf`.
     function _spendNullifier(bytes32 nf) internal {
         TransactPV.Statement memory s = stmt(0, 0);
-        s.nf[0] = nf;
+        s.nullifiers[0] = nf;
         TransactPV.Ctx memory c = ctxOf(address(0), address(0), 0);
         send(pvOf(s, c), c);
     }

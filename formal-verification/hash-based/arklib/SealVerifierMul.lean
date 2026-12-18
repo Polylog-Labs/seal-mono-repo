@@ -441,9 +441,9 @@ private meta def checkPublicInputs (dir : System.FilePath) : IO Unit := do
   let common := [
     "function root(uint256[N] calldata pv) internal pure returns (bytes32) { return _digest(pv, ROOT); }",
     "function nullifier(uint256[N] calldata pv, uint256 i) internal pure returns (bytes32) { return _digest(pv, NF + DIGEST * i); }",
-    "if (pv[SCOPE + i] != want[i]) return false;",
-    "if (pv[CTX + i] != want[i]) return false;",
-    "for (uint256 i = 0; i < DIGEST; ++i) { x = (x << 32) | pv[at + i]; } d = bytes32(x);"]
+    "if (pv[SCOPE + i] != expected[i]) return false;",
+    "if (pv[CTX + i] != expected[i]) return false;",
+    "for (uint256 i = 0; i < DIGEST; ++i) { word = (word << 32) | pv[offset + i]; } digest = bytes32(word);"]
   let cons := normalize (← IO.FS.readFile (dir / "ConsolidatePV.sol"))
   let offsets := [("N", ConsolidateLayout.width), ("ROOT", ConsolidateLayout.root),
     ("NF", ConsolidateLayout.nullifiers), ("CM_OUT", ConsolidateLayout.commitment),
@@ -456,8 +456,8 @@ private meta def checkPublicInputs (dir : System.FilePath) : IO Unit := do
     "uint256 internal constant P = 2_130_706_433;",
     "for (uint256 i = 0; i < N; ++i) { if (pv[i] >= P) revert NonCanonicalValue(i); }",
     "function commitment(uint256[N] calldata pv) internal pure returns (bytes32) { return _digest(pv, CM_OUT); }",
-    "for (uint256 i = 0; i < TransactPV.SCOPE_LIMBS; ++i) { if (pv[SCOPE + i] != want[i]) return false; }",
-    "for (uint256 i = 0; i < 8; ++i) { if (pv[CTX + i] != want[i]) return false; }"]
+    "for (uint256 i = 0; i < TransactPV.SCOPE_LIMBS; ++i) { if (pv[SCOPE + i] != expected[i]) return false; }",
+    "for (uint256 i = 0; i < 8; ++i) { if (pv[CTX + i] != expected[i]) return false; }"]
   unless consolidation.all (fun selector => cons.contains selector) do
     throw (IO.userError "ConsolidatePV: unexpected public value selector")
   let source := normalize (← IO.FS.readFile (dir / "TransactPV.sol"))
@@ -474,30 +474,31 @@ private meta def checkPublicInputs (dir : System.FilePath) : IO Unit := do
   let selectors := common ++ [
     "function commitment(uint256[N] calldata pv, uint256 j) internal pure returns (bytes32) { return _digest(pv, CM_OUT + DIGEST * j); }",
     "function refund(uint256[N] calldata pv) internal pure returns (bool) { return pv[REFUND] != 0; }",
-    "uint256 l = pv[PUB_ASSET + m]; if (l >> ASSET_LIMB_BITS != 0) revert NonCanonicalLimb(PUB_ASSET + m); id |= l << (ASSET_LIMB_BITS * m);",
-    "uint256 l = pv[PUBLIC_OUT + k]; if (l >> SHARE_LIMB_BITS != 0) revert NonCanonicalLimb(PUBLIC_OUT + k); shares |= l << (SHARE_LIMB_BITS * k);"]
+    "uint256 limb = pv[PUB_ASSET + i]; if (limb >> ASSET_LIMB_BITS != 0) revert NonCanonicalLimb(PUB_ASSET + i); id |= limb << (ASSET_LIMB_BITS * i);",
+    "uint256 limb = pv[PUBLIC_OUT + i]; if (limb >> SHARE_LIMB_BITS != 0) revert NonCanonicalLimb(PUBLIC_OUT + i); shares |= limb << (SHARE_LIMB_BITS * i);"]
   unless selectors.all (fun selector => source.contains selector) do
     throw (IO.userError "TransactPV: unexpected public value selector")
   let packed := normalize (← IO.FS.readFile (dir / "../settlement/BatchSettlement.sol"))
   let decoder := String.intercalate " " [
-    "let src := add(v.offset, mul(s, 304))",
+    "let source := add(packed.offset, mul(rowIndex, ROW_BYTES))",
     "for { let i := 0 } lt(i, 76) { i := add(i, 4) } {",
-    "let w := shr(128, calldataload(add(src, shl(2, i))))",
-    "let m := 0x00ff00ff00ff00ff00ff00ff00ff00ff",
-    "w := or(shl(8, and(w, m)), and(shr(8, w), m))",
-    "m := 0x0000ffff0000ffff0000ffff0000ffff",
-    "w := or(shl(16, and(w, m)), and(shr(16, w), m))",
-    "let x0 := shr(96, w) let x1 := and(shr(64, w), 0xffffffff)",
-    "let x2 := and(shr(32, w), 0xffffffff) let x3 := and(w, 0xffffffff)",
-    "if iszero(and(and(lt(x0, P), lt(x1, P)), and(lt(x2, P), lt(x3, P)))) { bad := 1 break }",
-    "let dst := add(pv, shl(5, i))",
-    "mstore(dst, mulmod(x0, INVERSE_MONTGOMERY, P))",
-    "mstore(add(dst, 32), mulmod(x1, INVERSE_MONTGOMERY, P))",
-    "mstore(add(dst, 64), mulmod(x2, INVERSE_MONTGOMERY, P))",
-    "mstore(add(dst, 96), mulmod(x3, INVERSE_MONTGOMERY, P))"]
-  unless packed.contains decoder && packed.contains "INVERSE_MONTGOMERY = 1_057_030_144;" &&
+    "let word := shr(128, calldataload(add(source, shl(2, i))))",
+    "let mask := 0x00ff00ff00ff00ff00ff00ff00ff00ff",
+    "word := or(shl(8, and(word, mask)), and(shr(8, word), mask))",
+    "mask := 0x0000ffff0000ffff0000ffff0000ffff",
+    "word := or(shl(16, and(word, mask)), and(shr(16, word), mask))",
+    "let x0 := shr(96, word) let x1 := and(shr(64, word), 0xffffffff)",
+    "let x2 := and(shr(32, word), 0xffffffff) let x3 := and(word, 0xffffffff)",
+    "if iszero(and(and(lt(x0, P), lt(x1, P)), and(lt(x2, P), lt(x3, P)))) { invalidLimb := 1 break }",
+    "let destination := add(pv, shl(5, i))",
+    "mstore(destination, mulmod(x0, INVERSE_MONTGOMERY, P))",
+    "mstore(add(destination, 32), mulmod(x1, INVERSE_MONTGOMERY, P))",
+    "mstore(add(destination, 64), mulmod(x2, INVERSE_MONTGOMERY, P))",
+    "mstore(add(destination, 96), mulmod(x3, INVERSE_MONTGOMERY, P))"]
+  unless packed.contains decoder && packed.contains "uint256 private constant ROW_BYTES = 304;" &&
+      packed.contains "INVERSE_MONTGOMERY = 1_057_030_144;" &&
       packed.contains "uint256 private constant P = 2_130_706_433;" &&
-      packed.contains "if (bad != 0) revert InvalidBatch();" do
+      packed.contains "if (invalidLimb != 0) revert InvalidBatch();" do
     throw (IO.userError "BatchSettlement: unexpected packed slot reader")
 
 run_cmd

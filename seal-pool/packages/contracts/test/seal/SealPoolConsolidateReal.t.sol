@@ -233,8 +233,8 @@ contract SealPoolConsolidateRealTest is Test {
         pool.commitRoot();
         bytes memory c = consolidateCall();
         // pv[72] (first limb of cmOut) sits at 4 + 32 (proof offset) + 72·32 of the call.
-        uint256 at = 4 + 32 + 72 * 32 + 31;
-        c[at] = bytes1(uint8(c[at]) ^ 1);
+        uint256 outputOffset = 4 + 32 + 72 * 32 + 31;
+        c[outputOffset] = bytes1(uint8(c[outputOffset]) ^ 1);
         vm.prank(relayer);
         (bool ok,) = address(pool).call(c);
         assertFalse(ok, "changed output commitment");

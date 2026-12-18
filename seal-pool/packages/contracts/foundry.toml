@@ -44,11 +44,7 @@ fs_permissions = [
 ]
 # EIP-170 for everything deployed, in tests too.
 code_size_limit = 24_576
-# solc 0.8.36 warns that `at`, a local name in TransactPV, ConsolidatePV and IntentAdapter (and their
-# suites in test/seal), becomes a keyword later. hash-based-seal builds with 0.8.28, which does not
-# warn; the names change there with the next regeneration. Only this code is added to Foundry's
-# defaults, and check-solc-warnings pins each file that raises it (config/solc-warning-exceptions.json).
-ignored_error_codes = ["license", "code-size", "init-code-size", "transient-storage", 6335]
+ignored_error_codes = ["license", "code-size", "init-code-size", "transient-storage"]
 
 # The hash-based contracts (src/contracts/seal, test/seal, test/fixtures/seal).
 # They take the settings above (solc, EVM version, no metadata) and the restrictions below.

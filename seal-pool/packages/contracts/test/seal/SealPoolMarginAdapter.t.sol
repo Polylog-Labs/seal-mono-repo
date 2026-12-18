@@ -66,7 +66,7 @@ contract PoolMarginTest is PoolMarginBase {
         deployAdapter(address(aave), address(this), address(0));
         depositEth(alice, 1 ether);
         statement = stmt(0, 1 ether);
-        order = trade(address(weth), address(token), statement.nf[0]);
+        order = trade(address(weth), address(token), statement.nullifiers[0]);
         IAaveV3.ReserveData memory reserve = aave.getReserveData(address(token));
         reserve.variableDebtTokenAddress = address(token);
         vm.mockCall(address(aave), abi.encodeCall(IAaveV3.getReserveData, (address(token))), abi.encode(reserve));
@@ -166,7 +166,7 @@ contract PoolMarginForkTest is PoolMarginBase {
     function test_reduce_with_relayer_fee_and_reject_bad_settlement() public {
         depositEth(alice, 1 ether);
         TransactPV.Statement memory s = stmt(0, 1 ether);
-        MarginTypes.Action memory a = trade(WETH, USDC, s.nf[0]);
+        MarginTypes.Action memory a = trade(WETH, USDC, s.nullifiers[0]);
         adapter.fund(a, sign(a), spend(a, s));
         SealMarginAccount account = SealMarginAccount(a.account);
         uint256 debt = account.debtBalance();
@@ -205,7 +205,7 @@ contract PoolMarginForkTest is PoolMarginBase {
         fees.activateFees();
         depositEth(alice, 1 ether);
         TransactPV.Statement memory s = stmt(0, 1 ether);
-        MarginTypes.Action memory a = trade(WETH, USDC, s.nf[0]);
+        MarginTypes.Action memory a = trade(WETH, USDC, s.nullifiers[0]);
         adapter.fund(a, sign(a), spend(a, s));
         SealMarginAccount account = SealMarginAccount(a.account);
         uint256 health = account.healthFactor();
@@ -272,7 +272,7 @@ contract PoolMarginForkTest is PoolMarginBase {
         vm.prank(alice);
         (, uint256 shares) = pool.deposit{value: 1.1 ether}(address(0), 1.1 ether, digest(nonce++), 1, digest(nonce++));
         TransactPV.Statement memory s = stmt(1 << 160, shares);
-        MarginTypes.Action memory a = trade(WSTETH, WETH, s.nf[0]);
+        MarginTypes.Action memory a = trade(WSTETH, WETH, s.nullifiers[0]);
         a.operation = MarginTypes.Operation.LOOP;
         a.poolFee = 100;
         a.maxDebt = 0.101 ether;

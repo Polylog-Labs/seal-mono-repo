@@ -80,10 +80,10 @@ contract TransactPVTest is Test {
     {
         TransactPV.Statement memory s;
         s.root = _digest(seed ^ 9);
-        s.nf[0] = _digest(seed ^ 1);
-        s.nf[1] = _digest(seed ^ 2);
-        s.cmOut[0] = _digest(seed ^ 3);
-        s.cmOut[1] = _digest(seed ^ 4);
+        s.nullifiers[0] = _digest(seed ^ 1);
+        s.nullifiers[1] = _digest(seed ^ 2);
+        s.commitments[0] = _digest(seed ^ 3);
+        s.commitments[1] = _digest(seed ^ 4);
         uint256 id = uint256(token) | ((aave ? 1 : 0) << 160);
         s.pubPositionId = out == 0 ? 0 : id;
         s.publicOut = out;
@@ -104,10 +104,10 @@ contract TransactPVTest is Test {
             uint256 gotOut
         ) = r.read(pv);
         assertEq(root, s.root);
-        assertEq(nf0, s.nf[0]);
-        assertEq(nf1, s.nf[1]);
-        assertEq(cm0, s.cmOut[0]);
-        assertEq(cm1, s.cmOut[1]);
+        assertEq(nf0, s.nullifiers[0]);
+        assertEq(nf1, s.nullifiers[1]);
+        assertEq(cm0, s.commitments[0]);
+        assertEq(cm1, s.commitments[1]);
         assertEq(gotId, s.pubPositionId);
         assertEq(gotOut, out);
     }

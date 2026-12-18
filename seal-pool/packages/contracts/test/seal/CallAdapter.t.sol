@@ -46,7 +46,7 @@ contract CallAdapterTest is AdapterBase {
             abi.encodeCall(venue.swap, (token, tokenB, take, 14_400e6))
         );
         TransactPV.Statement memory s = stmt(idle(address(token)), 10 ether);
-        nf = s.nf[0];
+        nf = s.nullifiers[0];
         TransactPV.Ctx memory ctx = TransactPV.Ctx(
             adapter.executor(nf),
             relayer,
@@ -95,7 +95,7 @@ contract CallAdapterTest is AdapterBase {
             abi.encodeCall(venue.returnNative, ())
         );
         TransactPV.Statement memory s = stmt(0, 1 ether);
-        address instance = adapter.executor(s.nf[0]);
+        address instance = adapter.executor(s.nullifiers[0]);
         vm.deal(instance, 100);
         TransactPV.Ctx memory ctx = TransactPV.Ctx(
             instance, relayer, FEE, adapter.actionHash(a), 0, 0, block.timestamp + 1 hours

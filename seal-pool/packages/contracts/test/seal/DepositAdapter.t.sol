@@ -393,9 +393,9 @@ contract DepositAdapterTest is SealPoolBase {
         assertEq(ptoken.allowance(address(adapter), address(pool)), 0, "allowance to pool");
     }
 
-    function _slice(bytes memory b, uint256 at) internal pure returns (uint256 x) {
+    function _slice(bytes memory b, uint256 offset) internal pure returns (uint256 x) {
         assembly ("memory-safe") {
-            x := mload(add(add(b, 32), at))
+            x := mload(add(add(b, 32), offset))
         }
     }
 }

@@ -128,8 +128,8 @@ contract SealPoolFrontierTest is SealPoolBase {
         assertEq(pool.branch(0), first);
         assertEq(pool.branch(1), second);
         assertEq(pool.currentRoot(), s.root);
-        assertFalse(pool.nullifierSpent(s.nf[0]));
-        assertFalse(pool.nullifierSpent(s.nf[1]));
+        assertFalse(pool.nullifierSpent(s.nullifiers[0]));
+        assertFalse(pool.nullifierSpent(s.nullifiers[1]));
         assertEq(pool.totalShares(0), 1);
         assertEq(address(pool).balance, 1);
         assertEq(recipient.balance, 0);

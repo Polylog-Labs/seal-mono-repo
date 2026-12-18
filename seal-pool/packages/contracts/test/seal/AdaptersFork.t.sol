@@ -107,10 +107,10 @@ contract AdaptersForkTest is Test {
     {
         TransactPV.Statement memory s;
         s.root = pool.commitRoot();
-        s.nf[0] = digest(nonce++);
-        s.nf[1] = digest(nonce++);
-        s.cmOut[0] = digest(nonce++);
-        s.cmOut[1] = digest(nonce++);
+        s.nullifiers[0] = digest(nonce++);
+        s.nullifiers[1] = digest(nonce++);
+        s.commitments[0] = digest(nonce++);
+        s.commitments[1] = digest(nonce++);
         s.pubPositionId = id;
         s.publicOut = shares;
         return TransactPV.encode(s, address(pool), c);

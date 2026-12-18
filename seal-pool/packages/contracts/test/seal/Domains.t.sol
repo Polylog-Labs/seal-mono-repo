@@ -59,7 +59,7 @@ contract DomainsTest is SealPoolBase {
         assertEq(da.rescueDigest(r), want);
     }
 
-    function _separator(string memory c, address at) internal view returns (bytes32) {
+    function _separator(string memory c, address verifyingContract) internal view returns (bytes32) {
         string memory e = string.concat(".eip712.", c);
         return keccak256(
             abi.encode(
@@ -67,7 +67,7 @@ contract DomainsTest is SealPoolBase {
                 vm.parseJsonBytes32(json, string.concat(e, ".name")),
                 vm.parseJsonBytes32(json, string.concat(e, ".version")),
                 block.chainid,
-                at
+                verifyingContract
             )
         );
     }
@@ -130,8 +130,8 @@ contract DomainsTest is SealPoolBase {
     }
 
     /// Any public value ≥ p is refused at its index.
-    function test_non_canonical_value_reverts(uint8 at, uint256 v) public {
-        uint256 i = bound(at, 0, TransactPV.N - 1);
+    function test_non_canonical_value_reverts(uint8 index, uint256 v) public {
+        uint256 i = bound(index, 0, TransactPV.N - 1);
         v = bound(v, TransactPV.P, type(uint256).max);
         uint256[76] memory pv;
         pv[i] = v;
