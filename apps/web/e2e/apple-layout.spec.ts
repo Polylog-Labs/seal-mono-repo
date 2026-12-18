@@ -871,25 +871,36 @@ test(
     );
     if (info.project.name === "Safari") await lockAccount(page);
     await page.reload();
-    await expect(page.getByTestId("private-balance")).toHaveText(
-      "Balance locked",
-    );
-    await expect(
-      page.locator(".overview-assets, .activity-panel, .try-sandbox"),
-    ).toHaveCount(0);
-    const unlock = page.getByRole("button", {
-      name: "Unlock account",
-      exact: true,
-    });
-    await expect(unlock).toBeInViewport({ ratio: 1 });
-    await expect(page.locator(".quick-actions")).toHaveCount(0);
-    for (const card of [".balance-card", ".peace-card"]) {
-      const surface = page.locator(".overview-top > " + card);
-      await expect(surface).toHaveCSS("border-top-width", "0px");
-      await expect(surface).toHaveCSS("box-shadow", "none");
+    if (info.project.name === "iPhone") {
+      await expect(page.locator(".account-lock")).toBeVisible();
+      await expect(
+        page.locator(".balance-card, .mobile-nav, .account-signup"),
+      ).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: "Restore account", exact: true }),
+      ).toBeVisible();
+      await shot(page, "iPhone-LegacyPassword");
+    } else {
+      await expect(page.getByTestId("private-balance")).toHaveText(
+        "Balance locked",
+      );
+      await expect(
+        page.locator(".overview-assets, .activity-panel, .try-sandbox"),
+      ).toHaveCount(0);
+      const unlock = page.getByRole("button", {
+        name: "Unlock account",
+        exact: true,
+      });
+      await expect(unlock).toBeInViewport({ ratio: 1 });
+      await expect(page.locator(".quick-actions")).toHaveCount(0);
+      for (const card of [".balance-card", ".peace-card"]) {
+        const surface = page.locator(".overview-top > " + card);
+        await expect(surface).toHaveCSS("border-top-width", "0px");
+        await expect(surface).toHaveCSS("box-shadow", "none");
+      }
+      await shot(page, info.project.name + "-Locked");
+      await unlock.click();
     }
-    await shot(page, info.project.name + "-Locked");
-    await unlock.click();
     await expect(accountDock(page)).toBeVisible();
     await expect(
       accountDock(page).getByLabel("Device password", { exact: true }),
@@ -1594,7 +1605,7 @@ test(
   { tag: "@phone" },
   async ({ page }, info) => {
     await page.setViewportSize({ width: 375, height: 667 });
-    await installPool(page, mock);
+    await fundedAccount(page);
     await page.addStyleTag({
       content: `
     :root { --safe-top: 20px !important; }
@@ -1634,10 +1645,7 @@ test(
     await expect(page.locator(".mobile-tabs")).toBeHidden();
     const card = page.locator(".overview-top .balance-card");
     await expect(card).toBeVisible();
-    await expect(card.locator(".balance-welcome-art")).toBeVisible();
-    await expect(
-      page.getByRole("region", { name: "Before you start" }),
-    ).toBeVisible();
+    await expect(card.getByTestId("private-balance")).toContainText("$25.00");
     if (info.project.name === "Safari")
       await expect(page.locator(".storage-reminder")).toHaveCSS(
         "position",

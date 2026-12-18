@@ -186,6 +186,8 @@ mockIPC(
           sessionStorage.removeItem("test-credential");
         return;
       case "account_copies":
+        if (sessionStorage.getItem("fixture-copy-only"))
+          return ["encrypted-copy.json"];
         return Array.from(copies.keys()).reverse();
       case "account_copy_read":
         return copies.get((payload as { name: string }).name) ?? null;

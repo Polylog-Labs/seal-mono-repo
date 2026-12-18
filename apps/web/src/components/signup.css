@@ -131,7 +131,8 @@
   gap: 12px;
   width: min(100%, 350px);
 }
-.account-signup button {
+.account-signup button,
+.account-lock .signup-restore {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -174,7 +175,7 @@
   color: inherit;
   text-decoration-color: #a3b9d675;
 }
-.account-signup :is(a, button):focus-visible {
+:is(.account-signup, .account-lock) :is(a, button):focus-visible {
   outline: 3px solid #75baff;
   outline-offset: 3px;
 }
@@ -182,7 +183,7 @@
   .account-signup .signup-create:hover:enabled {
     background: #dbeaff;
   }
-  .account-signup .signup-restore:hover:enabled {
+  .signup-restore:hover:enabled {
     background: #183761;
     border-color: #a5c8f49c;
   }
@@ -192,13 +193,25 @@
   }
 }
 
-/* On iPhone the first PIN belongs to the welcome screen. Keep the wave
-   behind the keys while the account and the system theme are changing. */
+/* The iPhone lock screen uses the signup keypad without a panel or Back button. */
+.account-lock {
+  display: grid;
+  gap: clamp(18px, 4dvh, 40px);
+}
+.account-lock .signup-restore {
+  justify-self: center;
+  width: min(100%, 300px);
+}
+.signup-dock[data-theme="blue"] .pin-setup {
+  /* Keep the same keypad position with and without Face ID. */
+  grid-template-rows: auto minmax(48px, auto);
+}
+
 .signup-dock[data-theme="blue"]:has(.pin-setup, .recovery-step) {
   /* Leave Back in place as the keyboard, word count and messages change. */
   align-self: start;
 }
-.signup-dock[data-theme="blue"] {
+:is(.signup-dock, .account-lock)[data-theme="blue"] {
   color-scheme: dark;
   background: transparent;
   --muted: #b5c8df;
@@ -321,10 +334,6 @@
       opacity: 0.72;
     }
   }
-  & .pin-setup {
-    /* Keep the same keypad position with and without Face ID. */
-    grid-template-rows: auto minmax(48px, auto);
-  }
   & .pin-pad {
     --key-size: clamp(46px, min(8.4dvh, 18vw), 78px);
     padding-top: clamp(8px, 3.5dvh, 36px);
@@ -392,8 +401,31 @@
 }
 @media (max-height: 760px) {
   .signup-layout:has(
+      .account-lock,
       .signup-dock[data-theme="blue"] :is(.pin-setup, .recovery-step)
     ) {
     padding-block: calc(10px + var(--safe-top)) calc(10px + var(--safe-bottom));
+  }
+}
+
+/* Leave enough height for the complete keypad and Restore in landscape. */
+@media (orientation: landscape) and (max-height: 480px) {
+  .account-lock[data-theme="blue"] {
+    gap: 8px;
+    & .pin-pad {
+      --key-size: clamp(44px, 12dvh, 52px);
+      padding-top: 0;
+      gap: 4px;
+    }
+    & .pin-pad h3 {
+      font-size: 20px;
+    }
+    & .pin-keys {
+      row-gap: 6px;
+    }
+    & .signup-restore {
+      min-height: 44px;
+      padding-block: 8px;
+    }
   }
 }

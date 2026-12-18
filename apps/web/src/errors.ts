@@ -12,6 +12,7 @@ function rpcFailure(error: unknown) {
   const visited = new Set<unknown>();
   let unavailableState = false;
   let interrupted = false;
+  let connection = false;
   let pruned = false;
   function read(value: unknown, depth = 0) {
     if (!value || typeof value !== "object" || depth > 6 || visited.has(value))
@@ -22,8 +23,11 @@ function rpcFailure(error: unknown) {
       .filter((text): text is string => typeof text === "string")
       .join(" ");
     if (isRpcReadHeadLag("eth_getLogs", value)) interrupted = true;
-    if (value instanceof TypeError && /^Load failed$/i.test(message))
-      interrupted = true;
+    if (
+      (value instanceof TypeError && /^Load failed$/i.test(message)) ||
+      /failed to fetch|network request failed/i.test(message)
+    )
+      connection = true;
     if (fields.code === 4444 || /pruned history unavailable/i.test(message))
       pruned = true;
     if (
@@ -42,9 +46,7 @@ function rpcFailure(error: unknown) {
         "ECONNABORTED",
       ].includes(String(fields.code)) ||
       [429, 502, 503, 504].includes(Number(fields.status)) ||
-      /timed? out|timeout|rate limit|too many requests|failed to fetch|network request failed/i.test(
-        message,
-      )
+      /timed? out|timeout|rate limit|too many requests/i.test(message)
     )
       interrupted = true;
     // Never inspect transaction calldata, request bodies, or other private data.
@@ -61,12 +63,19 @@ function rpcFailure(error: unknown) {
   read(error);
   if (pruned) return "pruned";
   if (unavailableState) return "unavailable";
+  if (connection) return "connection";
   if (interrupted) return "interrupted";
 }
 
 /** Only used for the read-only balance refresh, never transaction submission. */
 export function interruptedBalanceRead(error: unknown) {
-  return rpcFailure(error) === "interrupted";
+  const failure = rpcFailure(error);
+  return failure === "interrupted" || failure === "connection";
+}
+
+/** A failed fetch can indicate lost connectivity. A rate limit or a lagging node cannot. */
+export function balanceConnectionFailed(error: unknown) {
+  return rpcFailure(error) === "connection";
 }
 
 function rpcFailureText(error: unknown): string | undefined {
@@ -79,7 +88,7 @@ function rpcFailureText(error: unknown): string | undefined {
     return en(
       "The RPC could not read the requested block state. Refresh and try again; the local fork may need recovery.",
     );
-  if (failure === "interrupted")
+  if (failure === "interrupted" || failure === "connection")
     return en(
       "The RPC connection timed out or is temporarily unavailable. Check your connection and refresh. If you submitted a transaction, check its status before retrying.",
     );

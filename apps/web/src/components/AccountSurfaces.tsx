@@ -115,6 +115,25 @@ export function AccountWelcome({
   );
 }
 
+export function RestoreAccountButton({
+  disabled,
+  onClick,
+}: {
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="signup-restore"
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <RotateCcw size={17} aria-hidden="true" /> {t("Restore account")}
+    </button>
+  );
+}
+
 export function AccountSignup({
   disabled,
   open,
@@ -145,14 +164,10 @@ export function AccountSignup({
         >
           {t("Create account")} <ArrowRight size={18} aria-hidden="true" />
         </button>
-        <button
-          type="button"
-          className="signup-restore"
+        <RestoreAccountButton
           disabled={disabled}
           onClick={() => open("restore")}
-        >
-          <RotateCcw size={17} aria-hidden="true" /> {t("Restore account")}
-        </button>
+        />
       </div>
       <SandboxSwitch placement="signup" disabled={disabled} />
       <LegalLinks />

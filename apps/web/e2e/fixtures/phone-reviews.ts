@@ -364,10 +364,14 @@ export async function fundedAccount(
   );
   await chain(page);
   await page.reload();
-  if (incomingDocument)
+  if (incomingDocument) {
     await expect(
-      page.getByText("Open your account to import this payment."),
+      page
+        .getByText("Open your account to import this payment.")
+        .or(page.locator(".account-lock")),
     ).toBeVisible();
+    await expect(page.locator("html")).not.toHaveAttribute("data-consumed");
+  }
   await unlockAccount(page, FIXTURE_PASSWORD);
   if (incomingDocument) return pool;
   await expect(page.getByTestId("private-balance")).toHaveText(/^\$25\.00/);

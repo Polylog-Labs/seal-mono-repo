@@ -1,5 +1,5 @@
 import { popupType } from "../../../shared/apple-webkit";
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 import { ArrowDownUp, ChevronRight, Ellipsis, History } from "lucide-react";
 import { Modal } from "./Modal";
 import { navigation, type Page } from "./navigation";
@@ -70,7 +70,15 @@ export function MobileNavigation({
   }, [moreOpen]);
   /** The bar goes to its page with no panel left over it, as tapping each ✕ first would. */
   function go(target: Page) {
-    setMoreOpen(false);
+    if (moreOpen) {
+      // More already dismissed the other panels. Closing it synchronously
+      // exposes the previous page before the destination commits.
+      startTransition(() => {
+        setMoreOpen(false);
+        navigate(target);
+      });
+      return;
+    }
     if (!locked) dismissModals();
     navigate(target);
   }
