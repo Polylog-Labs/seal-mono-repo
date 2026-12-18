@@ -569,6 +569,24 @@ export interface RelayStatus {
   followUp?: { kind: "consolidate"; state: string; transactionHash?: string };
 }
 
+/** Only canonical transaction hashes can be persisted in the account. */
+export function transactionHashOf(value: unknown): string | undefined {
+  const text = typeof value === "string" ? value.toLowerCase() : "";
+  return /^0x[0-9a-f]{64}$/.test(text) ? text : undefined;
+}
+
+/** Normalise both the initial submission and all subsequent status updates. */
+function readRelayStatus(status: RelayStatus): RelayStatus {
+  const clean = (record: { transactionHash?: string }) => {
+    const hash = transactionHashOf(record.transactionHash);
+    if (hash) record.transactionHash = hash;
+    else delete record.transactionHash;
+  };
+  clean(status);
+  if (status.followUp) clean(status.followUp);
+  return status;
+}
+
 /**
  * Whether the relayer settles `operation` on the batch route: the relay operations of
  * `RELAY_BATCH_OPERATIONS` that `info.batch` lists.
@@ -747,7 +765,7 @@ export function relayClient(options: {
         at(`relay/status/${encodeURIComponent(id)}`),
         signal ? { signal } : undefined,
       ),
-    );
+    ).then(readRelayStatus);
   const client = {
     async info(): Promise<RelayInfo> {
       const { batch, ...info } = await feeRead(async (signal) =>
@@ -877,7 +895,7 @@ export function relayClient(options: {
           const status = await post<RelayStatus>(
             "relay/submit",
             relayEnqueue(quote, items),
-          );
+          ).then(readRelayStatus);
           return { transactionHash: status.transactionHash, status };
         },
         requote: async (newRoot) => {

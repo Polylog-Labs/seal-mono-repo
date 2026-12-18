@@ -17,6 +17,9 @@ import {
 import { nodeProve, type TransactWitness } from "../../src/stark/types.js";
 import { loadNodeProver } from "../../src/stark/testProver.js";
 
+/** The transaction the relay stand-ins report. */
+export const SENT_TX = "0x" + "d1".repeat(32);
+
 const h = await loadNodeProver();
 
 const WORDS = Mnemonic.fromEntropy(new Uint8Array(32)).phrase;
@@ -176,7 +179,7 @@ export const relayOf = (
     async (): Promise<{ status?: RelayStatus; transactionHash?: string }> =>
       route === "batch"
         ? { status: { state: "queued" } }
-        : { transactionHash: "0xd1" },
+        : { transactionHash: SENT_TX },
   ),
 ): PositionActionRelay => ({
   route,

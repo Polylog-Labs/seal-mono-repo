@@ -111,6 +111,7 @@ import {
 } from "./position.js";
 import {
   isFinalBatchSlot,
+  transactionHashOf,
   MEMO_READS_AT_ONCE,
   readMemos,
   type MemoStore,
@@ -487,6 +488,27 @@ const lower = (s: string) => s.toLowerCase();
 const sumShares = (notes: readonly { shares: bigint }[]) =>
   notes.reduce((s, n) => s + n.shares, 0n);
 const zeroBlind = () => [0, 0, 0, 0, 0, 0, 0];
+
+const KOALA_BEAR_P = 2_130_706_433;
+const HEX32 = /^0x[0-9a-f]{64}$/;
+
+/** A payment file's 32-byte value, in the lowercase form the account document holds. */
+function digestOf(value: unknown, what: string): string {
+  const text = typeof value === "string" ? lower(value) : "";
+  if (!HEX32.test(text)) throw new Error(`The payment's ${what} is damaged`);
+  return text;
+}
+
+/** A payment file's field elements, each canonical: the prover also takes a value past the modulus. */
+function elementsOf(value: unknown, length: number, what: string): number[] {
+  if (
+    !Array.isArray(value) ||
+    value.length !== length ||
+    !value.every((x) => Number.isInteger(x) && x >= 0 && x < KOALA_BEAR_P)
+  )
+    throw new Error(`The payment's ${what} is damaged`);
+  return [...value];
+}
 
 /** Role 3 only announced the precommitment. A newer memo must also
  * reproduce the opening that the payment file supplied. */
@@ -1618,7 +1640,7 @@ export class PositionWallet {
         if (staleRoot(error)) await this.dropInFlight(id);
         throw error;
       }
-      transactionHash = sent?.transactionHash;
+      transactionHash = transactionHashOf(sent?.transactionHash);
       if (transactionHash)
         await this.markInFlight(id, "broadcast", { transactionHash });
       if (options.relay.route === "batch")
@@ -1636,7 +1658,10 @@ export class PositionWallet {
           },
         };
       this.progress("confirming");
-      await this.landed(id, commitments, options.deadline);
+      const view = await this.landed(id, commitments, options.deadline);
+      // The chain knows the final hash even if the relay omitted it or the transaction was repriced.
+      transactionHash =
+        transactionHashOf(view.spentBy(nullifiers[0])) ?? transactionHash;
     } else {
       if (!options.signer) throw new Error("Give a signer or a relayer");
       // A holder can exit even if a previously reachable memo store goes
@@ -2678,7 +2703,7 @@ export class PositionWallet {
           relay,
           witness: { hintOp: "split" },
         });
-        record.cancelled = out.transactionHash ?? "relayed";
+        record.cancelled = out.transactionHash ?? "pending";
         await this.save();
         return out;
       } catch (error) {
@@ -2972,12 +2997,19 @@ export class PositionWallet {
     let pre: string;
     if (file.kind === "direct") {
       pre = file.precommitment ?? "";
-      const direct = this.directNote(pre, position, shares, file.blind);
+      const blind =
+        file.blind == null ? undefined : elementsOf(file.blind, 7, "blind");
+      const direct = this.directNote(pre, position, shares, blind);
       if (!direct) throw new Error("This direct payment is to another account");
       note = direct;
     } else if (file.kind === "pending" || file.kind === "link") {
-      const p = file.pending;
-      if (!p) throw new Error("The payment's opening is missing");
+      if (!file.pending) throw new Error("The payment's opening is missing");
+      // The file is someone else's: keep only what the account document can hold and read back.
+      const p = {
+        recipientPk: digestOf(file.pending.recipientPk, "recipient key"),
+        refundPk: digestOf(file.pending.refundPk, "refund key"),
+        rho: elementsOf(file.pending.rho, 7, "rho"),
+      };
       if (file.kind === "pending" && lower(p.recipientPk) !== lower(this.pk))
         throw new Error("The payment is addressed to another account");
       if (file.kind === "link" && !file.linkSk)
@@ -2988,7 +3020,9 @@ export class PositionWallet {
         shares: shares.toString(),
         cm: lower(helpers.noteCommitment(position, shares.toString(), pre)),
         pending: p,
-        ...(file.kind === "link" ? { sk: file.linkSk } : {}),
+        ...(file.kind === "link"
+          ? { sk: elementsOf(file.linkSk, 8, "link key") }
+          : {}),
         source: file.kind === "link" ? "link" : "received",
       };
     } else throw new Error("Unknown payment kind");
@@ -3039,7 +3073,8 @@ export class PositionWallet {
     const record = this.state.inFlight.find((r) => r.id === id);
     if (!record || isFinalInFlight(record.state)) return;
     record.state = state;
-    if (patch.transactionHash) record.transactionHash = patch.transactionHash;
+    const transactionHash = transactionHashOf(patch.transactionHash);
+    if (transactionHash) record.transactionHash = transactionHash;
     if (patch.quoteId) record.quoteId = patch.quoteId;
     record.updatedAt = Date.now();
     await this.save();
