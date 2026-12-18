@@ -41,7 +41,7 @@ use crate::{
     transport::{
         admission::AdmissionError,
         api::Api,
-        deposit_addresses::scope,
+        deposit_addresses::{previous_scope, scope},
         rpc::{self, Head, Rpc, SimulationRevert, now, rpc_cause},
     },
 };
@@ -70,7 +70,18 @@ pub async fn run(api: Arc<Api>) {
 }
 
 async fn sweeps(api: Arc<Api>) {
-    let (Some(scope), Some(direct)) = (scope(&api), api.direct.clone()) else {
+    let Some(active) = scope(&api) else {
+        return;
+    };
+    if let Some(previous) = previous_scope(&api) {
+        tokio::join!(watch(&api, active), watch(&api, previous));
+    } else {
+        watch(&api, active).await;
+    }
+}
+
+async fn watch(api: &Api, scope: Scope) {
+    let Some(direct) = api.direct.clone() else {
         return;
     };
     // Checked once against the deployment; a disagreement leaves every address unswept.

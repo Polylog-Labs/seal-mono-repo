@@ -414,9 +414,12 @@ function validateSealPool(config: Config) {
     seal.convertAdapter,
     seal.routeSolver,
     seal.depositAddressFactory,
+    seal.previousDepositAddressFactory,
     seal.batchSettlement,
   ].filter((value) => value !== undefined);
   if (
+    (seal.previousDepositAddressFactory !== undefined &&
+      !seal.depositAddressFactory) ||
     adapters.some(
       (value) =>
         typeof value !== "string" ||

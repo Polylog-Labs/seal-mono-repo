@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 from subprocess import CompletedProcess
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import call, patch
 
@@ -120,11 +121,56 @@ class SepoliaCandidate(unittest.TestCase):
     def check(self):
         audit.check_records(*self.inputs, self.profile, self.pins)
 
+    def test_release_build_can_be_in_a_nested_forge_directory(self):
+        def build(directory, source, runs):
+            path = Path(tmp) / "out" / directory / "BatchSettlement.sol/BatchSettlement.json"
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps(dict(
+                ast=dict(absolutePath=source),
+                metadata=dict(settings=dict(viaIR=True, optimizer=dict(runs=runs))),
+            )))
+
+        with TemporaryDirectory() as tmp, patch("compiled_runtime.CONTRACTS", Path(tmp)):
+            source = "src/contracts/seal/settlement/BatchSettlement.sol"
+            build("", source, 833)
+            build("settlement", source, 2700)
+            build("test", "test/mocks/BatchSettlement.sol", 3000)
+            artifact = audit.candidate_artifact("BatchSettlement")
+            self.assertEqual(artifact["metadata"]["settings"]["optimizer"]["runs"], 2700)
+            build("other", "src/contracts/seal/other/BatchSettlement.sol", 3000)
+            with self.assertRaisesRegex(ValueError, "Multiple sources"):
+                audit.candidate_artifact("BatchSettlement")
+
     def test_public_record_inventory(self):
         self.check()
         self.assertEqual(len(self.inputs[0]["transactions"]), 51)
         self.assertEqual(len(self.inputs[0]["contracts"]), 28)
         self.assertEqual(len(self.inputs[1]["sealPool"]["positions"]), 12)
+
+    def test_previous_factory_requires_its_own_receipt_and_pins(self):
+        journal, app, relay = self.inputs
+        prior = journal["previousDepositAddresses"]
+        config = app["sealPool"]
+        with patch.dict(config, previousDepositAddressFactory=config["depositAddressFactory"]), self.assertRaises(ValueError):
+            self.check()
+        with patch.dict(prior["transaction"], block=0), self.assertRaises(ValueError):
+            self.check()
+        with patch.dict(prior["implementation"], hash="other"), self.assertRaises(ValueError):
+            self.check()
+        for doc in (app, config, relay):
+            with patch.dict(doc["codeHashes"]), self.assertRaises(ValueError):
+                del doc["codeHashes"][prior["factory"]["address"]]
+                self.check()
+
+    def test_a_fresh_pool_has_no_previous_factory(self):
+        journal, app, relay = self.inputs
+        prior = journal.pop("previousDepositAddresses")
+        config = app["sealPool"]
+        del config["previousDepositAddressFactory"], config["previousDepositAddressImplementation"]
+        for doc in (app, config, relay):
+            for role in ("factory", "implementation"):
+                del doc["codeHashes"][prior[role]["address"]]
+        self.check()
 
     def test_default_run_checks_finality_and_explicit_rehearsals_select_their_records(self):
         default = audit.audit_options([])

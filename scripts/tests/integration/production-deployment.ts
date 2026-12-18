@@ -12,6 +12,7 @@ import {
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { DEPOSIT_ADDRESS_FACTORY, depositAddressOf } from "@seal-pool/sdk";
 import {
   Contract,
   Interface,
@@ -315,6 +316,31 @@ try {
   );
   assert.equal(await rpc.getBlockNumber(), head);
   assert.deepEqual(await read("mainnet-config.json"), config);
+  const factory = config.sealPool.depositAddressFactory;
+  const addresses = new Contract(factory, DEPOSIT_ADDRESS_FACTORY, rpc);
+  for (const { id, mode } of target.positions) {
+    const terms = {
+      position: id,
+      precommitment: zeroPadValue("0x01", 32),
+      hint: ZeroHash,
+      maxFee: 1n,
+      maxFeeBps: 1,
+      rescuer: account,
+    };
+    if (mode === "idle") {
+      assert.equal(
+        await addresses.addressOf(terms),
+        depositAddressOf({ factory, terms }),
+      );
+    } else {
+      await assert.rejects(addresses.addressOf(terms), {
+        data: DEPOSIT_ADDRESS_FACTORY.encodeErrorResult(
+          "IdlePositionRequired",
+          [id],
+        ),
+      });
+    }
+  }
   for (const mode of [0, 1]) {
     assert.equal((await (await deposit(mode)).wait()).status, 1);
     const position = target.positions.find(

@@ -1277,7 +1277,10 @@ fn select_config(root: &Path, mut config: Config) -> Result<Config> {
     {
         rfq.insert("calldata".into(), calldata.clone());
     }
-    bind_deployment_block(&mut current, seal_pool(&run.deployment)?);
+    let seal = seal_pool(&run.deployment)?;
+    // A replacement factory on the same pool keeps the executor, its journal and sweep policy.
+    bind_factories(&mut current, seal);
+    bind_deployment_block(&mut current, seal);
     let config = Config::parse(current)?;
     checked(selected_config(config, &run.deployment, &run.pins))
 }
@@ -1285,15 +1288,23 @@ fn select_config(root: &Path, mut config: Config) -> Result<Config> {
 /// The run's deposit adapter and deposit-address factory, which the pool's deposits go through,
 /// and its batch settlement. A run without one leaves its route off.
 fn bind_deposit_contracts(config: &mut Value, seal: &Value) {
-    for field in ["depositAdapter", "depositAddressFactory", "batchSettlement"] {
-        match seal.get(field).filter(|address| address.is_string()) {
-            Some(address) => config[field] = address.clone(),
-            None => {
-                if let Some(saved) = config.as_object_mut() {
-                    saved.remove(field);
-                }
-            }
-        }
+    bind_factories(config, seal);
+    for field in ["depositAdapter", "batchSettlement"] {
+        bind_address(config, seal, field);
+    }
+}
+
+fn bind_factories(config: &mut Value, seal: &Value) {
+    for field in ["depositAddressFactory", "previousDepositAddressFactory"] {
+        bind_address(config, seal, field);
+    }
+}
+
+fn bind_address(config: &mut Value, seal: &Value, field: &str) {
+    if let Some(address) = seal.get(field).filter(|address| address.is_string()) {
+        config[field] = address.clone();
+    } else if let Some(saved) = config.as_object_mut() {
+        saved.remove(field);
     }
 }
 
@@ -1372,7 +1383,7 @@ const OPERATOR_FIELDS: [&str; 34] = [
     "depositSweeps",
 ];
 /// Settings a run supplies. `actionGas` keeps the operator's budgets for pool operations only.
-const DEPLOYMENT_FIELDS: [&str; 13] = [
+const DEPLOYMENT_FIELDS: [&str; 14] = [
     "pool",
     "batchSettlement",
     "positions",
@@ -1383,6 +1394,7 @@ const DEPLOYMENT_FIELDS: [&str; 13] = [
     "intentAdapter",
     "ethAdapter",
     "depositAddressFactory",
+    "previousDepositAddressFactory",
     "deploymentBlock",
     "solver",
     "actionGas",
@@ -2190,7 +2202,7 @@ const DRAIN_SECONDS: u64 = 3;
 mod tests {
     use super::super::super::tests::support;
     use super::{requested_subsidy, *};
-    use alloy::primitives::Address;
+    use alloy::primitives::{Address, B256};
     use std::{env, ffi::OsStr};
 
     #[test]
@@ -2301,6 +2313,43 @@ mod tests {
             json!(format!("0x{}", "cd".repeat(32)));
         fs::write(dir.join("mainnet-config.json"), run.deployment.to_string()).unwrap();
         assert!(Run::read(&dir).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_same_pool_restart_follows_the_replacement_factory_and_preserves_the_executor() {
+        let root = seal_run_checkout();
+        let directory = root.join(DEFAULT_RUN);
+        let mut run = Run::read(&directory).unwrap();
+        let previous = Address::with_last_byte(0xd1);
+        let active = Address::with_last_byte(0xd2);
+        let mut raw = serde_json::to_value(support::config()).unwrap();
+        raw["chainId"] = json!(11155111);
+        run.deployment["sealPool"]["depositAddressFactory"] = json!(previous);
+        run.pins["codeHashes"][format!("{previous:#x}")] = json!(B256::repeat_byte(1));
+        run.bind(&mut raw).unwrap();
+        raw["depositSweeps"] = json!({"pollSeconds": 37});
+        run.deployment["sealPool"]["previousDepositAddressFactory"] = json!(previous);
+        run.deployment["sealPool"]["depositAddressFactory"] = json!(active);
+        run.pins["codeHashes"][format!("{active:#x}")] = json!(B256::repeat_byte(2));
+        fs::write(
+            directory.join("testnet-config.json"),
+            run.deployment.to_string(),
+        )
+        .unwrap();
+        fs::write(directory.join("relayer-pins.json"), run.pins.to_string()).unwrap();
+        let (saved, mut selected) = select_saved(&root, raw).unwrap();
+        assert_eq!(saved.deposit_address_factory, Some(previous));
+        assert_eq!(selected.deposit_address_factory, Some(active));
+        assert_eq!(selected.previous_deposit_address_factory, Some(previous));
+        assert_eq!(selected.pool, saved.pool);
+        assert_eq!(selected.executor, saved.executor);
+        assert_eq!(selected.deposit_sweeps.poll_seconds, 37);
+        selected.previous_deposit_address_factory = Some(active);
+        assert!(selected.validate().is_err());
+        selected.previous_deposit_address_factory = Some(previous);
+        selected.code_hashes.remove(&previous);
+        assert!(selected.validate().is_err());
         fs::remove_dir_all(root).unwrap();
     }
 

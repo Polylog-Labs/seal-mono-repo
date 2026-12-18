@@ -18,7 +18,9 @@ make run-testnet
 
 The launcher builds the binaries, reads the private environment, selects `config/sepolia` by default and preserves the executor identity. An explicit `SEAL_DEPLOYMENT_RUN` or `SEAL_TESTNET_RUN` selects another deployment. Keep the existing keys and database. If the service reports unresolved transactions from the old pool, reconcile them before switching. Never reset the service to bypass that check.
 
-Verify that `/relay/health` reports the pulled commit, the new pool, the original executor and active signing. Confirm that `/relay/info` agrees on chain and pool before promoting the wallet. Old notes remain in the previous pool. Keep its wallet and proof files available for direct exits.
+Verify that `/relay/health` reports the pulled commit, the configured pool, the original executor and active signing. Before promoting the wallet, confirm that `/relay/info` agrees on chain and pool and that `depositAddresses.factory` matches `sealPool.depositAddressFactory` in the wallet configuration.
+
+Replacing only the deposit factory leaves the pool and notes unchanged. The wallet can recover funds at addresses derived from `previousDepositAddressFactory`, and the relayer keeps watching existing registrations there. New deposit addresses use the replacement factory. If the pool itself changes, keep the previous wallet and proof files available for direct exits.
 
 For private RFQ, the built-in maker uses test USDC and USDT held by the executor. It deposits the inventory into the selected pool before accepting quotes. The relayer publishes oversized RFQ calldata in small onchain pages, then settles both proofs atomically through the RFQ adapter. See [relayer setup](SIMPLE_RELAYER.md#running-on-a-fresh-host).
 
@@ -211,6 +213,10 @@ python3 -B scripts/hash-based/audit-sepolia-runtime.py \
 Repeat with another provider. At each finalized snapshot require the same
 pool, input digests, 51 canonical receipts, 28 rebuilt runtimes, eight
 external code pins, 48 configuration reads and 18 creation hashes.
+When the journal includes `previousDepositAddresses`, also check its
+creation receipt, both runtime pins and the four links between the
+original factory, its implementation and the pool. This brings the
+totals to 52 receipts, ten external pins and 52 configuration reads.
 The public files are `testnet-config.json`, `relayer-pins.json` and
 `deployment-receipts.json`. The script reads only these three files from
 the run directory. It compares the pool creation checkpoint, each named

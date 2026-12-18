@@ -136,8 +136,13 @@ export function depositAddressRescuer(
 export const depositAddressImplementation = (factory: string) =>
   getCreateAddress({ from: getAddress(factory), nonce: 1 });
 
-/** The factory's checks that need no chain read. */
-export function validateDepositTerms(terms: DepositTerms) {
+function requireIdlePosition(position: string) {
+  if (positionOf(position).mode !== "idle")
+    throw new Error("A deposit address needs an idle position.");
+}
+
+/** Terms already issued by older factories can also name an Aave position. */
+function validateStoredTerms(terms: DepositTerms) {
   positionOf(terms.position);
   if (
     !/^0x[\da-f]{64}$/i.test(terms.precommitment) ||
@@ -151,6 +156,12 @@ export function validateDepositTerms(terms: DepositTerms) {
     throw new Error("Missing deposit rescuer");
 }
 
+/** Validate terms for a new address. The factory also checks the pool's registry. */
+export function validateDepositTerms(terms: DepositTerms) {
+  requireIdlePosition(terms.position);
+  validateStoredTerms(terms);
+}
+
 export const depositTermsTuple = (terms: DepositTerms) => [
   BigInt(terms.position),
   terms.precommitment,
@@ -160,10 +171,14 @@ export const depositTermsTuple = (terms: DepositTerms) => [
   getAddress(terms.rescuer),
 ];
 
+function encodeTerms(terms: DepositTerms) {
+  return coder.encode([DEPOSIT_TERMS_TYPE], [depositTermsTuple(terms)]);
+}
+
 /** The clone arguments, `abi.encode(terms)` (192 bytes): the factory's `argsOf`. */
 export function depositAddressArgs(terms: DepositTerms) {
   validateDepositTerms(terms);
-  return coder.encode([DEPOSIT_TERMS_TYPE], [depositTermsTuple(terms)]);
+  return encodeTerms(terms);
 }
 
 /** OpenZeppelin 5.2 `Clones` initcode with immutable arguments. */
@@ -179,6 +194,19 @@ function cloneInitCode(implementation: string, args: string) {
   ]);
 }
 
+function predictAddress(
+  options: { factory: string; implementation?: string },
+  args: string,
+) {
+  const implementation =
+    options.implementation ?? depositAddressImplementation(options.factory);
+  return getCreate2Address(
+    getAddress(options.factory),
+    DEPOSIT_ADDRESS_SALT,
+    keccak256(cloneInitCode(implementation, args)),
+  );
+}
+
 /** The CREATE2 address with `terms`, deployed or not: the factory's `addressOf`. */
 export function depositAddressOf(options: {
   factory: string;
@@ -186,13 +214,7 @@ export function depositAddressOf(options: {
   /** Defaults to the factory's first CREATE. */
   implementation?: string;
 }) {
-  const implementation =
-    options.implementation ?? depositAddressImplementation(options.factory);
-  return getCreate2Address(
-    getAddress(options.factory),
-    DEPOSIT_ADDRESS_SALT,
-    keccak256(cloneInitCode(implementation, depositAddressArgs(options.terms))),
-  );
+  return predictAddress(options, depositAddressArgs(options.terms));
 }
 
 /** The largest fee one sweep of `amount` may pay. */
@@ -213,11 +235,7 @@ export interface DepositAddress {
   rescuer: { address: string; privateKey: string };
 }
 
-/**
- * Address `index` of `position` under `fees`. Deterministic: the same words, chain, factory,
- * position, fees and index always give the same address. Ethereum addresses need an idle position.
- */
-export function deriveDepositAddress(options: {
+interface DepositAddressOptions {
   helpers: Pick<StarkHelpers, "accountPk" | "noteSecret" | "precommitment">;
   words: string;
   /** `D`, the deposit-address root key (`wordKeys(words).depositAddressKey`). */
@@ -231,10 +249,25 @@ export function deriveDepositAddress(options: {
   position: string;
   index: number;
   fees: DepositAddressFees;
-}): DepositAddress {
-  const { token, mode } = positionOf(options.position);
-  if (options.chainId === 1n && mode !== "idle")
-    throw new Error("An Ethereum deposit address needs an idle position.");
+}
+
+/** Derive a new address for a registered idle position on any chain. */
+export function deriveDepositAddress(
+  options: DepositAddressOptions,
+): DepositAddress {
+  requireIdlePosition(options.position);
+  return recoverDepositAddress(options);
+}
+
+/**
+ * Reconstruct an existing address, including one issued by an older factory for an
+ * Aave position. Verify it with the original factory before sweeping or rescuing.
+ * Use `deriveDepositAddress` for new deposits.
+ */
+export function recoverDepositAddress(
+  options: DepositAddressOptions,
+): DepositAddress {
+  const { token } = positionOf(options.position);
   const nonce = depositAddressNonce(
     options.depositKey,
     options.chainId,
@@ -260,12 +293,9 @@ export function deriveDepositAddress(options: {
     maxFeeBps: options.fees.maxFeeBps,
     rescuer: rescuer.address,
   };
+  validateStoredTerms(terms);
   return {
-    address: depositAddressOf({
-      factory: options.factory,
-      implementation: options.implementation,
-      terms,
-    }),
+    address: predictAddress(options, encodeTerms(terms)),
     token,
     index: options.index,
     nonce: bytesToHex(nonce),
@@ -276,14 +306,14 @@ export function deriveDepositAddress(options: {
 
 /** Calldata of `factory.sweep(terms, fee)`: anyone may send it; the fee goes to the sender. */
 export function encodeDepositSweep(terms: DepositTerms, fee: bigint) {
-  validateDepositTerms(terms);
+  validateStoredTerms(terms);
   return DEPOSIT_ADDRESS_FACTORY.encodeFunctionData("sweep", [
     depositTermsTuple(terms),
     fee,
   ]);
 }
 export function encodeDepositQuote(terms: DepositTerms) {
-  validateDepositTerms(terms);
+  validateStoredTerms(terms);
   return DEPOSIT_ADDRESS_FACTORY.encodeFunctionData("quote", [
     depositTermsTuple(terms),
   ]);
@@ -342,7 +372,7 @@ export function encodeDepositRescue(
   request: DepositRescue,
   signature: string,
 ) {
-  validateDepositTerms(terms);
+  validateStoredTerms(terms);
   return DEPOSIT_ADDRESS_FACTORY.encodeFunctionData("rescue", [
     depositTermsTuple(terms),
     [

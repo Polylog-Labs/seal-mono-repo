@@ -1452,6 +1452,12 @@ async fn info(State(api): State<Arc<Api>>) -> Json<Value> {
         "pricing": quote::pricing_info(config),
         "quoteSigner": api.quote_signer(),
     });
+    if let Some(scope) = super::deposit_addresses::scope(&api) {
+        info["depositAddresses"] = json!({
+            "factory": scope.factory,
+            "expireDays": config.deposit_sweeps.expire_days,
+        });
+    }
     // Where batches settle: the route a quote may ask for with `route: "batch"`.
     if let Some(route) = &api.batch {
         info["batch"] = route.info(config);

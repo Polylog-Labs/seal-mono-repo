@@ -62,6 +62,7 @@ async function check(
 export async function checkRelay(
   commit: string,
   pool: string,
+  factory: string,
   request = fetch,
 ) {
   const target = (chainId: unknown, address: unknown) =>
@@ -98,6 +99,9 @@ export async function checkRelay(
         const data = JSON.parse(body.toString());
         const batch = readRelayBatchInfo(data.batch);
         const sameDeployment = target(data.chainId, data.pool);
+        const sameFactory =
+          typeof data.depositAddresses?.factory === "string" &&
+          data.depositAddresses.factory.toLowerCase() === factory.toLowerCase();
         // The wallet accepts a subset of tiers and operations. Staging must offer them all.
         const supported =
           batch?.slots === 16 &&
@@ -105,8 +109,9 @@ export async function checkRelay(
           RELAY_BATCH_OPERATIONS.every((op) => batch.operations.includes(op));
         return {
           sameDeployment,
+          sameFactory,
           batch: supported ? batch : null,
-          matched: sameDeployment && supported,
+          matched: sameDeployment && sameFactory && supported,
         };
       },
       request,
@@ -190,7 +195,11 @@ async function main() {
   for (const [name, pin] of Object.entries(prover.files)) {
     files.push(await verify(`/prover/${version}/${name}`, pin));
   }
-  const { health, info } = await checkRelay(commit, pool);
+  const { health, info } = await checkRelay(
+    commit,
+    pool,
+    config.sealPool.depositAddressFactory,
+  );
   assert.equal(source(), commit, "Checkout changed during comparison");
   const failed = [hosted, ...files, health, info]
     .filter((check) => !check.matched)

@@ -88,9 +88,9 @@ or anyone can sweep it for the fee.
 
 Rules:
 
-- **Send only the token shown, on the displayed network.** An ETH address also takes WETH. A different token sent
-  by mistake isn't lost: it can be rescued with a key from your recovery words.
-- **Ethereum deposit addresses use idle custody.** The Ethereum mainnet factory accepts only registered idle positions. The wallet also requires a supported fee schedule. An address issued by an older factory keeps its original terms. If its Aave reserve refuses supply, the intended token must wait until the reserve can accept the sweep. To fund an Aave position, deposit directly from your wallet or convert from a listed idle position. A refused direct deposit leaves the asset in your wallet.
+- **Send only the token shown, on the displayed network.** ETH and WETH have separate positions. If you send the wrong token, use [deposit recovery](#recover-a-token-sent-to-the-wrong-deposit-address).
+- **New deposit addresses use idle custody on every chain.** The factory requires a registered idle position and the wallet needs a supported fee schedule. To earn yield, convert after the sweep or deposit directly from your wallet into Aave.
+- **An older address keeps its original terms.** If it deposits into Aave, you can still sweep it from a wallet through the original factory when the reserve accepts deposits. The relayer can finish an existing watch but won't register a new one for an Aave position.
 - **A token address can be reused, and reuse is public.** Every deposit to one address is tied to the others on chain: anyone can see they went to the same place, and so can the exchange you withdrew from. Each token has one address, the same on all your devices. Any other address you were shown before still works, and every device finds what it received.
 - **One ETH deposit per address.** The first sweep deploys a contract at the address. A wallet that estimates gas can still pay it, but a transfer with a fixed gas limit, as some exchanges send, fails and the sender keeps the ETH. So after each sweep the screen moves on to your next ETH address: send to the one it shows. WETH sent as a token is not affected.
 - **Fee.** Whoever sweeps the address takes a fee, up to the cap in the address's terms (for example 3 USDC, and at
@@ -135,4 +135,4 @@ A SEAL payment address is used inside SEAL. Sending an ordinary ERC-20 transfer 
 
 Open the account that issued the address, choose **Send to an address** and then **Sent the wrong token? Recover it**. Enter the deposit address, the contract address of the token you sent (or `ETH`) and the wallet that should receive it. The app searches this account's first 500 addresses of every asset on your device; **Search further** goes on from there.
 
-Select **Review recovery** and check the asset, full balance in base units and destination. Connect a gas-paying wallet on the same chain and select **Confirm recovery**. The account signs locally with the per-address recovery key. The gas-paying wallet submits the transaction to the factory and the recovery fee is zero. The factory can deploy the deposit address during recovery. For the intended token, including ETH at a WETH address, use the ordinary sweep.
+Select **Review recovery** and check the asset, full balance in base units and destination. Connect a gas-paying wallet on the same chain and select **Confirm recovery**. The account signs locally with the per-address recovery key. The gas-paying wallet submits the transaction to the factory and the recovery fee is zero. The factory can deploy the deposit address during recovery. For the token assigned to the address, use the ordinary sweep.

@@ -645,6 +645,9 @@ pub struct Config {
     /// (`depositSweeps`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deposit_address_factory: Option<Address>,
+    /// Finish existing watches under the previous factory. New registrations always use the current one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_deposit_address_factory: Option<Address>,
     /// The pool's first block, from the selected run: where `/history/logs` starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deployment_block: Option<u64>,
@@ -1603,7 +1606,21 @@ impl Config {
             "depositGas must be 100000 to 2000000"
         );
         self.deposit_sweeps.validate()?;
-        if let Some(factory) = self.deposit_address_factory {
+        if let Some(previous) = self.previous_deposit_address_factory {
+            config_ensure!(
+                self.deposit_address_factory.is_some_and(
+                    |active| active != previous && self.code_hashes.contains_key(&active)
+                ) && self.code_hashes.contains_key(&previous),
+                "A previous deposit factory requires two distinct pinned factories."
+            );
+        }
+        for factory in [
+            self.deposit_address_factory,
+            self.previous_deposit_address_factory,
+        ]
+        .into_iter()
+        .flatten()
+        {
             config_ensure!(
                 !factory.is_zero()
                     && factory != self.pool

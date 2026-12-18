@@ -111,7 +111,7 @@
   },
   "claimBatch": 8,
   "sources": {
-    "digest": "864dcb8107a9630d42d0181e0cdff1fcc2ea0d60c35a99eb7cb6674a69dfd09d",
+    "digest": "e86476fb0df9be7449c90c48e524d783b5d4b60861995da2e848ff86caf4a864",
     "files": {
       "releases/prover/seal-wasm/manifest.json": "a192a725b17d0c5b868c24f49d34ba0937d292fc35669dd8347e20d4805e0f2d",
       "seal-pool/packages/contracts/src/contracts/seal/adapters/CallAdapter.sol": "54437ef6b7550e879f8b7f808224c2bd8601065ff302f22a261cd8433afcf6ff",
@@ -120,7 +120,7 @@
       "seal-pool/packages/contracts/src/contracts/seal/adapters/IntentAdapter.sol": "8e43bbcb9ffdc25199b61462be7654fed66863a4cad24b3f6df13eee87279a4b",
       "seal-pool/packages/contracts/src/contracts/seal/adapters/RfqAdapter.sol": "05b89b44d7f4d7813fcb8446824c8a8691de0e6bf3482a4c993984eb6ddaa202",
       "seal-pool/packages/contracts/src/contracts/seal/deposit-addresses/SealDepositAddress.sol": "dc8f051a1345bf72806853fd9916030695da78997001a6a4a50da392db304b32",
-      "seal-pool/packages/contracts/src/contracts/seal/deposit-addresses/SealDepositAddressFactory.sol": "d9c6a8e1bc485c0a3bbc5c3c1bb3b1ad00ff0e01aac35e8f2f68ebcbffaaf8ed",
+      "seal-pool/packages/contracts/src/contracts/seal/deposit-addresses/SealDepositAddressFactory.sol": "f97c5ee5c5b988718299a0e43823035e3e3b6455e5513efd8c0f2475b04919db",
       "seal-pool/packages/contracts/src/contracts/seal/libraries/MinimalProxy.sol": "6970f86c08e711009d7aa94aea5ca75231a20fa16822f2c89570629c1b3195ec",
       "seal-pool/packages/contracts/src/contracts/seal/libraries/Position.sol": "dc580eed60e185ce6b6061c31d3425a655461f8442b68db44ad8a0ad81c6c74e",
       "seal-pool/packages/contracts/src/contracts/seal/libraries/TokenCalls.sol": "2b60a28a2bd6fa8fc95bc115b7259284469dda5be02d6f2b767e4afb2cf0a350",
