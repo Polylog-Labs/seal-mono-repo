@@ -513,7 +513,7 @@ Fills against public liquidity, conversions and contract calls are visible oncha
 
 ## Appendix A. Full gas measurements
 
-Table A1 gives the receipts behind Table 5 and Table 6. We measured gas on 13 December 2026 with Anvil 1.5.1 under Osaka rules, using the contract bytecode pinned at commit [0360331](https://github.com/Polylog-Labs/seal-mono-repo/commit/0360331c2aa026ea2c1c4815231d60ade5af924f) and local token and lending contracts. The two verifier calls, the direct transfer, the ERC-20 withdrawal, the three-note merge and the mixed batch use the repository's fixed proofs[^verifier-gas]. We generated fresh proofs for the other spends. Gas varies with the proof bytes and pool state.
+Table A1 gives the receipts behind Table 5 and Table 6. We measured gas on 13 December 2026 with Anvil 1.5.1 under Osaka rules, using the contract bytecode pinned at commit `0360331` and local token and lending contracts. The two verifier calls, the direct transfer, the ERC-20 withdrawal, the three-note merge and the mixed batch use the repository's fixed proofs[^verifier-gas]. We generated fresh proofs for the other spends. Gas varies with the proof bytes and pool state.
 
 | **Action**                                      | **Gas used** | **Calldata (B)** | **Median fee** | **At 1 gwei** |
 | ----------------------------------------------- | -----------: | ---------------: | -------------: | ------------: |
@@ -565,9 +565,9 @@ _Table A1. Gas, calldata and fees under Osaka rules. The fee columns use the pri
 
 [^binance]: [Elliptic, The largest theft in history: North Korea likely behind the $6.4 billion Binance hack, October 30, 2026](https://www.elliptic.co/insights/binance-largest-hack-in-history/) and [CNBC, Binance resumes withdrawals following $6.3 billion hack, October 31, 2026](https://www.cnbc.com/2026/10/31/binance-hack-asset-coverage-withdrawals.html)
 
-[^exchange-custody]: [Coinbase, IP geofencing](https://www.coinbase.com/blog/using-crypto-tech-to-promote-sanctions-compliance), [Coinbase, access from prohibited regions](https://help.coinbase.com/en/coinbase/managing-my-account/other/prohibited-regions) and [SEAL, backup and recovery](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/RECOVERY.md).
+[^exchange-custody]: [Coinbase, IP geofencing](https://www.coinbase.com/blog/using-crypto-tech-to-promote-sanctions-compliance), [Coinbase, access from prohibited regions](https://help.coinbase.com/en/coinbase/managing-my-account/other/prohibited-regions) and [SEAL, backup and recovery](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/guides/RECOVERY.md).
 
-[^crops]: [Ethereum Foundation mandate](https://ethereum.org/foundation/mandate/)[with SEAL's CROPS commitments](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/CROPS.md)
+[^crops]: [Ethereum Foundation mandate](https://ethereum.org/foundation/mandate/)[with SEAL's CROPS commitments](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/guides/CROPS.md)
 
 [^zcash]: [Zcash Protocol Specification](https://zips.z.cash/protocol/protocol.pdf)
 
@@ -595,7 +595,7 @@ _Table A1. Gas, calldata and fees under Osaka rules. The fee columns use the pri
 
 [^zerocash]: [Ben-Sasson et al., Zerocash, IEEE S&P 2014](https://eprint.iacr.org/2014/349)
 
-[^spec]: [SEAL, SealPool specification](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/hash-based/SPEC.md)
+[^spec]: [SEAL, SealPool specification](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/hash-based/SPEC.md)
 
 [^poseidon]: [Grassi et al., Poseidon, USENIX Security 2021](https://eprint.iacr.org/2019/458)
 
@@ -611,11 +611,11 @@ _Table A1. Gas, calldata and fees under Osaka rules. The fee columns use the pri
 
 [^recursion]: [Plonky3-recursion](https://github.com/Plonky3/Plonky3-recursion)
 
-[^repository]: [SEAL source repository](https://github.com/Polylog-Labs/seal-mono-repo/tree/v0.3.0-rc.0)
+[^repository]: [SEAL source repository](https://github.com/Polylog-Labs/seal-mono-repo)
 
 [^plonky-lookups]: [Plonky3, batch-stark with a hiding PCS is not zero knowledge: per-AIR LogUp terminals are sent unmasked, issue 2590](https://github.com/Plonky3/Plonky3/issues/2590)
 
-[^soundness]: [SEAL, Proof soundness](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/hash-based/SOUNDNESS.md)
+[^soundness]: [SEAL, Proof soundness](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/hash-based/SOUNDNESS.md)
 
 [^beyond-johnson]: [Dao, Kominers and Thaler, Reed–Solomon codes beyond Johnson](https://eprint.iacr.org/2026/2056)
 
@@ -637,29 +637,29 @@ _Table A1. Gas, calldata and fees under Osaka rules. The fee columns use the pri
 
 [^fri-rbr]: [Garreta, Mohnblatt and Wagner, A simplified round-by-round soundness proof of FRI](https://eprint.iacr.org/2025/1993)
 
-[^fv]: [SEAL, A Lean model of SealPool](https://github.com/Polylog-Labs/seal-mono-repo/tree/v0.3.0-rc.0/formal-verification/hash-based)
+[^fv]: [SEAL, A Lean model of SealPool](https://github.com/Polylog-Labs/seal-mono-repo/tree/main/formal-verification/hash-based)
 
 [^zk-starks]: [Haböck and Al Kindi, A note on adding zero-knowledge to STARKs](https://eprint.iacr.org/2024/1037)
 
-[^zk-analysis]: [SEAL, Zero knowledge](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/hash-based/ZK.md)
+[^zk-analysis]: [SEAL, Zero knowledge](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/hash-based/ZK.md)
 
 [^logup]: [Haböck, Multivariate lookups based on logarithmic derivatives](https://eprint.iacr.org/2022/1530)
 
-[^transfer-delivery]: [SEAL, Transfer delivery](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/protocol/TRANSFER_DELIVERY.md) and [SealPool specification, memos](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/hash-based/SPEC.md)
+[^transfer-delivery]: [SEAL, Transfer delivery](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/protocol/TRANSFER_DELIVERY.md) and [SealPool specification, memos](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/hash-based/SPEC.md)
 
 [^create-two]: [EIP-1014, CREATE2](https://eips.ethereum.org/EIPS/eip-1014)
 
-[^deposit-address]: [SEAL, Deposit](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/DEPOSIT.md)
+[^deposit-address]: [SEAL, Deposit](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/guides/DEPOSIT.md)
 
-[^keys]: [SEAL, Keys and recovery hints](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/protocol/KEYS.md) and [backup and recovery](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/RECOVERY.md)
+[^keys]: [SEAL, Keys and recovery hints](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/protocol/KEYS.md) and [backup and recovery](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/guides/RECOVERY.md)
 
-[^relayer]: [SEAL, Intent service](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/operations/RELAYER.md) and [its batch route](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/intent-service-rs/README.md#batch-route)
+[^relayer]: [SEAL, Intent service](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/operations/RELAYER.md) and [its batch route](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/intent-service-rs/README.md#batch-route)
 
-[^intents]: [SEAL, ZK intents](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/protocol/ZK_INTENTS.md) and [Fees & costs](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/FEES.md)
+[^intents]: [SEAL, ZK intents](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/protocol/ZK_INTENTS.md) and [Fees & costs](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/guides/FEES.md)
 
-[^rfq]: [SEAL, Private RFQ](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/protocol/RFQ.md)
+[^rfq]: [SEAL, Private RFQ](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/protocol/RFQ.md)
 
-[^maker]: [SEAL, Run a maker](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/MAKER.md)
+[^maker]: [SEAL, Run a maker](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/guides/MAKER.md)
 
 [^last-look]: [Cartea, Jaimungal and Walton, Foreign Exchange Markets with Last Look](https://arxiv.org/abs/1806.04460)
 
@@ -673,9 +673,9 @@ _Table A1. Gas, calldata and fees under Osaka rules. The fee columns use the pri
 
 [^miden-threshold]: [Bankless, Miden opens its invite-only partner mainnet, privacy guardrails included, October 26, 2026](https://www.bankless.com/read/news/miden-opens-its-invite-only-partner-mainnet-privacy-guardrails-included) and [Miden node, Add threshold encryption for stored private transaction data, issue 2374](https://github.com/0xMiden/node/issues/2374)
 
-[^fee-policy]: [SEAL, Protocol fee policy](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/protocol/FEE_POLICY.md)
+[^fee-policy]: [SEAL, Protocol fee policy](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/protocol/FEE_POLICY.md)
 
-[^earn]: [SEAL, Earn](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/EARN.md) and [Protocol fee policy](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/protocol/FEE_POLICY.md)
+[^earn]: [SEAL, Earn](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/guides/EARN.md) and [Protocol fee policy](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/protocol/FEE_POLICY.md)
 
 [^aave]: [Aave, Health factor and liquidations](https://aave.com/help/borrowing/liquidations)
 
@@ -707,7 +707,7 @@ _Table A1. Gas, calldata and fees under Osaka rules. The fee columns use the pri
 
 [^curve]: [RFC 7748, Elliptic Curves for Security](https://www.rfc-editor.org/rfc/rfc7748)
 
-[^cryptography]: [SEAL, Cryptographic assumptions](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/protocol/CRYPTOGRAPHY.md) and [SealPool specification, memos](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/hash-based/SPEC.md)
+[^cryptography]: [SEAL, Cryptographic assumptions](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/protocol/CRYPTOGRAPHY.md) and [SealPool specification, memos](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/hash-based/SPEC.md)
 
 [^tornado-quantum]: [Pierre, keewoolee and donnoh, A quantum adversary shrinks Tornado Cash anonymity set by 7x, Ethereum Research, December 3, 2026](https://ethresear.ch/t/a-quantum-adversary-shrinks-tornado-cash-anonymity-set-by-7x/26329)
 
@@ -715,7 +715,7 @@ _Table A1. Gas, calldata and fees under Osaka rules. The fee columns use the pri
 
 [^privacy-pools-notes]: [0xbow, Privacy Pools v1 and v2](https://docs.privacypools.com/introduction/v1-vs-v2), [Deposits](https://docs.privacypools.com/operations/deposit), [Discoverable and out-of-band notes](https://docs.privacypools.com/concepts/discoverable-vs-oob), [Keys](https://docs.privacypools.com/concepts/keys), [Deployments](https://docs.privacypools.com/deployments), [Privacy Pools v2 `Note` event](https://github.com/0xbow-io/privacy-pools-v2-monorepo/blob/main/packages/contracts/src/interfaces/IPoolVault.sol) and [Privacy Pools v1 SDK](https://github.com/0xbow-io/privacy-pools-core)
 
-[^rpc]: [SEAL, what your RPC sees](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/PRIVACY.md#what-your-rpc-sees)
+[^rpc]: [SEAL, what your RPC sees](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/guides/PRIVACY.md#what-your-rpc-sees)
 
 [^zcash-anonymity]: [Kappos et al., An Empirical Analysis of Anonymity in Zcash, USENIX Security 2018](https://arxiv.org/abs/1805.03180)
 
@@ -725,14 +725,14 @@ _Table A1. Gas, calldata and fees under Osaka rules. The fee columns use the pri
 
 [^anonymity-metric]: [Serjantov and Danezis, Towards an Information Theoretic Metric for Anonymity, PET 2002](https://doi.org/10.1007/3-540-36467-6_4)
 
-[^deposit-screening]: [SEAL, Deposit address screening](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/guides/DEPOSIT.md)
+[^deposit-screening]: [SEAL, Deposit address screening](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/guides/DEPOSIT.md)
 
 [^incident-review]: [DeFiHackLabs incident archive](https://github.com/SunWeb3Sec/DeFiHackLabs)
 
-[^security]: [SEAL security model](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/security/SECURITY.md)
+[^security]: [SEAL security model](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/security/SECURITY.md)
 
 [^orchard]: [Wilcox, McGee and Hornby, The Orchard Counterfeiting Vulnerability and Next Steps, Zcash Community Forum, 2026](https://forum.zcashcommunity.com/t/the-orchard-counterfeiting-vulnerability-and-next-steps/56015) and [The Block, Zcash activates Ironwood upgrade, launching new shielded pool after Orchard vulnerability, July 28, 2026](https://www.theblock.co/news/ecosystems/2026-07-28-zcash-ironwood-upgrade-launching-new-shielded-pool-after-orchard-vulnerability-409934)
 
-[^multisig]: [SEAL, Pool manager multisig](https://github.com/Polylog-Labs/seal-mono-repo/blob/v0.3.0-rc.0/docs/operations/MULTISIGS.md)
+[^multisig]: [SEAL, Pool manager multisig](https://github.com/Polylog-Labs/seal-mono-repo/blob/main/docs/operations/MULTISIGS.md)
 
 [^blocklisting]: [Circle on Tornado Cash](https://www.circle.com/blog/the-responsibility-of-trust), [USDC blocklisting](https://www.circle.com/legal/usdc-terms), [USDC token design](https://github.com/circlefin/stablecoin-evm/blob/master/doc/tokendesign.md?plain=1) and [Tether's Ethereum token contract](https://github.com/tetherto/TetherToken/blob/master/contracts/TetherToken.sol)

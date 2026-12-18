@@ -2146,7 +2146,7 @@ The 486 constraints at ζ are evaluated as follows:
 ### 5.3 Gas (P100T)
 
 These measurements and the consolidation figures in §6.9 use the fixtures
-and contracts at [5c880e4](https://github.com/Polylog-Labs/seal-mono-repo/commit/5c880e467713221eb34f828277e382d5a4101ab4).
+and contracts at commit `5c880e4`.
 Run `just test-contracts -vv --match-test 'test_verify_|test_profile_stages'`
 with Foundry 1.5.1 to see the call measurements. The Forge meter includes
 the cost of calling the verifier from the test. The receipt row instead uses

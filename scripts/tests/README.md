@@ -121,7 +121,7 @@ For a local Sepolia relayer, follow the [operator runbook](../../docs/operations
 Serve the wallet and API on one HTTPS origin. Set `SEAL_TESTNET_RUN` to a
 directory under `.local/` with a copy of `testnet-config.json`. In that copy,
 set `relayerUrl` to the origin, enable `relayerDiscoverKey` and remove
-`relayerSubmissionKey` and `relayers`. See the [archived Caddy example](https://github.com/Polylog-Labs/seal-mono-repo/blob/a42e7304c96c3cc4d560d5976067d76609636596/localtesting.md#L72-L83).
+`relayerSubmissionKey` and `relayers`.
 
 ## Integration and release runs
 
