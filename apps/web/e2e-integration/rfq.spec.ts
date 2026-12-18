@@ -1,4 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+import { execFile } from "node:child_process";
+import { readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import { formatUnits, id } from "ethers";
 import type { RfqQuote, RfqTrade } from "@seal-pool/sdk/stark";
 import {
@@ -39,6 +43,7 @@ test("private quote: the local maker quotes USDC for WETH and the pair settles",
     await rehearseUnknownTrade(page, problems, drill, fromBlock, rfqAdapter);
     return;
   }
+  const before = await publicActivity(await context.newPage());
   await usdcQuote(page);
   if (config.fork?.chainId === 1) {
     const review = page.getByRole("dialog", { name: "Review trade" });
@@ -67,8 +72,80 @@ test("private quote: the local maker quotes USDC for WETH and the pair settles",
   expect(settled.length).toBeGreaterThan(0);
   await closeReceipt(page);
   await expect(await overviewBalance(page, "WETH")).toContainText("WETH");
+  await checkMakerDashboard(page, settled[0].hash);
+  const after = await publicActivity(await context.newPage());
+  expect(after.actions).toBe(before.actions + 2);
+  expect(after.flows).toEqual(before.flows);
   expect(problems).toEqual([]);
 });
+
+/** Both proofs are public. The assets and amounts exchanged stay private. */
+async function publicActivity(page: Page) {
+  try {
+    await page.goto("/stats");
+    const count = page.locator(".stats-metrics strong").last();
+    await expect(count).toBeVisible();
+    const flows = await page
+      .locator("tbody tr")
+      .evaluateAll((rows) =>
+        rows.map((row) =>
+          Array.from(
+            row.querySelectorAll("td"),
+            (cell) => cell.textContent,
+          ).slice(0, 2),
+        ),
+      );
+    expect(flows.length).toBeGreaterThan(0);
+    return {
+      actions: Number((await count.innerText()).replaceAll(",", "")),
+      flows,
+    };
+  } finally {
+    await page.close();
+  }
+}
+
+/** Open the other side's real CLI export in the taker's browser. The maker
+ * received USDC and paid WETH. Clearing it must leave the taker's wallet alone. */
+async function checkMakerDashboard(page: Page, tx: string) {
+  const folder = join(environment.directory, "maker");
+  const { cli, deployment, db, keyFile } = JSON.parse(
+    await readFile(join(folder, "maker.json"), "utf8"),
+  );
+  const file = join(folder, "dashboard.json");
+  await promisify(execFile)(cli, [
+    "--config",
+    deployment,
+    "--db",
+    db,
+    "--key-file",
+    keyFile,
+    "account",
+    "export",
+    file,
+  ]);
+  try {
+    await page.goto("/maker");
+    await expect(page.getByRole("table")).toHaveCount(0);
+    await page.getByRole("button", { name: "Import maker account" }).click();
+    const dialog = page.getByRole("dialog", { name: "Import maker account" });
+    await dialog.getByLabel("SEAL account file").setInputFiles(file);
+    await dialog
+      .getByLabel("Your recovery file")
+      .setInputFiles(join(folder, "maker-words.txt"));
+    await dialog.getByRole("button", { name: "Import maker account" }).click();
+    const row = page.getByRole("row").filter({ has: page.getByTitle(tx) });
+    await expect(row.getByRole("cell").nth(1)).toContainText(" WETH");
+    await expect(row.getByRole("cell").nth(2)).toHaveText("5,000 USDC");
+    await expect(page.getByText(/Private balances at block/)).toBeVisible();
+    await page.getByRole("button", { name: "Clear private data" }).click();
+    await expect(page.getByRole("table")).toHaveCount(0);
+    await page.getByRole("link", { name: "Open wallet" }).click();
+    await expect(await overviewBalance(page, "WETH")).toContainText("WETH");
+  } finally {
+    await rm(file);
+  }
+}
 
 /** In these drills the browser loses confirmation after a real acceptance.
  * Reconcile both wallets independently of the relayer's in-memory trade list. */

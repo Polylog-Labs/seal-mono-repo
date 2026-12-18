@@ -40,6 +40,10 @@ Select one of your own rows, on either tab, to see what it was (a swap, limit or
 
 Pool shows the assets the pool holds, in token amounts and reference USD. **Idle and Aave vaults** opens a table of how each asset's balance splits between its idle position and its Aave position. Totals are read about two blocks behind the chain head, so a new deposit appears within seconds, and refresh every minute.
 
+**[Pool stats](https://app.sealpool.app/stats)** opens a public page without unlocking an account. Pick 1 day, 7 days, 30 days or all time. For a single day, use the calendar to choose a UTC date. Volume adds public deposits and withdrawals, including withdrawal fees, at current reference prices. The table gives the exact amounts in each token. Internal vault moves, private payments and RFQ trade amounts contribute no volume. Total value locked (TVL) uses the idle and Aave balances at the displayed block for every date range.
+
+**Private actions** counts the proofs classified as private in Pool activity, including both sides of a settled RFQ. The same person can act many times. See [withdrawal privacy](PRIVACY.md) for why the count cannot tell you the size of your anonymity set.
+
 ## AML
 
 AML (`/?page=aml`, in **More**) makes a source-of-funds report about your own account, as a PDF proved with your account's key, and checks one someone gave you. Frontends with deposit screening enabled check each funding address in the report. [app.sealpool.app/verify](https://app.sealpool.app/verify) is the same check without an account. See [Proof of Funds](STATEMENTS.md).

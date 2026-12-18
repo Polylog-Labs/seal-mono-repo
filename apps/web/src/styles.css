@@ -94,6 +94,12 @@
   --edge-shadow: 0 0 0 1px #4689ed0a, 0 16px 48px #193d6b12;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
+/* Match the system canvas before startup applies the saved appearance. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --bg: #070e1b;
+  }
+}
 .is-good {
   --tone: var(--status-good);
 }

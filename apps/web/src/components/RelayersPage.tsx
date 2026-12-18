@@ -18,6 +18,7 @@ import {
 import { readRelayerInfo, type RelayerEndpoint } from "../relayer-pool";
 import { FILL_BLOCKS, relayBookHealth, verifiedFills } from "../relayer-stats";
 import { accountRpc } from "../rpc";
+import { appShell } from "../platform/shell";
 import { addressExplorerUrl, transactionLink } from "../transaction-explorer";
 import { en, plural, say, t } from "../../../shared/i18n/core";
 import "./RelayersPage.css";
@@ -413,6 +414,17 @@ export function RelayDirectory({
     <section className="intent-directory" aria-labelledby="relay-heading">
       <header className="relay-heading">
         <h2 id="relay-heading">{t("Relayers")}</h2>
+        {!appShell && !example && (
+          <a
+            className="relay-guide"
+            href="/maker"
+            target="_blank"
+            rel="noreferrer"
+          >
+            {t("Relayer dashboard")}
+            <ArrowUpRight size={14} />
+          </a>
+        )}
         <a
           className="relay-guide"
           href="https://docs.sealpool.app/protocol/relayer-operations/"

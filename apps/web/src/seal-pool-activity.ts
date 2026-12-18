@@ -1,4 +1,8 @@
-import { decodePoolLog, SEAL_POOL } from "@seal-pool/sdk/stark";
+import {
+  decodePoolLog,
+  SEAL_POOL,
+  type PoolEvent as DecodedLog,
+} from "@seal-pool/sdk/stark";
 import { ZeroAddress, ZeroHash, type Log } from "ethers";
 import type { PoolEventKeys } from "./activity-detail";
 import type { PoolEvent } from "./shield-guidance";
@@ -14,6 +18,19 @@ export const SEAL_ACTIVITY_TOPICS = [
 /** One row per deposit or proof. Payouts and credits by an adapter belong to its proof. */
 export function sealPoolActivity(
   logs: readonly Log[],
+  deployment: SealPoolDeployment,
+  timeOf: (block: number) => number,
+) {
+  const decoded = [...logs]
+    .sort((a, b) => a.blockNumber - b.blockNumber || a.index - b.index)
+    .flatMap((log) => decodePoolLog(log) ?? []);
+  return decodedPoolActivity(decoded, deployment, timeOf);
+}
+
+/** The wallet and /stats use the same classification for ordered pool events.
+ * A conversion or swap that pays an adapter and deposits back is one action. */
+export function decodedPoolActivity(
+  logs: readonly DecodedLog[],
   deployment: SealPoolDeployment,
   timeOf: (block: number) => number,
 ) {
@@ -61,11 +78,7 @@ export function sealPoolActivity(
     byTransaction.set(tx, rows);
     return event;
   };
-  for (const raw of [...logs].sort(
-    (a, b) => a.blockNumber - b.blockNumber || a.index - b.index,
-  )) {
-    const log = decodePoolLog(raw);
-    if (!log) continue;
+  for (const log of logs) {
     const { tx, index, block } = log;
     if (transact?.transaction !== tx) transact = undefined;
     if (credit?.transaction !== tx) credit = undefined;

@@ -18,6 +18,7 @@
 }
 .relay-heading {
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 18px;
 }
@@ -27,6 +28,7 @@
   letter-spacing: -0.035em;
 }
 .relay-heading h2 {
+  margin-right: auto;
   font-size: clamp(24px, 3vw, 30px);
   line-height: 1.15;
 }

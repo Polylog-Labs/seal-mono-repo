@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "./fixtures/test";
 import mock from "../test-support/fork-deployment.ts";
-import { installPool, type PoolConfig } from "./fixtures/seal-pool";
+import { servePool, type PoolConfig } from "./fixtures/seal-pool";
 import { testXWingKey } from "../test-support/xwing-key";
 
 const DEFAULT = "https://intent.sealpool.app";
@@ -25,8 +25,14 @@ const info = (submissionKey: string, pool = mock.pool) => ({
   operations: ["transfer", "withdraw", "order"],
 });
 
-async function advanced(page: Page) {
+async function loadSettings(page: Page) {
+  // Open the wallet directly. A visit to / starts signup and can race the
+  // settings navigation in WebKit.
+  await servePool(page, deployment);
   await page.goto("/?page=settings");
+}
+
+async function advanced(page: Page) {
   await page.locator("details.advanced-settings > summary").click();
   return page.getByRole("region", { name: "Relayer", exact: true });
 }
@@ -45,7 +51,7 @@ test("a custom relayer is tested, saved, discovered with its own key, and reset"
     expect(new URL(route.request().url()).pathname).toBe("/relay/info");
     return route.fulfill({ json: info(CUSTOM_KEY, customPool) });
   });
-  await installPool(page, deployment);
+  await loadSettings(page);
   let panel = await advanced(page);
   await expect(panel).toContainText("Default relayer · intent.sealpool.app");
   await expect(panel.getByRole("status").first()).toContainText("Reachable");
@@ -78,8 +84,7 @@ test("a custom relayer is tested, saved, discovered with its own key, and reset"
 
   hits.default = 0;
   hits.custom = 0;
-  await save.click();
-  await page.waitForLoadState("load");
+  await Promise.all([page.waitForEvent("load"), save.click()]);
   panel = await advanced(page);
   await expect(panel).toContainText("Custom relayer · relay.example.test");
   // Discovered from the custom relayer: its key matches, so it is reachable.
@@ -94,8 +99,10 @@ test("a custom relayer is tested, saved, discovered with its own key, and reset"
     ),
   ).toBe(CUSTOM);
 
-  await panel.getByRole("button", { name: "Reset to default" }).click();
-  await page.waitForLoadState("load");
+  await Promise.all([
+    page.waitForEvent("load"),
+    panel.getByRole("button", { name: "Reset to default" }).click(),
+  ]);
   panel = await advanced(page);
   await expect(panel).toContainText("Default relayer · intent.sealpool.app");
   await expect(
@@ -108,7 +115,7 @@ test("relayer settings fit a phone", async ({ page }) => {
   await page.route(`${DEFAULT}/**`, (route) =>
     route.fulfill({ json: info(PINNED) }),
   );
-  await installPool(page, deployment);
+  await loadSettings(page);
   const panel = await advanced(page);
   await expect(panel.getByLabel("Relayer URL", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
@@ -125,7 +132,7 @@ test("more relayers are checked, added, kept and removed", async ({ page }) => {
     expect(new URL(route.request().url()).pathname).toBe("/relay/info");
     return route.fulfill({ json: info(CUSTOM_KEY) });
   });
-  await installPool(page, deployment);
+  await loadSettings(page);
   await advanced(page);
   let list = page.getByRole("region", { name: "Relayers", exact: true });
   await expect(list.locator(".relayer-rows li")).toHaveCount(1);
@@ -163,7 +170,8 @@ test("more relayers are checked, added, kept and removed", async ({ page }) => {
   await expect(list).toContainText("Removed extra.example.test.");
 });
 
-for (const width of [1280, 390]) {
+// At 1021px and above the sidebar replaces the desktop More menu.
+for (const width of [1020, 390]) {
   test(`More opens the relayer directory at ${width}px, including a cached peer after an outage`, async ({
     page,
   }) => {
@@ -197,8 +205,7 @@ for (const width of [1280, 390]) {
             },
           }),
     );
-    await installPool(page, deployment);
-    await page.goto("/");
+    await loadSettings(page);
     await expect
       .poll(() =>
         page.evaluate(() =>
@@ -228,7 +235,7 @@ for (const width of [1280, 390]) {
     expect(labels).toEqual(
       expect.arrayContaining(["Proof of funds", "Gas", "Relayers", "Status"]),
     );
-    if (width === 1280) {
+    if (width === 1020) {
       const cells = await menu.getByRole("button").evaluateAll((buttons) =>
         buttons.map((button) => {
           const { x, y } = button.getBoundingClientRect();
@@ -252,6 +259,9 @@ for (const width of [1280, 390]) {
     await menu.getByRole("button", { name: "Relayers" }).click();
     const table = page.getByRole("table", { name: "Public zkIntent relayers" });
     await expect(table.getByRole("row")).toHaveCount(3);
+    await expect(
+      page.getByRole("link", { name: "Relayer dashboard" }),
+    ).toHaveAttribute("href", "/maker");
     await expect(
       page.getByRole("link", { name: "Run your own relayer" }),
     ).toHaveAttribute(

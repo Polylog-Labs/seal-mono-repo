@@ -375,12 +375,14 @@ export function PoolOverview({
   rows,
   caption,
   note,
+  stats,
   children,
 }: {
   balance: ReactNode;
   rows: { symbol: TokenSymbol; value: string; rate: string }[];
   caption: string;
   note: string;
+  stats?: boolean;
   children?: ReactNode;
 }) {
   return (
@@ -404,7 +406,13 @@ export function PoolOverview({
       <section className="panel pool-assets">
         <div className="panel-heading">
           <h2>{t("Pool assets")}</h2>
-          <span className="example-tag">{say(caption)}</span>
+          {stats ? (
+            <a href="/stats" target="_blank" rel="noreferrer">
+              {t("Pool stats")} <ArrowUpRight size={16} />
+            </a>
+          ) : (
+            <span className="example-tag">{say(caption)}</span>
+          )}
         </div>
         <div className="account-pool-table">
           {rows.map(({ symbol, value, rate }) => (

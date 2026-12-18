@@ -10479,6 +10479,7 @@ export function PositionApp({
         )}
         {page === "pool" && (
           <PoolOverview
+            stats={!appShell}
             balance={
               <PoolBalanceCard
                 key={config.deploymentId}

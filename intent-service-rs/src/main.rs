@@ -318,9 +318,18 @@ async fn run() -> anyhow::Result<()> {
                     args.next()
                         .ok_or_else(|| anyhow::anyhow!("Private output path required"))?,
                 )?;
+            // The operator can match these openings against settled outputs on /maker
+            // without giving the browser the fee spending key. Keep this file private.
             serde_json::to_writer_pretty(
                 &mut file,
-                &serde_json::json!({"chainId":config.chain_id,"pool":config.pool,"notes":notes}),
+                &serde_json::json!({
+                    "chainId": config.chain_id,
+                    "pool": config.pool,
+                    "executor": config.executor,
+                    "feePublicKey": fee_key.pk(),
+                    "exportedAt": transport::rpc::now() * 1000,
+                    "notes": notes,
+                }),
             )?;
             file.write_all(b"\n")?;
             file.sync_all()?;
