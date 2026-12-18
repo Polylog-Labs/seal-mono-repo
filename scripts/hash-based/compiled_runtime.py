@@ -50,7 +50,15 @@ def verify_artifact_sources(artifact):
         raise ValueError("No candidate compiler source metadata")
     for name, source in sources.items():
         path = (CONTRACTS / name).resolve()
-        if not path.is_relative_to(CONTRACTS.resolve()) or source_hash(path) != source["keccak256"]:
+        if not path.is_relative_to(CONTRACTS.resolve()):
+            # setup-contracts links this package to its generated compatibility copy.
+            # Compare the resolved file to the exact expected path, without following
+            # any additional links on the expected side.
+            relative = Path(name)
+            if (relative.parts[:2] != ("lib", "openzeppelin-contracts")
+                    or path != ROOT / ".local/solidity-compat" / relative.relative_to("lib")):
+                raise ValueError(f"Unexpected compiler source {name}")
+        if source_hash(path) != source["keccak256"]:
             raise ValueError(f"Build artifact differs from candidate source {name}")
 
 
