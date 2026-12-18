@@ -686,6 +686,23 @@ function validateActivityRecipients(vault: AccountVault) {
         );
       }
 }
+/**
+ * What the vault saves, checked with the reader that opens it: a record the reader refuses fails
+ * this save and the last good copy stays, instead of replacing it with one that can't be opened.
+ */
+function readableVault(vault: AccountVault) {
+  const saved = persistedVault(vault);
+  if (saved.pool)
+    try {
+      readPoolEntry(JSON.parse(JSON.stringify(saved.pool)));
+    } catch (cause) {
+      throw new Error(
+        "The account holds a record it couldn't read back, so nothing was saved. The last saved copy is unchanged.",
+        { cause },
+      );
+    }
+  return saved;
+}
 export async function encryptVault(source: AccountVault, key: CryptoKey) {
   // Later edits must not change what gets encrypted.
   const vault = structuredClone(source);
@@ -694,7 +711,7 @@ export async function encryptVault(source: AccountVault, key: CryptoKey) {
   const ciphertext = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv, additionalData: VAULT_AAD },
     key,
-    new TextEncoder().encode(stringify(persistedVault(vault))),
+    new TextEncoder().encode(stringify(readableVault(vault))),
   );
   const encrypted = JSON.stringify({
     format: VAULT_FORMAT,
