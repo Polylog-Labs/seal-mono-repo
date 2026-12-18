@@ -376,7 +376,7 @@ private theorem run (a b : Coeffs) :
   exact finish_product a b
 
 open CompPoly.Extension in
-private theorem value_eq (a : Coeffs) :
+theorem value_eq (a : Coeffs) :
     value a = Ext.ofFn (P := ext5Params) (fun i => ((a i).val : KoalaBear.Field)) := by
   apply Ext.toQuot_injective
   conv_rhs => rw [Ext.toQuot]
