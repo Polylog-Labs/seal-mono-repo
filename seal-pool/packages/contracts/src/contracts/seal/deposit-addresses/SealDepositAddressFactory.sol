@@ -117,9 +117,7 @@ contract SealDepositAddressFactory {
         if (mode > Position.AAVE || pool.positionId(token, mode) != terms.position) revert BadPosition();
         if (!pool.registered(terms.position)) revert PositionNotRegistered(terms.position);
         // A frozen or capped reserve must never strand a mainnet deposit before its sweep.
-        if ((block.chainid == 1 || block.chainid == 8453) && mode != Position.IDLE) {
-            revert IdlePositionRequired(terms.position);
-        }
+        if (block.chainid == 1 && mode != Position.IDLE) revert IdlePositionRequired(terms.position);
         return abi.encode(terms);
     }
 

@@ -233,10 +233,8 @@ export function deriveDepositAddress(options: {
   fees: DepositAddressFees;
 }): DepositAddress {
   const { token, mode } = positionOf(options.position);
-  if ((options.chainId === 1n || options.chainId === 8453n) && mode !== "idle")
-    throw new Error(
-      "An Ethereum or Base deposit address needs an idle position.",
-    );
+  if (options.chainId === 1n && mode !== "idle")
+    throw new Error("An Ethereum deposit address needs an idle position.");
   const nonce = depositAddressNonce(
     options.depositKey,
     options.chainId,
