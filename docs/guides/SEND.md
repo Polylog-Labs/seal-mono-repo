@@ -56,6 +56,7 @@ Choose **As a link** instead of **To an address** when the person you're paying 
 
 - **Anyone with the link can claim it.** Treat it like cash. A link holds at most 1,000 of a stablecoin, 0.5 WETH or wstETH, 0.02 WBTC or 0.5 XAUT; send more to an address.
 - The code is in the part of the link after `#`, which browsers never send to a server.
+- A link is always sent in its own transaction, never in a batch, so you get the link only once its payment is on chain.
 - Until it is claimed you can **Cancel link** from **Your transfers**: the money comes back to your main balance. When the link's time is up, the app stops claiming it; the payment stays claimable onchain until you cancel or reclaim it.
 
 Opening a link shows **Claim a payment** with the amount. Without an account, choose **Create an account to claim**; the link waits in that browser tab while you set up. Then **Claim to my balance** spends the payment with the link's keys straight into your balance. The intent service pays the gas and takes its fee from the payment; without it, connect a wallet. If someone claimed it first, or the sender cancelled it, the panel says so.

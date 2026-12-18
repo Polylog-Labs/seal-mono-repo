@@ -4064,7 +4064,6 @@ export function PositionApp({
         const way: {
           slot?: () => { relay: PositionActionRelay; use: unknown } | undefined;
         } = {};
-        const chosenRelay = () => way.slot?.()?.relay ?? relay;
         if (
           operation === "send" &&
           sendAs === "link" &&
@@ -4288,34 +4287,8 @@ export function PositionApp({
           const expiryProblem = linkExpiryError(linkMinutes);
           if (expiryProblem) throw new Error(expiryProblem);
           const expiresAt = linkExpiry(linkMinutes);
-          const linkSettlement = await batchOffer({
-            gate,
-            direct: {
-              fee: relayTerm.value,
-              units: feeShares,
-              review: { terms: linkTerms() },
-            },
-            slot: async (slotRelay, window) => {
-              const slotFee = slotRelay.fee?.shares ?? 0n;
-              return {
-                fee: selectedShares(slotFee, "up"),
-                units: slotFee,
-                review: {
-                  terms: linkTerms(
-                    {
-                      label: en("Relay fee"),
-                      value: selectedShares(slotFee, "up"),
-                    },
-                    batchTerm(window),
-                  ),
-                },
-                use: undefined,
-                spends: shares + slotFee,
-              };
-            },
-            hold: { spend: "link", position: source, note: LINK_NOTE },
-          });
-          way.slot = linkSettlement?.chosen;
+          // A link settles in its own transaction, never in a batch: its keys come from the funding
+          // note (SPEC §1.2), so a slot that never settled would leave them to the note's next link.
           setReview({
             ...reviewFields(
               en("Review payment link"),
@@ -4332,14 +4305,13 @@ export function PositionApp({
             ],
             note: LINK_NOTE,
             terms: linkTerms(),
-            settlement: linkSettlement?.offer,
             execute: async () => {
               const sent = await wallet.transfer(
                 await actionSigner(),
                 source,
                 shares,
                 "link",
-                chosenRelay(),
+                relay,
               );
               wallet.linkExpiry(sent.commitment, expiresAt);
               // The entry names the link's payment, so Activity reads where the link stands.
@@ -4352,10 +4324,7 @@ export function PositionApp({
               };
             },
           });
-          function linkTerms(
-            feeTerm: { label: string; value: string } = relayTerm,
-            settles?: ReturnType<typeof batchTerm>,
-          ) {
+          function linkTerms() {
             return [
               {
                 label: en("Link works until"),
@@ -4368,8 +4337,7 @@ export function PositionApp({
                 ),
               },
               { label: en("Proof"), value: en("Generated on this device") },
-              feeTerm,
-              ...(settles ? [settles] : []),
+              relayTerm,
             ];
           }
         } else {
