@@ -20,14 +20,14 @@ contract AavePayeeTest is SealPoolBase {
     }
 
     function test_recipient_and_relayer_receive_exactly_their_legs_once() public {
-        TransactPV.Statement memory st = stmt(id, shares);
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 7);
-        uint256[76] memory pv = pvOf(st, c);
+        TransactPV.Statement memory statement = newStatement(id, shares);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 7);
+        uint256[76] memory values = encodeStatement(statement, context);
         vm.expectCall(address(aave), abi.encodeCall(IAaveV3.withdraw, (address(token), 93, recipient)), 1);
         vm.expectCall(address(aave), abi.encodeCall(IAaveV3.withdraw, (address(token), 7, relayer)), 1);
-        send(pv, c);
+        send(values, context);
         vm.expectRevert(SealPool.AlreadySpent.selector);
-        send(pv, c);
+        send(values, context);
         assertEq(token.balanceOf(recipient), 93);
         assertEq(token.balanceOf(relayer), 7);
         assertEq(token.balanceOf(address(pool)), 17);
@@ -53,13 +53,13 @@ contract AavePayeeTest is SealPoolBase {
     function test_positive_legs_cannot_pay_the_pool_or_the_aToken() public {
         for (uint256 i; i < 4; ++i) {
             address invalid = i % 2 == 0 ? address(pool) : address(aToken);
-            TransactPV.Ctx memory c = ctxOf(i < 2 ? invalid : recipient, i < 2 ? relayer : invalid, 1);
-            TransactPV.Statement memory st = stmt(id, shares);
-            uint256[76] memory pv = pvOf(st, c);
+            TransactPV.Ctx memory context = spendContext(i < 2 ? invalid : recipient, i < 2 ? relayer : invalid, 1);
+            TransactPV.Statement memory statement = newStatement(id, shares);
+            uint256[76] memory values = encodeStatement(statement, context);
             vm.expectRevert(SealPool.InvalidAavePayee.selector);
-            send(pv, c);
-            assertFalse(pool.nullifierSpent(st.nf[0]));
-            assertFalse(pool.nullifierSpent(st.nf[1]));
+            send(values, context);
+            assertFalse(pool.nullifierSpent(statement.nullifiers[0]));
+            assertFalse(pool.nullifierSpent(statement.nullifiers[1]));
             assertEq(pool.totalShares(id), shares);
             assertEq(token.balanceOf(recipient), 0);
             assertEq(token.balanceOf(address(pool)), 17);
@@ -68,23 +68,23 @@ contract AavePayeeTest is SealPoolBase {
     }
 
     function test_direct_fee_receipt_is_checked_and_failure_keeps_the_note() public {
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 5);
-        TransactPV.Statement memory st = stmt(id, shares);
-        uint256[76] memory pv = pvOf(st, c);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 5);
+        TransactPV.Statement memory statement = newStatement(id, shares);
+        uint256[76] memory values = encodeStatement(statement, context);
         uint256 leaves = pool.nextIndex();
         // The reserve returns the right amount but has credited nothing.
         vm.mockCall(address(aave), abi.encodeCall(IAaveV3.withdraw, (address(token), 5, relayer)), abi.encode(5));
         vm.expectRevert(SealPool.InexactTransfer.selector);
-        send(pv, c);
+        send(values, context);
         assertEq(token.balanceOf(recipient), 0);
         assertEq(token.balanceOf(relayer), 0);
         assertEq(pool.nextIndex(), leaves);
         assertEq(pool.totalShares(id), shares);
         assertEq(aToken.balanceOf(address(pool)), 100);
-        assertFalse(pool.nullifierSpent(st.nf[0]));
-        assertFalse(pool.nullifierSpent(st.nf[1]));
+        assertFalse(pool.nullifierSpent(statement.nullifiers[0]));
+        assertFalse(pool.nullifierSpent(statement.nullifiers[1]));
         vm.clearMockedCalls();
-        send(pv, c);
+        send(values, context);
         assertEq(token.balanceOf(recipient), 95);
         assertEq(token.balanceOf(relayer), 5);
     }
@@ -94,14 +94,14 @@ contract AavePayeeTest is SealPoolBase {
         token.mint(address(aave), 100);
         uint256 burn = 1_100_000;
         assertEq(pool.previewRedeem(id, burn), 2);
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 1);
-        TransactPV.Statement memory st = stmt(id, burn);
-        uint256[76] memory pv = pvOf(st, c);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 1);
+        TransactPV.Statement memory statement = newStatement(id, burn);
+        uint256[76] memory values = encodeStatement(statement, context);
         vm.expectRevert(SealPool.AaveRedeemsZero.selector);
         pool.previewPayout(id, burn, recipient, relayer, 1);
         vm.expectRevert(SealPool.AaveRedeemsZero.selector);
-        send(pv, c);
-        assertFalse(pool.nullifierSpent(st.nf[0]));
+        send(values, context);
+        assertFalse(pool.nullifierSpent(statement.nullifiers[0]));
         assertEq(pool.totalShares(id), shares);
         withdraw(id, burn, recipient, address(0), 0);
         assertEq(token.balanceOf(recipient), 2);

@@ -53,20 +53,10 @@ import {MarginLidoStaking} from "./MarginLidoStaking.sol";
 import {IMarginAave, IMarginWETH, MarginTypes} from "./MarginTypes.sol";
 import {IUniswapV3Factory, IUniswapV3Pool, IUniswapV3SwapCallback} from "./IMarginSwap.sol";
 
-/// @notice Persistent, non-upgradeable collateral/debt isolation for ONE user-controlled account.
-/// Only the immutable adapter can invoke typed actions. It verifies controller signatures.
-/// No delegation, arbitrary calls, admin sweep or access to SEAL backing exists here.
-/// @dev LOOP stakes WETH into Lido's wstETH through STAKING, which this implementation deploys.
-/// Chains without Lido staking deploy with zero WETH and WSTETH, which disables LOOP.
-///
-/// State that only means something inside one `execute` (the nesting flag, the expected flash-loan and
-/// flash-swap callbacks, the swap budget and the collateral withdrawn) lives in transient storage. Every
-/// `execute` sets each value before it is read and clears the callback expectations once they are used,
-/// so a batch running several actions on one account in one transaction sees no stale value, and nothing
-/// survives the transaction.
-///
-/// Every allowance the account grants Aave, Lido staking or a swap pool is reset to zero after the call
-/// that uses it.
+/// @notice Isolate one controller's Aave positions. Only the deploying adapter may authorize actions.
+/// @dev Each action sets its transient balances and callback expectations before use. Consume each
+/// callback authorization before interacting with another contract and clear allowances after use.
+/// Multiple actions may execute on the same account in one transaction.
 contract SealMarginAccount is IUniswapV3SwapCallback {
     using SafeERC20 for IERC20;
 
@@ -86,14 +76,13 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     }
 
     /// @dev Loose balances protected from spending by the current action. Funded handlers
-    /// subtract only the margin just received from the adapter; donations and pending assets stay.
+    /// subtract only the new margin. Donations and pending proceeds remain protected.
     struct Balances {
         uint256 collateral;
         uint256 debt;
     }
 
     uint256 private constant MAX_FEE_BPS = MarginConstants.MAX_PROTOCOL_FEE_BPS;
-    uint256 private constant FEE_DENOMINATOR = MarginConstants.FEE_DENOMINATOR;
     uint256 private constant VARIABLE_RATE_MODE = 2;
     /// @dev Buffer for variable-debt rounding between the balance read and Aave repayment.
     uint256 private constant CLOSE_DEBT_BUFFER = 2;
@@ -107,11 +96,11 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     IMarginAave public immutable AAVE;
     /// @notice The Uniswap V3 factory whose pools the account swaps through.
     IUniswapV3Factory public immutable FACTORY;
-    /// @notice Wrapped ether, the debt asset of a staked loop; zero where Lido is absent.
+    /// @notice WETH debt for staked loops, or zero when staking is disabled.
     IMarginWETH public immutable WETH;
-    /// @notice Lido's wstETH, the collateral of a staked loop; zero where Lido is absent.
+    /// @notice wstETH collateral for staked loops, or zero when staking is disabled.
     IERC20 public immutable WSTETH;
-    /// @notice The stateless WETH to wstETH staking route; zero where Lido is absent.
+    /// @notice WETH staking route, or zero when staking is disabled.
     MarginLidoStaking public immutable STAKING;
     /// @notice The key that authorizes this account's actions.
     address public controller;
@@ -125,7 +114,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     uint256 public nonce;
     /// @notice The account's lending state.
     Status public status;
-    /// @notice Pending proceeds of the latest selected collateral; use `pendingAssetsOf` for portfolios.
+    /// @notice Pending proceeds for the selected collateral. See `pendingAssetsOf` for other markets.
     uint256 public pendingAssets;
     /// @notice Proceeds retained here for a later SHIELD or WITHDRAW_PENDING, per collateral token.
     mapping(address => uint256) public pendingAssetsOf;
@@ -135,17 +124,15 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     Purpose public purpose;
 
     bool private transient executing;
-    /// @dev Hash of the one flash-loan callback the current action expects; zero when none.
+    /// @dev Nonzero only while waiting for the authorized Aave callback.
     bytes32 private transient activeFlash;
-    /// @dev The pool of the swap in progress; zero when none.
+    /// @dev Only this pool may spend the remaining budget in swapInput.
     address private transient swapPool;
-    /// @dev The token the swap in progress pays.
     IERC20 private transient swapInput;
-    /// @dev What the swap in progress may still pay.
     uint256 private transient swapBudget;
-    /// @dev Hash of the one UNLOOP flash-swap callback the current swap expects; zero when none.
+    /// @dev Commits to one UNLOOP callback. Ordinary swaps use zero.
     bytes32 private transient swapContext;
-    /// @dev Collateral Aave paid out during the current action, the base of the closing fee.
+    /// @dev Gross withdrawal during this action, before any swap. This is the fee base.
     uint256 private transient withdrawnCollateral;
 
     /// @notice WETH and wstETH are not both set or both zero.
@@ -190,7 +177,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     error ZeroDebtLimit();
     /// @notice Only CLOSE may retain its proceeds for a later shield.
     error PendingShieldNotAllowed();
-    /// @notice LOOP carries a `withdrawAmount`; its E-mode category is `eModeCategory`.
+    /// @notice LOOP requires a zero withdrawal amount.
     error UnusedWithdrawAmount();
     /// @notice An operation other than LOOP carries an E-mode category.
     error UnusedEModeCategory();
@@ -198,7 +185,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     error DebtLimitExceeded(uint256 debt, uint256 limit);
     /// @notice Debt `remaining` is left after an action that must repay it all.
     error DebtRemains(uint256 remaining);
-    /// @notice REDUCE must repay part of the debt `outstanding`, not none or all of it.
+    /// @notice REDUCE requires a positive amount below the outstanding debt.
     error ReduceAmountOutOfRange(uint256 flashAmount, uint256 outstanding);
     /// @notice UNLOOP repays `repay`, more than the debt `outstanding`.
     error RepayExceedsDebt(uint256 repay, uint256 outstanding);
@@ -228,7 +215,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     error SwapBudgetExceedsDebt(uint256 maxSwapInput, uint256 maxDebt);
     /// @notice A swap asks for zero output or more than an `int256` holds.
     error InvalidSwapOutput(uint256 exactOutput);
-    /// @notice A swap may pay nothing.
+    /// @notice The maximum swap input is zero.
     error ZeroSwapBudget();
     /// @notice A swap started while another is in progress.
     error SwapInProgress();
@@ -253,6 +240,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     /// @param factory The Uniswap V3 factory.
     /// @param weth Wrapped ether for staked loops, or zero together with `wstETH`.
     /// @param wstETH Lido's wstETH for staked loops, or zero together with `weth`.
+    // forge-lint: disable-next-line(mixed-case-variable)
     constructor(IMarginAave aave, IUniswapV3Factory factory, IMarginWETH weth, IERC20 wstETH) {
         if ((address(weth) == address(0)) != (address(wstETH) == address(0))) revert InvalidStakingRoute();
         ADAPTER = msg.sender;
@@ -261,7 +249,8 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         WETH = weth;
         WSTETH = wstETH;
         if (address(weth) != address(0)) STAKING = new MarginLidoStaking(weth, wstETH);
-        status = Status.CLOSED; // implementation itself is never an account
+        // Only clones start in the uninitialized state.
+        status = Status.CLOSED;
     }
 
     modifier onlyAdapter() {
@@ -300,15 +289,12 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         status = Status.OPEN;
     }
 
-    /// @notice The account's variable debt in the selected debt asset.
-    /// @return The debt, in debt-asset units.
+    /// @notice Variable debt in the selected debt asset, in base units.
     function debtBalance() public view returns (uint256) {
         return debtBalanceOf(address(debt));
     }
 
-    /// @notice The account's variable debt in `asset`.
-    /// @param asset An Aave reserve.
-    /// @return The debt, in `asset` units.
+    /// @notice Variable debt in the given Aave reserve, in base units.
     function debtBalanceOf(address asset) public view returns (uint256) {
         return IERC20(AAVE.getReserveData(asset).variableDebtTokenAddress).balanceOf(address(this));
     }
@@ -321,7 +307,6 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
 
     /// @notice Run one action the adapter has authorized.
     /// @dev Incoming margin was transferred by the adapter immediately before this call.
-    /// @param a The action.
     /// @param feeBps The immutable adapter's current capped closing rate, in basis points.
     /// @return released Newly released collateral before protocol and relayer fees.
     /// @return protocolFee Fee on actual gross withdrawn collateral, bounded by the signed maximum.
@@ -329,29 +314,30 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         MarginTypes.Action calldata a,
         uint256 feeBps
     ) external onlyAdapter returns (uint256 released, uint256 protocolFee) {
-        _beginExecution(a, feeBps);
+        MarginTypes.Action calldata action = a;
+        _beginExecution(action, feeBps);
 
-        if (a.operation == MarginTypes.Operation.SHIELD || a.operation == MarginTypes.Operation.WITHDRAW_PENDING) {
-            released = _withdrawPending(a);
+        if (
+            action.operation == MarginTypes.Operation.SHIELD
+                || action.operation == MarginTypes.Operation.WITHDRAW_PENDING
+        ) {
+            released = _withdrawPending(action);
         } else {
-            _validatePositionStatus(a.operation);
+            _validatePositionStatus(action.operation);
             Balances memory balances = _balances();
-            (released, protocolFee) = _executePosition(a, balances, feeBps);
-            _checkBalances(a, balances, released, protocolFee);
-            _checkHealth(a);
+            (released, protocolFee) = _executePosition(action, balances, feeBps);
+            _checkBalances(action, balances, released, protocolFee);
+            _checkHealth(action);
             _updateStatus();
         }
 
         executing = false;
     }
 
-    /// @notice Multi-asset flash callback, used only by LOOP's debt-mode loan. Nothing is repaid here.
-    /// @param assets The borrowed assets: WETH alone.
-    /// @param amounts The borrowed amounts: the action's `flashAmount`.
-    /// @param premiums Aave's premiums: zero in debt mode.
-    /// @param initiator The loan's initiator: this account.
-    /// @param params The action and protected balances the loan was taken with.
-    /// @return True, as Aave requires.
+    // --- Callbacks ---
+
+    /// @notice Stake LOOP margin and borrowed WETH, then supply the minted wstETH.
+    /// @dev Aave opens variable debt after this callback. No premium or repayment is due here.
     function executeOperation(
         address[] calldata assets,
         uint256[] calldata amounts,
@@ -363,21 +349,16 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
             assets.length != 1 || amounts.length != 1 || premiums.length != 1 || premiums[0] != 0
                 || activeFlash != keccak256(abi.encode(assets[0], amounts[0], params))
         ) revert FlashCallbackMismatch();
-        activeFlash = bytes32(0); // exactly one callback, before invoking external code
-        (MarginTypes.Action memory a,,) = abi.decode(params, (MarginTypes.Action, uint256, uint256));
-        uint256 staked = _stake(a.margin + amounts[0]);
-        if (staked == 0 || staked < a.minAssetsOut) revert StakeBelowMinimum(staked, a.minAssetsOut);
+        activeFlash = bytes32(0);
+        (MarginTypes.Action memory action,,) = abi.decode(params, (MarginTypes.Action, uint256, uint256));
+        uint256 staked = _stake(action.margin + amounts[0]);
+        if (staked == 0 || staked < action.minAssetsOut) revert StakeBelowMinimum(staked, action.minAssetsOut);
         _supply(staked);
         return true;
     }
 
-    /// @notice Single-asset flash callback of OPEN, REDUCE and CLOSE. Approves the repayment Aave pulls.
-    /// @param asset The borrowed asset.
-    /// @param amount The borrowed amount.
-    /// @param premium Aave's premium, at most the action's `maxFlashFee`.
-    /// @param initiator The loan's initiator: this account.
-    /// @param params The action and protected balances the loan was taken with.
-    /// @return True, as Aave requires.
+    /// @notice Settle an OPEN, REDUCE or CLOSE flash loan and approve Aave's repayment.
+    /// @dev The loan commitment binds both the signed action and protected balances.
     function executeOperation(
         address asset,
         uint256 amount,
@@ -388,7 +369,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         if (activeFlash != keccak256(abi.encode(asset, amount, params))) {
             revert FlashCallbackMismatch();
         }
-        activeFlash = bytes32(0); // exactly one callback, before invoking external code
+        activeFlash = bytes32(0);
         (MarginTypes.Action memory action, Balances memory balances) =
             abi.decode(params, (MarginTypes.Action, Balances));
         if (premium > action.maxFlashFee) revert FlashFeeExceeded(premium, action.maxFlashFee);
@@ -399,34 +380,34 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         } else {
             _unwindFlashPosition(action, balances, amount, repayment);
         }
-        // Aave pulls exactly this after the callback returns; `_flash` resets the allowance afterwards.
+        // Aave pulls repayment after the callback returns. _flash then clears the allowance.
         IERC20(asset).forceApprove(address(AAVE), repayment);
         return true;
     }
 
-    /// @notice Uniswap V3 swap callback: pays the active pool what the swap owes, within the signed budget.
-    /// @param amount0Delta The pool's token0 balance change.
-    /// @param amount1Delta The pool's token1 balance change.
-    /// @param data Empty for an exact-output swap; the UNLOOP repayment terms for a flash swap.
+    /// @notice Pay the active Uniswap V3 pool within the signed input budget.
+    /// @param data Empty for an ordinary swap. UNLOOP supplies the committed repayment terms.
     function uniswapV3SwapCallback(
         int256 amount0Delta,
         int256 amount1Delta,
         bytes calldata data
     ) external onlyActiveSwapPool {
         bool zeroForOne = address(swapInput) == IUniswapV3Pool(msg.sender).token0();
-        int256 owed = zeroForOne ? amount0Delta : amount1Delta;
-        int256 received = zeroForOne ? amount1Delta : amount0Delta;
+        (int256 owed, int256 received) = zeroForOne ? (amount0Delta, amount1Delta) : (amount1Delta, amount0Delta);
         if (owed <= 0 || received >= 0 || received == type(int256).min) revert InvalidSwapDeltas();
         // The guard above requires a positive input and a negatable output.
         // forge-lint: disable-next-line(unsafe-typecast)
         uint256 amountIn = uint256(owed);
         // forge-lint: disable-next-line(unsafe-typecast)
         uint256 amountOut = uint256(-received);
-        if (amountIn > swapBudget) revert SwapBudgetExceeded(amountIn, swapBudget);
-        swapBudget -= amountIn;
+        uint256 remaining = swapBudget;
+        if (amountIn > remaining) revert SwapBudgetExceeded(amountIn, remaining);
+        swapBudget = remaining - amountIn;
         if (data.length != 0 || swapContext != bytes32(0)) _unwind(data, amountOut);
         swapInput.safeTransfer(msg.sender, amountIn);
     }
+
+    // --- Authorization ---
 
     function _checkAdapter() private view {
         if (msg.sender != ADAPTER) revert Unauthorized();
@@ -463,8 +444,9 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         pendingAssets = pendingAssetsOf[action.collateral];
     }
 
-    /// @dev CLOSED and PENDING_SHIELD accounts may reopen, receive rescue funding or close residual
-    /// collateral. Only REDUCE requires OPEN; pending withdrawals have their own balance validation.
+    // --- Position operations ---
+
+    /// @dev Only REDUCE requires an open position. Closed accounts may hold residual collateral.
     function _validatePositionStatus(MarginTypes.Operation operation) private view {
         if (status == Status.UNINITIALIZED) revert NotInitialized();
         if (operation == MarginTypes.Operation.REDUCE && status != Status.OPEN) revert NotOpen();
@@ -488,7 +470,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         }
         if (action.operation == MarginTypes.Operation.LOOP) {
             balances.debt -= action.margin;
-            _stakedLoop(action, balances.collateral, balances.debt, debtBalance());
+            _executeStakedLoop(action, balances, debtBalance());
             return (0, 0);
         }
         if (action.operation == MarginTypes.Operation.ADD_COLLATERAL) {
@@ -500,11 +482,11 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
             return (0, 0);
         }
         if (action.operation == MarginTypes.Operation.UNLOOP) {
-            _stakedLoop(action, balances.collateral, balances.debt, debtBalance());
+            _executeStakedLoop(action, balances, debtBalance());
         } else if (action.operation == MarginTypes.Operation.CLOSE) {
             _executeClose(action, balances);
         } else {
-            // Every other operation has returned or branched above; only REDUCE is left.
+            // SHIELD and WITHDRAW_PENDING bypass position execution. Only REDUCE remains.
             _executeReduce(action, balances);
         }
 
@@ -535,7 +517,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         if (action.pendingShield) revert PendingShieldNotAllowed();
         balances.debt -= action.margin;
         uint256 paid = _repayDebt(action.margin, action.margin);
-        // Overpayment remains user-owned; return it through the adapter's refund funding.
+        // Return any overpayment through the adapter's refund path.
         if (action.margin > paid) debt.safeTransfer(ADAPTER, action.margin - paid);
     }
 
@@ -571,8 +553,9 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         withdrawnCollateral = AAVE.withdraw(address(collateral), _closeWithdrawal(requested), address(this));
     }
 
-    /// @dev Pending proceeds were charged at CLOSE. Clear the ledger before transferring them;
-    /// this path neither changes the lending position nor charges another closing fee.
+    // --- Proceeds and balances ---
+
+    /// @dev CLOSE already charged the fee. Clear the ledger before transferring the pending balance.
     function _withdrawPending(MarginTypes.Action calldata action) private returns (uint256 released) {
         if (pendingAssets == 0) revert NoPendingAssets();
         if (action.margin != 0) revert UnexpectedMargin();
@@ -581,8 +564,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         pendingAssets = 0;
         delete pendingAssetsOf[action.collateral];
         --pendingAssetCount;
-        // Releasing loose collateral changes no loan. Keep an open position's last recorded
-        // status so an unavailable Aave account-data getter cannot block release.
+        // Releasing loose collateral leaves loans unchanged and must remain possible if Aave is unavailable.
         if (status != Status.OPEN) status = pendingAssetCount == 0 ? Status.CLOSED : Status.PENDING_SHIELD;
         collateral.safeTransfer(ADAPTER, released);
     }
@@ -601,52 +583,52 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         ) revert ProtectedBalanceChanged();
     }
 
-    /// @dev Charge only actual Aave withdrawals; store pending proceeds after this one charge.
+    /// @dev Charge only gross Aave withdrawals. A deferred exit retains the net amount on the account.
     function _release(
-        MarginTypes.Action calldata a,
+        MarginTypes.Action calldata action,
         uint256 released,
         uint256 feeBps
     ) private returns (uint256 protocolFee) {
-        protocolFee = withdrawnCollateral / FEE_DENOMINATOR * feeBps + withdrawnCollateral % FEE_DENOMINATOR * feeBps
-            / FEE_DENOMINATOR;
-        if (protocolFee > a.maxProtocolFee) revert ProtocolFeeAboveMaximum(protocolFee, a.maxProtocolFee);
+        protocolFee = MarginTypes.closingFee(withdrawnCollateral, feeBps);
+        if (protocolFee > action.maxProtocolFee) revert ProtocolFeeAboveMaximum(protocolFee, action.maxProtocolFee);
         if (protocolFee > released) revert ProtocolFeeAboveReleased(protocolFee, released);
-        if (!a.pendingShield) {
+        if (!action.pendingShield) {
             collateral.safeTransfer(ADAPTER, released);
             return protocolFee;
         }
 
         uint256 maxRelayerFee = released / MarginConstants.RELAYER_FEE_DIVISOR;
-        if (a.relayerFee > maxRelayerFee) revert RelayerFeeTooHigh(a.relayerFee, maxRelayerFee);
-        if (protocolFee + a.relayerFee > released) revert FeesExceedReleased();
-        uint256 retained = released - a.relayerFee - protocolFee;
-        if (pendingAssetsOf[a.collateral] == 0 && retained != 0) ++pendingAssetCount;
-        pendingAssetsOf[a.collateral] += retained;
-        pendingAssets = pendingAssetsOf[a.collateral];
-        collateral.safeTransfer(ADAPTER, a.relayerFee + protocolFee);
+        if (action.relayerFee > maxRelayerFee) revert RelayerFeeTooHigh(action.relayerFee, maxRelayerFee);
+        if (protocolFee + action.relayerFee > released) revert FeesExceedReleased();
+        uint256 retained = released - action.relayerFee - protocolFee;
+        if (pendingAssetsOf[action.collateral] == 0 && retained != 0) ++pendingAssetCount;
+        pendingAssetsOf[action.collateral] += retained;
+        pendingAssets = pendingAssetsOf[action.collateral];
+        collateral.safeTransfer(ADAPTER, action.relayerFee + protocolFee);
     }
 
-    /// @dev Loop collateral must never back trading orders. The adapters share an implementation,
-    /// but a controller must use a distinct salt/account for each purpose (and funding adapter).
-    /// Keep the purpose on close so reopening cannot turn a loop account into a trading account.
-    function _checkPurpose(MarginTypes.Action calldata a) private {
+    // --- Account constraints ---
+
+    /// @dev Purpose survives closure so staked loop collateral can never back a trading position.
+    function _checkPurpose(MarginTypes.Action calldata action) private {
         if (purpose == Purpose.UNSET) {
-            if (a.operation == MarginTypes.Operation.UNLOOP) revert UnloopWithoutLoop();
-            purpose = a.operation == MarginTypes.Operation.LOOP ? Purpose.STAKED_LOOP : Purpose.TRADING;
+            if (action.operation == MarginTypes.Operation.UNLOOP) revert UnloopWithoutLoop();
+            purpose = action.operation == MarginTypes.Operation.LOOP ? Purpose.STAKED_LOOP : Purpose.TRADING;
         }
         if (purpose == Purpose.STAKED_LOOP) {
-            if (a.operation == MarginTypes.Operation.OPEN || a.collateral != address(WSTETH) || a.debt != address(WETH))
-            {
+            if (
+                action.operation == MarginTypes.Operation.OPEN || action.collateral != address(WSTETH)
+                    || action.debt != address(WETH)
+            ) {
                 revert PurposeMismatch(purpose);
             }
-        } else if (a.operation == MarginTypes.Operation.LOOP || a.operation == MarginTypes.Operation.UNLOOP) {
+        } else if (action.operation == MarginTypes.Operation.LOOP || action.operation == MarginTypes.Operation.UNLOOP) {
             revert PurposeMismatch(purpose);
         }
     }
 
-    /// @dev CLOSE repays the whole selected debt asset. A zero `withdrawAmount` withdraws all of the
-    /// selected collateral; a nonzero amount withdraws only that much, so one short in a cross-margin
-    /// account can close while the shared collateral keeps backing the account's other markets.
+    /// @dev Aave interprets uint256.max as the entire reserve balance. A partial withdrawal
+    /// leaves the remaining collateral available to back other markets.
     function _closeWithdrawal(uint256 requested) private pure returns (uint256) {
         return requested == 0 ? type(uint256).max : requested;
     }
@@ -655,18 +637,18 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         if (current > limit) revert DebtLimitExceeded(current, limit);
     }
 
-    /// @dev A signed floor bounds delayed inclusion, oracle drift and sandwiching for risk-taking
-    /// operations. Adding collateral and repaying debt always improve health and stay available.
-    function _checkHealth(MarginTypes.Action calldata a) private view {
+    /// @dev A signed health floor limits risk at inclusion. Adding collateral and repaying
+    /// debt remain available regardless of current health.
+    function _checkHealth(MarginTypes.Action calldata action) private view {
         if (
-            a.minHealthFactor == 0
-                || (!MarginTypes.opens(a.operation)
-                    && a.operation != MarginTypes.Operation.REDUCE
-                    && a.operation != MarginTypes.Operation.CLOSE
-                    && a.operation != MarginTypes.Operation.UNLOOP)
+            action.minHealthFactor == 0
+                || (!MarginTypes.opens(action.operation)
+                    && action.operation != MarginTypes.Operation.REDUCE
+                    && action.operation != MarginTypes.Operation.CLOSE
+                    && action.operation != MarginTypes.Operation.UNLOOP)
         ) return;
         uint256 current = healthFactor();
-        if (current < a.minHealthFactor) revert UnsafeHealthFactor(current, a.minHealthFactor);
+        if (current < action.minHealthFactor) revert UnsafeHealthFactor(current, action.minHealthFactor);
     }
 
     /// @dev Status summarizes debt and pending proceeds across all markets. CLOSED can still
@@ -679,6 +661,8 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         }
         status = pendingAssetCount != 0 ? Status.PENDING_SHIELD : Status.CLOSED;
     }
+
+    // --- Loans and staking ---
 
     function _flash(
         MarginTypes.Action calldata action,
@@ -693,74 +677,82 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         IERC20(asset).forceApprove(address(AAVE), 0);
     }
 
-    /// @dev LOOP and UNLOOP act only on this deployment's WETH debt and Lido wstETH collateral.
-    /// LOOP's WETH margin is already excluded from the caller's debt-asset baseline `baseD`.
-    function _stakedLoop(MarginTypes.Action calldata a, uint256 baseC, uint256 baseD, uint256 startingDebt) private {
-        bool stakedMarket = address(WETH) != address(0) && a.debt == address(WETH) && a.collateral == address(WSTETH);
+    /// @dev Both operations require the configured WETH debt and wstETH collateral.
+    /// The snapshot already excludes any WETH margin supplied for LOOP.
+    function _executeStakedLoop(
+        MarginTypes.Action calldata action,
+        Balances memory balances,
+        uint256 startingDebt
+    ) private {
+        bool stakedMarket = address(WETH) != address(0) && action.debt == address(WETH)
+            && action.collateral == address(WSTETH);
         if (!stakedMarket) revert NotStakedMarket();
-        if (a.pendingShield) revert PendingShieldNotAllowed();
-        if (a.operation == MarginTypes.Operation.UNLOOP) _unloop(a);
-        else _openLoop(a, baseC, baseD, startingDebt);
+        if (action.pendingShield) revert PendingShieldNotAllowed();
+        if (action.operation == MarginTypes.Operation.UNLOOP) _unloop(action);
+        else _openLoop(action, balances, startingDebt);
     }
 
-    /// @dev LOOP: enter the signed E-mode, then stake margin plus a debt-mode WETH flash loan.
-    function _openLoop(MarginTypes.Action calldata a, uint256 baseC, uint256 baseD, uint256 startingDebt) private {
-        if (a.margin == 0) revert ZeroMargin();
-        if (a.flashAmount == 0) revert ZeroFlashAmount();
-        if (a.maxDebt == 0) revert ZeroDebtLimit();
-        if (a.withdrawAmount != 0) revert UnusedWithdrawAmount();
-        if (a.eModeCategory != 0 && AAVE.getUserEMode(address(this)) != a.eModeCategory) {
-            AAVE.setUserEMode(a.eModeCategory);
+    /// @dev Enter the signed E-mode before borrowing and staking the WETH.
+    function _openLoop(MarginTypes.Action calldata action, Balances memory balances, uint256 startingDebt) private {
+        if (action.margin == 0) revert ZeroMargin();
+        if (action.flashAmount == 0) revert ZeroFlashAmount();
+        if (action.maxDebt == 0) revert ZeroDebtLimit();
+        if (action.withdrawAmount != 0) revert UnusedWithdrawAmount();
+        if (action.eModeCategory != 0 && AAVE.getUserEMode(address(this)) != action.eModeCategory) {
+            AAVE.setUserEMode(action.eModeCategory);
         }
-        _loop(a, baseC, baseD);
-        _checkDebtLimit(debtBalance(), startingDebt + a.maxDebt);
+        _borrowForLoop(action, balances);
+        _checkDebtLimit(debtBalance(), startingDebt + action.maxDebt);
     }
 
-    /// @dev UNLOOP: a flash swap buys the WETH debt with wstETH; the rest of the withdrawal is released.
-    function _unloop(MarginTypes.Action calldata a) private {
-        if (a.margin != 0) revert UnexpectedMargin();
+    /// @dev A flash swap buys the WETH debt with wstETH. Release the unused collateral.
+    function _unloop(MarginTypes.Action calldata action) private {
+        if (action.margin != 0) revert UnexpectedMargin();
         uint256 outstanding = debtBalance();
-        _checkDebtLimit(outstanding, a.maxDebt);
-        bool all = a.flashAmount == 0;
-        uint256 repay = all ? outstanding : a.flashAmount;
-        if (repay > outstanding) revert RepayExceedsDebt(repay, outstanding);
-        if (repay != 0) {
+        _checkDebtLimit(outstanding, action.maxDebt);
+        bool repayAll = action.flashAmount == 0;
+        uint256 repayment = repayAll ? outstanding : action.flashAmount;
+        if (repayment > outstanding) revert RepayExceedsDebt(repayment, outstanding);
+        if (repayment != 0) {
             _swap(
-                collateral, debt, repay, a.maxSwapInput, a.sqrtPriceLimitX96, abi.encode(repay, a.withdrawAmount, all)
+                collateral,
+                debt,
+                repayment,
+                action.maxSwapInput,
+                action.sqrtPriceLimitX96,
+                abi.encode(repayment, action.withdrawAmount, repayAll)
             );
-            if (all) {
+            if (repayAll) {
                 uint256 remaining = debtBalance();
                 if (remaining != 0) revert DebtRemains(remaining);
             }
-        } else if (IERC20(AAVE.getReserveData(address(collateral)).aTokenAddress).balanceOf(address(this)) != 0) {
-            // Repayment (including by a third party) can leave supplied collateral without debt.
-            // No flash swap is needed; Aave still enforces any other market's shared collateral needs.
-            withdrawnCollateral = AAVE.withdraw(address(collateral), _closeWithdrawal(a.withdrawAmount), address(this));
+        } else {
+            // A third party may have repaid the debt, leaving supplied collateral.
+            _withdrawResidualCollateral(action.withdrawAmount);
         }
     }
 
-    /// @dev Debt-mode flash loan: Aave transfers `flashAmount` WETH, runs the multi-asset callback,
-    /// then opens that amount as this account's variable debt, validated at the account's E-mode.
-    function _loop(MarginTypes.Action calldata a, uint256 baseC, uint256 baseD) private {
-        bytes memory params = abi.encode(a, baseC, baseD);
+    /// @dev Aave transfers WETH before the callback and opens variable debt afterwards.
+    function _borrowForLoop(MarginTypes.Action calldata action, Balances memory balances) private {
+        bytes memory params = abi.encode(action, balances.collateral, balances.debt);
         address[] memory assets = new address[](1);
         uint256[] memory amounts = new uint256[](1);
         uint256[] memory modes = new uint256[](1);
         assets[0] = address(WETH);
-        amounts[0] = a.flashAmount;
+        amounts[0] = action.flashAmount;
         modes[0] = VARIABLE_RATE_MODE;
-        activeFlash = keccak256(abi.encode(address(WETH), a.flashAmount, params));
+        activeFlash = keccak256(abi.encode(address(WETH), action.flashAmount, params));
         AAVE.flashLoan(address(this), assets, amounts, modes, address(this), params, 0);
         if (activeFlash != bytes32(0)) revert FlashCallbackMissing();
     }
 
     /// @dev Paused Lido staking or an exhausted stake limit reverts the whole action.
     function _stake(uint256 amount) private returns (uint256 minted) {
-        uint256 before = WSTETH.balanceOf(address(this));
+        uint256 balanceBefore = WSTETH.balanceOf(address(this));
         IERC20(address(WETH)).forceApprove(address(STAKING), amount);
         STAKING.stake(amount);
         IERC20(address(WETH)).forceApprove(address(STAKING), 0);
-        minted = WSTETH.balanceOf(address(this)) - before;
+        minted = WSTETH.balanceOf(address(this)) - balanceBefore;
     }
 
     /// @dev Supply funded plus borrowed collateral, borrow the signed debt ceiling, buy the exact
@@ -814,8 +806,10 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         collateral.forceApprove(address(AAVE), 0);
     }
 
-    /// @dev Exact-output swap. Nonempty `data` makes it an UNLOOP flash swap: the callback spends
-    /// the output on Aave repayment, so the output balance does not grow.
+    // --- Swaps ---
+
+    /// @dev An UNLOOP callback uses the output immediately for Aave repayment. Only an
+    /// ordinary swap must increase the output balance by the exact requested amount.
     function _swap(
         IERC20 input,
         IERC20 output,
@@ -839,7 +833,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         swapInput = input;
         swapBudget = maximum;
         if (data.length != 0) swapContext = keccak256(data);
-        uint256 beforeOutput = output.balanceOf(address(this));
+        uint256 outputBefore = output.balanceOf(address(this));
         // exactOutput was bounded by int256.max above.
         // forge-lint: disable-next-line(unsafe-typecast)
         IUniswapV3Pool(target).swap(address(this), zeroForOne, -int256(exactOutput), limit, data);
@@ -848,21 +842,18 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         if (data.length != 0) {
             if (swapContext != bytes32(0)) revert SwapCallbackMissing();
         } else {
-            uint256 received = output.balanceOf(address(this)) - beforeOutput;
+            uint256 received = output.balanceOf(address(this)) - outputBefore;
             if (received != exactOutput) revert InexactSwapOutput(received, exactOutput);
         }
     }
 
-    /// @dev UNLOOP's flash-swap step. The pool has already sent the WETH, which repays Aave before
-    /// the released wstETH pays the pool. Bound to this swap's data, so it runs exactly once.
+    /// @dev Consume the swap commitment before repaying Aave. The released wstETH pays the pool.
     function _unwind(bytes calldata data, uint256 received) private {
         if (keccak256(data) != swapContext) revert SwapCallbackMismatch();
         swapContext = bytes32(0);
-        (uint256 repay, uint256 withdrawAmount, bool all) = abi.decode(data, (uint256, uint256, bool));
-        if (received != repay) revert InexactSwapOutput(received, repay);
-        debt.forceApprove(address(AAVE), repay);
-        AAVE.repay(address(debt), all ? type(uint256).max : repay, VARIABLE_RATE_MODE, address(this));
-        debt.forceApprove(address(AAVE), 0);
+        (uint256 repayment, uint256 withdrawAmount, bool repayAll) = abi.decode(data, (uint256, uint256, bool));
+        if (received != repayment) revert InexactSwapOutput(received, repayment);
+        _repayDebt(repayAll ? type(uint256).max : repayment, repayment);
         withdrawnCollateral = AAVE.withdraw(address(collateral), _closeWithdrawal(withdrawAmount), address(this));
     }
 }

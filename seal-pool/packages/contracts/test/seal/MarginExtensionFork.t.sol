@@ -104,6 +104,57 @@ contract MarginExtensionForkTest is Test {
         assertGe(IERC20(WSTETH).balanceOf(controller), loop.minAssetsOut);
     }
 
+    function test_precreated_account_can_exit_through_another_fee_tier() public {
+        MarginTypes.Action memory action = _position(WETH, USDC, 500, MarginTypes.Operation.ADD_COLLATERAL);
+        vm.expectEmit(address(adapter));
+        emit SealPublicMarginAdapter.PositionOpened(action.account, controller, action.salt);
+        vm.expectEmit(address(adapter));
+        emit SealPublicMarginAdapter.MarketAdded(action.account, WETH, USDC, 500);
+        vm.expectEmit(address(adapter));
+        emit SealPublicMarginAdapter.ControllerRevisionAdvanced(controller, 1);
+        vm.prank(controller);
+        assertEq(adapter.createAccount(action.salt, WETH, USDC, 500), action.account);
+        assertTrue(adapter.markets(action.account, keccak256(abi.encode(WETH, USDC, uint24(500)))));
+        assertTrue(adapter.pairs(action.account, keccak256(abi.encode(WETH, USDC))));
+
+        action.margin = 1 ether;
+        vm.prank(controller);
+        adapter.execute(action, "", "");
+        uint256 balanceBefore = IERC20(WETH).balanceOf(controller);
+
+        // Only the opening tier is registered. The exit requires the pair alone.
+        action.operation = MarginTypes.Operation.CLOSE;
+        action.nonce = 1;
+        action.margin = 0;
+        action.poolFee = 3000;
+        action.minAssetsOut = 0.99 ether;
+        MarginTypes.Action[] memory exits = new MarginTypes.Action[](1);
+        exits[0] = action;
+        vm.prank(controller);
+        uint256[] memory proceeds = adapter.executeBatch(exits, "");
+        assertGe(proceeds[0], action.minAssetsOut);
+        assertEq(IERC20(WETH).balanceOf(controller) - balanceBefore, proceeds[0]);
+        assertFalse(adapter.markets(action.account, keccak256(abi.encode(WETH, USDC, action.poolFee))));
+        assertEq(adapter.controllerRevision(controller), 3);
+    }
+
+    function test_exit_margin_and_expiry_validation_order() public {
+        MarginTypes.Action memory action = _position(WETH, USDC, 500, MarginTypes.Operation.CLOSE);
+        vm.startPrank(controller);
+        adapter.createAccount(action.salt, WETH, USDC, 500);
+        action.margin = 1;
+        action.deadline = 0;
+        MarginTypes.Action[] memory exits = new MarginTypes.Action[](1);
+        exits[0] = action;
+        vm.expectRevert(SealPublicMarginAdapter.UnexpectedMargin.selector);
+        adapter.executeBatch(exits, "");
+        vm.expectRevert(SealPublicMarginAdapter.ActionExpired.selector);
+        adapter.execute(action, "", "");
+        vm.stopPrank();
+        assertEq(SealMarginAccount(action.account).nonce(), 0);
+        assertEq(adapter.controllerRevision(controller), 1);
+    }
+
     function test_failed_open_does_not_take_funds_or_create_account() public {
         MarginTypes.Action memory order = _position(WETH, USDC, 500, MarginTypes.Operation.OPEN);
         order.margin = 1 ether;

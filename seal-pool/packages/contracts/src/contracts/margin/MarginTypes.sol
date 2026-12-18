@@ -50,16 +50,12 @@ import {IERC20} from "@oz/interfaces/IERC20.sol";
 import {SafeERC20} from "@oz/token/ERC20/utils/SafeERC20.sol";
 import {Math} from "@oz/utils/math/Math.sol";
 import {IAaveV3} from "../seal/pool/IAaveV3.sol";
+import {MarginConstants} from "./MarginConstants.sol";
 
-/// @notice Each action selects a collateral/debt pair within a user-controlled account. Markets
-/// share account-wide Aave health. OPEN is identical for longs (volatile collateral) and shorts
-/// (volatile debt). Amounts are token base units.
-/// @dev Every action is an EIP-712 `MarginAction`. All members are static, so the struct hash is
-/// `keccak256(abi.encode(ACTION_TYPEHASH, action))`. Keep this order identical to the SDK.
-/// LOOP is appended so earlier operation numbers, and signatures over them, keep their meaning.
+/// @notice Signed actions for margin markets that share an account-wide Aave health factor.
+/// @dev Operation numbers and field order must match the SDK's EIP-712 encoding.
 library MarginTypes {
-    /// @notice What an action does to its account. Funded operations (OPEN, ADD_COLLATERAL, REPAY, LOOP) bring
-    /// `margin` in; the others release collateral or pending proceeds.
+    /// @notice Funded operations bring margin into the account. Exits release collateral or pending proceeds.
     enum Operation {
         OPEN,
         ADD_COLLATERAL,
@@ -68,25 +64,16 @@ library MarginTypes {
         CLOSE,
         SHIELD,
         WITHDRAW_PENDING,
-        /// @dev Staked yield loop: `margin` is WETH (the debt asset). `flashAmount` of WETH is
-        /// flash-borrowed in Aave's variable-debt mode, so it opens as debt with no premium. Margin and
-        /// loan are staked through Lido into wstETH (the collateral) and supplied. `eModeCategory` is
-        /// the Aave E-mode category entered before borrowing (zero keeps the current one) and
-        /// `minAssetsOut` is the least wstETH the stake may mint.
+        /// @dev Supply wstETH minted from WETH margin and a premium-free variable-debt flash loan.
+        /// The signed minimum applies to wstETH minted.
         LOOP,
-        /// @dev Unwinds a LOOP through a Uniswap flash swap instead of an Aave flash loan, so no flash
-        /// premium is paid. The pool sends `flashAmount` WETH first (zero means all debt); the account
-        /// repays it, withdraws `withdrawAmount` wstETH (zero means all) and pays the pool at most
-        /// `maxSwapInput` wstETH. The rest is released. If debt is already zero, withdraws without a
-        /// swap. REDUCE and CLOSE also still unwind a loop.
+        /// @dev A Uniswap flash swap repays WETH debt before withdrawing wstETH to pay the pool.
+        /// Zero flashAmount repays all debt. A debt-free account withdraws without a swap.
         UNLOOP
     }
 
-    /// @notice One signed margin action. Amounts are token base units.
-    /// @dev Members are documented where their meaning depends on the operation. `outputPrecommitment`,
-    /// `refundPrecommitment`, `minSharesOut`, `minRefundShares`, `recoveryHash`, `payoutRecipient`,
-    /// `pendingShield` and `settlementPosition` belong to private-note settlement and must be zero on the
-    /// public adapter.
+    /// @notice One signed margin action. All amounts are token base units.
+    /// @dev Public actions must leave private settlement fields unset.
     struct Action {
         Operation operation;
         address account;
@@ -100,9 +87,8 @@ library MarginTypes {
         uint256 margin;
         uint256 flashAmount;
         uint256 maxDebt;
-        /// @dev REDUCE: collateral to withdraw. CLOSE and UNLOOP: zero withdraws all of the selected
-        /// collateral; a nonzero amount withdraws only that much, leaving shared collateral backing other
-        /// markets. Zero on every other operation.
+        /// @dev REDUCE withdraws this amount. CLOSE and UNLOOP interpret zero as all collateral.
+        /// A partial withdrawal leaves shared collateral backing other markets.
         uint256 withdrawAmount;
         uint256 maxProtocolFee;
         uint256 maxSwapInput;
@@ -126,12 +112,10 @@ library MarginTypes {
         /// The pool-funded adapter requires >1e18 on OPEN, LOOP, REDUCE and partial UNLOOP.
         /// ADD_COLLATERAL and REPAY ignore it.
         uint256 minHealthFactor;
-        /// @dev LOOP: the Aave E-mode category to enter before borrowing; zero keeps the account's current
-        /// category. Zero on every other operation.
+        /// @dev Only LOOP may change Aave E-mode. Zero keeps the current category.
         uint8 eModeCategory;
-        /// @dev Pool-funded adapter: idle settlement token (zero for native ETH). Refund the input
-        /// on funded actions and deposit collateral on exits. WETH may settle as ETH.
-        /// Zero for the public adapter and deferred deposits.
+        /// @dev Idle token for private refunds and exits. Zero denotes ETH for WETH settlement.
+        /// Public actions and deferred deposits must leave this field zero.
         address settlementPosition;
     }
 
@@ -140,46 +124,44 @@ library MarginTypes {
         "MarginAction(uint8 operation,address account,address controller,address collateral,address debt,bytes32 salt,uint24 poolFee,uint256 nonce,uint256 deadline,uint256 margin,uint256 flashAmount,uint256 maxDebt,uint256 withdrawAmount,uint256 maxProtocolFee,uint256 maxSwapInput,uint256 maxFlashFee,uint160 sqrtPriceLimitX96,uint256 outputPrecommitment,uint256 refundPrecommitment,uint256 minAssetsOut,uint256 minSharesOut,uint256 minRefundShares,address relayer,uint256 relayerFee,bytes32 recoveryHash,address payoutRecipient,bool pendingShield,uint256 minHealthFactor,uint8 eModeCategory,address settlementPosition)";
     /// @dev EIP-712 type hash of `MarginAction`.
     bytes32 internal constant ACTION_TYPEHASH = keccak256(bytes(ACTION_TYPE));
-    /// @dev EIP-712 `MarginBatch(MarginAction[] actions)`: one signature authorizes an exact, ordered
-    /// list of unfunded actions on one account, such as closing every market in one transaction.
+    /// @dev A batch signature commits to the exact order of actions on one account.
     bytes32 internal constant BATCH_TYPEHASH =
         keccak256(bytes(string.concat("MarginBatch(MarginAction[] actions)", ACTION_TYPE)));
-    /// @dev Bounds batch gas and signature scope; a cross-margin account rarely holds more markets.
+    /// @dev Bound the number of actions authorized by one batch signature.
     uint256 internal constant MAX_BATCH_ACTIONS = 8;
 
     /// @notice OPEN and LOOP may create an account and register a market.
-    /// @param operation An operation.
-    /// @return Whether it opens.
     function opens(Operation operation) internal pure returns (bool) {
         return operation == Operation.OPEN || operation == Operation.LOOP;
     }
 
-    /// @notice OPEN, ADD_COLLATERAL, REPAY and LOOP bring `margin` into the account.
-    /// @param operation An operation.
-    /// @return Whether it is funded.
+    /// @notice OPEN, ADD_COLLATERAL, REPAY and LOOP require incoming margin.
     function funded(Operation operation) internal pure returns (bool) {
         return operation <= Operation.REPAY || operation == Operation.LOOP;
     }
 
-    /// @notice The token an action brings in: the debt asset for REPAY and LOOP, the collateral otherwise.
-    /// @param action An action.
-    /// @return The input token.
+    /// @notice REPAY and LOOP use the debt token. Other funded actions use collateral.
     function input(Action calldata action) internal pure returns (address) {
         return
             action.operation == Operation.REPAY || action.operation == Operation.LOOP ? action.debt : action.collateral;
     }
 
-    /// @notice The token an action settles into a private note: its input token when funded, else its
-    /// collateral.
-    /// @param action An action.
-    /// @return The settled token.
+    /// @notice Refund unused funding in the input token and settle exits in collateral.
     function settled(Action calldata action) internal pure returns (address) {
         return funded(action.operation) ? input(action) : action.collateral;
     }
 
-    /// @dev The gross proceeds must cover both fees and the controller's signed net minimum.
-    /// An unrepresentable total always fails, even with maximum proceeds. In that case the
-    /// diagnostic reports the largest representable requirement.
+    /// @dev Split before multiplying to round down without overflowing a full-width withdrawal.
+    /// The caller supplies a rate bounded by the protocol ceiling.
+    function closingFee(uint256 withdrawn, uint256 feeBps) internal pure returns (uint256) {
+        uint256 denominator = MarginConstants.FEE_DENOMINATOR;
+        uint256 quotient = withdrawn / denominator;
+        uint256 remainder = withdrawn % denominator;
+        return quotient * feeBps + (remainder * feeBps) / denominator;
+    }
+
+    /// @dev Fees and the signed net minimum must all fit in gross proceeds.
+    /// An overflowing sum always fails, with the diagnostic capped at uint256.max.
     function coversExitMinimum(
         Action calldata action,
         uint256 proceeds,
@@ -197,28 +179,31 @@ library MarginTypes {
     /// @dev Snapshot after paying the relayer, even when the relayer is also the recipient.
     function payProceeds(IERC20 token, address recipient, uint256 amount, uint256 minimum) internal {
         if (amount == 0) return; // coversExitMinimum already checked the net amount.
-        uint256 beforeBalance = token.balanceOf(recipient);
+        uint256 balanceBefore = token.balanceOf(recipient);
         SafeERC20.safeTransfer(token, recipient, amount);
-        uint256 received = token.balanceOf(recipient) - beforeBalance;
+        uint256 received = token.balanceOf(recipient) - balanceBefore;
         if (received < minimum) revert PayoutBelowMinimum(received, minimum);
     }
 
-    /// @notice EIP-712 struct hash. Static members encode in place, matching `encodeData`.
-    /// @param action An action.
-    /// @return The struct hash.
+    /// @dev Use the same salt for address prediction and deployment on both adapters.
+    function accountSalt(address controller, bytes32 salt) internal pure returns (bytes32) {
+        // forge-lint: disable-next-line(asm-keccak256)
+        return keccak256(abi.encode(controller, salt));
+    }
+
+    /// @notice All fields are static, so the action encodes in place after its type hash.
     function hash(Action calldata action) internal pure returns (bytes32) {
+        // forge-lint: disable-next-line(asm-keccak256)
         return keccak256(abi.encode(ACTION_TYPEHASH, action));
     }
 
-    /// @notice EIP-712 struct hash of a `MarginBatch`: the array member is the keccak256 of the
-    /// concatenated member struct hashes, in order.
-    /// @param actions The batch, in order.
-    /// @return The struct hash.
+    /// @notice EIP-712 array encoding hashes the concatenated action hashes in order.
     function hashBatch(Action[] calldata actions) internal pure returns (bytes32) {
         bytes32[] memory hashes = new bytes32[](actions.length);
         for (uint256 i; i < actions.length; ++i) {
             hashes[i] = hash(actions[i]);
         }
+        // forge-lint: disable-next-line(asm-keccak256)
         return keccak256(abi.encode(BATCH_TYPEHASH, keccak256(abi.encodePacked(hashes))));
     }
 }

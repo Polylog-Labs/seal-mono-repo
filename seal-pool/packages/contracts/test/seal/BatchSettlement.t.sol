@@ -27,6 +27,8 @@ contract DigestVerifier is IRootVerifier {
 contract BatchSettlementTest is SealPoolBase {
     BatchSettlement settlement;
     bytes32 constant TAG = "seal/batch";
+    bytes32 constant SCOPE_TAG = "seal/scope";
+    bytes32 constant CONTEXT_TAG = "seal/transact-ctx-hint";
     uint256 constant E = 1 ether;
     /// Aave shares that redeem for about 10^21 token units here.
     uint256 constant AAVE_SHARES = 1e27;
@@ -68,129 +70,129 @@ contract BatchSettlementTest is SealPoolBase {
         aaveToken = idOf(address(token), 1);
     }
 
-    function fresh(uint256 s) internal pure returns (address) {
+    function fresh(uint256 seed) internal pure returns (address) {
         // forge-lint: disable-next-line(unsafe-typecast)
-        return address(uint160(0x100000 + s));
+        return address(uint160(0x100000 + seed));
     }
 
     function row(uint256 id, uint256 publicOut, address recipient, address relayer_, uint256 fee)
         internal
         pure
-        returns (Row memory r)
+        returns (Row memory batchRow)
     {
-        r.id = id;
-        r.publicOut = publicOut;
-        r.recipient = recipient;
-        r.relayer = relayer_;
-        r.fee = fee;
+        batchRow.id = id;
+        batchRow.publicOut = publicOut;
+        batchRow.recipient = recipient;
+        batchRow.relayer = relayer_;
+        batchRow.fee = fee;
     }
 
-    function withdrawal(uint256 s) internal view returns (Row memory) {
-        return row(eth, E / 10, fresh(s), relayer, E / 1000);
+    function withdrawal(uint256 slotIndex) internal view returns (Row memory) {
+        return row(eth, E / 10, fresh(slotIndex), relayer, E / 1000);
     }
 
     function transfer() internal pure returns (Row memory) {
         return row(0, 0, address(0), address(0), 0);
     }
 
-    function one(Row memory r) internal pure returns (Row[] memory rows) {
+    function one(Row memory batchRow) internal pure returns (Row[] memory rows) {
         rows = new Row[](1);
-        rows[0] = r;
+        rows[0] = batchRow;
     }
 
     /// The batch values and side data of `rows` against the committed current root, bound to
     /// the batch tag.
     function build(Row[] memory rows)
         internal
-        returns (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots)
+        returns (uint256[76][] memory publicValues, SealPool.BatchSlot[] memory slots)
     {
-        pvs = new uint256[76][](rows.length);
+        publicValues = new uint256[76][](rows.length);
         slots = new SealPool.BatchSlot[](rows.length);
         for (uint256 i; i < rows.length; ++i) {
-            Row memory r = rows[i];
-            TransactPV.Ctx memory c = TransactPV.Ctx(
-                r.recipient,
-                r.relayer,
-                r.fee,
+            Row memory batchRow = rows[i];
+            TransactPV.Ctx memory context = TransactPV.Ctx(
+                batchRow.recipient,
+                batchRow.relayer,
+                batchRow.fee,
                 TAG,
                 keccak256(abi.encode("memo", i)),
                 bytes32(i + 1),
                 block.timestamp + 1 hours
             );
-            pvs[i] = TransactPV.encode(stmt(r.id, r.publicOut), address(pool), c);
-            slots[i] = SealPool.BatchSlot(c.recipient, c.relayer, c.fee, c.memoHash, c.hint, c.expiry);
+            publicValues[i] = TransactPV.encode(newStatement(batchRow.id, batchRow.publicOut), address(pool), context);
+            slots[i] = SealPool.BatchSlot(
+                context.recipient, context.relayer, context.fee, context.memoHash, context.hint, context.expiry
+            );
         }
     }
 
-    /// Recomputes a row's ctx limbs after its side data changed.
-    function rebind(uint256[76] memory pv, SealPool.BatchSlot memory m) internal view {
-        uint256[8] memory c = TransactPV.ctx(
-            address(pool), TransactPV.Ctx(m.recipient, m.relayer, m.fee, TAG, m.memoHash, m.hint, m.expiry)
+    /// Recompute context limbs after changing the slot data.
+    function rebind(uint256[76] memory values, SealPool.BatchSlot memory slot) internal view {
+        uint256[8] memory binding = TransactPV.ctx(
+            address(pool),
+            TransactPV.Ctx(slot.recipient, slot.relayer, slot.fee, TAG, slot.memoHash, slot.hint, slot.expiry)
         );
         for (uint256 k; k < 8; ++k) {
-            pv[62 + k] = c[k];
+            values[62 + k] = binding[k];
         }
     }
 
-    /// The settlement calldata of `pvs`: Montgomery LE32 rows, then one padding row standing for
-    /// the remaining slots; the stand-in proof is the statement digest.
-    function pack(uint256[76][] memory pvs) internal pure returns (bytes memory packed, bytes memory proof) {
-        uint256 n = pvs.length;
+    /// Encode little-endian Montgomery rows and one representative padding row.
+    /// The mock verifier uses the digest of the full 16-slot statement.
+    function pack(uint256[76][] memory publicValues) internal pure returns (bytes memory packed, bytes memory proof) {
+        uint256 count = publicValues.length;
         bytes memory full = new bytes(16 * 304);
-        for (uint256 i; i < n; ++i) {
+        for (uint256 i; i < count; ++i) {
             for (uint256 j; j < 76; ++j) {
-                uint256 m = mulmod(pvs[i][j], 33_554_430, 2_130_706_433);
+                uint256 montgomery = mulmod(publicValues[i][j], 33_554_430, 2_130_706_433);
                 for (uint256 k; k < 4; ++k) {
-                    full[i * 304 + 4 * j + k] = bytes32(m)[31 - k];
+                    full[i * 304 + 4 * j + k] = bytes32(montgomery)[31 - k];
                 }
             }
         }
         // Distinguish replication of this row from implicit zero padding.
-        for (uint256 i = n; i < 16; ++i) {
+        for (uint256 i = count; i < 16; ++i) {
             full[i * 304] = 0x01;
         }
         proof = abi.encodePacked(keccak256(full));
         packed = full;
-        uint256 len = (n == 16 ? n : n + 1) * 304;
-        assembly ("memory-safe") { mstore(packed, len) }
+        uint256 packedLength = (count == 16 ? count : count + 1) * 304;
+        assembly ("memory-safe") { mstore(packed, packedLength) }
     }
 
-    function settle(uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) internal returns (uint256 g) {
-        (bytes memory packed, bytes memory proof) = pack(pvs);
-        uint256 g0 = gasleft();
+    function settle(
+        uint256[76][] memory publicValues,
+        SealPool.BatchSlot[] memory slots
+    ) internal returns (uint256 gasUsed) {
+        (bytes memory packed, bytes memory proof) = pack(publicValues);
+        uint256 gasBefore = gasleft();
         settlement.settle(pool, proof, packed, slots);
-        g = g0 - gasleft();
+        gasUsed = gasBefore - gasleft();
     }
 
-    function expectRevert(uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots, bytes memory err)
-        internal
-    {
-        (bytes memory packed, bytes memory proof) = pack(pvs);
-        vm.expectRevert(err);
+    function expectRevert(
+        uint256[76][] memory publicValues,
+        SealPool.BatchSlot[] memory slots,
+        bytes memory expectedError
+    ) internal {
+        (bytes memory packed, bytes memory proof) = pack(publicValues);
+        vm.expectRevert(expectedError);
         settlement.settle(pool, proof, packed, slots);
-    }
-
-    function nf(uint256[76] memory pv, uint256 i) internal pure returns (bytes32 d) {
-        uint256 x;
-        for (uint256 k; k < 8; ++k) {
-            x = x << 32 | pv[8 + 8 * i + k];
-        }
-        d = bytes32(x);
     }
 
     /// Independent of TransactPV.encode: recompute SPEC §2.2 on the exact side data the pool receives.
-    function checkBinding(uint256[76] memory pv, SealPool.BatchSlot memory slot) private view {
-        uint256 scope = uint256(keccak256(abi.encode(bytes32("seal/scope"), block.chainid, address(pool))));
-        uint256 ctx = uint256(
+    function checkBinding(uint256[76] memory values, SealPool.BatchSlot memory slot) private view {
+        uint256 scope = uint256(keccak256(abi.encode(SCOPE_TAG, block.chainid, address(pool))));
+        uint256 contextHash = uint256(
             keccak256(
                 abi.encode(
-                    bytes32("seal/transact-ctx-hint"),
+                    CONTEXT_TAG,
                     block.chainid,
                     address(pool),
                     slot.recipient,
                     slot.relayer,
                     slot.fee,
-                    bytes32("seal/batch"),
+                    TAG,
                     slot.memoHash,
                     slot.hint,
                     slot.expiry
@@ -198,10 +200,10 @@ contract BatchSettlementTest is SealPoolBase {
             )
         );
         for (uint256 k; k < 8; ++k) {
-            assertEq(pv[62 + k], ctx % 2 ** 30, "payment context");
-            ctx >>= 30;
+            assertEq(values[62 + k], contextHash % 2 ** 30, "payment context");
+            contextHash >>= 30;
             if (k < 5) {
-                assertEq(pv[70 + k], scope % 2 ** 30, "pool scope");
+                assertEq(values[70 + k], scope % 2 ** 30, "pool scope");
                 scope >>= 30;
             }
         }
@@ -213,20 +215,20 @@ contract BatchSettlementTest is SealPoolBase {
             for (uint256 i; i < n; ++i) {
                 rows[i] = withdrawal(100 * n + i);
             }
-            (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
-            (bytes memory packed, bytes memory proof) = pack(pvs);
+            (uint256[76][] memory publicValues, SealPool.BatchSlot[] memory slots) = build(rows);
+            (bytes memory packed, bytes memory proof) = pack(publicValues);
             bytes32 statement = abi.decode(proof, (bytes32));
             uint256 fees = relayer.balance;
             uint256 assets = address(pool).balance;
             uint256 shares = pool.totalShares(eth);
             uint256 leaves = pool.nextIndex();
             for (uint256 i; i < n; ++i) {
-                checkBinding(pvs[i], slots[i]);
-                assertFalse(pool.nullifierSpent(nf(pvs[i], 0)));
-                assertFalse(pool.nullifierSpent(nf(pvs[i], 1)));
+                checkBinding(publicValues[i], slots[i]);
+                assertFalse(pool.nullifierSpent(nullifierAt(publicValues[i], 0)));
+                assertFalse(pool.nullifierSpent(nullifierAt(publicValues[i], 1)));
             }
             // Both paths must pass exactly the active rows in order, excluding the padding suffix.
-            vm.expectCall(address(pool), abi.encodeCall(SealPool.settleVerified, (statement, pvs, slots)), 2);
+            vm.expectCall(address(pool), abi.encodeCall(SealPool.settleVerified, (statement, publicValues, slots)), 2);
             vm.expectEmit(true, false, false, true, address(pool));
             emit SealPool.BatchSubmitted(statement, n, 0);
             settlement.settle(pool, proof, packed, slots);
@@ -236,8 +238,8 @@ contract BatchSettlementTest is SealPoolBase {
             assertEq(pool.nextIndex(), leaves + 3 * n, "three outputs per settled row");
             for (uint256 i; i < n; ++i) {
                 assertEq(slots[i].recipient.balance, E / 10 - E / 1000, "net payout");
-                assertTrue(pool.nullifierSpent(nf(pvs[i], 0)));
-                assertTrue(pool.nullifierSpent(nf(pvs[i], 1)));
+                assertTrue(pool.nullifierSpent(nullifierAt(publicValues[i], 0)));
+                assertTrue(pool.nullifierSpent(nullifierAt(publicValues[i], 1)));
             }
 
             settlement.certify(proof, statement);
@@ -261,18 +263,18 @@ contract BatchSettlementTest is SealPoolBase {
         for (uint256 i; i < 3; ++i) {
             rows[i] = withdrawal(i);
         }
-        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
-        (bytes memory v, bytes memory p) = pack(pvs);
+        (uint256[76][] memory publicValues, SealPool.BatchSlot[] memory slots) = build(rows);
+        (bytes memory packed, bytes memory proof) = pack(publicValues);
         vm.expectRevert(BatchSettlement.InvalidProof.selector);
-        settlement.settle(pool, "", v, slots);
-        settlement.certify(p, abi.decode(p, (bytes32)));
-        assertTrue(settlement.certified(abi.decode(p, (bytes32))));
+        settlement.settle(pool, "", packed, slots);
+        settlement.certify(proof, abi.decode(proof, (bytes32)));
+        assertTrue(settlement.certified(abi.decode(proof, (bytes32))));
         slots[2].fee++;
         vm.expectRevert(abi.encodeWithSelector(SealPool.BatchContextMismatch.selector, 2));
-        settlement.settle(pool, "", v, slots);
+        settlement.settle(pool, "", packed, slots);
         assertEq(fresh(0).balance, 0, "atomic");
         slots[2].fee--;
-        settlement.settle(pool, "", v, slots);
+        settlement.settle(pool, "", packed, slots);
         assertEq(fresh(2).balance, E / 10 - E / 1000);
     }
 
@@ -280,23 +282,23 @@ contract BatchSettlementTest is SealPoolBase {
         Row[] memory rows = new Row[](2);
         rows[0] = withdrawal(0);
         rows[1] = withdrawal(1);
-        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
-        (bytes memory v, bytes memory p) = pack(pvs);
-        v[2 * 304 + 62 * 4] = 0x01;
+        (uint256[76][] memory publicValues, SealPool.BatchSlot[] memory slots) = build(rows);
+        (bytes memory packed, bytes memory proof) = pack(publicValues);
+        packed[2 * 304 + 62 * 4] = 0x01;
         vm.expectRevert(BatchSettlement.InvalidBatch.selector);
-        settlement.settle(pool, p, v, slots);
-        v[2 * 304 + 62 * 4] = 0x00;
+        settlement.settle(pool, proof, packed, slots);
+        packed[2 * 304 + 62 * 4] = 0x00;
         vm.expectRevert(BatchSettlement.InvalidBatch.selector);
-        settlement.settle(pool, p, v, new SealPool.BatchSlot[](0));
+        settlement.settle(pool, proof, packed, new SealPool.BatchSlot[](0));
         vm.expectRevert(BatchSettlement.InvalidBatch.selector);
-        settlement.settle(pool, p, v, new SealPool.BatchSlot[](17));
+        settlement.settle(pool, proof, packed, new SealPool.BatchSlot[](17));
         vm.expectRevert(BatchSettlement.InvalidBatch.selector);
-        settlement.settle(pool, p, v, new SealPool.BatchSlot[](1));
+        settlement.settle(pool, proof, packed, new SealPool.BatchSlot[](1));
         vm.expectRevert(SealPool.InvalidProof.selector);
-        pool.settleVerified(abi.decode(p, (bytes32)), pvs, slots);
+        pool.settleVerified(abi.decode(proof, (bytes32)), publicValues, slots);
         vm.prank(address(settlement));
         vm.expectRevert(SealPool.InvalidProof.selector);
-        pool.settleVerified(abi.decode(p, (bytes32)), new uint256[76][](1), slots);
+        pool.settleVerified(abi.decode(proof, (bytes32)), new uint256[76][](1), slots);
         vm.expectRevert(BatchSettlement.InvalidProof.selector);
         new BatchSettlement(IRootVerifier(address(0xbeef)));
     }
@@ -317,18 +319,18 @@ contract BatchSettlementTest is SealPoolBase {
         uint256 live;
         for (uint256 i; i < rows.length; ++i) {
             rows[i] = withdrawal(i);
-            if (expired & (1 << i) == 0) ++live;
+            if ((expired >> i) & 1 == 0) ++live;
         }
-        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
+        (uint256[76][] memory publicValues, SealPool.BatchSlot[] memory slots) = build(rows);
         uint256[76][] memory kept = new uint256[76][](live);
         SealPool.BatchSlot[] memory sides = new SealPool.BatchSlot[](live);
         uint256 next;
         for (uint256 i; i < rows.length; ++i) {
-            if (expired & (1 << i) != 0) {
+            if ((expired >> i) & 1 != 0) {
                 --slots[i].expiry;
-                rebind(pvs[i], slots[i]);
+                rebind(publicValues[i], slots[i]);
             } else {
-                kept[next] = pvs[i];
+                kept[next] = publicValues[i];
                 sides[next++] = slots[i];
             }
         }
@@ -344,17 +346,17 @@ contract BatchSettlementTest is SealPoolBase {
         uint256 balance = address(pool).balance;
         assertTrue(vm.revertToStateAndDelete(snap));
 
-        settle(pvs, slots);
+        settle(publicValues, slots);
         assertEq(pool.currentRoot(), root, "same commitments in order");
         assertEq(address(pool).balance, balance, "same asset debit");
         assertEq(pool.nextIndex(), beforeLeaves + 3 * live);
         assertEq(pool.totalShares(eth), beforeShares - live * E / 10);
         assertEq(relayer.balance, beforeFees + live * E / 1000);
         for (uint256 i; i < rows.length; ++i) {
-            bool paid = expired & (1 << i) == 0;
+            bool paid = (expired >> i) & 1 == 0;
             assertEq(fresh(i).balance, paid ? E / 10 - E / 1000 : 0);
-            assertEq(pool.nullifierSpent(nf(pvs[i], 0)), paid);
-            assertEq(pool.nullifierSpent(nf(pvs[i], 1)), paid);
+            assertEq(pool.nullifierSpent(nullifierAt(publicValues[i], 0)), paid);
+            assertEq(pool.nullifierSpent(nullifierAt(publicValues[i], 1)), paid);
         }
     }
 
@@ -367,25 +369,25 @@ contract BatchSettlementTest is SealPoolBase {
         }
         rows[5] = row(aaveToken, AAVE_SHARES, fresh(5), fresh(50), 1e15);
         rows[6] = row(eth, E / 10, fresh(6), fresh(60), E / 1000);
-        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
+        (uint256[76][] memory publicValues, SealPool.BatchSlot[] memory slots) = build(rows);
         // 0: a root this pool never committed (another tree's, or padding's).
-        pvs[0][0] ^= 1;
+        publicValues[0][0] ^= 1;
         // 1: expired.
         slots[1].expiry = block.timestamp - 1;
-        rebind(pvs[1], slots[1]);
+        rebind(publicValues[1], slots[1]);
         // 2: one of its nullifiers spent directly first.
-        TransactPV.Ctx memory direct = ctxOf(bob, relayer, 0);
-        TransactPV.Statement memory spend = stmt(eth, E / 100);
-        spend.nf[1] = nf(pvs[2], 1);
+        TransactPV.Ctx memory direct = spendContext(bob, relayer, 0);
+        TransactPV.Statement memory spend = newStatement(eth, E / 100);
+        spend.nullifiers[1] = nullifierAt(publicValues[2], 1);
         send(TransactPV.encode(spend, address(pool), direct), direct);
         // 3 settles; 4 spends 3's second nullifier again: spent by an earlier row of the batch.
         for (uint256 k; k < 8; ++k) {
-            pvs[4][8 + k] = pvs[3][16 + k];
+            publicValues[4][8 + k] = publicValues[3][16 + k];
         }
         // 5: Aave cannot pay.
         aave.setPaused(true);
         // 6: a refund against a root younger than REFUND_DELAY.
-        pvs[6][75] = 1;
+        publicValues[6][75] = 1;
         uint256[7] memory reasons = [
             pool.SKIP_UNKNOWN_ROOT(),
             pool.SKIP_EXPIRED(),
@@ -396,7 +398,7 @@ contract BatchSettlementTest is SealPoolBase {
             pool.SKIP_REFUND_EARLY()
         ];
         uint256 fees = relayer.balance;
-        (bytes memory packed, bytes memory proof) = pack(pvs);
+        (bytes memory packed, bytes memory proof) = pack(publicValues);
         for (uint256 i; i < 7; ++i) {
             if (reasons[i] == 0) continue;
             vm.expectEmit(true, false, false, true, address(pool));
@@ -412,20 +414,20 @@ contract BatchSettlementTest is SealPoolBase {
         for (uint256 i; i < 7; ++i) {
             if (i != 3) assertEq(fresh(i).balance, 0, "skipped slot paid nothing");
         }
-        assertFalse(pool.nullifierSpent(nf(pvs[4], 1)), "a skipped row records nothing");
-        assertFalse(pool.nullifierSpent(nf(pvs[2], 0)), "a skipped row records nothing");
+        assertFalse(pool.nullifierSpent(nullifierAt(publicValues[4], 1)), "a skipped row records nothing");
+        assertFalse(pool.nullifierSpent(nullifierAt(publicValues[2], 0)), "a skipped row records nothing");
     }
 
     /// A skipped Aave withdrawal settles in a later batch once Aave pays again.
     function test_aave_skip_settles_later() public {
         uint256 assets = pool.previewRedeem(aaveToken, AAVE_SHARES);
-        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) =
+        (uint256[76][] memory publicValues, SealPool.BatchSlot[] memory slots) =
             build(one(row(aaveToken, AAVE_SHARES, fresh(1), fresh(2), 1e15)));
         aave.setPaused(true);
-        settle(pvs, slots);
+        settle(publicValues, slots);
         assertEq(token.balanceOf(fresh(1)), 0);
         aave.setPaused(false);
-        settle(pvs, slots);
+        settle(publicValues, slots);
         assertEq(token.balanceOf(fresh(1)), assets - 1e15);
         assertEq(token.balanceOf(fresh(2)), 1e15);
     }
@@ -437,7 +439,7 @@ contract BatchSettlementTest is SealPoolBase {
         rows[0] = row(idleToken, 20, fresh(0), relayer, 2);
         rows[1] = row(aaveToken, AAVE_SHARES, fresh(1), fresh(2), 7);
         rows[2] = row(idleToken, 30, fresh(3), relayer, 5);
-        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
+        (uint256[76][] memory publicValues, SealPool.BatchSlot[] memory slots) = build(rows);
         uint256 supply = pool.totalShares(aaveToken);
         uint256 balance = aToken.scaledBalanceOf(address(pool));
         uint256 idle = token.balanceOf(address(pool));
@@ -447,10 +449,10 @@ contract BatchSettlementTest is SealPoolBase {
         );
         vm.expectEmit(true, false, false, true, address(pool));
         emit SealPool.BatchSlotSkipped(1, pool.SKIP_AAVE());
-        settle(pvs, slots);
+        settle(publicValues, slots);
         assertEq(pool.nextIndex(), leaves + 6);
-        assertFalse(pool.nullifierSpent(nf(pvs[1], 0)));
-        assertFalse(pool.nullifierSpent(nf(pvs[1], 1)));
+        assertFalse(pool.nullifierSpent(nullifierAt(publicValues[1], 0)));
+        assertFalse(pool.nullifierSpent(nullifierAt(publicValues[1], 1)));
         assertEq(token.balanceOf(fresh(1)), 0);
         assertEq(token.balanceOf(fresh(2)), 0);
         assertEq(token.balanceOf(fresh(0)), 18);
@@ -462,11 +464,11 @@ contract BatchSettlementTest is SealPoolBase {
 
         vm.clearMockedCalls();
         uint256 paid = pool.previewPayout(aaveToken, AAVE_SHARES, fresh(1), fresh(2), 7);
-        settle(pvs, slots);
-        settle(pvs, slots);
+        settle(publicValues, slots);
+        settle(publicValues, slots);
         assertEq(pool.nextIndex(), leaves + 9);
-        assertTrue(pool.nullifierSpent(nf(pvs[1], 0)));
-        assertTrue(pool.nullifierSpent(nf(pvs[1], 1)));
+        assertTrue(pool.nullifierSpent(nullifierAt(publicValues[1], 0)));
+        assertTrue(pool.nullifierSpent(nullifierAt(publicValues[1], 1)));
         assertEq(token.balanceOf(fresh(1)), paid - 7);
         assertEq(token.balanceOf(fresh(2)), 7);
         assertEq(token.balanceOf(relayer), 7);
@@ -479,7 +481,7 @@ contract BatchSettlementTest is SealPoolBase {
         Row[] memory rows = new Row[](2);
         rows[0] = row(aaveToken, AAVE_SHARES, fresh(1), relayer, 8);
         rows[1] = row(aaveToken, AAVE_SHARES, address(pool), relayer, 1);
-        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
+        (uint256[76][] memory publicValues, SealPool.BatchSlot[] memory slots) = build(rows);
         uint256 supply = pool.totalShares(aaveToken);
         uint256 leaves = pool.nextIndex();
         uint256 quote = pool.previewRedeem(aaveToken, AAVE_SHARES);
@@ -491,14 +493,14 @@ contract BatchSettlementTest is SealPoolBase {
             vm.expectEmit(true, false, false, true, address(pool));
             emit SealPool.BatchSlotSkipped(i, pool.SKIP_AAVE());
         }
-        settle(pvs, slots);
+        settle(publicValues, slots);
         assertEq(pool.nextIndex(), leaves);
         assertEq(pool.totalShares(aaveToken), supply);
         assertEq(token.balanceOf(relayer), 0);
         assertEq(token.balanceOf(fresh(1)), 0);
         for (uint256 i; i < 2; ++i) {
-            assertFalse(pool.nullifierSpent(nf(pvs[i], 0)));
-            assertFalse(pool.nullifierSpent(nf(pvs[i], 1)));
+            assertFalse(pool.nullifierSpent(nullifierAt(publicValues[i], 0)));
+            assertFalse(pool.nullifierSpent(nullifierAt(publicValues[i], 1)));
         }
     }
 
@@ -506,12 +508,12 @@ contract BatchSettlementTest is SealPoolBase {
         Row[] memory rows = new Row[](2);
         rows[0] = row(aaveToken, 10e6, fresh(1), relayer, 1);
         rows[1] = row(aaveToken, 11e6, fresh(2), relayer, 2);
-        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
+        (uint256[76][] memory publicValues, SealPool.BatchSlot[] memory slots) = build(rows);
         uint256 idle = token.balanceOf(address(pool));
         uint256 scaled = aToken.scaledBalanceOf(address(pool));
         vm.expectCall(address(aave), abi.encodeCall(IAaveV3.withdraw, (address(token), 1, relayer)), 1);
         vm.expectCall(address(aave), abi.encodeCall(IAaveV3.withdraw, (address(token), 2, relayer)), 1);
-        settle(pvs, slots);
+        settle(publicValues, slots);
         assertEq(token.balanceOf(fresh(1)), 9);
         assertEq(token.balanceOf(fresh(2)), 9);
         assertEq(token.balanceOf(relayer), 3);
@@ -523,10 +525,10 @@ contract BatchSettlementTest is SealPoolBase {
         list(pool, address(0), 1);
         vm.prank(alice);
         (, uint256 shares) = pool.deposit{ value: E }(address(0), E, digest(nonce++), 1, bytes32(0));
-        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) =
+        (uint256[76][] memory publicValues, SealPool.BatchSlot[] memory slots) =
             build(one(row(idOf(address(0), 1), shares, fresh(1), fresh(2), E / 100)));
         uint256 idle = address(pool).balance;
-        settle(pvs, slots);
+        settle(publicValues, slots);
         assertEq(fresh(1).balance, E - E / 100);
         assertEq(fresh(2).balance, E / 100);
         assertEq(address(pool).balance, idle);
@@ -538,55 +540,55 @@ contract BatchSettlementTest is SealPoolBase {
     /// when it would be skipped.
     function test_static_reverts() public {
         // A direct proof's context (actionHash 0) is not a batch slot's.
-        Row memory r = withdrawal(0);
-        (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(one(r));
-        TransactPV.Ctx memory c = ctxOf(r.recipient, r.relayer, r.fee);
-        pvs[0] = TransactPV.encode(stmt(r.id, r.publicOut), address(pool), c);
+        Row memory batchRow = withdrawal(0);
+        (uint256[76][] memory publicValues, SealPool.BatchSlot[] memory slots) = build(one(batchRow));
+        TransactPV.Ctx memory c = spendContext(batchRow.recipient, batchRow.relayer, batchRow.fee);
+        publicValues[0] = TransactPV.encode(newStatement(batchRow.id, batchRow.publicOut), address(pool), c);
         slots[0] = SealPool.BatchSlot(c.recipient, c.relayer, c.fee, c.memoHash, c.hint, c.expiry);
-        expectRevert(pvs, slots, abi.encodeWithSelector(SealPool.BatchContextMismatch.selector, 0));
+        expectRevert(publicValues, slots, abi.encodeWithSelector(SealPool.BatchContextMismatch.selector, 0));
 
-        (pvs, slots) = build(one(withdrawal(0)));
-        pvs[0][0] ^= 1; // an unknown root as well: the revert comes first
+        (publicValues, slots) = build(one(withdrawal(0)));
+        publicValues[0][0] ^= 1; // an unknown root as well: the revert comes first
         for (uint256 k; k < 8; ++k) {
-            pvs[0][16 + k] = pvs[0][8 + k];
+            publicValues[0][16 + k] = publicValues[0][8 + k];
         }
-        expectRevert(pvs, slots, abi.encodeWithSelector(SealPool.BatchDuplicateNullifier.selector, 0));
+        expectRevert(publicValues, slots, abi.encodeWithSelector(SealPool.BatchDuplicateNullifier.selector, 0));
 
-        (pvs, slots) = build(one(row(0, 0, address(0), relayer, 1)));
-        expectRevert(pvs, slots, abi.encodeWithSelector(SealPool.FeeTooHigh.selector));
+        (publicValues, slots) = build(one(row(0, 0, address(0), relayer, 1)));
+        expectRevert(publicValues, slots, abi.encodeWithSelector(SealPool.FeeTooHigh.selector));
 
-        (pvs, slots) = build(one(row(eth, E / 10, fresh(0), relayer, E / 10 + 1)));
-        expectRevert(pvs, slots, abi.encodeWithSelector(SealPool.FeeTooHigh.selector));
+        (publicValues, slots) = build(one(row(eth, E / 10, fresh(0), relayer, E / 10 + 1)));
+        expectRevert(publicValues, slots, abi.encodeWithSelector(SealPool.FeeTooHigh.selector));
 
-        (pvs, slots) = build(one(row(eth, E / 10, fresh(0), address(0), 1)));
-        expectRevert(pvs, slots, abi.encodeWithSelector(SealPool.ZeroRecipient.selector));
+        (publicValues, slots) = build(one(row(eth, E / 10, fresh(0), address(0), 1)));
+        expectRevert(publicValues, slots, abi.encodeWithSelector(SealPool.ZeroRecipient.selector));
 
-        (pvs, slots) = build(one(row(eth, E / 10, address(0), relayer, 1)));
-        expectRevert(pvs, slots, abi.encodeWithSelector(SealPool.ZeroRecipient.selector));
+        (publicValues, slots) = build(one(row(eth, E / 10, address(0), relayer, 1)));
+        expectRevert(publicValues, slots, abi.encodeWithSelector(SealPool.ZeroRecipient.selector));
 
-        (pvs, slots) = build(one(row(aaveToken, AAVE_SHARES, address(0), relayer, 0)));
-        expectRevert(pvs, slots, abi.encodeWithSelector(SealPool.ZeroRecipient.selector));
+        (publicValues, slots) = build(one(row(aaveToken, AAVE_SHARES, address(0), relayer, 0)));
+        expectRevert(publicValues, slots, abi.encodeWithSelector(SealPool.ZeroRecipient.selector));
 
-        (pvs, slots) = build(one(transfer()));
-        pvs[0][48] = 1; // a public asset without a public output
-        expectRevert(pvs, slots, abi.encodeWithSelector(SealPool.PublicAssetWithoutOutput.selector));
+        (publicValues, slots) = build(one(transfer()));
+        publicValues[0][48] = 1; // a public asset without a public output
+        expectRevert(publicValues, slots, abi.encodeWithSelector(SealPool.PublicAssetWithoutOutput.selector));
 
-        (pvs, slots) = build(one(row(idOf(address(token), 2), 1, fresh(0), relayer, 0)));
-        expectRevert(pvs, slots, abi.encodeWithSelector(SealPool.BadMode.selector));
+        (publicValues, slots) = build(one(row(idOf(address(token), 2), 1, fresh(0), relayer, 0)));
+        expectRevert(publicValues, slots, abi.encodeWithSelector(SealPool.BadMode.selector));
 
         Row[] memory three = new Row[](3);
         for (uint256 i; i < 3; ++i) {
             three[i] = row(aaveToken, AAVE_SHARES, fresh(i), relayer, 0);
         }
-        (pvs, slots) = build(three);
+        (publicValues, slots) = build(three);
         slots[2].expiry = 0; // expired, yet counted: the cap is static
-        rebind(pvs[2], slots[2]);
-        expectRevert(pvs, slots, abi.encodeWithSelector(SealPool.TooManyAavePayouts.selector));
+        rebind(publicValues[2], slots[2]);
+        expectRevert(publicValues, slots, abi.encodeWithSelector(SealPool.TooManyAavePayouts.selector));
 
         // All of an idle output as the fee needs no recipient (a relayed transfer).
-        (pvs, slots) = build(one(row(eth, E / 1000, address(0), relayer, E / 1000)));
+        (publicValues, slots) = build(one(row(eth, E / 1000, address(0), relayer, E / 1000)));
         uint256 before = relayer.balance;
-        settle(pvs, slots);
+        settle(publicValues, slots);
         assertEq(relayer.balance - before, E / 1000);
     }
 
@@ -601,21 +603,21 @@ contract BatchSettlementTest is SealPoolBase {
             "2 Aave (mock) + 14 ETH withdrawals, 16 relayers"
         ];
         uint256 base;
-        for (uint256 c; c < 5; ++c) {
+        for (uint256 scenario; scenario < 5; ++scenario) {
             Row[] memory rows = new Row[](16);
-            for (uint256 s; s < 16; ++s) {
-                address r = fresh(100 * c + s);
-                address rel = c == 1 ? relayer : fresh(1000 + 100 * c + s);
-                if (c == 0) rows[s] = transfer();
-                else if (c <= 2) rows[s] = row(eth, E / 100, r, rel, E / 1000);
-                else if (c == 3) rows[s] = row(idleToken, 1e18, r, rel, 1e15);
-                else if (s < 2) rows[s] = row(aaveToken, AAVE_SHARES, r, rel, 0);
-                else rows[s] = row(eth, E / 100, r, rel, E / 1000);
+            for (uint256 slotIndex; slotIndex < 16; ++slotIndex) {
+                address payee = fresh(100 * scenario + slotIndex);
+                address feeRecipient = scenario == 1 ? relayer : fresh(1000 + 100 * scenario + slotIndex);
+                if (scenario == 0) rows[slotIndex] = transfer();
+                else if (scenario <= 2) rows[slotIndex] = row(eth, E / 100, payee, feeRecipient, E / 1000);
+                else if (scenario == 3) rows[slotIndex] = row(idleToken, 1e18, payee, feeRecipient, 1e15);
+                else if (slotIndex < 2) rows[slotIndex] = row(aaveToken, AAVE_SHARES, payee, feeRecipient, 0);
+                else rows[slotIndex] = row(eth, E / 100, payee, feeRecipient, E / 1000);
             }
-            (uint256[76][] memory pvs, SealPool.BatchSlot[] memory slots) = build(rows);
-            uint256 g = settle(pvs, slots);
-            if (c == 0) base = g;
-            console.log(names[c], g, (g - base) / 16);
+            (uint256[76][] memory publicValues, SealPool.BatchSlot[] memory slots) = build(rows);
+            uint256 gasUsed = settle(publicValues, slots);
+            if (scenario == 0) base = gasUsed;
+            console.log(names[scenario], gasUsed, (gasUsed - base) / 16);
         }
     }
 }

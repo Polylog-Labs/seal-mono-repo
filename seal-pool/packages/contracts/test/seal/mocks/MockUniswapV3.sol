@@ -25,9 +25,8 @@ interface ISwapRouter02 {
         returns (uint256 amountOut);
 }
 
-/// A SwapRouter02 stand-in: swaps at a fixed rate per (tokenIn, tokenOut) from its own inventory,
-/// pulling exactly `amountIn` with the allowance the route step grants. Nothing is minted, so
-/// every token is conserved across a fill. It can also misbehave on request.
+/// @dev Fixed-rate router funded from existing inventory. Adversarial modes exercise
+/// allowance limits, reentrancy protection and callback authorization.
 contract MockSwapRouter is ISwapRouter02 {
     enum Mode {
         HONEST,
@@ -54,8 +53,8 @@ contract MockSwapRouter is ISwapRouter02 {
         view
         returns (uint256)
     {
-        uint256[2] memory r = rate[tokenIn][tokenOut];
-        return amountIn * r[0] / r[1];
+        uint256[2] memory exchangeRate = rate[tokenIn][tokenOut];
+        return amountIn * exchangeRate[0] / exchangeRate[1];
     }
 
     function exactInputSingle(ExactInputSingleParams calldata p)
@@ -71,8 +70,8 @@ contract MockSwapRouter is ISwapRouter02 {
             SealRouteSolver(payable(msg.sender))
                 .intentCallback(new IntentFill[](0), abi.encode(new RouteCall[](0)));
         }
-        uint256 pull = mode == Mode.PULL_MORE ? p.amountIn + 1 : p.amountIn;
-        require(MockERC20(p.tokenIn).transferFrom(msg.sender, address(this), pull), "in");
+        uint256 amountToPull = mode == Mode.PULL_MORE ? p.amountIn + 1 : p.amountIn;
+        require(MockERC20(p.tokenIn).transferFrom(msg.sender, address(this), amountToPull), "in");
         out = quote(p.tokenIn, p.tokenOut, p.amountIn);
         require(out >= p.amountOutMinimum, "Too little received");
         require(MockERC20(p.tokenOut).transfer(p.recipient, out), "out");

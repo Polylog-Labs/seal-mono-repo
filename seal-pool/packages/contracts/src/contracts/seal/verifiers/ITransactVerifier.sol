@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-/// The direct TransactAir<2, 3> verifier (TransactVerifierP100T) over the 76 public values
-/// of docs/SPEC.md §2.2 (layout: TransactPV). Returns true, or reverts with
-/// `VerifyFailed(uint256 code)` on a bad proof.
+/// @notice Verify a two-input, three-output transaction against its 76 public values (SPEC §2.2).
+/// @dev The generated verifier returns true on success and reverts with VerifyFailed on failure.
 interface ITransactVerifier {
     function verify(bytes calldata proof, uint256[76] calldata pv) external view returns (bool);
 }

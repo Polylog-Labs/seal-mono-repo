@@ -46,6 +46,9 @@ pragma solidity 0.8.36;
                             SEAL POOL - Built by Polylog Labs
 */
 
+import {Create2} from "@oz/utils/Create2.sol";
+import {MinimalProxy} from "../libraries/MinimalProxy.sol";
+import {Position} from "../libraries/Position.sol";
 import {SealPool} from "../pool/SealPool.sol";
 import {TransactPV} from "../verifiers/TransactPV.sol";
 
@@ -54,9 +57,9 @@ interface ICallToken {
     function approve(address spender, uint256 amount) external returns (bool);
 }
 
-/// Executes one proof-authorized call and credits its entire output to a private note.
-/// Each first nullifier has its own ERC-1167 executor. The target never acts with the
-/// authority of the pool, the factory or any other executor.
+/// @notice Execute one proof-authorized call and deposit its entire output into a private note.
+/// @dev Each first nullifier has an isolated ERC-1167 executor. The target receives only
+/// that executor's authority, with an allowance limited to the current withdrawal.
 contract CallAdapter {
     struct Action {
         address target;
@@ -68,6 +71,13 @@ contract CallAdapter {
         bytes32 depositHint;
         bytes data;
     }
+
+    // The selector and proof offset precede the inline public values. Relayer and fee precede
+    // the action hash, followed by memo hash, hint and expiry.
+    uint256 private constant VALUES_OFFSET = 4 + 32;
+    uint256 private constant ACTION_HASH_OFFSET = VALUES_OFFSET + (TransactPV.N + 2) * 32;
+    uint256 private constant ACTION_HASH_END = ACTION_HASH_OFFSET + 32;
+    uint256 private constant HEAD_LENGTH = ACTION_HASH_END + 3 * 32;
 
     address private immutable factory = address(this);
     SealPool public immutable pool;
@@ -85,87 +95,107 @@ contract CallAdapter {
 
     receive() external payable {}
 
+    /// @notice Bind the action to this chain, factory and pool.
     function actionHash(Action calldata action) public view returns (bytes32) {
-        bytes memory payload = abi.encode(action);
-        bytes32 payloadHash;
-        assembly ("memory-safe") { payloadHash := keccak256(add(payload, 32), mload(payload)) }
-        bytes memory encoded = abi.encode(CALL_DOMAIN, block.chainid, factory, pool, payloadHash);
-        bytes32 result;
-        assembly ("memory-safe") { result := keccak256(add(encoded, 32), mload(encoded)) }
-        return result;
+        // forge-lint: disable-next-line(asm-keccak256)
+        bytes32 payloadHash = keccak256(abi.encode(action));
+        // forge-lint: disable-next-line(asm-keccak256)
+        return keccak256(abi.encode(CALL_DOMAIN, block.chainid, factory, pool, payloadHash));
     }
 
-    function _initCode() private view returns (bytes memory) {
-        return abi.encodePacked(
-            hex"3d602d80600a3d3981f3", hex"363d3d373d3d3d363d73", factory, hex"5af43d82803e903d91602b57fd5bf3"
-        );
-    }
-
+    /// @notice Predict the recipient bound into the withdrawal proof.
     function executor(bytes32 firstNullifier) public view returns (address) {
-        return address(
-            uint160(uint256(keccak256(abi.encodePacked(hex"ff", factory, firstNullifier, keccak256(_initCode())))))
-        );
+        // forge-lint: disable-next-line(asm-keccak256)
+        return Create2.computeAddress(firstNullifier, keccak256(MinimalProxy.initCode(factory)), factory);
     }
 
-    /// authorization is the canonical transactForAction calldata produced by the client.
+    /// @notice Deploy the proof's executor and settle the action atomically.
+    /// @param authorization Encoded SealPool.transactForAction call for this action.
     function execute(
         Action calldata action,
         bytes calldata authorization
     ) external returns (bytes32 commitment, uint256 shares) {
-        if (
-            address(this) != factory || authorization.length < 4 + 83 * 32
-                || bytes4(authorization[:4]) != SealPool.transactForAction.selector
-                || bytes32(authorization[4 + 79 * 32:4 + 80 * 32]) != actionHash(action)
-                || action.target.code.length == 0 || action.minAssets == 0 || action.minShares == 0
-                || action.outputPosition >> 160 > 1 || action.gasLimit == 0
-        ) revert InvalidAction();
-        // transactForAction(bytes,uint256[76],address,uint256,bytes32,bytes32,bytes32,uint256)
-        // The inline PV array starts after the selector and the offset to the proof.
-        uint256[76] calldata pv;
-        assembly ("memory-safe") { pv := add(authorization.offset, 36) }
-        bytes32 salt = TransactPV.nullifier(pv, 0);
-        if (pool.nullifierSpent(salt)) revert InvalidAction();
-        bytes memory code = _initCode();
-        address instance;
-        assembly ("memory-safe") { instance := create2(0, add(code, 32), mload(code), salt) }
+        if (address(this) != factory) revert InvalidAction();
+        uint256[76] calldata values = _validateAction(action, authorization);
+        bytes32 firstNullifier = TransactPV.nullifier(values, 0);
+        if (pool.nullifierSpent(firstNullifier)) revert InvalidAction();
+
+        address instance = MinimalProxy.deploy(MinimalProxy.initCode(factory), firstNullifier);
         if (instance == address(0)) revert InvalidAction();
-        return CallAdapter(payable(instance)).run(action, authorization, address(uint160(TransactPV.positionId(pv))));
+        address input = Position.token(TransactPV.positionId(values));
+        return CallAdapter(payable(instance)).run(action, authorization, input);
     }
 
+    function _validateAction(
+        Action calldata action,
+        bytes calldata authorization
+    ) private view returns (uint256[76] calldata values) {
+        if (authorization.length < HEAD_LENGTH) revert InvalidAction();
+        if (bytes4(authorization[:4]) != SealPool.transactForAction.selector) revert InvalidAction();
+        bytes32 boundHash = bytes32(authorization[ACTION_HASH_OFFSET:ACTION_HASH_END]);
+        if (boundHash != actionHash(action)) revert InvalidAction();
+        if (action.target.code.length == 0) revert InvalidAction();
+        if (action.minAssets == 0 || action.minShares == 0) revert InvalidAction();
+        if (Position.mode(action.outputPosition) > Position.AAVE) revert InvalidAction();
+        if (action.gasLimit == 0) revert InvalidAction();
+
+        // The length check covers the inline array. The pool decodes the dynamic proof.
+        uint256 offset = VALUES_OFFSET;
+        assembly ("memory-safe") {
+            values := add(authorization.offset, offset)
+        }
+    }
+
+    /// @notice Withdraw, call the target and redeposit the proceeds in the executor's context.
+    /// @dev Only the factory can invoke an executor. Pre-existing balances must remain intact.
     function run(
         Action calldata action,
         bytes calldata authorization,
         address input
     ) external returns (bytes32 commitment, uint256 shares) {
         if (msg.sender != factory || address(this) == factory) revert InvalidAction();
-        address output = address(uint160(action.outputPosition));
-        uint256 beforeIn = _balance(input);
-        uint256 beforeOut = input == output ? beforeIn : _balance(output);
-        (bool ok,) = address(pool).call(authorization);
-        if (!ok) revert InvalidAction();
-        uint256 amount = _balance(input) - beforeIn;
+        address output = Position.token(action.outputPosition);
+        uint256 inputBefore = _balance(input);
+        uint256 outputBefore = input == output ? inputBefore : _balance(output);
+
+        (bool authorized,) = address(pool).call(authorization);
+        if (!authorized) revert InvalidAction();
+        uint256 amount = _balance(input) - inputBefore;
         if (amount == 0) revert InvalidAction();
-        if (input != address(0)) _approve(input, action.target, amount);
+        _callTarget(action, input, amount);
+
+        // When the assets coincide, any returned input is part of the new note.
+        if (input != output && _balance(input) != inputBefore) revert InvalidAction();
+        return _depositOutput(action, output, outputBefore);
+    }
+
+    function _callTarget(Action calldata action, address input, uint256 amount) private {
         address target = action.target;
+        if (input != address(0)) _approve(input, target, amount);
         uint256 value = input == address(0) ? amount : 0;
-        uint256 limit = action.gasLimit;
+        uint256 gasLimit = action.gasLimit;
         bytes memory data = action.data;
-        // Ignore arbitrary return data. The credited amount is determined by actual balances.
+        bool success;
+        // Ignore arbitrary return data. Only the balance delta determines the output.
         assembly ("memory-safe") {
-            ok := call(limit, target, value, add(data, 32), mload(data), 0, 0)
+            success := call(gasLimit, target, value, add(data, 32), mload(data), 0, 0)
         }
-        if (!ok) revert CallFailed();
-        if (input != address(0)) _approve(input, action.target, 0);
-        if (input != output && _balance(input) != beforeIn) revert InvalidAction();
-        uint256 assets = _balance(output) - beforeOut;
+        if (!success) revert CallFailed();
+        if (input != address(0)) _approve(input, target, 0);
+    }
+
+    function _depositOutput(
+        Action calldata action,
+        address output,
+        uint256 outputBefore
+    ) private returns (bytes32 commitment, uint256 shares) {
+        uint256 assets = _balance(output) - outputBefore;
         if (assets < action.minAssets) revert InsufficientOutput();
         if (output != address(0)) _approve(output, address(pool), assets);
         (commitment, shares) = pool.deposit{value: output == address(0) ? assets : 0}(
-            output, assets, action.precommitment, action.outputPosition >> 160, action.depositHint
+            output, assets, action.precommitment, Position.mode(action.outputPosition), action.depositHint
         );
-        if (shares < action.minShares || _balance(output) != beforeOut) {
-            revert InsufficientOutput();
-        }
+        if (shares < action.minShares || _balance(output) != outputBefore) revert InsufficientOutput();
         if (output != address(0)) _approve(output, address(pool), 0);
     }
 
@@ -173,11 +203,12 @@ contract CallAdapter {
         return token == address(0) ? address(this).balance : ICallToken(token).balanceOf(address(this));
     }
 
-    // A fresh executor grants each allowance from zero and clears it after use.
+    // Fresh executors grant each allowance from zero and clear it immediately after use.
+    // This path accepts empty return data without the pool's code check or zero-first retry.
     function _approve(address token, address spender, uint256 amount) private {
-        (bool ok, bytes memory ret) = token.call(abi.encodeCall(ICallToken.approve, (spender, amount)));
-        if (!ok || (ret.length != 0 && (ret.length != 32 || abi.decode(ret, (uint256)) != 1))) {
-            revert TokenApprovalFailed();
-        }
+        (bool success, bytes memory result) = token.call(abi.encodeCall(ICallToken.approve, (spender, amount)));
+        if (!success) revert TokenApprovalFailed();
+        if (result.length == 0) return;
+        if (result.length != 32 || abi.decode(result, (uint256)) != 1) revert TokenApprovalFailed();
     }
 }

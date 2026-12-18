@@ -12,8 +12,8 @@ contract SealPoolFrontierTest is SealPoolBase {
     using stdStorage for StdStorage;
 
     function compress(bytes32 left, bytes32 right) private view returns (bytes32) {
-        (bool ok, bytes memory data) = hasher.staticcall(abi.encode(left, right));
-        require(ok && data.length == 32, "compress failed");
+        (bool success, bytes memory data) = hasher.staticcall(abi.encode(left, right));
+        require(success && data.length == 32, "compress failed");
         return abi.decode(data, (bytes32));
     }
 
@@ -117,19 +117,19 @@ contract SealPoolFrontierTest is SealPoolBase {
     function test_third_output_overflow_rolls_back_earlier_writes() public {
         uint256 start = type(uint32).max - 2;
         seedRepeated(start);
-        TransactPV.Statement memory s = stmt(0, 1);
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(s, c);
+        TransactPV.Statement memory statement = newStatement(0, 1);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 0);
+        uint256[76] memory values = encodeStatement(statement, context);
         bytes32 first = pool.branch(0);
         bytes32 second = pool.branch(1);
         vm.expectRevert(SealPool.TreeFull.selector);
-        send(pv, c);
+        send(values, context);
         assertEq(pool.nextIndex(), start);
         assertEq(pool.branch(0), first);
         assertEq(pool.branch(1), second);
-        assertEq(pool.currentRoot(), s.root);
-        assertFalse(pool.nullifierSpent(s.nf[0]));
-        assertFalse(pool.nullifierSpent(s.nf[1]));
+        assertEq(pool.currentRoot(), statement.root);
+        assertFalse(pool.nullifierSpent(statement.nullifiers[0]));
+        assertFalse(pool.nullifierSpent(statement.nullifiers[1]));
         assertEq(pool.totalShares(0), 1);
         assertEq(address(pool).balance, 1);
         assertEq(recipient.balance, 0);

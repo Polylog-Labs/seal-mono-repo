@@ -29,7 +29,7 @@ contract {{NAME}} is {{CONSTS}} {
         address data = DATA;
         assembly {
 {{FIELD}}
-            // ---------------------------------------------------------------- constraint fold
+            // --- Constraint fold ---
             function push(c) {
                 mstore(M_ACC, ef_add(mulw(mload(M_ACC), M_ALW), c))
             }
@@ -213,7 +213,7 @@ contract {{NAME}} is {{CONSTS}} {
                 mstore(M_QUOT, q)
             }
 
-            // ---------------------------------------------------------------- main
+            // --- Main ---
             {
                 if iszero(eq(calldatasize(), OOD_IN_LEN)) { fail(1) }
                 extcodecopy(data, M_DATA, add(1, DATA_OOD_OFF), DATA_OOD_LEN)

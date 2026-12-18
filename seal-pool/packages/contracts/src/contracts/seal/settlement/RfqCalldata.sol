@@ -90,13 +90,28 @@ contract RfqCalldata {
         if (pages.length == 0 || pages.length > MAX_PAGES || tail.length > MAX_TAIL_BYTES) {
             revert InvalidSettlement();
         }
+        bytes memory input = _assemble(pages, tail);
+        // Only the leading four bytes select the destination function.
+        // forge-lint: disable-next-line(unsafe-typecast)
+        if (bytes4(input) != RfqAdapter.settle.selector) revert InvalidSettlement();
+        // Preserve the adapter's original error for simulation and settlement.
+        (bool success, bytes memory result) = address(adapter).call(input);
+        if (!success) {
+            assembly ("memory-safe") {
+                revert(add(result, 32), mload(result))
+            }
+        }
+    }
+
+    /// Validate every page length before allocating the full call. Skip each leading STOP.
+    function _assemble(address[] calldata pages, bytes calldata tail) private view returns (bytes memory input) {
         uint256 size = tail.length;
         for (uint256 i; i < pages.length; ++i) {
             uint256 length = pages[i].code.length;
             if (length < 2 || length > PAGE_BYTES + 1) revert InvalidPage();
             size += length - 1;
         }
-        bytes memory input = new bytes(size);
+        input = new bytes(size);
         uint256 offset;
         for (uint256 i; i < pages.length; ++i) {
             address page = pages[i];
@@ -108,14 +123,6 @@ contract RfqCalldata {
         }
         assembly ("memory-safe") {
             calldatacopy(add(add(input, 32), offset), tail.offset, tail.length)
-        }
-        if (bytes4(input) != RfqAdapter.settle.selector) revert InvalidSettlement();
-        // Preserve the adapter's original error for simulation and settlement.
-        (bool success, bytes memory result) = address(adapter).call(input);
-        if (!success) {
-            assembly ("memory-safe") {
-                revert(add(result, 32), mload(result))
-            }
         }
     }
 }

@@ -20,7 +20,7 @@ contract TransactVerifierP100Test is Test {
     uint256 internal constant P = 2_130_706_433;
     string internal constant WITHDRAW_FIXTURE = "test/fixtures/seal/transact-withdraw-p100t.json";
 
-    TransactVerifierP100THarness v;
+    TransactVerifierP100THarness verifier;
     address data;
     bytes proof;
     uint256[76] pv;
@@ -30,32 +30,36 @@ contract TransactVerifierP100Test is Test {
 
     function setUp() public {
         data = address(new TransactP100TData());
-        v = new TransactVerifierP100THarness(data);
+        verifier = new TransactVerifierP100THarness(data);
         json = vm.readFile("test/fixtures/seal/transact-transfer-p100t.json");
         (proof, pv) = load(json);
         (proof2, pv2) = load(vm.readFile(WITHDRAW_FIXTURE));
     }
 
-    function load(string memory j) internal pure returns (bytes memory p, uint256[76] memory q) {
-        p = vm.parseJsonBytes(j, ".calldata");
-        uint256[] memory a = vm.parseJsonUintArray(j, ".pv");
-        require(a.length == 76, "pv length");
+    function load(string memory fixture) internal pure returns (bytes memory proofBytes, uint256[76] memory values) {
+        proofBytes = vm.parseJsonBytes(fixture, ".calldata");
+        uint256[] memory publicValues = vm.parseJsonUintArray(fixture, ".pv");
+        require(publicValues.length == 76, "pv length");
         for (uint256 i = 0; i < 76; i++) {
-            q[i] = a[i];
+            values[i] = publicValues[i];
         }
     }
 
-    function pack(string memory fixture, string memory key) internal pure returns (uint256 e) {
-        uint256[] memory c = vm.parseJsonUintArray(fixture, key);
+    function pack(string memory fixture, string memory key) internal pure returns (uint256 packed) {
+        uint256[] memory coefficients = vm.parseJsonUintArray(fixture, key);
         for (uint256 i = 0; i < 5; i++) {
-            e |= c[i] << (51 * i);
+            packed |= coefficients[i] << (51 * i);
         }
     }
 
-    function stage(bytes memory p, uint256[76] memory q, uint256 s) internal view returns (bytes memory out) {
-        bool ok;
-        (ok, out) = address(v).staticcall(abi.encodeCall(v.run, (p, q, s)));
-        require(ok, "stage reverted");
+    function stage(
+        bytes memory proofBytes,
+        uint256[76] memory values,
+        uint256 stageIndex
+    ) internal view returns (bytes memory out) {
+        bool success;
+        (success, out) = address(verifier).staticcall(abi.encodeCall(verifier.run, (proofBytes, values, stageIndex)));
+        require(success, "stage reverted");
     }
 
     function word(bytes memory b, uint256 i) internal pure returns (uint256 w) {
@@ -64,9 +68,10 @@ contract TransactVerifierP100Test is Test {
         }
     }
 
-    function accepts(bytes memory p, uint256[76] memory q) internal view returns (bool) {
-        (bool ok, bytes memory ret) = address(v).staticcall(abi.encodeCall(v.verify, (p, q)));
-        return ok && ret.length == 32 && abi.decode(ret, (bool));
+    function accepts(bytes memory proofBytes, uint256[76] memory values) internal view returns (bool) {
+        (bool success, bytes memory result) =
+            address(verifier).staticcall(abi.encodeCall(verifier.verify, (proofBytes, values)));
+        return success && result.length == 32 && abi.decode(result, (bool));
     }
 
     function checkTranscript(bytes memory out, string memory fixture) internal pure {
@@ -90,20 +95,20 @@ contract TransactVerifierP100Test is Test {
         assertEq(word(out, 2), pack(json, ".quotient"), "quotient");
     }
 
-    function report(string memory name, bytes memory p, uint256[76] memory q) internal view {
-        bytes memory cdata = abi.encodeCall(v.verify, (p, q));
-        uint256 g = gasleft();
-        (bool ok,) = address(v).staticcall(cdata);
-        uint256 used = g - gasleft();
-        assertTrue(ok, name);
+    function report(string memory name, bytes memory proofBytes, uint256[76] memory values) internal view {
+        bytes memory encodedCall = abi.encodeCall(verifier.verify, (proofBytes, values));
+        uint256 gasBefore = gasleft();
+        (bool success,) = address(verifier).staticcall(encodedCall);
+        uint256 used = gasBefore - gasleft();
+        assertTrue(success, name);
         // Transaction calldata of a direct verify call: selector, ABI head and the proof.
         uint256 zeros;
-        for (uint256 i = 0; i < cdata.length; i++) {
-            if (cdata[i] == 0) zeros++;
+        for (uint256 i = 0; i < encodedCall.length; i++) {
+            if (encodedCall[i] == 0) zeros++;
         }
-        uint256 tokens = zeros + 4 * (cdata.length - zeros);
+        uint256 tokens = zeros + 4 * (encodedCall.length - zeros);
         console.log(name);
-        console.log("  calldata bytes (ABI-encoded call)", cdata.length, "zero", zeros);
+        console.log("  calldata bytes (ABI-encoded call)", encodedCall.length, "zero", zeros);
         console.log("  verify call gas (incl. call overhead)", used);
         console.log("  EIP-7623 floor 21000 + 10*tokens", 21_000 + 10 * tokens);
         console.log("  standard 21000 + 4*tokens + exec", 21_000 + 4 * tokens + used);
@@ -125,15 +130,15 @@ contract TransactVerifierP100Test is Test {
             vm.skip(true);
             return;
         }
-        (bytes memory p, uint256[76] memory q) = load(vm.readFile(path));
-        uint256 g = gasleft();
-        bool ok = accepts(p, q);
-        uint256 used = g - gasleft();
-        assertTrue(ok, "fresh proof rejected");
-        console.log("fresh transact proof: calldata bytes", p.length);
+        (bytes memory proofBytes, uint256[76] memory values) = load(vm.readFile(path));
+        uint256 gasBefore = gasleft();
+        bool success = accepts(proofBytes, values);
+        uint256 used = gasBefore - gasleft();
+        assertTrue(success, "fresh proof rejected");
+        console.log("fresh transact proof: calldata bytes", proofBytes.length);
         console.log("fresh transact proof: verify gas (incl. call overhead)", used);
-        q[54] = (q[54] + 1) % P; // a ctx limb
-        assertFalse(accepts(p, q), "fresh proof accepted with a changed ctx");
+        values[54] = (values[54] + 1) % P; // a ctx limb
+        assertFalse(accepts(proofBytes, values), "fresh proof accepted with a changed ctx");
         console.log("fresh transact proof: changed ctx limb rejected");
     }
 
@@ -141,9 +146,9 @@ contract TransactVerifierP100Test is Test {
     /// ctx (the last bound by the transcript only).
     function test_rejects_every_public_value_change() public view {
         for (uint256 i = 0; i < 76; i++) {
-            uint256[76] memory q = pv2;
-            q[i] = (q[i] + 1) % P;
-            assertFalse(accepts(proof2, q), "changed public value accepted");
+            uint256[76] memory values = pv2;
+            values[i] = (values[i] + 1) % P;
+            assertFalse(accepts(proof2, values), "changed public value accepted");
         }
     }
 
@@ -153,10 +158,10 @@ contract TransactVerifierP100Test is Test {
     }
 
     function test_rejects_public_value_out_of_range() public {
-        uint256[76] memory q = pv;
-        q[40] = P;
+        uint256[76] memory values = pv;
+        values[40] = P;
         vm.expectRevert(abi.encodeWithSelector(TransactVerifierP100T.VerifyFailed.selector, 3));
-        v.verify(proof, q);
+        verifier.verify(proof, values);
     }
 
     /// Every byte of the proof is bound (transcript or Merkle hash): any change must revert.
@@ -169,7 +174,8 @@ contract TransactVerifierP100Test is Test {
     }
 
     function test_rejects_tampering() public view {
-        uint256[10] memory positions = [uint256(0), 40, 100, 5000, 10_020, 12_000, 30_000, 45_000, 70_000, proof.length - 1];
+        uint256[10] memory positions =
+            [uint256(0), 40, 100, 5000, 10_020, 12_000, 30_000, 45_000, 70_000, proof.length - 1];
         for (uint256 k = 0; k < positions.length; k++) {
             bytes memory bad = bytes.concat(proof);
             bad[positions[k]] = bad[positions[k]] ^ 0x01;
@@ -178,17 +184,17 @@ contract TransactVerifierP100Test is Test {
     }
 
     function test_rejects_length_changes() public {
-        bytes memory shortp = new bytes(proof.length - 32);
-        for (uint256 i = 0; i < shortp.length; i++) {
-            shortp[i] = proof[i];
+        bytes memory truncatedProof = new bytes(proof.length - 32);
+        for (uint256 i = 0; i < truncatedProof.length; i++) {
+            truncatedProof[i] = proof[i];
         }
         vm.expectRevert();
-        v.verify(shortp, pv);
-        bytes memory longp = bytes.concat(proof, new bytes(32));
+        verifier.verify(truncatedProof, pv);
+        bytes memory paddedProof = bytes.concat(proof, new bytes(32));
         vm.expectRevert(abi.encodeWithSelector(TransactVerifierP100T.VerifyFailed.selector, 1));
-        v.verify(longp, pv);
+        verifier.verify(paddedProof, pv);
         vm.expectRevert(abi.encodeWithSelector(TransactVerifierP100T.VerifyFailed.selector, 1));
-        v.verify(new bytes(100), pv);
+        verifier.verify(new bytes(100), pv);
     }
 
     function test_rejects_non_canonical_opened_value() public {
@@ -200,7 +206,7 @@ contract TransactVerifierP100Test is Test {
             bad[96 + i] = bytes1(uint8(x >> (8 * i)));
         }
         vm.expectRevert(abi.encodeWithSelector(TransactVerifierP100T.VerifyFailed.selector, 2));
-        v.verify(bad, pv);
+        verifier.verify(bad, pv);
     }
 
     function test_rejects_wrong_data_contract() public {
@@ -210,8 +216,8 @@ contract TransactVerifierP100Test is Test {
 
     /// The constraint stage is a fixed function of its input: a call with a wrong length fails.
     function test_constraint_stage_rejects_bad_input() public {
-        (bool ok,) = v.OOD().call(hex"00");
-        assertFalse(ok);
+        (bool success,) = verifier.OOD().call(hex"00");
+        assertFalse(success);
     }
 }
 
@@ -219,17 +225,19 @@ contract TransactVerifierP100TProfile is TransactVerifierP100Test {
     /// Cumulative gas at the end of each stage: 1 transcript, 2 constraint stage, 3 DEEP setup,
     /// 4 verify (queries, FRI, Merkle).
     function test_profile_stages() public view {
-        bytes memory p = proof;
-        uint256[76] memory q = pv;
-        uint256 prev;
-        for (uint256 s = 1; s <= 4; s++) {
-            bytes memory cdata = s < 4 ? abi.encodeCall(v.run, (p, q, s)) : abi.encodeCall(v.verify, (p, q));
-            uint256 g = gasleft();
-            (bool ok,) = address(v).staticcall(cdata);
-            uint256 used = g - gasleft();
-            require(ok, "stage failed");
-            console.log("stage", s, used, used - prev);
-            prev = used;
+        bytes memory proofBytes = proof;
+        uint256[76] memory values = pv;
+        uint256 previousGas;
+        for (uint256 stageIndex = 1; stageIndex <= 4; stageIndex++) {
+            bytes memory encodedCall = stageIndex < 4
+                ? abi.encodeCall(verifier.run, (proofBytes, values, stageIndex))
+                : abi.encodeCall(verifier.verify, (proofBytes, values));
+            uint256 gasBefore = gasleft();
+            (bool success,) = address(verifier).staticcall(encodedCall);
+            uint256 used = gasBefore - gasleft();
+            require(success, "stage failed");
+            console.log("stage", stageIndex, used, used - previousGas);
+            previousGas = used;
         }
     }
 }

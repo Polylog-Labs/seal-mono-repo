@@ -50,7 +50,7 @@ contract {{NAME}} is I{{STEM}}Verifier, {{CONSTS}} {
         address ood = OOD;
         assembly {
 {{FIELD}}
-            // ---------------------------------------------------------------- transcript
+            // --- Transcript ---
             function t_obs_cd(o, n) {
                 let l := mload(M_TL)
                 calldatacopy(add(M_TB, l), o, n)
@@ -99,9 +99,9 @@ contract {{NAME}} is I{{STEM}}Verifier, {{CONSTS}} {
                 e := or(e, shl(204, t_f()))
             }
 
-            // ---------------------------------------------------------------- unrolled dot products
+            // --- Unrolled dot products ---
 {{DOTS}}
-            // ---------------------------------------------------------------- stages
+            // --- Stages ---
             // The constraint stage, called right after α_pcs is drawn: its input is assembled in
             // place behind the claimed openings, which still sit in the transcript buffer.
             function ood_check(pvp, o, stageAddr) {
@@ -346,7 +346,7 @@ contract {{NAME}} is I{{STEM}}Verifier, {{CONSTS}} {
             // Queries sorted by index once: M_PERM[i] = idx << 8 | q, ascending. Every tree's keys
             // (idx >> shift) are then sorted in the same order.
 {{MERKLE}}
-            // ---------------------------------------------------------------- main
+            // --- Main ---
             {
                 let cd := proof.offset
                 let len := proof.length

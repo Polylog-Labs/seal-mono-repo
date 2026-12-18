@@ -29,17 +29,20 @@ contract CompactOpeningTest is Test {
         bytes memory roots = new bytes(fri ? 256 : 96);
         bytes memory packet = abi.encodePacked(mask, roots);
         bytes memory expected = roots;
-        for (uint256 q; q < NUM_QUERIES; ++q) {
+        // Each three-byte index expands into one ABI word.
+        for (uint256 query; query < NUM_QUERIES; ++query) {
             packet = bytes.concat(packet, bytes3(index));
             expected = bytes.concat(expected, bytes32(uint256(index)));
         }
-        bytes memory full = new bytes(32 * NUM_QUERIES);
-        for (uint256 q; q < NUM_QUERIES; ++q) {
-            assembly ("memory-safe") { mstore(add(add(full, 32), mul(q, 32)), leaf) }
+        bytes memory expandedColumn = new bytes(32 * NUM_QUERIES);
+        for (uint256 query; query < NUM_QUERIES; ++query) {
+            assembly ("memory-safe") {
+                mstore(add(add(expandedColumn, 32), mul(query, 32)), leaf)
+            }
         }
-        for (uint256 c; c < columns; ++c) {
-            packet = bytes.concat(packet, (uint256(mask) >> c) & 1 != 0 ? abi.encode(leaf) : full);
-            expected = bytes.concat(expected, full);
+        for (uint256 column; column < columns; ++column) {
+            packet = bytes.concat(packet, (uint256(mask) >> column) & 1 != 0 ? abi.encode(leaf) : expandedColumn);
+            expected = bytes.concat(expected, expandedColumn);
         }
         router.authenticateCompact(fri, bytes.concat(packet, leaf));
         assertEq(receiver.received(), keccak256(bytes.concat(expected, leaf)));

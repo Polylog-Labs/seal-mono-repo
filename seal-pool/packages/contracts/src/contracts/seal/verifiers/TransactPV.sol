@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-/// @title The public values of a TransactAir<2, 3> proof and its context (docs/SPEC.md §2.2)
-/// @notice The one place that knows the layout. SealPool (direct path) and the batch path read
-/// the 76 values only through this library, so a layout change is an edit here.
+/// @title Transaction public values
+/// @notice Encode and decode the 76 values of a two-input, three-output proof (SPEC §2.2).
 ///
 /// | Offset | Values         |                                              |
 /// |--------|----------------|----------------------------------------------|
@@ -14,10 +13,10 @@ pragma solidity ^0.8.28;
 /// | 54     | publicOut[8]   | 16-bit limbs, shares leaving the pool        |
 /// | 62     | ctx[8]         | 30-bit limbs of the context hash             |
 /// | 70     | scope[5]       | 30-bit limbs of the pool's scope (§1.6)      |
-/// | 75     | refund         | 1: pending inputs are refunded (§1.7), 0/1   |
+/// | 75     | refund         | One for a pending-input refund (SPEC §1.7)  |
 ///
-/// Digests (root, nf, cmOut) are 8 limbs; on chain a digest is a bytes32 with limb 0 in the
-/// top 32 bits (docs/SPEC.md §0.3). Every value is a canonical KoalaBear element (< P).
+/// A digest packs eight 32-bit limbs into a bytes32, most significant limb first (SPEC §0.3).
+/// Each public value is a canonical KoalaBear field element below P.
 library TransactPV {
     uint256 internal constant P = 2_130_706_433;
     uint256 internal constant N = 76;
@@ -52,7 +51,7 @@ library TransactPV {
     error NonCanonicalValue(uint256 index);
     error NonCanonicalLimb(uint256 index);
 
-    /// What a proof is bound to besides its statement (seal_core::statement::TransactCtx).
+    /// Proof-bound transaction context matching seal_core::statement::TransactCtx.
     struct Ctx {
         address recipient;
         address relayer;
@@ -63,10 +62,9 @@ library TransactPV {
         uint256 expiry;
     }
 
-    // ---------------------------------------------------------------- decoding
+    // --- Decoding ---
 
-    /// Reverts unless every value is < P (the real verifier rejects them too; checked here so the
-    /// pool never inserts a non-canonical leaf, whatever the verifier).
+    /// Check canonical field elements independently of the verifier before any tree insertion.
     function checkCanonical(uint256[N] calldata pv) internal pure {
         for (uint256 i = 0; i < N; ++i) {
             if (pv[i] >= P) revert NonCanonicalValue(i);
@@ -85,161 +83,181 @@ library TransactPV {
         return _digest(pv, CM_OUT + DIGEST * j);
     }
 
-    /// `positionId = Σ pubAsset[m] << 27m` (0 when publicOut = 0). Reverts on a limb ≥ 2^27,
-    /// which no deposit can produce (the AIR does not range-check asset limbs, §2.2).
+    /// Decode the position from six little-endian 27-bit limbs.
+    /// The AIR does not range-check asset limbs, so this check prevents position aliases.
     function positionId(uint256[N] calldata pv) internal pure returns (uint256 id) {
-        for (uint256 m = 0; m < ASSET_LIMBS; ++m) {
-            uint256 l = pv[PUB_ASSET + m];
-            if (l >> ASSET_LIMB_BITS != 0) revert NonCanonicalLimb(PUB_ASSET + m);
-            id |= l << (ASSET_LIMB_BITS * m);
+        for (uint256 i = 0; i < ASSET_LIMBS; ++i) {
+            uint256 limb = pv[PUB_ASSET + i];
+            if (limb >> ASSET_LIMB_BITS != 0) revert NonCanonicalLimb(PUB_ASSET + i);
+            id |= limb << (ASSET_LIMB_BITS * i);
         }
     }
 
-    /// `publicOut = Σ publicOut[k] << 16k`. Reverts on a limb ≥ 2^16 (the AIR range-checks them).
+    /// Decode the share amount from eight little-endian 16-bit limbs.
     function publicOut(uint256[N] calldata pv) internal pure returns (uint256 shares) {
-        for (uint256 k = 0; k < SHARE_LIMBS; ++k) {
-            uint256 l = pv[PUBLIC_OUT + k];
-            if (l >> SHARE_LIMB_BITS != 0) revert NonCanonicalLimb(PUBLIC_OUT + k);
-            shares |= l << (SHARE_LIMB_BITS * k);
+        for (uint256 i = 0; i < SHARE_LIMBS; ++i) {
+            uint256 limb = pv[PUBLIC_OUT + i];
+            if (limb >> SHARE_LIMB_BITS != 0) revert NonCanonicalLimb(PUBLIC_OUT + i);
+            shares |= limb << (SHARE_LIMB_BITS * i);
         }
     }
 
-    /// True iff `pv`'s ctx limbs are those of `c` for this chain and `pool`.
-    function ctxMatches(uint256[N] calldata pv, address pool, Ctx memory c) internal view returns (bool) {
-        uint256[CTX_LIMBS] memory want = ctx(pool, c);
+    /// Check the proof binding to this chain, pool and transaction context.
+    function ctxMatches(uint256[N] calldata pv, address pool, Ctx memory context) internal view returns (bool) {
+        return ctxMatches(pv, ctx(pool, context));
+    }
+
+    /// Admission uses the context computed by the pool itself.
+    function ctxMatches(uint256[N] calldata pv, uint256[CTX_LIMBS] memory expected) internal pure returns (bool) {
         for (uint256 i = 0; i < CTX_LIMBS; ++i) {
-            if (pv[CTX + i] != want[i]) return false;
+            if (pv[CTX + i] != expected[i]) return false;
         }
         return true;
     }
 
-    /// True iff `pv`'s scope limbs are this chain's and `pool`'s: a nullifier is then unique to
-    /// this pool (SPEC §1.6).
+    /// Scope separates nullifiers across chains and pools (SPEC §1.6).
     function scopeMatches(uint256[N] calldata pv, address pool) internal view returns (bool) {
-        uint256[SCOPE_LIMBS] memory want = scope(pool);
+        uint256[SCOPE_LIMBS] memory expected = scope(pool);
         for (uint256 i = 0; i < SCOPE_LIMBS; ++i) {
-            if (pv[SCOPE + i] != want[i]) return false;
+            if (pv[SCOPE + i] != expected[i]) return false;
         }
         return true;
     }
 
-    /// The public `refund` bit (the AIR forces 0 or 1; anything else is not a valid proof).
+    /// The AIR constrains this flag to zero or one.
     function refund(uint256[N] calldata pv) internal pure returns (bool) {
         return pv[REFUND] != 0;
     }
 
-    // ---------------------------------------------------------------- encoding
+    // --- Encoding ---
 
     /// `h = keccak256(abi.encode(SCOPE_TAG, chainId, pool))`, `scope[i] = (h >> 30i) mod 2^30`,
     /// i < 5.
     function scope(address pool) internal view returns (uint256[SCOPE_LIMBS] memory limbs) {
-        uint256 h = uint256(keccak256(abi.encode(SCOPE_TAG, block.chainid, pool)));
+        uint256 scopeHash = uint256(keccak256(abi.encode(SCOPE_TAG, block.chainid, pool)));
         for (uint256 i = 0; i < SCOPE_LIMBS; ++i) {
-            limbs[i] = (h >> (CTX_LIMB_BITS * i)) & CTX_LIMB_MASK;
+            limbs[i] = scopeHash & CTX_LIMB_MASK;
+            scopeHash >>= CTX_LIMB_BITS;
         }
     }
 
-    /// `h = keccak256(abi.encode(CTX_TAG, chainId, pool, recipient, relayer, fee, actionHash,
-    /// memoHash, hint, expiry))`, `ctx[i] = (h >> 30i) mod 2^30`.
-    function ctx(address pool, Ctx memory c) internal view returns (uint256[CTX_LIMBS] memory limbs) {
-        uint256 h = uint256(
+    /// Take the low 240 bits of the domain-separated context hash as eight 30-bit limbs.
+    function ctx(address pool, Ctx memory context) internal view returns (uint256[CTX_LIMBS] memory limbs) {
+        uint256 contextHash = uint256(
             keccak256(
                 abi.encode(
                     CTX_TAG,
                     block.chainid,
                     pool,
-                    c.recipient,
-                    c.relayer,
-                    c.fee,
-                    c.actionHash,
-                    c.memoHash,
-                    c.hint,
-                    c.expiry
+                    context.recipient,
+                    context.relayer,
+                    context.fee,
+                    context.actionHash,
+                    context.memoHash,
+                    context.hint,
+                    context.expiry
                 )
             )
         );
         for (uint256 i = 0; i < CTX_LIMBS; ++i) {
-            limbs[i] = (h >> (CTX_LIMB_BITS * i)) & CTX_LIMB_MASK;
+            limbs[i] = contextHash & CTX_LIMB_MASK;
+            contextHash >>= CTX_LIMB_BITS;
         }
     }
 
-    /// `asset[m] = (positionId >> 27m) mod 2^27` (SPEC §1.3; positionId = token | mode << 160).
-    function assetLimbs(uint256 id) internal pure returns (uint256[ASSET_LIMBS] memory a) {
-        for (uint256 m = 0; m < ASSET_LIMBS; ++m) {
-            a[m] = (id >> (ASSET_LIMB_BITS * m)) & ASSET_LIMB_MASK;
+    /// Split a position into six little-endian 27-bit limbs (SPEC §1.3).
+    function assetLimbs(uint256 id) internal pure returns (uint256[ASSET_LIMBS] memory limbs) {
+        for (uint256 i = 0; i < ASSET_LIMBS; ++i) {
+            limbs[i] = id & ASSET_LIMB_MASK;
+            id >>= ASSET_LIMB_BITS;
         }
     }
 
-    /// `shares[k] = (shares >> 16k) mod 2^16` as a digest word (limb 0 in the top 32 bits), the
-    /// second block of a note commitment (SPEC §1.3, §1.4). `shares` < 2^128.
-    function shareDigest(uint256 shares) internal pure returns (bytes32 d) {
-        uint256 x;
-        for (uint256 k = 0; k < SHARE_LIMBS; ++k) {
-            x |= ((shares >> (SHARE_LIMB_BITS * k)) & 0xffff) << (32 * (DIGEST - 1 - k));
+    /// Pack a 128-bit share amount for the second commitment block (SPEC §1.3, §1.4).
+    /// The least significant 16 bits occupy the first 32-bit lane.
+    function shareDigest(uint256 shares) internal pure returns (bytes32 digest) {
+        uint256 word;
+        for (uint256 i = 0; i < SHARE_LIMBS; ++i) {
+            word = (word << 32) | (shares & 0xffff);
+            shares >>= SHARE_LIMB_BITS;
         }
-        d = bytes32(x);
+        digest = bytes32(word);
     }
 
-    /// The 8 limbs of a digest word, limb 0 first.
-    function digestLimbs(bytes32 d) internal pure returns (uint256[DIGEST] memory l) {
+    /// A precommitment packs eight canonical KoalaBear elements into a single word.
+    function isCanonicalDigest(bytes32 digest) internal pure returns (bool) {
+        for (uint256 i; i < DIGEST; ++i) {
+            if (uint256(digest) & 0xffffffff >= P) return false;
+            digest >>= 32;
+        }
+        return true;
+    }
+
+    /// Unpack a digest starting with the most significant 32 bits.
+    function digestLimbs(bytes32 digest) internal pure returns (uint256[DIGEST] memory limbs) {
         for (uint256 i = 0; i < DIGEST; ++i) {
-            l[i] = (uint256(d) >> (32 * (DIGEST - 1 - i))) & 0xffffffff;
+            limbs[i] = uint256(digest) >> 224;
+            digest <<= 32;
         }
     }
 
     /// The statement a client proves, as typed fields.
     struct Statement {
         bytes32 root;
-        bytes32[N_IN] nf;
-        bytes32[N_OUT] cmOut;
-        /// 0 unless publicOut != 0 (the AIR forces pubAsset = 0 then).
+        bytes32[N_IN] nullifiers;
+        bytes32[N_OUT] commitments;
+        /// The AIR requires position zero when no shares leave the pool.
         uint256 pubPositionId;
         uint256 publicOut;
         /// Pending inputs are refunded (SPEC §1.7).
         bool refund;
     }
 
-    /// The 76 public values of `s` with the ctx of `c` and the scope of `pool` on this chain.
-    function encode(Statement memory s, address pool, Ctx memory c) internal view returns (uint256[N] memory pv) {
-        _put(pv, ROOT, s.root);
+    /// Encode a statement and its binding to the pool on this chain.
+    function encode(
+        Statement memory statement,
+        address pool,
+        Ctx memory context
+    ) internal view returns (uint256[N] memory pv) {
+        _put(pv, ROOT, statement.root);
         for (uint256 i = 0; i < N_IN; ++i) {
-            _put(pv, NF + DIGEST * i, s.nf[i]);
+            _put(pv, NF + DIGEST * i, statement.nullifiers[i]);
         }
         for (uint256 j = 0; j < N_OUT; ++j) {
-            _put(pv, CM_OUT + DIGEST * j, s.cmOut[j]);
+            _put(pv, CM_OUT + DIGEST * j, statement.commitments[j]);
         }
-        uint256[ASSET_LIMBS] memory a = assetLimbs(s.pubPositionId);
-        for (uint256 m = 0; m < ASSET_LIMBS; ++m) {
-            pv[PUB_ASSET + m] = a[m];
+        uint256[ASSET_LIMBS] memory asset = assetLimbs(statement.pubPositionId);
+        for (uint256 i = 0; i < ASSET_LIMBS; ++i) {
+            pv[PUB_ASSET + i] = asset[i];
         }
-        for (uint256 k = 0; k < SHARE_LIMBS; ++k) {
-            pv[PUBLIC_OUT + k] = (s.publicOut >> (SHARE_LIMB_BITS * k)) & 0xffff;
+        for (uint256 i = 0; i < SHARE_LIMBS; ++i) {
+            pv[PUBLIC_OUT + i] = (statement.publicOut >> (SHARE_LIMB_BITS * i)) & 0xffff;
         }
-        uint256[CTX_LIMBS] memory cx = ctx(pool, c);
+        uint256[CTX_LIMBS] memory contextLimbs = ctx(pool, context);
         for (uint256 i = 0; i < CTX_LIMBS; ++i) {
-            pv[CTX + i] = cx[i];
+            pv[CTX + i] = contextLimbs[i];
         }
-        uint256[SCOPE_LIMBS] memory sc = scope(pool);
+        uint256[SCOPE_LIMBS] memory scopeLimbs = scope(pool);
         for (uint256 i = 0; i < SCOPE_LIMBS; ++i) {
-            pv[SCOPE + i] = sc[i];
+            pv[SCOPE + i] = scopeLimbs[i];
         }
-        pv[REFUND] = s.refund ? 1 : 0;
+        pv[REFUND] = statement.refund ? 1 : 0;
     }
 
-    // ---------------------------------------------------------------- private
+    // --- Digest helpers ---
 
-    function _digest(uint256[N] calldata pv, uint256 at) private pure returns (bytes32 d) {
-        uint256 x;
+    function _digest(uint256[N] calldata pv, uint256 offset) private pure returns (bytes32 digest) {
+        uint256 word;
         for (uint256 i = 0; i < DIGEST; ++i) {
-            x = (x << 32) | pv[at + i];
+            word = (word << 32) | pv[offset + i];
         }
-        d = bytes32(x);
+        digest = bytes32(word);
     }
 
-    function _put(uint256[N] memory pv, uint256 at, bytes32 d) private pure {
-        uint256[DIGEST] memory l = digestLimbs(d);
+    function _put(uint256[N] memory pv, uint256 offset, bytes32 digest) private pure {
+        uint256[DIGEST] memory limbs = digestLimbs(digest);
         for (uint256 i = 0; i < DIGEST; ++i) {
-            pv[at + i] = l[i];
+            pv[offset + i] = limbs[i];
         }
     }
 }

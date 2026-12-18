@@ -60,19 +60,16 @@ import {IMarginAave, IMarginWETH, MarginTypes} from "./MarginTypes.sol";
 import {SealMarginAccount} from "./SealMarginAccount.sol";
 import {IUniswapV3Factory} from "./IMarginSwap.sol";
 
-/// @notice Wallet-funded Aave margin. Never calls the privacy pool or accepts proofs.
-/// @dev Separate immutable account implementation: public/private accounts cannot be mixed.
-/// The controller either sends the transaction itself (empty signature) or signs the EIP-712
-/// `MarginAction` for anyone to submit. EOA and ERC-1271 controllers are supported. A nonzero
-/// relayer fee is paid only to the bound relayer, from pulled funding or released proceeds.
-/// LOOP pulls its WETH margin like REPAY pulls debt; UNLOOP pays released wstETH like CLOSE.
-/// Funding is pulled exactly and passed on in the same call; the adapter grants no allowance.
+/// @notice Execute wallet-funded Aave margin actions for EOA and ERC-1271 controllers.
+/// @dev A controller submits directly or signs an EIP-712 authorization. A fee-bearing action
+/// must come from the named relayer. Each adapter deploys its own account implementation.
+/// The public adapter grants no token allowances and never calls the privacy pool.
 contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
     using SafeERC20 for IERC20;
 
     uint256 private constant SIGNATURE_BYTES = 65;
 
-    /// @notice Deployment identity only; no calls or approvals go to this address.
+    /// @notice Deployment identity only. No calls or approvals go to this address.
     address public immutable POOL;
     /// @notice The Aave V3 pool accounts lend and borrow on.
     IMarginAave public immutable AAVE;
@@ -90,8 +87,7 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
     mapping(IERC20 => uint256) public protocolFees;
     /// @notice Markets (collateral, debt, fee tier) an account has opened.
     mapping(address => mapping(bytes32 => bool)) public markets;
-    /// @notice Token pairs an account has opened, whatever the fee tier. An exit may route through
-    /// any tier of an opened pair, so liquidity leaving one pool cannot trap a position.
+    /// @notice An exit may use any fee tier of an opened pair if the original pool loses liquidity.
     mapping(address => mapping(bytes32 => bool)) public pairs;
 
     /// @notice `target`, a constructor dependency, has no code.
@@ -104,8 +100,7 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
     error SameAsset();
     /// @notice SHIELD and WITHDRAW_PENDING exist only for private settlement.
     error UnsupportedOperation(MarginTypes.Operation operation);
-    /// @notice A private-settlement field is set: a precommitment, minimum shares, recovery hash, payout
-    /// recipient, pending shield or settlement position.
+    /// @notice The action specifies private settlement terms.
     error PrivateFieldSet();
     /// @notice A nonzero relayer fee is payable only to the named relayer, which must submit the action.
     error UnauthorizedRelayer();
@@ -156,42 +151,19 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
     /// @notice The adapter's balances did not end at their start plus the fees it accrued.
     error BalanceMismatch();
 
-    /// @notice A controller's revision advanced.
-    /// @param controller The controller.
-    /// @param revision Its new revision.
     event ControllerRevisionAdvanced(address indexed controller, uint256 revision);
-    /// @notice A closing fee accrued.
-    /// @param asset The collateral token.
-    /// @param amount The fee.
     event ProtocolFeeAccrued(address indexed asset, uint256 amount);
-    /// @notice Accrued closing fees were paid to the fee policy's pool manager.
-    /// @param asset The collateral token.
-    /// @param poolManager The receiver.
-    /// @param amount The amount paid.
     event ProtocolFeesClaimed(address indexed asset, address indexed poolManager, uint256 amount);
-    /// @notice A margin account was created.
-    /// @param account The account.
-    /// @param controller Its controller.
-    /// @param salt The controller's salt.
     event PositionOpened(address indexed account, address indexed controller, bytes32 salt);
-    /// @notice A market was opened on an account.
-    /// @param account The account.
-    /// @param collateral The market's collateral.
-    /// @param debt The market's debt asset.
-    /// @param poolFee The market's Uniswap V3 fee tier.
     event MarketAdded(address indexed account, address collateral, address debt, uint24 poolFee);
-    /// @notice An action ran.
-    /// @param account The account.
-    /// @param operation The `MarginTypes.Operation`.
-    /// @param nonce The action's nonce.
-    /// @param proceeds Collateral the action released, before fees.
+    /// @dev Proceeds are gross collateral released before fees.
     event MarginExecuted(address indexed account, uint8 operation, uint256 nonce, uint256 proceeds);
 
-    /// @param pool The SEAL pool this deployment belongs to; identity only.
+    /// @param pool The SEAL pool identifying this deployment.
     /// @param aave The Aave V3 pool.
     /// @param factory The Uniswap V3 factory.
     /// @param fees The closing-fee policy.
-    /// @param weth Lido staking route for LOOP: WETH and wstETH, or both zero where Lido is absent.
+    /// @param weth WETH for LOOP, or zero together with wstETH to disable staking.
     /// @param wstETH Lido's wstETH, or zero together with `weth`.
     constructor(
         address pool,
@@ -199,6 +171,7 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
         IUniswapV3Factory factory,
         MarginFees fees,
         IMarginWETH weth,
+        // forge-lint: disable-next-line(mixed-case-variable)
         IERC20 wstETH
     ) EIP712("SEAL Public Margin", "1") {
         _requireCode(address(aave));
@@ -211,10 +184,8 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
         IMPLEMENTATION = address(new SealMarginAccount(aave, factory, weth, wstETH));
     }
 
-    /// @notice Pay only accrued closing fees to the immutable fee policy's pool manager.
-    /// @dev Permissionless trigger; unrelated balances stay untouched. A failed transfer rolls back the ledger.
-    /// @param asset Collateral token in which closing fees accrued.
-    /// @return amount Collected token base units; zero when no fees are pending.
+    /// @notice Pay accrued closing fees to the immutable pool manager.
+    /// @dev Anyone may trigger payment. A failed transfer restores the fee balance.
     function claimFees(IERC20 asset) external nonReentrant returns (uint256 amount) {
         amount = protocolFees[asset];
         delete protocolFees[asset];
@@ -223,28 +194,19 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
         emit ProtocolFeesClaimed(address(asset), poolManager, amount);
     }
 
-    /// @notice The account a controller's `salt` creates.
-    /// @param controller The account's controller.
-    /// @param salt The controller's salt.
-    /// @return The account address.
+    /// @notice Predict the clone address for the given controller and salt.
     function accountFor(address controller, bytes32 salt) public view returns (address) {
         return
-            Clones.predictDeterministicAddress(IMPLEMENTATION, keccak256(abi.encode(controller, salt)), address(this));
+            Clones.predictDeterministicAddress(IMPLEMENTATION, MarginTypes.accountSalt(controller, salt), address(this));
     }
 
-    /// @notice EIP-712 digest a controller signs for relayed (gasless) execution.
-    /// @param a The action.
-    /// @return The digest.
+    /// @notice EIP-712 digest for one relayed action.
     function actionHash(MarginTypes.Action calldata a) public view returns (bytes32) {
         return _hashTypedDataV4(MarginTypes.hash(a));
     }
 
-    /// @notice Optional separate creation. Opening a trade can also create its account atomically.
-    /// @param salt The caller's salt; nonzero.
-    /// @param collateral Collateral of the first market.
-    /// @param debt Debt asset of the first market.
-    /// @param poolFee Uniswap V3 fee tier of the first market.
-    /// @return account The new account, controlled by the caller.
+    /// @notice Create an account and register its first market before funding.
+    /// @dev An opening action may also create the account atomically.
     function createAccount(
         bytes32 salt,
         address collateral,
@@ -254,54 +216,47 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
         if (salt == bytes32(0)) revert ZeroSalt();
         if (collateral == debt) revert SameAsset();
         _checkReserves(collateral, debt);
-        account = Clones.cloneDeterministic(IMPLEMENTATION, keccak256(abi.encode(msg.sender, salt)));
-        isAccount[account] = true;
-        SealMarginAccount(account).initialize(msg.sender, IERC20(collateral), IERC20(debt), poolFee);
-        markets[account][keccak256(abi.encode(collateral, debt, poolFee))] = true;
-        pairs[account][keccak256(abi.encode(collateral, debt))] = true;
+        account = _createAccount(msg.sender, salt, collateral, debt, poolFee);
+        (bytes32 market, bytes32 pair) = _marketKeys(collateral, debt, poolFee);
+        markets[account][market] = true;
+        pairs[account][pair] = true;
         emit PositionOpened(account, msg.sender, salt);
         emit MarketAdded(account, collateral, debt, poolFee);
         _advanceController(msg.sender);
     }
 
-    /// @notice Run one action, sent by its controller or signed by it.
-    /// @param a The action.
-    /// @param signature Empty when the controller submits; otherwise the controller's EIP-712 signature.
-    /// @param permitSignature Optional 65-byte EIP-2612 permit for `margin + relayerFee`
-    /// with the action deadline. A failed permit (for example, already used) falls back to allowance.
-    /// @return proceeds Collateral the action released, before fees.
+    /// @notice Execute one authorized action.
+    /// @param signature Controller signature, or empty for a direct submission.
+    /// @param permitSignature Optional EIP-2612 permit for margin plus the relayer fee.
+    /// @return proceeds Gross collateral released before fees.
     function execute(
         MarginTypes.Action calldata a,
         bytes calldata signature,
         bytes calldata permitSignature
     ) external nonReentrant returns (uint256 proceeds) {
-        _validate(a);
-        _authorize(a, signature);
-        _account(a);
-        if (MarginTypes.funded(a.operation)) {
-            proceeds = _executeFunded(a, permitSignature);
+        MarginTypes.Action calldata action = a;
+        _validateAction(action);
+        _authorize(action, signature);
+        _prepareMarket(action);
+        if (MarginTypes.funded(action.operation)) {
+            proceeds = _executeFunded(action, permitSignature);
         } else {
-            if (a.margin != 0) revert UnexpectedMargin();
+            if (action.margin != 0) revert UnexpectedMargin();
             if (permitSignature.length != 0) revert UnexpectedPermit();
-            proceeds = _executeExit(a);
+            proceeds = _executeExit(action);
         }
-        emit MarginExecuted(a.account, uint8(a.operation), a.nonce, proceeds);
-        _advanceController(a.controller);
+        emit MarginExecuted(action.account, uint8(action.operation), action.nonce, proceeds);
+        _advanceController(action.controller);
     }
 
-    /// @notice EIP-712 digest of an ordered `MarginBatch` for relayed execution.
-    /// @param actions The batch, in order.
-    /// @return The digest.
+    /// @notice EIP-712 digest of the ordered actions in a margin batch.
     function batchHash(MarginTypes.Action[] calldata actions) public view returns (bytes32) {
         return _hashTypedDataV4(MarginTypes.hashBatch(actions));
     }
 
-    /// @notice Atomically run several REDUCE/CLOSE actions on one account, for example closing every
-    /// market of a cross-margin account in one transaction. The controller sends it (empty signature)
-    /// or signs the ordered list once. Any failing step reverts the whole batch.
-    /// @param actions The steps, in order, on one account.
-    /// @param signature Empty when the controller submits; otherwise its signature over `batchHash(actions)`.
-    /// @return proceeds Collateral each step released, before fees.
+    /// @notice Atomically REDUCE or CLOSE several markets on a single account.
+    /// @param signature Controller signature over the batch, or empty for a direct submission.
+    /// @return proceeds Gross collateral released by each action, in order.
     function executeBatch(
         MarginTypes.Action[] calldata actions,
         bytes calldata signature
@@ -310,24 +265,15 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
         if (count == 0 || count > MarginTypes.MAX_BATCH_ACTIONS) revert InvalidBatchSize(count);
         address account = actions[0].account;
         address controller = actions[0].controller;
-        if (signature.length == 0) {
-            if (msg.sender != controller) revert Unauthorized();
-        } else if (!_validSignature(controller, batchHash(actions), signature)) {
-            revert InvalidSignature();
-        }
+        _authorizeBatch(actions, controller, signature);
         if (!isAccount[account]) revert UnknownAccount(account);
         proceeds = new uint256[](count);
         for (uint256 i; i < count; ++i) {
-            MarginTypes.Action calldata a = actions[i];
-            if (a.account != account || a.controller != controller) revert BatchAccountMismatch();
-            if (a.operation != MarginTypes.Operation.REDUCE && a.operation != MarginTypes.Operation.CLOSE) {
-                revert BatchOperationNotAllowed(a.operation);
-            }
-            if (a.margin != 0) revert UnexpectedMargin();
-            _validate(a);
-            _account(a);
-            proceeds[i] = _executeExit(a);
-            emit MarginExecuted(account, uint8(a.operation), a.nonce, proceeds[i]);
+            MarginTypes.Action calldata action = actions[i];
+            _validateBatchAction(action, account, controller);
+            _prepareMarket(action);
+            proceeds[i] = _executeExit(action);
+            emit MarginExecuted(account, uint8(action.operation), action.nonce, proceeds[i]);
         }
         _advanceController(controller);
     }
@@ -336,132 +282,67 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
         emit ControllerRevisionAdvanced(controller, ++controllerRevision[controller]);
     }
 
+    // --- Funding and exits ---
+
     /// @dev Funded actions pay no protocol fee. Refund only input received during this action.
     /// REPAY and LOOP use debt as input, so the adapter must also protect its collateral balance.
     function _executeFunded(
-        MarginTypes.Action calldata a,
+        MarginTypes.Action calldata action,
         bytes calldata permitSignature
     ) private returns (uint256 proceeds) {
-        if (a.maxProtocolFee != 0) revert UnexpectedProtocolFee();
-        IERC20 input = IERC20(MarginTypes.input(a));
-        IERC20 collateral = IERC20(a.collateral);
+        if (action.maxProtocolFee != 0) revert UnexpectedProtocolFee();
+        IERC20 input = IERC20(MarginTypes.input(action));
+        IERC20 collateral = IERC20(action.collateral);
         uint256 inputBefore = input.balanceOf(address(this));
-        bool separateCollateral = address(input) != a.collateral;
+        bool separateCollateral = address(input) != action.collateral;
         uint256 collateralBefore;
         if (separateCollateral) collateralBefore = collateral.balanceOf(address(this));
 
-        _fund(a, input, permitSignature);
+        _fund(action, input, permitSignature);
         uint256 fee;
-        (proceeds, fee) = SealMarginAccount(a.account).execute(a, 0);
+        (proceeds, fee) = SealMarginAccount(action.account).execute(action, 0);
         if (fee != 0) revert UnexpectedProtocolFee();
-        _pay(input, a.relayer, a.relayerFee);
-        _pay(input, a.controller, input.balanceOf(address(this)) - inputBefore);
+        _pay(input, action.relayer, action.relayerFee);
+        _pay(input, action.controller, input.balanceOf(address(this)) - inputBefore);
 
         if (input.balanceOf(address(this)) != inputBefore) revert BalanceMismatch();
         if (separateCollateral && collateral.balanceOf(address(this)) != collateralBefore) revert BalanceMismatch();
     }
 
     /// @dev Pulls the funding from the controller and passes exactly the margin to the account.
-    function _fund(MarginTypes.Action calldata a, IERC20 input, bytes calldata permitSignature) private {
-        if (a.margin == 0) revert ZeroMargin();
-        uint256 maxRelayerFee = a.margin / MarginConstants.RELAYER_FEE_DIVISOR;
-        if (a.relayerFee > maxRelayerFee) revert RelayerFeeTooHigh(a.relayerFee, maxRelayerFee);
-        _pull(input, a, a.margin + a.relayerFee, permitSignature);
-        uint256 accountBefore = input.balanceOf(a.account);
-        input.safeTransfer(a.account, a.margin);
-        if (input.balanceOf(a.account) - accountBefore != a.margin) revert InexactMarginTransfer();
+    function _fund(MarginTypes.Action calldata action, IERC20 input, bytes calldata permitSignature) private {
+        if (action.margin == 0) revert ZeroMargin();
+        _checkRelayerFee(action.relayerFee, action.margin);
+        _pull(input, action, action.margin + action.relayerFee, permitSignature);
+        uint256 accountBefore = input.balanceOf(action.account);
+        input.safeTransfer(action.account, action.margin);
+        if (input.balanceOf(action.account) - accountBefore != action.margin) revert InexactMarginTransfer();
     }
 
     /// @dev REDUCE, CLOSE and UNLOOP settle entirely in collateral. Only the accrued protocol fee
     /// may remain above the adapter's starting balance, including after each step of a batch.
-    function _executeExit(MarginTypes.Action calldata a) private returns (uint256 proceeds) {
-        IERC20 collateral = IERC20(a.collateral);
+    function _executeExit(MarginTypes.Action calldata action) private returns (uint256 proceeds) {
+        IERC20 collateral = IERC20(action.collateral);
         uint256 balanceBefore = collateral.balanceOf(address(this));
         uint256 fee;
-        (proceeds, fee) = SealMarginAccount(a.account).execute(a, FEES.publicFeeBps());
+        (proceeds, fee) = SealMarginAccount(action.account).execute(action, FEES.publicFeeBps());
         if (fee != 0) {
             protocolFees[collateral] += fee;
             emit ProtocolFeeAccrued(address(collateral), fee);
         }
-        uint256 maxRelayerFee = proceeds / MarginConstants.RELAYER_FEE_DIVISOR;
-        if (a.relayerFee > maxRelayerFee) revert RelayerFeeTooHigh(a.relayerFee, maxRelayerFee);
-        (bool covered, uint256 required) = MarginTypes.coversExitMinimum(a, proceeds, fee);
+        _checkRelayerFee(action.relayerFee, proceeds);
+        (bool covered, uint256 required) = MarginTypes.coversExitMinimum(action, proceeds, fee);
         if (!covered) revert InsufficientProceeds(proceeds, required);
-        _pay(collateral, a.relayer, a.relayerFee);
-        MarginTypes.payProceeds(collateral, a.controller, proceeds - a.relayerFee - fee, a.minAssetsOut);
+        _pay(collateral, action.relayer, action.relayerFee);
+        MarginTypes.payProceeds(collateral, action.controller, proceeds - action.relayerFee - fee, action.minAssetsOut);
         if (collateral.balanceOf(address(this)) != balanceBefore + fee) revert BalanceMismatch();
     }
 
-    /// @dev Checks every signed field the adapter interprets, before any account call.
-    function _validate(MarginTypes.Action calldata a) private view {
-        if (block.timestamp > a.deadline) revert ActionExpired();
-        if (a.controller == address(0)) revert ZeroController();
-        if (a.collateral == a.debt) revert SameAsset();
-        if (a.operation == MarginTypes.Operation.SHIELD || a.operation == MarginTypes.Operation.WITHDRAW_PENDING) {
-            revert UnsupportedOperation(a.operation);
-        }
-        if (
-            a.pendingShield || a.payoutRecipient != address(0) || a.outputPrecommitment != 0
-                || a.refundPrecommitment != 0 || a.minSharesOut != 0 || a.minRefundShares != 0
-                || a.recoveryHash != bytes32(0) || a.settlementPosition != address(0)
-        ) revert PrivateFieldSet();
-        if (a.relayerFee != 0 && (a.relayer == address(0) || msg.sender != a.relayer)) revert UnauthorizedRelayer();
-        _checkReserves(a.collateral, a.debt);
-    }
-
-    function _checkReserves(address collateral, address debt) private view {
-        if (AAVE.getReserveData(collateral).aTokenAddress == address(0)) revert UnlistedReserve(collateral);
-        if (AAVE.getReserveData(debt).variableDebtTokenAddress == address(0)) revert UnlistedReserve(debt);
-    }
-
-    function _authorize(MarginTypes.Action calldata a, bytes calldata signature) private view {
-        if (signature.length == 0) {
-            if (msg.sender != a.controller) revert Unauthorized();
-        } else if (!_validSignature(a.controller, actionHash(a), signature)) {
-            revert InvalidSignature();
-        }
-    }
-
-    /// @dev ECDSA first, then ERC-1271 for smart-account controllers (same order as OpenZeppelin's
-    /// SignatureChecker, inlined to keep the vendored-library warning allowlist unchanged).
-    function _validSignature(address signer, bytes32 digest, bytes calldata signature) private view returns (bool) {
-        (address recovered, ECDSA.RecoverError failure,) = ECDSA.tryRecover(digest, signature);
-        if (failure == ECDSA.RecoverError.NoError && recovered == signer) return true;
-        if (signer.code.length == 0) return false;
-        (bool ok, bytes memory result) =
-            signer.staticcall(abi.encodeCall(IERC1271.isValidSignature, (digest, signature)));
-        return ok && result.length >= 32 && abi.decode(result, (bytes32)) == bytes32(IERC1271.isValidSignature.selector);
-    }
-
-    /// @dev Creates the account on its first OPEN or LOOP and registers the market an opening names.
-    function _account(MarginTypes.Action calldata a) private {
-        if (!isAccount[a.account]) {
-            if (!MarginTypes.opens(a.operation)) revert UnknownAccount(a.account);
-            if (a.nonce != 0) revert NewAccountNonce();
-            if (a.salt == bytes32(0)) revert ZeroSalt();
-            if (a.account != accountFor(a.controller, a.salt)) revert AccountAddressMismatch();
-            address account = Clones.cloneDeterministic(IMPLEMENTATION, keccak256(abi.encode(a.controller, a.salt)));
-            isAccount[account] = true;
-            SealMarginAccount(account).initialize(a.controller, IERC20(a.collateral), IERC20(a.debt), a.poolFee);
-            emit PositionOpened(account, a.controller, a.salt);
-        } else if (SealMarginAccount(a.account).controller() != a.controller) {
-            revert WrongController();
-        }
-        bytes32 market = keccak256(abi.encode(a.collateral, a.debt, a.poolFee));
-        bytes32 pair = keccak256(abi.encode(a.collateral, a.debt));
-        if (MarginTypes.opens(a.operation) && !markets[a.account][market]) {
-            markets[a.account][market] = true;
-            pairs[a.account][pair] = true;
-            emit MarketAdded(a.account, a.collateral, a.debt, a.poolFee);
-        } else if (!pairs[a.account][pair]) {
-            revert UnknownMarket();
-        }
-    }
-
-    /// @dev Funding always comes from the authorizing controller, never from the submitter.
+    /// @dev Pull funding from the authorizing controller. A permit may have been consumed
+    /// by another transaction, so the allowance check remains authoritative.
     function _pull(
         IERC20 token,
-        MarginTypes.Action calldata a,
+        MarginTypes.Action calldata action,
         uint256 amount,
         bytes calldata permitSignature
     ) private {
@@ -472,19 +353,152 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
             bytes32 r = bytes32(permitSignature[:32]);
             bytes32 s = bytes32(permitSignature[32:64]);
             uint8 v = uint8(permitSignature[64]);
-            // A third party may have submitted this permit already; the allowance check decides.
-            try IERC20Permit(address(token)).permit(a.controller, address(this), amount, a.deadline, v, r, s) {}
+            try IERC20Permit(address(token))
+                .permit(action.controller, address(this), amount, action.deadline, v, r, s) {}
                 catch {}
         }
-        if (token.allowance(a.controller, address(this)) < amount) revert InsufficientAllowance();
-        uint256 beforeBalance = token.balanceOf(address(this));
-        token.safeTransferFrom(a.controller, address(this), amount);
-        uint256 received = token.balanceOf(address(this)) - beforeBalance;
+        if (token.allowance(action.controller, address(this)) < amount) revert InsufficientAllowance();
+        uint256 balanceBefore = token.balanceOf(address(this));
+        token.safeTransferFrom(action.controller, address(this), amount);
+        uint256 received = token.balanceOf(address(this)) - balanceBefore;
         if (received != amount) revert InexactPull(received);
     }
 
     function _pay(IERC20 token, address to, uint256 amount) private {
         if (amount != 0) token.safeTransfer(to, amount);
+    }
+
+    function _checkRelayerFee(uint256 fee, uint256 gross) private pure {
+        uint256 maximum = gross / MarginConstants.RELAYER_FEE_DIVISOR;
+        if (fee > maximum) revert RelayerFeeTooHigh(fee, maximum);
+    }
+
+    // --- Validation and authorization ---
+
+    function _validateBatchAction(
+        MarginTypes.Action calldata action,
+        address account,
+        address controller
+    ) private view {
+        if (action.account != account || action.controller != controller) {
+            revert BatchAccountMismatch();
+        }
+        if (action.operation != MarginTypes.Operation.REDUCE && action.operation != MarginTypes.Operation.CLOSE) {
+            revert BatchOperationNotAllowed(action.operation);
+        }
+        if (action.margin != 0) revert UnexpectedMargin();
+        _validateAction(action);
+    }
+
+    /// @dev Single actions check funding after authorization. Batch exits reject margin first.
+    function _validateAction(MarginTypes.Action calldata action) private view {
+        if (block.timestamp > action.deadline) revert ActionExpired();
+        if (action.controller == address(0)) revert ZeroController();
+        if (action.collateral == action.debt) revert SameAsset();
+        if (
+            action.operation == MarginTypes.Operation.SHIELD
+                || action.operation == MarginTypes.Operation.WITHDRAW_PENDING
+        ) {
+            revert UnsupportedOperation(action.operation);
+        }
+        if (
+            action.pendingShield || action.payoutRecipient != address(0) || action.outputPrecommitment != 0
+                || action.refundPrecommitment != 0 || action.minSharesOut != 0 || action.minRefundShares != 0
+                || action.recoveryHash != bytes32(0) || action.settlementPosition != address(0)
+        ) revert PrivateFieldSet();
+        if (action.relayerFee != 0 && (action.relayer == address(0) || msg.sender != action.relayer)) {
+            revert UnauthorizedRelayer();
+        }
+        _checkReserves(action.collateral, action.debt);
+    }
+
+    function _checkReserves(address collateral, address debt) private view {
+        if (AAVE.getReserveData(collateral).aTokenAddress == address(0)) revert UnlistedReserve(collateral);
+        if (AAVE.getReserveData(debt).variableDebtTokenAddress == address(0)) revert UnlistedReserve(debt);
+    }
+
+    function _authorize(MarginTypes.Action calldata action, bytes calldata signature) private view {
+        if (signature.length == 0) {
+            if (msg.sender != action.controller) revert Unauthorized();
+        } else if (!_validSignature(action.controller, actionHash(action), signature)) {
+            revert InvalidSignature();
+        }
+    }
+
+    function _authorizeBatch(
+        MarginTypes.Action[] calldata actions,
+        address controller,
+        bytes calldata signature
+    ) private view {
+        if (signature.length == 0) {
+            if (msg.sender != controller) revert Unauthorized();
+        } else if (!_validSignature(controller, batchHash(actions), signature)) {
+            revert InvalidSignature();
+        }
+    }
+
+    /// @dev Try ECDSA first. Only a contract signer can fall back to ERC-1271.
+    function _validSignature(address signer, bytes32 digest, bytes calldata signature) private view returns (bool) {
+        (address recovered, ECDSA.RecoverError failure,) = ECDSA.tryRecover(digest, signature);
+        if (failure == ECDSA.RecoverError.NoError && recovered == signer) return true;
+        if (signer.code.length == 0) return false;
+        (bool success, bytes memory result) =
+            signer.staticcall(abi.encodeCall(IERC1271.isValidSignature, (digest, signature)));
+        return
+            success && result.length >= 32
+                && abi.decode(result, (bytes32)) == bytes32(IERC1271.isValidSignature.selector);
+    }
+
+    // --- Accounts and markets ---
+
+    /// @dev Both creation paths initialize the clone before announcing the position.
+    /// The caller records the first market and emits events in the order specific to that path.
+    function _createAccount(
+        address controller,
+        bytes32 salt,
+        address collateral,
+        address debt,
+        uint24 poolFee
+    ) private returns (address account) {
+        account = Clones.cloneDeterministic(IMPLEMENTATION, MarginTypes.accountSalt(controller, salt));
+        isAccount[account] = true;
+        SealMarginAccount(account).initialize(controller, IERC20(collateral), IERC20(debt), poolFee);
+    }
+
+    /// @dev Only OPEN and LOOP may create an account or register a new market.
+    function _prepareMarket(MarginTypes.Action calldata action) private {
+        if (!isAccount[action.account]) {
+            if (!MarginTypes.opens(action.operation)) revert UnknownAccount(action.account);
+            if (action.nonce != 0) revert NewAccountNonce();
+            if (action.salt == bytes32(0)) revert ZeroSalt();
+            if (action.account != accountFor(action.controller, action.salt)) revert AccountAddressMismatch();
+            address account =
+                _createAccount(action.controller, action.salt, action.collateral, action.debt, action.poolFee);
+            emit PositionOpened(account, action.controller, action.salt);
+        } else if (SealMarginAccount(action.account).controller() != action.controller) {
+            revert WrongController();
+        }
+
+        (bytes32 market, bytes32 pair) = _marketKeys(action.collateral, action.debt, action.poolFee);
+        if (MarginTypes.opens(action.operation) && !markets[action.account][market]) {
+            markets[action.account][market] = true;
+            pairs[action.account][pair] = true;
+            emit MarketAdded(action.account, action.collateral, action.debt, action.poolFee);
+        } else if (!pairs[action.account][pair]) {
+            revert UnknownMarket();
+        }
+    }
+
+    /// @dev The market includes the swap fee tier. The pair also authorizes exits through another tier.
+    function _marketKeys(
+        address collateral,
+        address debt,
+        uint24 poolFee
+    ) private pure returns (bytes32 market, bytes32 pair) {
+        // forge-lint: disable-next-line(asm-keccak256)
+        market = keccak256(abi.encode(collateral, debt, poolFee));
+        // forge-lint: disable-next-line(asm-keccak256)
+        pair = keccak256(abi.encode(collateral, debt));
     }
 
     function _requireCode(address target) private view {

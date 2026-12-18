@@ -48,14 +48,12 @@ pragma solidity 0.8.36;
 
 import {SealFeeCaps} from "./SealFeeCaps.sol";
 import {MarginConstants} from "./MarginConstants.sol";
+import {MarginTypes} from "./MarginTypes.sol";
 
-/// @notice Fee policy for margin closes and reductions. Openings and rescue actions have no margin fee.
-/// @dev All rates launch at zero. Decreases apply immediately,
-/// increases need fourteen days' notice, and a new schedule replaces (and restarts) any pending
-/// proposal. Governance cannot exceed 25 bps, change the pool manager or shorten the notice.
+/// @notice Closing rates for private and public margin, in basis points of gross withdrawals.
+/// @dev Both rates start at zero. Each new schedule replaces any pending proposal.
 contract MarginFees {
-    uint256 private constant FEE_DENOMINATOR = MarginConstants.FEE_DENOMINATOR;
-    /// @notice The highest closing rate, in basis points: the protocol-wide 25 bps ceiling.
+    /// @notice The protocol-wide closing fee ceiling in basis points.
     uint256 public constant MAX_FEE_BPS = MarginConstants.MAX_PROTOCOL_FEE_BPS;
     /// @notice Seconds between scheduling an increase and the earliest moment it can apply.
     uint256 public constant DELAY = SealFeeCaps.FEE_INCREASE_DELAY;
@@ -83,21 +81,10 @@ contract MarginFees {
     /// @notice The scheduled rates cannot apply before `readyAt`.
     error FeesNotReady(uint256 readyAt);
 
-    /// @notice An increase was scheduled.
-    /// @param privateBps The scheduled private rate.
-    /// @param publicBps The scheduled public rate.
-    /// @param readyAt When `activateFees` may apply them.
     event FeesScheduled(uint256 privateBps, uint256 publicBps, uint256 readyAt);
-    /// @notice The rates in force changed.
-    /// @param privateBps The private rate now in force.
-    /// @param publicBps The public rate now in force.
     event FeesActivated(uint256 privateBps, uint256 publicBps);
-    /// @notice A scheduled increase was withdrawn.
-    /// @param privateBps The withdrawn private rate.
-    /// @param publicBps The withdrawn public rate.
     event FeesCancelled(uint256 privateBps, uint256 publicBps);
 
-    /// @param poolManager The pool's manager.
     constructor(address poolManager) {
         if (poolManager == address(0)) revert ZeroPoolManager();
         POOL_MANAGER = poolManager;
@@ -108,19 +95,20 @@ contract MarginFees {
         _;
     }
 
-    /// @notice Lower rates take effect now. Any increase waits the full notice period and replaces a pending
-    /// schedule.
-    /// @param privateBps The private rate, in basis points.
-    /// @param publicBps The public rate, in basis points.
+    /// @notice Apply decreases immediately and restart the notice period for increases.
+    /// @dev A mixed change activates the lower rate before scheduling the final pair.
     function scheduleFees(uint256 privateBps, uint256 publicBps) external onlyPoolManager {
         if (privateBps > MAX_FEE_BPS || publicBps > MAX_FEE_BPS) revert FeesAboveMaximum(privateBps, publicBps);
         if (readyAt != 0) _cancel();
-        bool increase = privateBps > privateFeeBps || publicBps > publicFeeBps;
-        bool decrease = privateBps < privateFeeBps || publicBps < publicFeeBps;
+
+        bool hasIncrease = privateBps > privateFeeBps || publicBps > publicFeeBps;
+        bool hasDecrease = privateBps < privateFeeBps || publicBps < publicFeeBps;
         if (privateBps <= privateFeeBps) privateFeeBps = privateBps;
         if (publicBps <= publicFeeBps) publicFeeBps = publicBps;
-        if (decrease || !increase) emit FeesActivated(privateFeeBps, publicFeeBps);
-        if (!increase) return;
+        // An unchanged pair also emits FeesActivated.
+        if (hasDecrease || !hasIncrease) emit FeesActivated(privateFeeBps, publicFeeBps);
+        if (!hasIncrease) return;
+
         pendingPrivateFeeBps = privateBps;
         pendingPublicFeeBps = publicBps;
         readyAt = block.timestamp + DELAY;
@@ -143,14 +131,9 @@ contract MarginFees {
         emit FeesActivated(privateFeeBps, publicFeeBps);
     }
 
-    /// @notice The closing fee on `grossCollateral` at the rate in force.
-    /// @param publicMode Whether to use the public rate.
-    /// @param grossCollateral Collateral a close withdraws.
-    /// @return The fee, rounded down.
+    /// @notice Quote the active closing fee on gross collateral, rounded down.
     function quote(bool publicMode, uint256 grossCollateral) external view returns (uint256) {
-        uint256 bps = publicMode ? publicFeeBps : privateFeeBps;
-        // Floor rounding never exceeds the hard percentage cap, even for dust orders.
-        return grossCollateral / FEE_DENOMINATOR * bps + grossCollateral % FEE_DENOMINATOR * bps / FEE_DENOMINATOR;
+        return MarginTypes.closingFee(grossCollateral, publicMode ? publicFeeBps : privateFeeBps);
     }
 
     function _checkPoolManager() private view {

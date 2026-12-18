@@ -19,7 +19,7 @@ contract ConsolidateVerifierP100THarness is ConsolidateVerifierP100T {
 contract ConsolidateVerifierP100Test is Test {
     uint256 internal constant P = 2_130_706_433;
 
-    ConsolidateVerifierP100THarness v;
+    ConsolidateVerifierP100THarness verifier;
     address data;
     bytes proof;
     uint256[93] pv;
@@ -30,37 +30,37 @@ contract ConsolidateVerifierP100Test is Test {
 
     function setUp() public {
         data = address(new ConsolidateP100TData());
-        v = new ConsolidateVerifierP100THarness(data);
+        verifier = new ConsolidateVerifierP100THarness(data);
         json = vm.readFile("test/fixtures/seal/consolidate-eight-p100t.json");
         (proof, pv) = load(json);
         json2 = vm.readFile("test/fixtures/seal/consolidate-three-p100t.json");
         (proof2, pv2) = load(json2);
     }
 
-    function load(string memory j) internal pure returns (bytes memory p, uint256[93] memory q) {
-        p = vm.parseJsonBytes(j, ".calldata");
-        uint256[] memory a = vm.parseJsonUintArray(j, ".pv");
-        require(a.length == 93, "pv length");
+    function load(string memory fixture) internal pure returns (bytes memory proofBytes, uint256[93] memory values) {
+        proofBytes = vm.parseJsonBytes(fixture, ".calldata");
+        uint256[] memory publicValues = vm.parseJsonUintArray(fixture, ".pv");
+        require(publicValues.length == 93, "pv length");
         for (uint256 i = 0; i < 93; i++) {
-            q[i] = a[i];
+            values[i] = publicValues[i];
         }
     }
 
-    function pack(string memory j, string memory key) internal pure returns (uint256 e) {
-        uint256[] memory c = vm.parseJsonUintArray(j, key);
+    function pack(string memory fixture, string memory key) internal pure returns (uint256 packed) {
+        uint256[] memory coefficients = vm.parseJsonUintArray(fixture, key);
         for (uint256 i = 0; i < 5; i++) {
-            e |= c[i] << (51 * i);
+            packed |= coefficients[i] << (51 * i);
         }
     }
 
-    function stage(bytes memory p, uint256[93] memory q, uint256 s)
+    function stage(bytes memory proofBytes, uint256[93] memory values, uint256 stageIndex)
         internal
         view
         returns (bytes memory out)
     {
-        bool ok;
-        (ok, out) = address(v).staticcall(abi.encodeCall(v.run, (p, q, s)));
-        require(ok, "stage reverted");
+        bool success;
+        (success, out) = address(verifier).staticcall(abi.encodeCall(verifier.run, (proofBytes, values, stageIndex)));
+        require(success, "stage reverted");
     }
 
     function word(bytes memory b, uint256 i) internal pure returns (uint256 w) {
@@ -69,26 +69,27 @@ contract ConsolidateVerifierP100Test is Test {
         }
     }
 
-    function accepts(bytes memory p, uint256[93] memory q) internal view returns (bool) {
-        (bool ok, bytes memory ret) = address(v).staticcall(abi.encodeCall(v.verify, (p, q)));
-        return ok && ret.length == 32 && abi.decode(ret, (bool));
+    function accepts(bytes memory proofBytes, uint256[93] memory values) internal view returns (bool) {
+        (bool success, bytes memory result) =
+            address(verifier).staticcall(abi.encodeCall(verifier.verify, (proofBytes, values)));
+        return success && result.length == 32 && abi.decode(result, (bool));
     }
 
-    function checkTranscript(string memory j, bytes memory p, uint256[93] memory q) internal view {
-        bytes memory out = stage(p, q, 1);
-        assertEq(word(out, 0), pack(j, ".alpha"), "alpha");
-        assertEq(word(out, 1), pack(j, ".zeta"), "zeta");
-        assertEq(word(out, 2), pack(j, ".alphaPcs"), "alphaPcs");
-        assertEq(word(out, 3), pack(j, ".beta0"), "beta0");
-        assertEq(word(out, 4), pack(j, ".beta1"), "beta1");
-        assertEq(word(out, 5), pack(j, ".beta2"), "beta2");
-        assertEq(word(out, 6), pack(j, ".beta3"), "beta3");
+    function checkTranscript(string memory fixture, bytes memory proofBytes, uint256[93] memory values) internal view {
+        bytes memory out = stage(proofBytes, values, 1);
+        assertEq(word(out, 0), pack(fixture, ".alpha"), "alpha");
+        assertEq(word(out, 1), pack(fixture, ".zeta"), "zeta");
+        assertEq(word(out, 2), pack(fixture, ".alphaPcs"), "alphaPcs");
+        assertEq(word(out, 3), pack(fixture, ".beta0"), "beta0");
+        assertEq(word(out, 4), pack(fixture, ".beta1"), "beta1");
+        assertEq(word(out, 5), pack(fixture, ".beta2"), "beta2");
+        assertEq(word(out, 6), pack(fixture, ".beta3"), "beta3");
     }
 
-    function checkConstraints(string memory j, bytes memory p, uint256[93] memory q) internal view {
-        bytes memory out = stage(p, q, 2);
-        assertEq(word(out, 0), pack(j, ".folded"), "folded constraints");
-        assertEq(word(out, 2), pack(j, ".quotient"), "quotient");
+    function checkConstraints(string memory fixture, bytes memory proofBytes, uint256[93] memory values) internal view {
+        bytes memory out = stage(proofBytes, values, 2);
+        assertEq(word(out, 0), pack(fixture, ".folded"), "folded constraints");
+        assertEq(word(out, 2), pack(fixture, ".quotient"), "quotient");
     }
 
     function test_transcript_challenges() public view {
@@ -101,19 +102,19 @@ contract ConsolidateVerifierP100Test is Test {
         checkConstraints(json2, proof2, pv2);
     }
 
-    function report(string memory name, bytes memory p, uint256[93] memory q) internal view {
-        bytes memory cdata = abi.encodeCall(v.verify, (p, q));
-        uint256 g = gasleft();
-        (bool ok,) = address(v).staticcall(cdata);
-        uint256 used = g - gasleft();
-        assertTrue(ok, name);
+    function report(string memory name, bytes memory proofBytes, uint256[93] memory values) internal view {
+        bytes memory encodedCall = abi.encodeCall(verifier.verify, (proofBytes, values));
+        uint256 gasBefore = gasleft();
+        (bool success,) = address(verifier).staticcall(encodedCall);
+        uint256 used = gasBefore - gasleft();
+        assertTrue(success, name);
         uint256 zeros;
-        for (uint256 i = 0; i < cdata.length; i++) {
-            if (cdata[i] == 0) zeros++;
+        for (uint256 i = 0; i < encodedCall.length; i++) {
+            if (encodedCall[i] == 0) zeros++;
         }
-        uint256 tokens = zeros + 4 * (cdata.length - zeros);
+        uint256 tokens = zeros + 4 * (encodedCall.length - zeros);
         console.log(name);
-        console.log("  calldata bytes (ABI-encoded call)", cdata.length, "zero", zeros);
+        console.log("  calldata bytes (ABI-encoded call)", encodedCall.length, "zero", zeros);
         console.log("  verify call gas (incl. call overhead)", used);
         console.log("  EIP-7623 floor 21000 + 10*tokens", 21_000 + 10 * tokens);
         console.log("  standard 21000 + 4*tokens + exec", 21_000 + 4 * tokens + used);
@@ -131,9 +132,9 @@ contract ConsolidateVerifierP100Test is Test {
     /// the transcript only).
     function test_rejects_every_public_value_change() public view {
         for (uint256 i = 0; i < 93; i++) {
-            uint256[93] memory q = pv2;
-            q[i] = (q[i] + 1) % P;
-            assertFalse(accepts(proof2, q), "changed public value accepted");
+            uint256[93] memory values = pv2;
+            values[i] = (values[i] + 1) % P;
+            assertFalse(accepts(proof2, values), "changed public value accepted");
         }
     }
 
@@ -143,10 +144,10 @@ contract ConsolidateVerifierP100Test is Test {
     }
 
     function test_rejects_public_value_out_of_range() public {
-        uint256[93] memory q = pv;
-        q[80] = P;
+        uint256[93] memory values = pv;
+        values[80] = P;
         vm.expectRevert(abi.encodeWithSelector(ConsolidateVerifierP100T.VerifyFailed.selector, 3));
-        v.verify(proof, q);
+        verifier.verify(proof, values);
     }
 
     /// Every byte of the proof is bound (transcript or Merkle hash): any change must revert.
@@ -169,17 +170,17 @@ contract ConsolidateVerifierP100Test is Test {
     }
 
     function test_rejects_length_changes() public {
-        bytes memory shortp = new bytes(proof.length - 32);
-        for (uint256 i = 0; i < shortp.length; i++) {
-            shortp[i] = proof[i];
+        bytes memory truncatedProof = new bytes(proof.length - 32);
+        for (uint256 i = 0; i < truncatedProof.length; i++) {
+            truncatedProof[i] = proof[i];
         }
         vm.expectRevert();
-        v.verify(shortp, pv);
-        bytes memory longp = bytes.concat(proof, new bytes(32));
+        verifier.verify(truncatedProof, pv);
+        bytes memory paddedProof = bytes.concat(proof, new bytes(32));
         vm.expectRevert(abi.encodeWithSelector(ConsolidateVerifierP100T.VerifyFailed.selector, 1));
-        v.verify(longp, pv);
+        verifier.verify(paddedProof, pv);
         vm.expectRevert(abi.encodeWithSelector(ConsolidateVerifierP100T.VerifyFailed.selector, 1));
-        v.verify(new bytes(100), pv);
+        verifier.verify(new bytes(100), pv);
     }
 
     function test_rejects_non_canonical_opened_value() public {
@@ -190,7 +191,7 @@ contract ConsolidateVerifierP100Test is Test {
             bad[96 + i] = bytes1(uint8(x >> (8 * i)));
         }
         vm.expectRevert(abi.encodeWithSelector(ConsolidateVerifierP100T.VerifyFailed.selector, 2));
-        v.verify(bad, pv);
+        verifier.verify(bad, pv);
     }
 
     function test_rejects_wrong_data_contract() public {
@@ -199,8 +200,8 @@ contract ConsolidateVerifierP100Test is Test {
     }
 
     function test_constraint_stage_rejects_bad_input() public {
-        (bool ok,) = v.OOD().call(hex"00");
-        assertFalse(ok);
+        (bool success,) = verifier.OOD().call(hex"00");
+        assertFalse(success);
     }
 }
 
@@ -208,18 +209,19 @@ contract ConsolidateVerifierP100TProfile is ConsolidateVerifierP100Test {
     /// Cumulative gas at the end of each stage: 1 transcript, 2 constraint stage, 3 DEEP setup,
     /// 4 verify (queries, FRI, Merkle).
     function test_profile_stages() public view {
-        bytes memory p = proof;
-        uint256[93] memory q = pv;
-        uint256 prev;
-        for (uint256 s = 1; s <= 4; s++) {
-            bytes memory cdata =
-                s < 4 ? abi.encodeCall(v.run, (p, q, s)) : abi.encodeCall(v.verify, (p, q));
-            uint256 g = gasleft();
-            (bool ok,) = address(v).staticcall(cdata);
-            uint256 used = g - gasleft();
-            require(ok, "stage failed");
-            console.log("stage", s, used, used - prev);
-            prev = used;
+        bytes memory proofBytes = proof;
+        uint256[93] memory values = pv;
+        uint256 previousGas;
+        for (uint256 stageIndex = 1; stageIndex <= 4; stageIndex++) {
+            bytes memory encodedCall = stageIndex < 4
+                ? abi.encodeCall(verifier.run, (proofBytes, values, stageIndex))
+                : abi.encodeCall(verifier.verify, (proofBytes, values));
+            uint256 gasBefore = gasleft();
+            (bool success,) = address(verifier).staticcall(encodedCall);
+            uint256 used = gasBefore - gasleft();
+            require(success, "stage failed");
+            console.log("stage", stageIndex, used, used - previousGas);
+            previousGas = used;
         }
     }
 }

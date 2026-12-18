@@ -46,12 +46,10 @@ pragma solidity 0.8.36;
                             SEAL POOL - Built by Polylog Labs
 */
 
-/// @notice The one ceiling and notice period shared by every SEAL protocol fee.
-/// @dev Swap fills (`SealIntentAdapter`), and margin closes (`MarginFees`, `SealMarginAccount`) share this policy. Every fee launches at zero. Decreases apply at once and
-/// increases wait `FEE_INCREASE_DELAY`. Deposits, withdrawals, transfers and conversions between idle
-/// and Aave positions have no fee parameter at all.
+/// @notice Fee ceiling and minimum notice period for margin fee increases.
+/// @dev The limits match IntentAdapter. Both fee policies start at zero and apply decreases immediately.
 library SealFeeCaps {
-    /// Twenty-five basis points: 0.25%.
+    /// The maximum charge is 0.25% of gross collateral withdrawn.
     uint256 internal constant MAX_PROTOCOL_FEE_BPS = 25;
     uint256 internal constant FEE_INCREASE_DELAY = 14 days;
 }

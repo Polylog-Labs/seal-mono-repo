@@ -28,7 +28,7 @@ contract SealPoolConsolidateRealTest is Test {
     string internal json;
     SealPool internal pool;
     TransactVerifierP100T internal verifier;
-    ConsolidateVerifierP100T internal cverifier;
+    ConsolidateVerifierP100T internal consolidationVerifier;
     MockERC20 internal token;
     address internal hasher;
     address internal relayer;
@@ -44,17 +44,17 @@ contract SealPoolConsolidateRealTest is Test {
         vm.deal(alice, 1);
 
         verifier = new TransactVerifierP100T(address(new TransactP100TData()));
-        cverifier = new ConsolidateVerifierP100T(address(new ConsolidateP100TData()));
+        consolidationVerifier = new ConsolidateVerifierP100T(address(new ConsolidateP100TData()));
         hasher = deployCode("Poseidon1KB16.sol:Poseidon1KB16");
-        address t = vm.parseJsonAddress(json, ".token");
-        deployCodeTo("test/seal/mocks/MockERC20.sol:MockERC20", t);
-        token = MockERC20(t);
+        address asset = vm.parseJsonAddress(json, ".token");
+        deployCodeTo("test/seal/mocks/MockERC20.sol:MockERC20", asset);
+        token = MockERC20(asset);
         address p = vm.parseJsonAddress(json, ".pool");
         // No Aave, WETH or batch root verifier; the consolidation verifier is the sixth.
         deployCodeTo(
             "SealPool.sol:SealPool",
             abi.encode(
-                verifier, hasher, address(0), address(0), address(0), cverifier, address(this)
+                verifier, hasher, address(0), address(0), address(0), consolidationVerifier, address(this)
             ),
             p
         );
@@ -69,32 +69,32 @@ contract SealPoolConsolidateRealTest is Test {
             if (!vm.keyExistsJson(json, k)) break;
             address tk = vm.parseJsonAddress(json, string.concat(k, ".token"));
             uint256 amount = vm.parseJsonUint(json, string.concat(k, ".amount"));
-            (bytes32 cm,) = pool.deposit{ value: tk == address(0) ? amount : 0 }(
+            (bytes32 commitment,) = pool.deposit{ value: tk == address(0) ? amount : 0 }(
                 tk,
                 amount,
                 vm.parseJsonBytes32(json, string.concat(k, ".pre")),
                 vm.parseJsonUint(json, string.concat(k, ".mode")),
                 bytes32(0)
             );
-            assertEq(cm, vm.parseJsonBytes32(json, string.concat(k, ".cm")), "deposit cm");
+            assertEq(commitment, vm.parseJsonBytes32(json, string.concat(k, ".cm")), "deposit cm");
         }
         assertEq(pool.currentRoot(), vm.parseJsonBytes32(json, ".root0"), "root after deposits");
     }
 
-    // ---------------------------------------------------------------- fixture
+    // --- Fixture ---
 
     function consolidateCall() internal view returns (bytes memory) {
         uint256[] memory a = vm.parseJsonUintArray(json, ".consolidate.pv");
         require(a.length == 93, "pv length");
-        uint256[93] memory pv;
+        uint256[93] memory values;
         for (uint256 i = 0; i < 93; ++i) {
-            pv[i] = a[i];
+            values[i] = a[i];
         }
         return abi.encodeCall(
             pool.consolidate,
             (
                 vm.parseJsonBytes(json, ".consolidate.proof"),
-                pv,
+                values,
                 vm.parseJsonAddress(json, ".consolidate.relayer"),
                 vm.parseJsonBytes32(json, ".consolidate.memoHash"),
                 vm.parseJsonBytes32(json, ".consolidate.hint"),
@@ -106,15 +106,15 @@ contract SealPoolConsolidateRealTest is Test {
     function withdrawCall() internal view returns (bytes memory) {
         uint256[] memory a = vm.parseJsonUintArray(json, ".withdraw.pv");
         require(a.length == 76, "pv length");
-        uint256[76] memory pv;
+        uint256[76] memory values;
         for (uint256 i = 0; i < 76; ++i) {
-            pv[i] = a[i];
+            values[i] = a[i];
         }
         return abi.encodeCall(
             pool.transact,
             (
                 vm.parseJsonBytes(json, ".withdraw.proof"),
-                pv,
+                values,
                 vm.parseJsonAddress(json, ".withdraw.recipient"),
                 vm.parseJsonAddress(json, ".withdraw.relayer"),
                 vm.parseJsonUint(json, ".withdraw.fee"),
@@ -126,11 +126,11 @@ contract SealPoolConsolidateRealTest is Test {
         );
     }
 
-    function nf(string memory name, uint256 i) internal view returns (bytes32) {
+    function fixtureNullifier(string memory name, uint256 i) internal view returns (bytes32) {
         return vm.parseJsonBytes32(json, string.concat(".", name, ".nf[", vm.toString(i), "]"));
     }
 
-    // ---------------------------------------------------------------- gas
+    // --- Gas measurements ---
 
     /// `max(21000 + 4·tokens + exec, 21000 + 10·tokens)`.
     function txGas(bytes memory cdata, uint256 exec) internal pure returns (uint256) {
@@ -155,9 +155,9 @@ contract SealPoolConsolidateRealTest is Test {
             address(verifier),
             verifier.OOD(),
             verifier.DATA(),
-            address(cverifier),
-            cverifier.OOD(),
-            cverifier.DATA(),
+            address(consolidationVerifier),
+            consolidationVerifier.OOD(),
+            consolidationVerifier.DATA(),
             hasher,
             address(token),
             alice
@@ -185,7 +185,7 @@ contract SealPoolConsolidateRealTest is Test {
         return run("consolidate (relayed, 3 notes + 5 dummies -> 1)", relayer, consolidateCall());
     }
 
-    // ---------------------------------------------------------------- flows
+    // --- Settlement flows ---
 
     function test_consolidate_then_withdraw_merged_note() public {
         uint256 leaves = pool.nextIndex();
@@ -193,7 +193,7 @@ contract SealPoolConsolidateRealTest is Test {
         doConsolidate();
         assertEq(pool.nextIndex(), leaves + 1, "one leaf");
         for (uint256 i = 0; i < N_IN; ++i) {
-            assertTrue(pool.nullifierSpent(nf("consolidate", i)), "nullifier spent");
+            assertTrue(pool.nullifierSpent(fixtureNullifier("consolidate", i)), "nullifier spent");
         }
         assertEq(pool.currentRoot(), vm.parseJsonBytes32(json, ".root1"), "root after merge");
         assertEq(token.balanceOf(address(pool)), inPool, "nothing leaves the pool");
@@ -223,20 +223,20 @@ contract SealPoolConsolidateRealTest is Test {
         doConsolidate();
         bytes memory c = consolidateCall();
         vm.prank(relayer);
-        (bool ok, bytes memory ret) = address(pool).call(c);
-        assertFalse(ok, "replay");
+        (bool success, bytes memory result) = address(pool).call(c);
+        assertFalse(success, "replay");
         // forge-lint: disable-next-line(unsafe-typecast)
-        assertEq(bytes4(ret), SealPool.AlreadySpent.selector);
+        assertEq(bytes4(result), SealPool.AlreadySpent.selector);
     }
 
     function test_tampered_output_reverts() public {
         pool.commitRoot();
         bytes memory c = consolidateCall();
         // pv[72] (first limb of cmOut) sits at 4 + 32 (proof offset) + 72·32 of the call.
-        uint256 at = 4 + 32 + 72 * 32 + 31;
-        c[at] = bytes1(uint8(c[at]) ^ 1);
+        uint256 outputOffset = 4 + 32 + 72 * 32 + 31;
+        c[outputOffset] = bytes1(uint8(c[outputOffset]) ^ 1);
         vm.prank(relayer);
-        (bool ok,) = address(pool).call(c);
-        assertFalse(ok, "changed output commitment");
+        (bool success,) = address(pool).call(c);
+        assertFalse(success, "changed output commitment");
     }
 }

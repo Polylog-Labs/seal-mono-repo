@@ -7,8 +7,7 @@ import { IntentAdapter, IntentTerms, Intent } from "../../src/contracts/seal/ada
 import { RfqAdapter } from "../../src/contracts/seal/adapters/RfqAdapter.sol";
 import { MockERC20 } from "./mocks/MockERC20.sol";
 
-/// SealPoolBase plus both adapters, a second token (`tokenB`, no Aave reserve) and helpers that
-/// build intents and RFQ legs the way their owners' provers would.
+/// @dev Intent and RFQ fixtures add a second token without an Aave reserve.
 abstract contract AdapterBase is SealPoolBase {
     IntentAdapter internal intents;
     RfqAdapter internal rfq;
@@ -33,8 +32,8 @@ abstract contract AdapterBase is SealPoolBase {
         vm.stopPrank();
     }
 
-    function idle(address t) internal pure returns (uint256) {
-        return idOf(t, 0);
+    function idle(address asset) internal pure returns (uint256) {
+        return idOf(asset, 0);
     }
 
     function depositB(address from, uint256 amount) internal {
@@ -43,74 +42,76 @@ abstract contract AdapterBase is SealPoolBase {
     }
 
     /// Terms with an auction over [now + 100, now + 200] and expiry now + 300.
-    function terms(uint256 sellPos, uint128 sellShares, uint256 buyPos, uint128 start, uint128 end)
-        internal
-        returns (IntentTerms memory t)
-    {
-        t.sellPosition = sellPos;
-        t.sellShares = sellShares;
-        t.buyPosition = buyPos;
-        t.startAmount = start;
-        t.endAmount = end;
-        t.auctionStart = uint64(block.timestamp + 100);
-        t.auctionEnd = uint64(block.timestamp + 200);
-        t.expiresAt = uint64(block.timestamp + 300);
-        t.receivePrecommitment = digest(nonce++);
-        t.nonce = bytes32(nonce++);
+    function terms(
+        uint256 sellPosition,
+        uint128 sellShares,
+        uint256 buyPosition,
+        uint128 startAmount,
+        uint128 endAmount
+    ) internal returns (IntentTerms memory orderTerms) {
+        orderTerms.sellPosition = sellPosition;
+        orderTerms.sellShares = sellShares;
+        orderTerms.buyPosition = buyPosition;
+        orderTerms.startAmount = startAmount;
+        orderTerms.endAmount = endAmount;
+        orderTerms.auctionStart = uint64(block.timestamp + 100);
+        orderTerms.auctionEnd = uint64(block.timestamp + 200);
+        orderTerms.expiresAt = uint64(block.timestamp + 300);
+        orderTerms.receivePrecommitment = digest(nonce++);
+        orderTerms.nonce = bytes32(nonce++);
     }
 
-    /// The owner's proof for `t`: publicOut = sellShares of the sell position, ctx bound to the
-    /// adapter and `intentHash(t)`.
-    function intentOf(IntentTerms memory t) internal returns (Intent memory i) {
-        i.terms = t;
-        i.memoHash = keccak256("intent memo");
-        TransactPV.Ctx memory c = TransactPV.Ctx(
-            address(intents), address(0), 0, intents.intentHash(t), i.memoHash, i.hint, t.expiresAt
+    /// Bind the sale to the adapter and the owner's order terms.
+    function intentOf(IntentTerms memory orderTerms) internal returns (Intent memory order) {
+        order.terms = orderTerms;
+        order.memoHash = keccak256("intent memo");
+        TransactPV.Ctx memory context = TransactPV.Ctx(
+            address(intents),
+            address(0),
+            0,
+            intents.intentHash(orderTerms),
+            order.memoHash,
+            order.hint,
+            orderTerms.expiresAt
         );
-        i.pv = pvOf(stmt(t.sellPosition, t.sellShares), c);
+        order.pv = encodeStatement(newStatement(orderTerms.sellPosition, orderTerms.sellShares), context);
     }
 
-    /// Nullifier `k` of in-memory public values (TransactPV reads calldata only).
-    function nfOf(uint256[76] memory pv, uint256 k) internal pure returns (bytes32 d) {
-        uint256 x;
-        for (uint256 i = 0; i < 8; ++i) {
-            x = (x << 32) | pv[8 + 8 * k + i];
-        }
-        d = bytes32(x);
+    function one(Intent memory order) internal pure returns (Intent[] memory orders) {
+        orders = new Intent[](1);
+        orders[0] = order;
     }
 
-    function one(Intent memory i) internal pure returns (Intent[] memory list) {
-        list = new Intent[](1);
-        list[0] = i;
+    function two(Intent memory firstOrder, Intent memory secondOrder) internal pure returns (Intent[] memory orders) {
+        orders = new Intent[](2);
+        orders[0] = firstOrder;
+        orders[1] = secondOrder;
     }
 
-    function two(Intent memory a, Intent memory b) internal pure returns (Intent[] memory list) {
-        list = new Intent[](2);
-        list[0] = a;
-        list[1] = b;
-    }
+    // --- RFQ ---
 
-    // ------------------------------------------------------------------- RFQ
-
-    /// A leg whose output 0 is `note` (the counterparty's), bound to `tr`'s trade hash.
-    function legOf(bytes32 note, RfqAdapter.Terms memory tr, uint256 id, uint256 fee, address rel)
+    /// Bind the counterparty's payment in output zero to the trade hash.
+    function legOf(bytes32 note, RfqAdapter.Terms memory trade, uint256 id, uint256 fee, address feeRecipient)
         internal
-        returns (RfqAdapter.Leg memory l)
+        returns (RfqAdapter.Leg memory tradeLeg)
     {
-        TransactPV.Statement memory s = stmt(id, fee);
-        s.cmOut[0] = note;
-        l.relayer = rel;
-        l.fee = fee;
-        l.memoHash = keccak256(abi.encode("rfq memo", note));
-        bytes32 h = rfq.tradeHash(tr.makerNote, tr.takerNote, tr.deadline, tr.nonce);
-        l.pv = pvOf(s, TransactPV.Ctx(address(rfq), rel, fee, h, l.memoHash, l.hint, tr.deadline));
+        TransactPV.Statement memory statement = newStatement(id, fee);
+        statement.commitments[0] = note;
+        tradeLeg.relayer = feeRecipient;
+        tradeLeg.fee = fee;
+        tradeLeg.memoHash = keccak256(abi.encode("rfq memo", note));
+        bytes32 tradeHash = rfq.tradeHash(trade.makerNote, trade.takerNote, trade.deadline, trade.nonce);
+        tradeLeg.pv = encodeStatement(
+            statement,
+            TransactPV.Ctx(address(rfq), feeRecipient, fee, tradeHash, tradeLeg.memoHash, tradeLeg.hint, trade.deadline)
+        );
     }
 
-    function tradeTerms() internal returns (RfqAdapter.Terms memory tr) {
-        // The notes the parties computed with pool.noteCommitment from each other's `pre`.
-        tr.makerNote = pool.noteCommitment(idle(address(token)), 20e18, digest(nonce++));
-        tr.takerNote = pool.noteCommitment(idle(address(tokenB)), 10e18, digest(nonce++));
-        tr.deadline = block.timestamp + 600;
-        tr.nonce = bytes32(nonce++);
+    function tradeTerms() internal returns (RfqAdapter.Terms memory trade) {
+        // Each party commits to the counterparty's receive precommitment.
+        trade.makerNote = pool.noteCommitment(idle(address(token)), 20e18, digest(nonce++));
+        trade.takerNote = pool.noteCommitment(idle(address(tokenB)), 10e18, digest(nonce++));
+        trade.deadline = block.timestamp + 600;
+        trade.nonce = bytes32(nonce++);
     }
 }

@@ -109,11 +109,11 @@
         "cid": "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
         "count": 10,
         "bytes": 5657007,
-        "sha256sums": "2d9159e7ff20254d3e337391bb93f67acad901e6a53fc16daae06868ab17edc9",
+        "sha256sums": "e44e66af0988919d750f89097ce90c3e223292699a4369771be19ff417c74114",
         "files": {
           "app-é.js": "872981fae168516bd2bc4b299dd15fe46bd21a4d4145694332376df30ba60cfe",
           "index.html": "fe26c59e91ac8de694b2531dc3bdc1b7faf471d3d7e4e00870af60f5f22897cb",
-          "prover/3d8af0e5d9c9ccb4/manifest.json": "0ea1e8425c303ee10b9d185200a4228f89811381b0d318bb3d7bc82281f55cb1",
+          "prover/3d8af0e5d9c9ccb4/manifest.json": "a192a725b17d0c5b868c24f49d34ba0937d292fc35669dd8347e20d4805e0f2d",
           "prover/3d8af0e5d9c9ccb4/pkg-threads/seal_wasm.js": "06fbd064dc972886c7475e878f91c083c9f91224163c1c0343c8bf7e1738d64d",
           "prover/3d8af0e5d9c9ccb4/pkg-threads/seal_wasm_bg.wasm": "46d5f9dae61a10af3188c866cde1cfe8cc4ad28011f0529f9ddbe9649a92807f",
           "prover/3d8af0e5d9c9ccb4/pkg-threads/snippets/wasm-bindgen-rayon-38edf6e439f6d70d/src/workerHelpers.js": "ed749a26f4e3d2a26f16274b7e18c0606c7b4ec5d9876f799d5c075ff42796e7",
@@ -312,7 +312,7 @@
       ],
       "prover": {
         "path": "prover/3d8af0e5d9c9ccb4/manifest.json",
-        "sha256": "0ea1e8425c303ee10b9d185200a4228f89811381b0d318bb3d7bc82281f55cb1",
+        "sha256": "a192a725b17d0c5b868c24f49d34ba0937d292fc35669dd8347e20d4805e0f2d",
         "files": {
           "prover/3d8af0e5d9c9ccb4/pkg-threads/seal_wasm.js": "06fbd064dc972886c7475e878f91c083c9f91224163c1c0343c8bf7e1738d64d",
           "prover/3d8af0e5d9c9ccb4/pkg-threads/seal_wasm_bg.wasm": "46d5f9dae61a10af3188c866cde1cfe8cc4ad28011f0529f9ddbe9649a92807f",
@@ -328,17 +328,17 @@
       },
       "binaries": []
     },
-    "digest": "fb1cff2ae47cf905b340727430cc4e7e44440f861267fec8301822ca2a24e0bf",
+    "digest": "46db54abbd4af90973bf2205d31f689d9481ff7d618549c70d79873970b6878e",
     "signatures": [
       {
         "signer": "alice",
         "scheme": "eip191",
-        "signature": "0x60967a564b64f85c9fdf758c6dea46b034e27a85b33f780e3fef839a809d52bc26389829b4421e44fb502877a40d2b51dcb4f6ebe79f725c1c24ff2d425a00771b"
+        "signature": "0x4231dc95bbfa331a093648279ae0227460ed77d3358d818da14648cdf1f34e316625c7d794f8f7aee4768c01ff1cbfd4b0b5a1506f7ba1250ba368ed3c7d9b501b"
       },
       {
         "signer": "bob",
         "scheme": "ed25519",
-        "signature": "0e05eff5b6d0755900dc5c48e188cd5b5c8166305696edcbaf257a917619d434574196c1ad47c6fde7c4449fe6cfc9a212ca8b29556fd906fe060997afda2a0f"
+        "signature": "78078c704fa5e7ab99393d1fe189a7963948234a16b0514bf41396c88097c789879adcad20f53ca88ae7bb21a94c02949d541d12dde4fdb42fa1af495b7ba405"
       }
     ]
   },
@@ -346,23 +346,23 @@
     "alice": {
       "signer": "alice",
       "scheme": "eip191",
-      "signature": "0x60967a564b64f85c9fdf758c6dea46b034e27a85b33f780e3fef839a809d52bc26389829b4421e44fb502877a40d2b51dcb4f6ebe79f725c1c24ff2d425a00771b"
+      "signature": "0x4231dc95bbfa331a093648279ae0227460ed77d3358d818da14648cdf1f34e316625c7d794f8f7aee4768c01ff1cbfd4b0b5a1506f7ba1250ba368ed3c7d9b501b"
     },
     "bob": {
       "signer": "bob",
       "scheme": "ed25519",
-      "signature": "0e05eff5b6d0755900dc5c48e188cd5b5c8166305696edcbaf257a917619d434574196c1ad47c6fde7c4449fe6cfc9a212ca8b29556fd906fe060997afda2a0f"
+      "signature": "78078c704fa5e7ab99393d1fe189a7963948234a16b0514bf41396c88097c789879adcad20f53ca88ae7bb21a94c02949d541d12dde4fdb42fa1af495b7ba405"
     },
     "carol": {
       "signer": "carol",
       "scheme": "ed25519",
-      "signature": "PeR9BFY26zrYq4QP9+JjdIa5qFdb2Xx9/+8w1EdOMTgGXpmT+lzcU1AV8NlM2e6hFv3Zz8h+EQtAJXJq2sqPAA=="
+      "signature": "MNfFbtPD49f8w96+1U2MjstdpQv5pcbqDKxU3K+i4ZLAqF8lhsc5zu70TkL+m0gZMqr2ZWkZBkWyzE3aHzZuAg=="
     },
     "mallory": {
       "signer": "mallory",
       "scheme": "ed25519",
-      "signature": "154a76e1f88149f4080b67f0bafa8c73cea3af931e1ed23821778ef743ea20cefae950e107ca67efeba1c30e4573fc7873675335ff7ca21898c9f82c3091a70f"
+      "signature": "cc3832b4300afcb84ede4e4e70dbcdbe6dc768ea4df5bb02a78ac26195e014d313e18b3549a94b64ec70bc05f1c8c8831938ffc24d25dc767bf19cd2c6098800"
     }
   },
-  "message": "seal-release-manifest-v2:fb1cff2ae47cf905b340727430cc4e7e44440f861267fec8301822ca2a24e0bf"
+  "message": "seal-release-manifest-v2:46db54abbd4af90973bf2205d31f689d9481ff7d618549c70d79873970b6878e"
 }

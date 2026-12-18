@@ -46,6 +46,8 @@ pragma solidity 0.8.36;
                             SEAL POOL - Built by Polylog Labs
 */
 
+import {Position} from "../libraries/Position.sol";
+import {TokenCalls} from "../libraries/TokenCalls.sol";
 import {IIntentSolver, IntentFill} from "../routing/IIntentSolver.sol";
 import {SealPool} from "../pool/SealPool.sol";
 import {TransactPV} from "../verifiers/TransactPV.sol";
@@ -54,11 +56,10 @@ interface IERC20Bal {
     function balanceOf(address) external view returns (uint256);
 }
 
-/// A private sell order priced by a Dutch auction. The owner's proof binds every field through
-/// `actionHash = intentHash(terms)`. Positions are SealPool position ids (`token | mode << 160`).
-/// @param sellPosition Position sold; the proof's `publicOut` is exactly `sellShares` of it.
+/// @notice A private Dutch auction order. The proof binds every term through the intent hash.
+/// @param sellPosition Position from which the proof withdraws exactly sellShares.
 /// @param sellShares Number of position shares sold. The tokens paid out depend on the position's mode.
-/// @param buyPosition Position of the owner's new note (its mode picks idle or Aave).
+/// @param buyPosition Idle or Aave position for the owner's new note.
 /// @param startAmount Buy tokens for a fill at or before `auctionStart`.
 /// @param endAmount Minimum amount the owner receives, in the buy token's smallest units.
 /// @param auctionStart When the price starts to fall from `startAmount`.
@@ -79,9 +80,8 @@ struct IntentTerms {
     bytes32 nonce;
 }
 
-/// An order as submitted by a solver. The owner's proof binds the transaction context
-/// `(recipient = this adapter, relayer = 0, fee = 0, actionHash = intentHash(terms),`
-/// `memoHash, hint, expiry = terms.expiresAt)`.
+/// @notice A solver-submitted order. The proof pays this adapter with zero relayer and fee,
+/// binding the intent hash, memo, hint and order expiry.
 /// @param terms The positions, shares to sell, price schedule, expiry, receive precommitment and nonce.
 /// @param proof The owner's zero-knowledge proof authorizing the withdrawal of `sellShares` to this adapter.
 /// @param pv The proof's 76 public values, including the sell position, shares and context hash (SPEC §2.2).
@@ -95,44 +95,30 @@ struct Intent {
     bytes32 hint;
 }
 
-/// @title zkSwaps: limit and market orders on SealPool, filled by any solver
-/// @notice An intent is a transact proof that withdraws `sellShares` of the sell position to this
-/// adapter, bound to the terms. Creating one moves nothing. A fill withdraws the sold tokens to
-/// the solver, optionally calls the solver back, then takes the auction's current price in buy
-/// tokens from the solver and deposits it to the owner's precommitment. A limit order is an
-/// intent with `startAmount == endAmount`. Anyone may fill; nobody can stop fills.
-///
-/// Fill fee (SPEC §4.9): `feeBps` of the owner's credit, rounded down, in the buy token, added to
-/// what the solver pays; the owner's note holds exactly the credit, so a fee change never
-/// invalidates an open intent. At most 25 bps; it starts at 0. The pool's manager sets it: a
-/// decrease applies at once, an increase after 14 days (`activateFee`, anyone). Fees accrue here
-/// per token; anyone may `claimFees`, which pays only the manager.
-///
-/// Cancellation is post-quantum and needs no signature: the owner spends any input note of the
-/// intent's proof in another transaction, which spends its nullifier, so the proof can never
-/// run. A fill is final for the same reason. Outside a fill the adapter holds only accrued fees.
+/// @notice Settle fixed-price or Dutch auction orders against proof-bound sell notes.
+/// @dev Spending any input cancels the intent. Solvers pay the owner's full credit plus
+/// a capped fee, so changing the fee cannot invalidate the proof-bound price schedule (SPEC §4.9).
 contract IntentAdapter {
     /// Domain tag of intent hashes.
     bytes32 public constant INTENT_DOMAIN = keccak256("pq3.intent.dutch");
     /// The fill fee at deployment, in basis points.
     uint16 public constant INITIAL_FEE_BPS = 0;
-    /// The highest fill fee: 25 bps (seal-pool-mono SealFeeCaps.MAX_PROTOCOL_FEE_BPS).
+    /// Maximum fill fee in basis points.
     uint16 public constant MAX_FEE_BPS = 25;
     /// Seconds between scheduling a fee increase and the earliest activation.
     uint256 public constant FEE_INCREASE_DELAY = 14 days;
     uint256 private constant BPS = 10_000;
 
     SealPool public immutable pool;
-    /// The pool's manager, read from the pool at deployment: it alone sets the fee and it
-    /// receives claimed fees.
+    /// Only the manager can set the fee or receive accrued fees.
     address public immutable POOL_MANAGER;
-    /// Fees accrued per buy token (0: ETH) and not yet claimed.
+    /// Unclaimed fees per buy token. Address zero denotes ETH.
     mapping(address => uint256) public accruedFees;
     /// The fee in force, in basis points of the owner's credit (0 to MAX_FEE_BPS).
     uint16 public feeBps = INITIAL_FEE_BPS;
-    /// The scheduled fee; meaningful only while `feeAvailableAt` is nonzero.
+    /// Pending rate, valid only while feeAvailableAt is nonzero.
     uint16 public pendingFeeBps;
-    /// When `pendingFeeBps` may be activated; zero when no increase is scheduled.
+    /// Earliest activation timestamp, or zero if no increase is pending.
     uint64 public feeAvailableAt;
     bool private transient locked;
 
@@ -187,7 +173,7 @@ contract IntentAdapter {
         locked = false;
     }
 
-    /// @param pool_ The pool; its `POOL_MANAGER` becomes this adapter's.
+    /// @param pool_ Pool whose manager controls the fill fee.
     constructor(SealPool pool_) {
         if (address(pool_).code.length == 0) revert NoCode();
         pool = pool_;
@@ -197,69 +183,49 @@ contract IntentAdapter {
     /// Pool payouts of ETH sells, and ETH a solver owes for ETH buys.
     receive() external payable {}
 
-    /// @notice The intent hash: the action hash the owner's proof binds.
-    /// `keccak256(abi.encode(INTENT_DOMAIN, chainId, adapter, terms))`.
+    /// @notice Commit the order terms to this chain and adapter.
     function intentHash(IntentTerms calldata terms) public view returns (bytes32) {
         // forge-lint: disable-next-line(asm-keccak256)
         return keccak256(abi.encode(INTENT_DOMAIN, block.chainid, address(this), terms));
     }
 
-    /// @notice Buy tokens credited to the owner at `time`. Linear decay rounds down in the owner's favour.
+    /// @notice Quote owner credit at the given time. Rounding the decay down favors the owner.
     /// If both timestamps coincide, `startAmount` applies through that second and `endAmount` thereafter.
     function amountAt(IntentTerms calldata t, uint256 time) public pure returns (uint256) {
-        if (time <= t.auctionStart) return t.startAmount;
-        if (time >= t.auctionEnd) return t.endAmount;
-        uint256 decay = uint256(t.startAmount - t.endAmount) * (time - t.auctionStart) / (t.auctionEnd - t.auctionStart);
-        return t.startAmount - decay;
+        IntentTerms calldata terms = t;
+        if (time <= terms.auctionStart) return terms.startAmount;
+        if (time >= terms.auctionEnd) return terms.endAmount;
+        uint256 decay = uint256(terms.startAmount - terms.endAmount) * (time - terms.auctionStart)
+            / (terms.auctionEnd - terms.auctionStart);
+        return terms.startAmount - decay;
     }
 
-    /// @notice What a solver pays for `credit` to the owner, and the fee inside it: `feeBps` of
-    /// the credit, rounded down, so never more than MAX_FEE_BPS of any credit.
+    /// @notice Return the solver's total payment and the fee, rounded down in buy-token units.
     function owed(uint256 credit) public view returns (uint256 buyAmount, uint256 fee) {
-        // credit < 2^128 (an auction amount) and feeBps <= 25: no overflow.
+        // Auction credit fits in 128 bits and the rate cannot exceed 25 bps.
         fee = credit * feeBps / BPS;
         buyAmount = credit + fee;
     }
 
-    /// @notice Read-only admission check for order hubs and solvers: reverts if the intent would
-    /// be rejected now (terms, sell slot, ctx, root, nullifiers, buy position, proof). It cannot
-    /// see what only moving funds shows (such as Aave liquidity); simulate the fill too.
-    /// @return id The intent hash.
-    /// @return credit What a fill in this block pays the owner.
-    /// @return buyAmount What the solver pays for it: `credit` plus the fee.
+    /// @notice Check admission and quote the current fill without transferring funds.
+    /// @dev Reserve liquidity and token delivery are checked only during a fill.
+    /// @return id Hash of the proof-bound order terms.
+    /// @return credit Buy tokens deposited for the owner.
+    /// @return buyAmount Buy tokens owed by the solver, including the fill fee.
     function validate(Intent calldata intent) external view returns (bytes32 id, uint256 credit, uint256 buyAmount) {
-        id = _check(intent);
-        IntentTerms calldata t = intent.terms;
-        uint256[8] memory want =
-            pool.transactCtx(address(this), address(0), 0, id, intent.memoHash, intent.hint, t.expiresAt);
-        for (uint256 i = 0; i < 8; ++i) {
-            if (intent.pv[TransactPV.CTX + i] != want[i]) revert ContextMismatch();
-        }
-        bytes32 root = TransactPV.root(intent.pv);
-        if (!pool.knownRoot(root) && root != pool.currentRoot()) revert UnknownRoot();
-        if (
-            pool.nullifierSpent(TransactPV.nullifier(intent.pv, 0))
-                || pool.nullifierSpent(TransactPV.nullifier(intent.pv, 1))
-        ) revert NullifierSpent();
-        // Reverts on an unknown or disabled mode, or bits above the mode.
-        uint256 buy = t.buyPosition;
-        // The token is the low 160 bits; positionId puts them back, so a mismatch is caught.
-        // forge-lint: disable-next-line(unsafe-typecast)
-        if (pool.positionId(address(uint160(buy)), buy >> 160) != buy || !pool.registered(buy)) {
-            revert BadBuyPosition();
-        }
+        id = _validateTermsAndSale(intent);
+        _validateContext(intent, id);
+        _validateInputs(intent.pv);
+        _validateBuyPosition(intent.terms.buyPosition);
         if (!pool.verifier().verify(intent.proof, intent.pv)) revert InvalidProof();
-        credit = amountAt(t, block.timestamp);
+
+        credit = amountAt(intent.terms, block.timestamp);
         (buyAmount,) = owed(credit);
     }
 
-    /// @notice Fill intents atomically; any failure reverts all of them. Each sold position is
-    /// paid to the caller first; with non-empty `data` the caller then gets `intentCallback`;
-    /// last, each `buyAmount` (credit + fee) is taken from the caller (ERC-20: transferFrom, so
-    /// approve the adapter; ETH: from `msg.value` or ETH sent during the callback, the rest
-    /// refunded), the fee is kept and the credit deposited to the owner's precommitment.
-    /// Opposite intents in one call cross: each side's sold tokens pay the other's buy, and each
-    /// side's fee comes out of what the solver supplies for it.
+    /// @notice Execute all fills atomically and refund any excess ETH to the solver.
+    /// @dev All sales precede the callback and collection of buy tokens so opposing orders
+    /// can fund each other within the same transaction.
     function fill(
         Intent[] calldata intents,
         bytes calldata data
@@ -268,22 +234,20 @@ contract IntentAdapter {
         if (count == 0) revert EmptyFill();
         fills = new IntentFill[](count);
         for (uint256 i = 0; i < count; ++i) {
-            fills[i] = _open(intents[i]);
+            fills[i] = _openFill(intents[i]);
         }
         if (data.length != 0) IIntentSolver(msg.sender).intentCallback(fills, data);
         for (uint256 i = 0; i < count; ++i) {
-            _close(intents[i].terms, fills[i]);
+            _settleFill(intents[i].terms, fills[i]);
         }
-        // ETH left over, less the accrued ETH fees (which stay for `claimFees`).
-        uint256 left = address(this).balance - accruedFees[address(0)];
-        if (left != 0) _pay(address(0), msg.sender, left);
+        uint256 refund = address(this).balance - accruedFees[address(0)];
+        if (refund != 0) _pay(address(0), msg.sender, refund);
     }
 
-    // --------------------------------------------------------------------- fee
+    // --- Fees ---
 
-    /// @notice Set the fill fee (0 to MAX_FEE_BPS bps). Pool manager only. A decrease (or the same
-    /// fee) applies now and cancels a scheduled increase; an increase replaces any scheduled one
-    /// and waits FEE_INCREASE_DELAY. Non-reentrant, so the fee cannot change inside a fill.
+    /// @notice Replace a pending change. Only increases require a delay.
+    /// @dev Only the pool manager may set fees. The lock fixes the fee throughout each fill.
     function setFee(uint16 bps) external nonReentrant {
         if (msg.sender != POOL_MANAGER) revert Unauthorized();
         if (bps > MAX_FEE_BPS) revert FeeAboveMaximum(bps);
@@ -291,27 +255,27 @@ contract IntentAdapter {
         if (bps > feeBps) {
             pendingFeeBps = bps;
             // forge-lint: disable-next-line(unsafe-typecast)
-            uint64 at = uint64(block.timestamp + FEE_INCREASE_DELAY);
-            feeAvailableAt = at;
-            emit FeeScheduled(bps, at);
+            uint64 availableAt = uint64(block.timestamp + FEE_INCREASE_DELAY);
+            feeAvailableAt = availableAt;
+            emit FeeScheduled(bps, availableAt);
         } else {
             feeBps = bps;
             emit FeeChanged(bps);
         }
     }
 
-    /// @notice Apply the scheduled increase once its delay has elapsed. Anyone may call it.
+    /// @notice Activate a scheduled increase after the delay. Anyone may call this function.
     function activateFee() external nonReentrant {
-        uint64 at = feeAvailableAt;
-        if (at == 0) revert NoPendingFee();
-        if (block.timestamp < at) revert FeeNotReady(at);
+        uint64 availableAt = feeAvailableAt;
+        if (availableAt == 0) revert NoPendingFee();
+        if (block.timestamp < availableAt) revert FeeNotReady(availableAt);
         feeAvailableAt = 0;
         uint16 bps = pendingFeeBps;
         feeBps = bps;
         emit FeeChanged(bps);
     }
 
-    /// @notice Pay every accrued fee in `token` (0: ETH) to POOL_MANAGER. Anyone may call it.
+    /// @notice Send all accrued fees in the specified token to the manager.
     function claimFees(address token) external nonReentrant returns (uint256 amount) {
         amount = accruedFees[token];
         accruedFees[token] = 0;
@@ -319,66 +283,115 @@ contract IntentAdapter {
         emit FeesClaimed(token, amount);
     }
 
-    /// Terms shape, expiry, and the proof's public sell slot.
-    function _check(Intent calldata intent) private view returns (bytes32 id) {
-        IntentTerms calldata t = intent.terms;
-        id = intentHash(t);
-        if (block.timestamp > t.expiresAt) revert IntentExpired(id);
-        if (t.sellShares == 0) revert ZeroSellShares();
-        if (t.endAmount == 0) revert ZeroFloor();
-        if (t.startAmount < t.endAmount) revert RisingAuction();
-        if (t.auctionStart > t.auctionEnd) revert AuctionEndsBeforeStart();
-        if (t.auctionEnd > t.expiresAt) revert AuctionOutlastsIntent();
-        if (t.sellPosition == t.buyPosition) revert SamePosition();
-        if (t.receivePrecommitment == bytes32(0)) revert ZeroPrecommitment();
-        if (TransactPV.positionId(intent.pv) != t.sellPosition || TransactPV.publicOut(intent.pv) != t.sellShares) {
+    // --- Admission ---
+
+    /// Admission and execution apply the same sale checks. During a fill, the pool checks
+    /// the remaining spend conditions in transactForAction.
+    function _validateTermsAndSale(Intent calldata intent) private view returns (bytes32 id) {
+        IntentTerms calldata terms = intent.terms;
+        id = intentHash(terms);
+        if (block.timestamp > terms.expiresAt) revert IntentExpired(id);
+        if (terms.sellShares == 0) revert ZeroSellShares();
+        if (terms.endAmount == 0) revert ZeroFloor();
+        if (terms.startAmount < terms.endAmount) revert RisingAuction();
+        if (terms.auctionStart > terms.auctionEnd) revert AuctionEndsBeforeStart();
+        if (terms.auctionEnd > terms.expiresAt) revert AuctionOutlastsIntent();
+        if (terms.sellPosition == terms.buyPosition) revert SamePosition();
+        if (terms.receivePrecommitment == bytes32(0)) revert ZeroPrecommitment();
+        if (
+            TransactPV.positionId(intent.pv) != terms.sellPosition
+                || TransactPV.publicOut(intent.pv) != terms.sellShares
+        ) {
             revert SellMismatch();
         }
     }
 
-    /// Runs the owner's proof (paying the sold tokens here), forwards them to the caller and
-    /// prices the fill at this block.
-    function _open(Intent calldata intent) private returns (IntentFill memory f) {
-        IntentTerms calldata t = intent.terms;
-        f.id = _check(intent);
-        f.sellToken = address(uint160(t.sellPosition));
-        uint256 held = _balance(f.sellToken);
-        pool.transactForAction(intent.proof, intent.pv, address(0), 0, f.id, intent.memoHash, intent.hint, t.expiresAt);
-        f.sellAmount = _balance(f.sellToken) - held;
-        if (f.sellAmount == 0) revert NothingWithdrawn();
-        _pay(f.sellToken, msg.sender, f.sellAmount);
-        f.buyToken = address(uint160(t.buyPosition));
-        f.credit = amountAt(t, block.timestamp);
-        (f.buyAmount,) = owed(f.credit);
+    function _validateContext(Intent calldata intent, bytes32 id) private view {
+        uint256[8] memory expected =
+            pool.transactCtx(address(this), address(0), 0, id, intent.memoHash, intent.hint, intent.terms.expiresAt);
+        if (!TransactPV.ctxMatches(intent.pv, expected)) revert ContextMismatch();
     }
 
-    /// Takes `buyAmount` from the caller, keeps the fee and deposits the credit to the owner's
-    /// note. The fee was priced in `_open`; it cannot change inside a fill (non-reentrant).
-    function _close(IntentTerms calldata t, IntentFill memory f) private {
-        uint256 mode = t.buyPosition >> 160;
-        uint256 fee = f.buyAmount - f.credit;
-        bytes32 cm;
-        uint256 shares;
-        if (f.buyToken == address(0)) {
-            // ETH the caller supplied: the balance less the fees accrued so far.
-            uint256 have = address(this).balance - accruedFees[address(0)];
-            if (have < f.buyAmount) revert Underpaid(have, f.buyAmount);
-            accruedFees[address(0)] += fee;
-            (cm, shares) = pool.deposit{value: f.credit}(address(0), f.credit, t.receivePrecommitment, mode, bytes32(0));
-        } else {
-            uint256 held = IERC20Bal(f.buyToken).balanceOf(address(this));
-            _call(f.buyToken, abi.encodeWithSelector(0x23b872dd, msg.sender, address(this), f.buyAmount));
-            uint256 received = IERC20Bal(f.buyToken).balanceOf(address(this)) - held;
-            if (received != f.buyAmount) revert Underpaid(received, f.buyAmount);
-            accruedFees[f.buyToken] += fee;
-            _approve(f.buyToken, address(pool), f.credit);
-            // The pool pulls exactly `credit`, so the allowance is back to 0.
-            (cm, shares) = pool.deposit(f.buyToken, f.credit, t.receivePrecommitment, mode, bytes32(0));
+    function _validateInputs(uint256[76] calldata values) private view {
+        // Admission may accept the current tree without committing it.
+        bytes32 root = TransactPV.root(values);
+        if (!pool.knownRoot(root) && root != pool.currentRoot()) revert UnknownRoot();
+        if (
+            pool.nullifierSpent(TransactPV.nullifier(values, 0)) || pool.nullifierSpent(TransactPV.nullifier(values, 1))
+        ) {
+            revert NullifierSpent();
         }
-        emit IntentFilled(f.id, msg.sender, t.sellPosition, t.buyPosition, f.sellAmount, f.credit, fee, shares, cm);
     }
 
-    // ---------------------------------------------------------- token calls
+    function _validateBuyPosition(uint256 position) private view {
+        // The pool checks the full mode, including any unexpected high bits, before registration.
+        if (
+            pool.positionId(Position.token(position), Position.mode(position)) != position || !pool.registered(position)
+        ) {
+            revert BadBuyPosition();
+        }
+    }
+
+    // --- Fills ---
+
+    function _openFill(Intent calldata intent) private returns (IntentFill memory fillInfo) {
+        IntentTerms calldata terms = intent.terms;
+        fillInfo.id = _validateTermsAndSale(intent);
+        fillInfo.sellToken = Position.token(terms.sellPosition);
+
+        uint256 balanceBefore = _balance(fillInfo.sellToken);
+        pool.transactForAction(
+            intent.proof, intent.pv, address(0), 0, fillInfo.id, intent.memoHash, intent.hint, terms.expiresAt
+        );
+        fillInfo.sellAmount = _balance(fillInfo.sellToken) - balanceBefore;
+        if (fillInfo.sellAmount == 0) revert NothingWithdrawn();
+        _pay(fillInfo.sellToken, msg.sender, fillInfo.sellAmount);
+
+        fillInfo.buyToken = Position.token(terms.buyPosition);
+        fillInfo.credit = amountAt(terms, block.timestamp);
+        (fillInfo.buyAmount,) = owed(fillInfo.credit);
+    }
+
+    function _settleFill(IntentTerms calldata terms, IntentFill memory fillInfo) private {
+        uint256 mode = Position.mode(terms.buyPosition);
+        uint256 fee = fillInfo.buyAmount - fillInfo.credit;
+        address token = fillInfo.buyToken;
+        uint256 credit = fillInfo.credit;
+        bytes32 commitment;
+        uint256 shares;
+        if (token == address(0)) {
+            // Fees from this and previous fills cannot fund another order.
+            uint256 available = address(this).balance - accruedFees[address(0)];
+            if (available < fillInfo.buyAmount) revert Underpaid(available, fillInfo.buyAmount);
+            accruedFees[address(0)] += fee;
+            (commitment, shares) =
+                pool.deposit{value: credit}(address(0), credit, terms.receivePrecommitment, mode, bytes32(0));
+        } else {
+            _collectBuyTokens(token, fillInfo.buyAmount);
+            accruedFees[token] += fee;
+            // The pool consumes exactly the allowance for the owner's credit.
+            if (!TokenCalls.approve(token, address(pool), credit)) revert TokenCallFailed();
+            (commitment, shares) = pool.deposit(token, credit, terms.receivePrecommitment, mode, bytes32(0));
+        }
+        emit IntentFilled(
+            fillInfo.id,
+            msg.sender,
+            terms.sellPosition,
+            terms.buyPosition,
+            fillInfo.sellAmount,
+            credit,
+            fee,
+            shares,
+            commitment
+        );
+    }
+
+    function _collectBuyTokens(address token, uint256 amount) private {
+        uint256 balanceBefore = IERC20Bal(token).balanceOf(address(this));
+        if (!TokenCalls.transferFrom(token, msg.sender, address(this), amount)) revert TokenCallFailed();
+        uint256 received = IERC20Bal(token).balanceOf(address(this)) - balanceBefore;
+        if (received != amount) revert Underpaid(received, amount);
+    }
 
     function _balance(address token) private view returns (uint256) {
         return token == address(0) ? address(this).balance : IERC20Bal(token).balanceOf(address(this));
@@ -386,30 +399,10 @@ contract IntentAdapter {
 
     function _pay(address token, address to, uint256 amount) private {
         if (token == address(0)) {
-            (bool ok,) = to.call{value: amount}("");
-            if (!ok) revert EthTransferFailed();
-        } else {
-            _call(token, abi.encodeWithSelector(0xa9059cbb, to, amount));
+            (bool success,) = to.call{value: amount}("");
+            if (!success) revert EthTransferFailed();
+        } else if (!TokenCalls.transfer(token, to, amount)) {
+            revert TokenCallFailed();
         }
-    }
-
-    /// approve, first resetting to 0 if needed (USDT), as SealPool._approve.
-    function _approve(address token, address spender, uint256 amount) private {
-        (bool ok, bytes memory ret) = token.call(abi.encodeWithSelector(0x095ea7b3, spender, amount));
-        if (!_tokenCallOk(token, ok, ret)) {
-            _call(token, abi.encodeWithSelector(0x095ea7b3, spender, 0));
-            _call(token, abi.encodeWithSelector(0x095ea7b3, spender, amount));
-        }
-    }
-
-    function _call(address token, bytes memory data) private {
-        (bool ok, bytes memory ret) = token.call(data);
-        if (!_tokenCallOk(token, ok, ret)) revert TokenCallFailed();
-    }
-
-    function _tokenCallOk(address token, bool ok, bytes memory ret) private view returns (bool) {
-        if (!ok) return false;
-        if (ret.length == 0) return token.code.length != 0;
-        return ret.length == 32 && abi.decode(ret, (uint256)) == 1;
     }
 }

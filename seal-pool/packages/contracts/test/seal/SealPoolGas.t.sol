@@ -5,9 +5,7 @@ import { console } from "forge-std/Test.sol";
 import { SealPoolBase } from "./SealPoolBase.sol";
 import { TransactPV } from "../../src/contracts/seal/verifiers/TransactPV.sol";
 
-/// Gas per operation with the mock verifier: pool logic only (no proof verification).
-/// Each figure is warm-pool steady state (not the first deposit of a position), measured
-/// around the external call. Aave figures include the mock Aave pool, not the real one.
+/// @dev Measure each external call with warm positions, a mock verifier and mock Aave.
 contract SealPoolGasTest is SealPoolBase {
     function setUp() public override {
         super.setUp();
@@ -30,42 +28,42 @@ contract SealPoolGasTest is SealPoolBase {
         uint256 fee,
         bool commit
     ) internal {
-        TransactPV.Statement memory s = stmt(id, out);
+        TransactPV.Statement memory statement = newStatement(id, out);
         if (!commit) {
             depositEth(bob, 0.1 ether);
-            s.root = pool.currentRoot();
+            statement.root = pool.currentRoot();
         }
-        TransactPV.Ctx memory c = ctxOf(to, relayer, fee);
-        uint256[76] memory pv = pvOf(s, c);
-        uint256 g = gasleft();
-        send(pv, c);
-        g -= gasleft();
-        console.log(label, g);
+        TransactPV.Ctx memory context = spendContext(to, relayer, fee);
+        uint256[76] memory values = encodeStatement(statement, context);
+        uint256 gasUsed = gasleft();
+        send(values, context);
+        gasUsed -= gasleft();
+        console.log(label, gasUsed);
     }
 
     function test_gas_profile() public {
-        uint256 g;
+        uint256 gasBefore;
         vm.startPrank(alice);
-        g = gasleft();
+        gasBefore = gasleft();
         pool.deposit{ value: 0.1 ether }(address(0), 0.1 ether, digest(100), 0, bytes32(0));
-        console.log("deposit ETH idle            ", g - gasleft());
-        g = gasleft();
+        console.log("deposit ETH idle            ", gasBefore - gasleft());
+        gasBefore = gasleft();
         pool.deposit(address(token), 1e18, digest(101), 0, bytes32(0));
-        console.log("deposit ERC-20 idle         ", g - gasleft());
-        g = gasleft();
+        console.log("deposit ERC-20 idle         ", gasBefore - gasleft());
+        gasBefore = gasleft();
         pool.deposit(address(token), 1e18, digest(102), 1, bytes32(0));
-        console.log("deposit ERC-20 Aave (mock)  ", g - gasleft());
+        console.log("deposit ERC-20 Aave (mock)  ", gasBefore - gasleft());
         vm.stopPrank();
 
-        bytes32 pre = digest(103);
-        g = gasleft();
-        pool.noteCommitment(0, 1e18, pre);
-        console.log("  of which: note commitment ", g - gasleft());
+        bytes32 precommitment = digest(103);
+        gasBefore = gasleft();
+        pool.noteCommitment(0, 1e18, precommitment);
+        console.log("  of which: note commitment ", gasBefore - gasleft());
 
         depositEth(alice, 0.1 ether);
-        g = gasleft();
+        gasBefore = gasleft();
         pool.commitRoot();
-        console.log("commitRoot                  ", g - gasleft());
+        console.log("commitRoot                  ", gasBefore - gasleft());
 
         _measureTransact("transact: transfer         ", 0, 0, address(0), 0, true);
         _measureTransact("transact: withdraw ETH     ", 0, 0.1 ether, recipient, 0.001 ether, true);

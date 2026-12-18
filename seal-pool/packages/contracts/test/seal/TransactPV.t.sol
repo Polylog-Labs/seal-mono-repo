@@ -37,7 +37,7 @@ contract TransactPVTest is Test {
     /// relayer 0xcc.., fee 12345, actionHash 0, memoHash 0x5a.., expiry 1,700,000,000.
     function test_ctx_matches_rust() public {
         vm.chainId(31_337);
-        TransactPV.Ctx memory c = TransactPV.Ctx(
+        TransactPV.Ctx memory context = TransactPV.Ctx(
             _rep(0xbb),
             _rep(0xcc),
             12_345,
@@ -46,7 +46,7 @@ contract TransactPVTest is Test {
             bytes32(0),
             1_700_000_000
         );
-        uint256[8] memory l = TransactPV.ctx(_rep(0xaa), c);
+        uint256[8] memory limbs = TransactPV.ctx(_rep(0xaa), context);
         uint32[8] memory want = [
             uint32(479_077_109),
             978_772_987,
@@ -58,7 +58,7 @@ contract TransactPVTest is Test {
             821_846_603
         ];
         for (uint256 i = 0; i < 8; ++i) {
-            assertEq(l[i], want[i]);
+            assertEq(limbs[i], want[i]);
         }
     }
 
@@ -78,53 +78,53 @@ contract TransactPVTest is Test {
         public
         view
     {
-        TransactPV.Statement memory s;
-        s.root = _digest(seed ^ 9);
-        s.nf[0] = _digest(seed ^ 1);
-        s.nf[1] = _digest(seed ^ 2);
-        s.cmOut[0] = _digest(seed ^ 3);
-        s.cmOut[1] = _digest(seed ^ 4);
+        TransactPV.Statement memory statement;
+        statement.root = _digest(seed ^ 9);
+        statement.nullifiers[0] = _digest(seed ^ 1);
+        statement.nullifiers[1] = _digest(seed ^ 2);
+        statement.commitments[0] = _digest(seed ^ 3);
+        statement.commitments[1] = _digest(seed ^ 4);
         uint256 id = uint256(token) | ((aave ? 1 : 0) << 160);
-        s.pubPositionId = out == 0 ? 0 : id;
-        s.publicOut = out;
-        TransactPV.Ctx memory c = TransactPV.Ctx(
+        statement.pubPositionId = out == 0 ? 0 : id;
+        statement.publicOut = out;
+        TransactPV.Ctx memory context = TransactPV.Ctx(
             address(1), address(2), 3, bytes32(0), bytes32(uint256(4)), bytes32(0), 5
         );
-        uint256[76] memory pv = TransactPV.encode(s, address(this), c);
+        uint256[76] memory values = TransactPV.encode(statement, address(this), context);
         for (uint256 m = 0; m < 6; ++m) {
-            assertLt(pv[40 + m], 1 << 27);
+            assertLt(values[40 + m], 1 << 27);
         }
         (
             bytes32 root,
-            bytes32 nf0,
-            bytes32 nf1,
-            bytes32 cm0,
-            bytes32 cm1,
+            bytes32 firstNullifier,
+            bytes32 secondNullifier,
+            bytes32 payment,
+            bytes32 change,
             uint256 gotId,
             uint256 gotOut
-        ) = r.read(pv);
-        assertEq(root, s.root);
-        assertEq(nf0, s.nf[0]);
-        assertEq(nf1, s.nf[1]);
-        assertEq(cm0, s.cmOut[0]);
-        assertEq(cm1, s.cmOut[1]);
-        assertEq(gotId, s.pubPositionId);
+        ) = r.read(values);
+        assertEq(root, statement.root);
+        assertEq(firstNullifier, statement.nullifiers[0]);
+        assertEq(secondNullifier, statement.nullifiers[1]);
+        assertEq(payment, statement.commitments[0]);
+        assertEq(change, statement.commitments[1]);
+        assertEq(gotId, statement.pubPositionId);
         assertEq(gotOut, out);
     }
 
     function test_limb_bounds() public {
-        uint256[76] memory pv;
-        pv[54 + 7] = 1 << 16;
+        uint256[76] memory values;
+        values[54 + 7] = 1 << 16;
         vm.expectRevert(abi.encodeWithSelector(TransactPV.NonCanonicalLimb.selector, 61));
-        r.read(pv);
-        pv[54 + 7] = 0;
-        pv[48 + 5] = 1 << 27;
+        r.read(values);
+        values[54 + 7] = 0;
+        values[48 + 5] = 1 << 27;
         vm.expectRevert(abi.encodeWithSelector(TransactPV.NonCanonicalLimb.selector, 53));
-        r.read(pv);
-        pv[48 + 5] = 0;
-        pv[75] = TransactPV.P;
+        r.read(values);
+        values[48 + 5] = 0;
+        values[75] = TransactPV.P;
         vm.expectRevert(abi.encodeWithSelector(TransactPV.NonCanonicalValue.selector, 75));
-        r.read(pv);
+        r.read(values);
     }
 
     function test_share_digest() public pure {

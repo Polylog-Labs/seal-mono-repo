@@ -33,6 +33,7 @@ contract AavePayoutForkTest is Test {
     IAaveV3 internal constant MARKET = IAaveV3(0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2);
     uint256 internal constant ID = uint256(uint160(address(USDC))) | (1 << 160);
     uint256 internal constant RAY = 1e27;
+    bytes32 internal constant BATCH_TAG = "seal/batch";
     SealPool internal pool;
     ScaledUsdc internal receipt;
     address internal recipient = makeAddr("USDC recipient");
@@ -73,20 +74,22 @@ contract AavePayoutForkTest is Test {
     }
 
     function payout(bool batch, uint256 fee) internal returns (uint256 gasUsed) {
-        TransactPV.Statement memory s;
-        s.root = root;
-        s.publicOut = supply / 3;
-        s.pubPositionId = ID;
-        s.nf = [bytes32(uint256(2)), bytes32(uint256(3))];
-        s.cmOut = [bytes32(uint256(4)), bytes32(uint256(5)), bytes32(uint256(6))];
-        TransactPV.Ctx memory c = TransactPV.Ctx(
-            recipient, relay, fee, batch ? bytes32("seal/batch") : bytes32(0),
+        TransactPV.Statement memory statement;
+        statement.root = root;
+        statement.publicOut = supply / 3;
+        statement.pubPositionId = ID;
+        statement.nullifiers = [bytes32(uint256(2)), bytes32(uint256(3))];
+        statement.commitments = [bytes32(uint256(4)), bytes32(uint256(5)), bytes32(uint256(6))];
+        TransactPV.Ctx memory context = TransactPV.Ctx(
+            recipient, relay, fee, batch ? BATCH_TAG : bytes32(0),
             bytes32(uint256(7)), bytes32(uint256(8)), block.timestamp + 1 hours
         );
         uint256[76][] memory rows = new uint256[76][](1);
-        rows[0] = TransactPV.encode(s, address(pool), c);
+        rows[0] = TransactPV.encode(statement, address(pool), context);
         SealPool.BatchSlot[] memory slots = new SealPool.BatchSlot[](1);
-        slots[0] = SealPool.BatchSlot(c.recipient, c.relayer, c.fee, c.memoHash, c.hint, c.expiry);
+        slots[0] = SealPool.BatchSlot(
+            context.recipient, context.relayer, context.fee, context.memoHash, context.hint, context.expiry
+        );
         // Measure the same external calls and starting state on both revisions.
         CoolAccounts cold = CoolAccounts(address(vm));
         cold.cool(address(pool));
@@ -94,8 +97,14 @@ contract AavePayoutForkTest is Test {
         cold.cool(address(receipt));
         cold.cool(address(MARKET));
         uint256 start = gasleft();
-        if (batch) pool.settleVerified(bytes32(uint256(9)), rows, slots);
-        else pool.transact(hex"", rows[0], recipient, relay, fee, c.actionHash, c.memoHash, c.hint, c.expiry);
+        if (batch) {
+            pool.settleVerified(bytes32(uint256(9)), rows, slots);
+        } else {
+            pool.transact(
+                hex"", rows[0], recipient, relay, fee, context.actionHash,
+                context.memoHash, context.hint, context.expiry
+            );
+        }
         gasUsed = start - gasleft();
     }
 

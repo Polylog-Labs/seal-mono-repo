@@ -51,18 +51,18 @@ contract PoolAccountingInvariantTest is SealPoolBase {
         if (available == 0) return;
         uint256 amount = bound(seed, 1, available);
         vm.warp(vm.getBlockTimestamp() + 1);
-        TransactPV.Statement memory spend = stmt(erc20 ? tokenPosition : 0, amount);
+        TransactPV.Statement memory spend = newStatement(erc20 ? tokenPosition : 0, amount);
         if (rootTimes[spend.root] == 0) {
             roots.push(spend.root);
             rootTimes[spend.root] = vm.getBlockTimestamp();
         }
         address destination = !erc20 && defer ? address(payee) : recipient;
-        TransactPV.Ctx memory context = ctxOf(destination, relayer, 0);
-        assertFalse(pool.nullifierSpent(spend.nf[0]));
-        assertFalse(pool.nullifierSpent(spend.nf[1]));
-        send(pvOf(spend, context), context);
-        spent.push(spend.nf[0]);
-        spent.push(spend.nf[1]);
+        TransactPV.Ctx memory context = spendContext(destination, relayer, 0);
+        assertFalse(pool.nullifierSpent(spend.nullifiers[0]));
+        assertFalse(pool.nullifierSpent(spend.nullifiers[1]));
+        send(encodeStatement(spend, context), context);
+        spent.push(spend.nullifiers[0]);
+        spent.push(spend.nullifiers[1]);
         if (erc20) {
             tokenShares -= amount;
         } else {
@@ -157,15 +157,15 @@ contract AaveCustodyInvariantTest is SealPoolBase {
 
     function actRejectPausedWithdrawal() external {
         if (shares == 0 || shares * (assets() + 1) / (shares + 1e6) == 0) return;
-        TransactPV.Statement memory spend = stmt(position, shares);
-        TransactPV.Ctx memory context = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(spend, context);
+        TransactPV.Statement memory spend = newStatement(position, shares);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 0);
+        uint256[76] memory values = encodeStatement(spend, context);
         uint256 leaves = pool.nextIndex();
         aave.setPaused(true);
         vm.expectRevert();
-        send(pv, context);
+        send(values, context);
         aave.setPaused(false);
-        assertFalse(pool.nullifierSpent(spend.nf[0]));
+        assertFalse(pool.nullifierSpent(spend.nullifiers[0]));
         assertEq(pool.nextIndex(), leaves);
     }
 

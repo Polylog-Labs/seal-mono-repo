@@ -1,11 +1,11 @@
-            // ---------------------------------------------------------------- failures (shared fragment, templates/field.yul)
+            // --- Failures (shared fragment, templates/field.yul) ---
             function fail(code) {
                 mstore(0, shl(224, ERR_SELECTOR))
                 mstore(4, code)
                 revert(0, 36)
             }
 
-            // ---------------------------------------------------------------- bytes
+            // --- Bytes ---
             function bswap32(x) -> y {
                 y := or(or(shl(24, and(x, 0xff)), shl(8, and(x, 0xff00))), or(and(shr(8, x), 0xff00), shr(24, x)))
             }
@@ -29,7 +29,7 @@
                 v := shr(224, mload(add(add(M_DATA, off), shl(2, i))))
             }
 
-            // ---------------------------------------------------------------- base field
+            // --- Base field ---
             function finv(x) -> y {
                 if iszero(x) { fail(10) }
                 y := 1
@@ -41,7 +41,7 @@
                 }
             }
 
-            // ---------------------------------------------------------------- extension field
+            // --- Extension field ---
             // Lane masks/constants (51-bit lanes at 0, 51, 102, 153, 204).
             // L1  = 1 in every lane;  PL = P in every lane;  K32 = 2^32 - P in every lane.
             function ef_red(s) -> r {
@@ -128,7 +128,7 @@
                 let n := and(ef_mul(a, r), 0x7ffffffffffff)
                 r := ef_mulb(r, finv(n))
             }
-            // ---------------------------------------------------------------- calldata decoding
+            // --- Calldata decoding ---
             // Montgomery little-endian extension element at calldata o -> canonical packed.
             function rd_ef(o) -> e {
                 let w := bswapw(calldataload(o))

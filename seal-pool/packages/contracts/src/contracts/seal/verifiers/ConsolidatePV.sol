@@ -3,9 +3,9 @@ pragma solidity ^0.8.28;
 
 import {TransactPV} from "./TransactPV.sol";
 
-/// @title The public values of a ConsolidateAir<8, 1> proof (docs/SPEC.md §6.2)
-/// @notice The one place that knows the consolidation layout; the ctx encoding is TransactPV's
-/// (the same ten words, with recipient = fee = actionHash = 0).
+/// @title Consolidation public values
+/// @notice Decode eight inputs and one output (SPEC §6.2). The transaction context fixes
+/// the recipient, fee and action hash to zero.
 ///
 /// | Offset | Values     |                                     |
 /// |--------|------------|-------------------------------------|
@@ -47,8 +47,7 @@ library ConsolidatePV {
         return _digest(pv, CM_OUT);
     }
 
-    /// The ctx limbs of a consolidation submitted to `pool` on this chain: TransactPV's
-    /// encoding with recipient = 0, fee = 0 and actionHash = 0 (SPEC §6.2).
+    /// Consolidation uses the transaction context with zero recipient, fee and action hash (SPEC §6.2).
     function ctx(
         address pool,
         address relayer,
@@ -59,7 +58,7 @@ library ConsolidatePV {
         return TransactPV.ctx(pool, TransactPV.Ctx(address(0), relayer, 0, bytes32(0), memoHash, hint, expiry));
     }
 
-    /// True iff `pv`'s ctx limbs are those of `ctx(pool, relayer, memoHash, hint, expiry)`.
+    /// Match the consolidation context against the proof.
     function ctxMatches(
         uint256[N] calldata pv,
         address pool,
@@ -68,27 +67,27 @@ library ConsolidatePV {
         bytes32 hint,
         uint256 expiry
     ) internal view returns (bool) {
-        uint256[8] memory want = ctx(pool, relayer, memoHash, hint, expiry);
+        uint256[8] memory expected = ctx(pool, relayer, memoHash, hint, expiry);
         for (uint256 i = 0; i < 8; ++i) {
-            if (pv[CTX + i] != want[i]) return false;
+            if (pv[CTX + i] != expected[i]) return false;
         }
         return true;
     }
 
-    /// True iff `pv`'s scope limbs are this chain's and `pool`'s (SPEC §1.6).
+    /// Match the pool and chain scope used by individual spends (SPEC §1.6).
     function scopeMatches(uint256[N] calldata pv, address pool) internal view returns (bool) {
-        uint256[5] memory want = TransactPV.scope(pool);
+        uint256[5] memory expected = TransactPV.scope(pool);
         for (uint256 i = 0; i < TransactPV.SCOPE_LIMBS; ++i) {
-            if (pv[SCOPE + i] != want[i]) return false;
+            if (pv[SCOPE + i] != expected[i]) return false;
         }
         return true;
     }
 
-    function _digest(uint256[N] calldata pv, uint256 at) private pure returns (bytes32 d) {
-        uint256 x;
+    function _digest(uint256[N] calldata pv, uint256 offset) private pure returns (bytes32 digest) {
+        uint256 word;
         for (uint256 i = 0; i < DIGEST; ++i) {
-            x = (x << 32) | pv[at + i];
+            word = (word << 32) | pv[offset + i];
         }
-        d = bytes32(x);
+        digest = bytes32(word);
     }
 }

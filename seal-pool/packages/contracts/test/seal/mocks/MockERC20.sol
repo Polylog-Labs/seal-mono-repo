@@ -28,8 +28,8 @@ contract MockERC20 {
     }
 
     function transferFrom(address from, address to, uint256 amount) external returns (bool) {
-        uint256 a = allowance[from][msg.sender];
-        if (a != type(uint256).max) allowance[from][msg.sender] = a - amount;
+        uint256 approved = allowance[from][msg.sender];
+        if (approved != type(uint256).max) allowance[from][msg.sender] = approved - amount;
         _move(from, to, amount);
         return true;
     }
@@ -90,8 +90,8 @@ contract MockWETH is MockERC20 {
         balanceOf[msg.sender] -= amount;
         totalSupply -= amount;
         emit Transfer(msg.sender, address(0), amount);
-        (bool ok,) = msg.sender.call{ value: amount }("");
-        require(ok, "eth");
+        (bool success,) = msg.sender.call{ value: amount }("");
+        require(success, "eth");
     }
 }
 
@@ -128,11 +128,11 @@ contract MockPermitERC20 is MockERC20 {
         bytes32 s
     ) external {
         require(block.timestamp <= deadline, "permit expired");
-        bytes32 h = keccak256(
+        bytes32 structHash = keccak256(
             abi.encode(PERMIT_TYPEHASH, owner, spender, value, nonces[owner]++, deadline)
         );
         address signer =
-            ecrecover(keccak256(abi.encodePacked("\x19\x01", DOMAIN_SEPARATOR(), h)), v, r, s);
+            ecrecover(keccak256(abi.encodePacked("\x19\x01", DOMAIN_SEPARATOR(), structHash)), v, r, s);
         require(signer != address(0) && signer == owner, "permit signer");
         allowance[owner][spender] = value;
         emit Approval(owner, spender, value);

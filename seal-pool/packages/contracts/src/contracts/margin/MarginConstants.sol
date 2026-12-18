@@ -51,11 +51,10 @@ import {SealFeeCaps} from "./SealFeeCaps.sol";
 /// @dev Shared fee units and immutable ceilings for margin accounts and both adapters.
 library MarginConstants {
     uint256 internal constant FEE_DENOMINATOR = 10_000;
-    /// @dev The protocol-wide ceiling: 25 bps, at most 0.25% of the collateral a close withdraws.
+    /// @dev Applies to gross collateral withdrawn, before swaps and relayer fees.
     uint256 internal constant MAX_PROTOCOL_FEE_BPS = SealFeeCaps.MAX_PROTOCOL_FEE_BPS;
 
-    /// @dev Relayer fees are capped at one tenth of funding or gross proceeds (10%).
-    /// Division preserves floor rounding without multiplying a potentially full-width amount.
+    /// @dev Divide funding or gross proceeds by ten to cap the relayer fee without overflow.
     uint256 internal constant RELAYER_FEE_DIVISOR = 10;
     uint256 internal constant MAX_RELAYER_FEE_BPS = FEE_DENOMINATOR / RELAYER_FEE_DIVISOR;
 }

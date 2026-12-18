@@ -30,7 +30,7 @@ contract IntentAdapterOrdersTest is AdapterBase {
 
     /// The public values two proofs share (other than the pool's own fields: root, the sold
     /// position and amount, the adapter as recipient), as a count of equal 8-limb fields.
-    function sharedFields(Intent memory a, Intent memory b) internal pure returns (uint256 n) {
+    function sharedFields(Intent memory firstOrder, Intent memory secondOrder) internal pure returns (uint256 n) {
         // Nullifiers (8..23), output commitments (24..47) and ctx (CTX..CTX+7).
         uint256[3] memory starts = [uint256(8), 24, TransactPV.CTX];
         uint256[3] memory counts = [uint256(2), 3, 1];
@@ -38,8 +38,8 @@ contract IntentAdapterOrdersTest is AdapterBase {
             for (uint256 k = 0; k < counts[g]; ++k) {
                 bool same = true;
                 for (uint256 i = 0; i < 8; ++i) {
-                    uint256 at = starts[g] + 8 * k + i;
-                    if (a.pv[at] != b.pv[at]) same = false;
+                    uint256 offset = starts[g] + 8 * k + i;
+                    if (firstOrder.pv[offset] != secondOrder.pv[offset]) same = false;
                 }
                 if (same) ++n;
             }
@@ -68,17 +68,17 @@ contract IntentAdapterOrdersTest is AdapterBase {
         token.mint(solver, 20e18);
         vm.prank(solver);
         intents.fill(one(filled), "");
-        assertTrue(pool.nullifierSpent(nfOf(filled.pv, 0)));
+        assertTrue(pool.nullifierSpent(nullifierAt(filled.pv, 0)));
         assertEq(pool.totalShares(buyA), 20e18);
         // The other two are untouched and still valid.
         intents.validate(cancelled);
         intents.validate(expiring);
 
         // 2. Cancel one by spending its input note in a plain transfer.
-        TransactPV.Statement memory s = stmt(0, 0);
-        s.nf[0] = nfOf(cancelled.pv, 0);
-        TransactPV.Ctx memory c = ctxOf(address(0), address(0), 0);
-        send(pvOf(s, c), c);
+        TransactPV.Statement memory statement = newStatement(0, 0);
+        statement.nullifiers[0] = nullifierAt(cancelled.pv, 0);
+        TransactPV.Ctx memory context = spendContext(address(0), address(0), 0);
+        send(encodeStatement(statement, context), context);
         vm.expectRevert(IntentAdapter.NullifierSpent.selector);
         intents.validate(cancelled);
         token.mint(solver, 21e18);
@@ -96,79 +96,81 @@ contract IntentAdapterOrdersTest is AdapterBase {
         vm.prank(solver);
         vm.expectRevert(abi.encodeWithSelector(IntentAdapter.IntentExpired.selector, ids[2]));
         intents.fill(one(expiring), "");
-        assertFalse(pool.nullifierSpent(nfOf(expiring.pv, 0)));
-        assertFalse(pool.nullifierSpent(nfOf(expiring.pv, 1)));
+        assertFalse(pool.nullifierSpent(nullifierAt(expiring.pv, 0)));
+        assertFalse(pool.nullifierSpent(nullifierAt(expiring.pv, 1)));
         assertEq(pool.totalShares(sellB), 20e18);
         assertEq(tokenB.balanceOf(solver), 10e18);
     }
 
     function test_two_orders_filled_in_one_call() public {
-        Intent memory a = order(20e18);
-        Intent memory b = order(25e18);
+        Intent memory firstOrder = order(20e18);
+        Intent memory secondOrder = order(25e18);
         token.mint(solver, 45e18);
         vm.prank(solver);
-        intents.fill(two(a, b), "");
+        intents.fill(two(firstOrder, secondOrder), "");
         assertEq(tokenB.balanceOf(solver), 20e18);
         assertEq(token.balanceOf(solver), 0);
         assertEq(pool.totalShares(buyA), 45e18);
         assertEq(pool.totalShares(sellB), 10e18);
-        assertTrue(pool.nullifierSpent(nfOf(a.pv, 0)) && pool.nullifierSpent(nfOf(b.pv, 0)));
+        assertTrue(
+            pool.nullifierSpent(nullifierAt(firstOrder.pv, 0)) && pool.nullifierSpent(nullifierAt(secondOrder.pv, 0))
+        );
     }
 
     /// Two intents over the same note: the first fill spends it, so the second can never run.
     function test_orders_sharing_a_note_fill_once() public {
-        Intent memory a = order(20e18);
-        Intent memory b = order(20e18);
-        b.pv = sameInput(b, a);
+        Intent memory firstOrder = order(20e18);
+        Intent memory secondOrder = order(20e18);
+        secondOrder.pv = sameInput(secondOrder, firstOrder);
         token.mint(solver, 40e18);
         vm.prank(solver);
-        intents.fill(one(a), "");
+        intents.fill(one(firstOrder), "");
         vm.expectRevert(IntentAdapter.NullifierSpent.selector);
-        intents.validate(b);
+        intents.validate(secondOrder);
         vm.prank(solver);
         vm.expectRevert(SealPool.AlreadySpent.selector);
-        intents.fill(one(b), "");
+        intents.fill(one(secondOrder), "");
         assertEq(pool.totalShares(buyA), 20e18);
         assertEq(tokenB.balanceOf(solver), 10e18);
     }
 
     /// The same, submitted together: the whole call reverts and neither order is filled.
     function test_orders_sharing_a_note_in_one_call_revert() public {
-        Intent memory a = order(20e18);
-        Intent memory b = order(20e18);
-        b.pv = sameInput(b, a);
+        Intent memory firstOrder = order(20e18);
+        Intent memory secondOrder = order(20e18);
+        secondOrder.pv = sameInput(secondOrder, firstOrder);
         token.mint(solver, 40e18);
         vm.prank(solver);
         vm.expectRevert(SealPool.AlreadySpent.selector);
-        intents.fill(two(a, b), "");
-        assertFalse(pool.nullifierSpent(nfOf(a.pv, 0)));
+        intents.fill(two(firstOrder, secondOrder), "");
+        assertFalse(pool.nullifierSpent(nullifierAt(firstOrder.pv, 0)));
         assertEq(tokenB.balanceOf(solver), 0);
     }
 
     /// `b`'s public values re-proved over `a`'s first input note (its nullifier 0).
-    function sameInput(Intent memory b, Intent memory a)
+    function sameInput(Intent memory secondOrder, Intent memory firstOrder)
         internal
         view
         returns (uint256[76] memory)
     {
-        TransactPV.Statement memory s;
-        s.root = pool.currentRoot();
-        s.nf[0] = nfOf(a.pv, 0);
-        s.nf[1] = nfOf(b.pv, 1);
-        s.cmOut[0] = digest(uint256(keccak256(abi.encode(b.terms.nonce, 0))));
-        s.cmOut[1] = digest(uint256(keccak256(abi.encode(b.terms.nonce, 1))));
-        s.cmOut[2] = digest(uint256(keccak256(abi.encode(b.terms.nonce, 2))));
-        s.pubPositionId = sellB;
-        s.publicOut = b.terms.sellShares;
-        TransactPV.Ctx memory c = TransactPV.Ctx(
+        TransactPV.Statement memory statement;
+        statement.root = pool.currentRoot();
+        statement.nullifiers[0] = nullifierAt(firstOrder.pv, 0);
+        statement.nullifiers[1] = nullifierAt(secondOrder.pv, 1);
+        statement.commitments[0] = digest(uint256(keccak256(abi.encode(secondOrder.terms.nonce, 0))));
+        statement.commitments[1] = digest(uint256(keccak256(abi.encode(secondOrder.terms.nonce, 1))));
+        statement.commitments[2] = digest(uint256(keccak256(abi.encode(secondOrder.terms.nonce, 2))));
+        statement.pubPositionId = sellB;
+        statement.publicOut = secondOrder.terms.sellShares;
+        TransactPV.Ctx memory context = TransactPV.Ctx(
             address(intents),
             address(0),
             0,
-            intents.intentHash(b.terms),
-            b.memoHash,
-            b.hint,
-            b.terms.expiresAt
+            intents.intentHash(secondOrder.terms),
+            secondOrder.memoHash,
+            secondOrder.hint,
+            secondOrder.terms.expiresAt
         );
-        return pvOf(s, c);
+        return encodeStatement(statement, context);
     }
 }
