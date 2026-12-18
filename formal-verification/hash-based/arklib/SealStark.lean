@@ -7,6 +7,7 @@ import SealStark.InputCommitment
 import SealStark.InputPath
 import SealStark.PathNullifier
 import SealStark.InputSlot
+import SealStark.CheckedSpends
 import SealStark.TransactSettlement
 import SealStark.TraceMask
 import SealStark.ShareGates

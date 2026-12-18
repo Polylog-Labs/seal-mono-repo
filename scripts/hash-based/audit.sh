@@ -93,8 +93,12 @@ while IFS= read -r line; do
   # Match each review annotation to its vetted file and function.
   case "$file:$fn:$line" in
     crates/seal-core/src/evm/shape.rs:of:*"audit-p3: shape only"*|\
-    crates/seal-agg/src/cfg.rs:set_fri_private_data:*"audit-p3: verification only"*|\
-    crates/seal-agg/src/evm/model.rs:pairwise_fold_matches_lagrange_fold:*"audit-p3: verification only"*) continue ;;
+    crates/seal-agg/src/cfg.rs:set_fri_private_data:*"audit-p3: verification only"*) continue ;;
+    crates/seal-agg/src/evm/model.rs:opening_fold_matches_horner_for_all_remainders:*"StdRng::seed_from_u64(2); // audit-p3: verification only (test vectors)"|\
+    crates/seal-agg/src/evm/model.rs:pairwise_fold_matches_lagrange_fold:*"StdRng::seed_from_u64(1); // audit-p3: verification only (test vectors)")
+      # Both deterministic vectors start their respective Rust unit tests.
+      if [[ $(sed -n "$((n - 2))p" "$file") == '    #[test]' &&
+            $(sed -n "$((n - 1))p" "$file") == "    fn $fn() {" ]]; then continue; fi ;;
   esac
   if [ "$file" = "crates/seal-stark-cli/src/fixture.rs" ] && printf '%s' "$fn" | grep -qxE "$allowed_fixture"; then continue; fi
   if [ "$file" = "crates/seal-stark-cli/src/verifier.rs" ] && printf '%s' "$fn" | grep -qxE "$allowed_verifier"; then continue; fi
