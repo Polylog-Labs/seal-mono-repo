@@ -9,9 +9,10 @@ import {
 } from "react";
 import { ArrowUpRight } from "lucide-react";
 import type { Signer } from "ethers";
-import type { DepositAddress } from "@seal-pool/sdk";
+import { positionOf, type DepositAddress } from "@seal-pool/sdk";
 import type { PoolPosition } from "../types";
 import { depositGate } from "../account-root";
+import { contractError } from "../contract-errors";
 import { DepositRescue } from "./DepositRescue";
 import { RelayerDownNotice } from "./RelayerDownNotice";
 import { CopyButton } from "./CopyButton";
@@ -416,7 +417,7 @@ export function depositNetwork(config: Config) {
     : "wallet";
 }
 
-/** The position a deposit address pays into: idle, where the asset has one. */
+/** Prefer idle. For an Aave-only asset the gate explains how to deposit from a wallet. */
 export function depositAddressPosition(config: Config, symbol: string) {
   const positions = config.walletDeployment!.positions.filter(
     (p) => p.symbol === symbol,
@@ -436,7 +437,7 @@ export function ExchangeDepositAddress({
 }: {
   address: string;
   config: Config;
-  position: Pick<PoolPosition, "symbol" | "mode">;
+  position: Pick<PoolPosition, "symbol">;
   /** What the relayer is doing with this address. */
   children?: ReactNode;
   recovery?: ReactNode;
@@ -482,11 +483,6 @@ export function ExchangeDepositAddress({
               {...sentence}
             />
           )}
-        </p>
-      )}
-      {canSend && position.mode !== "idle" && (
-        <p className="fine-print">
-          {t("Your assets will earn variable Aave yield.")}
         </p>
       )}
       {children}
@@ -613,17 +609,16 @@ export function DepositFromExchange({
     }
   }, [onSwept, sweeps]);
   const token = tokenName(position);
-  /** The asset's other positions: an address issued for one before can still receive funds. */
+  // Earlier factories may have issued addresses for other positions of the same asset.
+  const unsupported = useRef(new Set<string>());
   const others = useMemo(
     () =>
-      config.chainId === 1
-        ? [] // Its factory takes idle positions only.
-        : (config.walletDeployment?.positions ?? []).filter(
-            (p) =>
-              p.symbol === position.symbol &&
-              p.id !== position.id &&
-              exchangeDepositFees(p),
-          ),
+      (config.walletDeployment?.positions ?? []).filter(
+        (p) =>
+          p.symbol === position.symbol &&
+          p.id !== position.id &&
+          exchangeDepositFees(p),
+      ),
     [config, position],
   );
 
@@ -663,6 +658,7 @@ export function DepositFromExchange({
             vault,
             of,
             exchangeDepositFees(of)!,
+            of.id === position.id ? "issue" : "recover",
           );
           derivers.current.set(key, derive);
           void derive.catch(() => derivers.current.delete(key));
@@ -740,6 +736,7 @@ export function DepositFromExchange({
       );
       const elsewhere = await Promise.all(
         others.map(async (other) => {
+          if (unsupported.current.has(other.id)) return [];
           try {
             const { waiting } = await findExchangeDepositAddress({
               derive: await deriver(other),
@@ -751,8 +748,11 @@ export function DepositFromExchange({
               waiting.map((state) => state.address.index),
             );
             return waiting;
-          } catch {
-            return []; // The next poll asks again.
+          } catch (error) {
+            // A factory's mode policy is immutable. Retry transient RPC failures.
+            if (contractError(error)?.name === "IdlePositionRequired")
+              unsupported.current.add(other.id);
+            return [];
           }
         }),
       );
@@ -1084,6 +1084,8 @@ export function DepositFromExchange({
         <div className="exchange-deposit-waiting">
           {waiting.map((state) => {
             const view = sweeps[state.address.address];
+            const idle =
+              positionOf(state.address.terms.position).mode === "idle";
             return (
               <div
                 key={state.address.address}
@@ -1103,7 +1105,7 @@ export function DepositFromExchange({
                 {/* The relayer sweeps it, but didn't answer: a wallet can, or it later. */}
                 {!sweeper && !signer && <RelayerDownNotice />}
                 <div className="exchange-deposit-actions">
-                  {sweeper && !view && (
+                  {idle && sweeper && !view && (
                     <button
                       type="button"
                       className="button secondary"

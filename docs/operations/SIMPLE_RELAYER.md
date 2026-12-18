@@ -339,8 +339,10 @@ sponsorship is disabled.
 
 ## Deposit addresses
 
-Register the address terms with `POST /relay/deposit-addresses`. The service derives the
-address using its configured factory and watches it for funding. Read its status from
+Register the address terms with `POST /relay/deposit-addresses`. New registrations require
+a listed idle position on every chain. The service derives the address using its configured
+factory and watches it for funding. Existing watches on older factories retain their original
+terms and still require a successful quote from that factory. Read the status from
 `GET /relay/deposit-addresses/{address}`. A service with sweeping disabled returns
 `deposit_sweeps_off`.
 

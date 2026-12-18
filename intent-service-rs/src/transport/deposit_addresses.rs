@@ -227,10 +227,7 @@ pub async fn register(
             Refusal::Invalid.message(),
         );
     };
-    let checked = match terms.checked().and_then(|checked| {
-        terms.token(&api.config)?;
-        Ok(checked)
-    }) {
+    let checked = match terms.for_registration(&api.config) {
         Ok(checked) => checked,
         Err(refusal) => {
             return error(

@@ -29,6 +29,8 @@ import {
   deriveDepositAddress,
   encodeDepositQuote,
   encodeDepositSweep,
+  positionOf,
+  recoverDepositAddress,
   type DepositAddress,
   type DepositAddressFees,
 } from "@seal-pool/sdk";
@@ -57,7 +59,7 @@ export type ExchangeDepositGate =
   | { kind: "token"; token: string; takes: string[] };
 
 export function exchangeDepositGate(
-  config: Pick<Config, "chainName" | "chainId"> & {
+  config: Pick<Config, "chainName"> & {
     walletDeployment?: {
       depositAddresses?: string;
       positions: readonly ExchangePosition[];
@@ -67,15 +69,13 @@ export function exchangeDepositGate(
 ): ExchangeDepositGate {
   if (!config.walletDeployment?.depositAddresses)
     return { kind: "no-factory", network: config.chainName };
+  if (position.mode !== "idle") return { kind: "custody" };
   const fees = exchangeDepositFees(position);
-  const canIssue = (p: ExchangePosition) =>
-    config.chainId !== 1 || p.mode === "idle";
-  if (!canIssue(position)) return { kind: "custody" };
   if (fees) return { kind: "ready", fees };
   const takes = [
     ...new Set(
       config.walletDeployment.positions
-        .filter((p) => canIssue(p) && exchangeDepositFees(p))
+        .filter((p) => p.mode === "idle" && exchangeDepositFees(p))
         .map((p) => tokenName(p)),
     ),
   ];
@@ -88,7 +88,7 @@ export function exchangeDepositGateText(
 ) {
   if (gate.kind === "custody")
     return t(
-      "Ethereum deposit addresses require idle custody. To fund an Aave position, deposit directly from your wallet.",
+      "Deposit addresses require idle custody. To fund an Aave position, deposit directly from your wallet.",
     );
   if (gate.kind === "no-factory")
     return t(
@@ -323,6 +323,7 @@ export async function exchangeDepositDeriver(
   vault: Pick<AccountVault, "keys">,
   position: PoolPosition,
   fees: DepositAddressFees,
+  purpose: "issue" | "recover",
 ) {
   const factory = config.walletDeployment?.depositAddresses;
   if (!factory)
@@ -334,12 +335,14 @@ export async function exchangeDepositDeriver(
     );
   const words = phraseFromEntropy(entropy);
   const [root, helpers] = await Promise.all([rootKeysOf(vault), loadHelpers()]);
+  const derive =
+    purpose === "recover" ? recoverDepositAddress : deriveDepositAddress;
   // Each address is derived once: a poll reads the same few again and again.
   const derived = new Map<number, DepositAddress>();
   return async (index: number): Promise<DepositAddress> => {
     let address = derived.get(index);
     if (!address) {
-      address = deriveDepositAddress({
+      address = derive({
         helpers,
         words,
         depositKey: root.depositAddressKey,
@@ -712,6 +715,8 @@ export function depositSweepRegistration(
   address: Pick<DepositAddress, "terms">,
 ) {
   const terms = address.terms;
+  if (positionOf(terms.position).mode !== "idle")
+    throw new DepositSweepRefused("unsupported_position");
   return {
     terms: {
       position: terms.position,

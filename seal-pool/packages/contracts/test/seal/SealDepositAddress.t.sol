@@ -33,7 +33,7 @@ contract ReenteringToken is MockERC20 {
 contract NoEth { }
 
 /// Deposit addresses over the mock-verifier pool: the CREATE2 formula, term checks, sweeps of
-/// ERC-20 and ETH into idle and Aave notes, the fee caps, and the rescuer's EIP-712 rescue.
+/// ERC-20 and ETH into idle notes, the fee caps, and the rescuer's EIP-712 rescue.
 contract SealDepositAddressTest is SealPoolBase {
     uint256 internal constant N =
         0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
@@ -171,7 +171,7 @@ contract SealDepositAddressTest is SealPoolBase {
                 rescuer: depositTerms.rescuer
             });
         }
-        v[0].position = idOf(address(token), 1);
+        v[0].position = idOf(address(stray), 0);
         v[5].hint = keccak256("another hint");
         v[1].precommitment = digest(nonce++);
         v[2].maxFee = depositTerms.maxFee + 1;
@@ -222,16 +222,33 @@ contract SealDepositAddressTest is SealPoolBase {
         depositTerms = termsOf(address(weth), 1);
         vm.expectRevert(SealPool.BadMode.selector);
         factory.addressOf(depositTerms);
-        // On Ethereum mainnet, idle positions only.
-        depositTerms = termsOf(address(token), 1);
-        factory.addressOf(depositTerms);
-        vm.chainId(1);
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                SealDepositAddressFactory.IdlePositionRequired.selector, depositTerms.position
-            )
-        );
-        factory.addressOf(depositTerms);
+    }
+
+    function testFuzz_only_idle_positions_on_any_chain(uint64 chainId) public {
+        vm.chainId(chainId);
+        factory = new SealDepositAddressFactory(pool);
+        for (uint256 i; i < 2; ++i) {
+            address asset = i == 0 ? address(token) : address(0);
+            DepositTerms memory idle = termsOf(asset, 0);
+            assertEq(factory.argsOf(idle), abi.encode(idle));
+            assertTrue(factory.addressOf(idle) != address(0));
+
+            DepositTerms memory earning = termsOf(asset, 1);
+            assertTrue(pool.registered(earning.position));
+            bytes memory reason = abi.encodeWithSelector(
+                SealDepositAddressFactory.IdlePositionRequired.selector, earning.position
+            );
+            vm.expectRevert(reason);
+            factory.argsOf(earning);
+            vm.expectRevert(reason);
+            factory.addressOf(earning);
+            vm.expectRevert(reason);
+            factory.quote(earning);
+            vm.expectRevert(reason);
+            factory.sweep(earning, 0);
+            vm.expectRevert(reason);
+            factory.rescue(earning, rescueOf(address(stray), recipient, 0, 0), "");
+        }
     }
 
     function test_constructor_needs_code() public {
@@ -266,14 +283,15 @@ contract SealDepositAddressTest is SealPoolBase {
         assertEq(pool.totalShares(depositTerms.position), 109e18);
     }
 
-    function test_aave_position() public {
-        DepositTerms memory depositTerms = termsOf(address(token), 1);
+    function test_idle_sweep_succeeds_if_aave_pauses_after_funding() public {
+        DepositTerms memory depositTerms = termsOf(address(token), 0);
         address account = factory.addressOf(depositTerms);
         pay(account, 100e18);
-        uint256 expect = pool.previewDeposit(address(token), 1, 99.5e18);
+        aave.setPaused(true);
         (,,, uint256 shares) = sweep(depositTerms, 0.5e18);
-        assertEq(shares, expect);
-        assertEq(aToken.balanceOf(address(pool)), 99.5e18);
+        assertEq(shares, 99.5e18);
+        assertEq(token.balanceOf(address(pool)), shares);
+        assertEq(token.balanceOf(account), 0);
     }
 
     function test_eth_before_and_after_deployment() public {
@@ -291,11 +309,6 @@ contract SealDepositAddressTest is SealPoolBase {
         payEth(account, 2 ether);
         sweep(depositTerms, 0);
         assertEq(address(pool).balance, 2.99 ether);
-        // ETH into Aave (wrapped by the pool).
-        DepositTerms memory a = termsOf(address(0), 1);
-        payEth(factory.addressOf(a), 1 ether);
-        sweep(a, 0);
-        assertEq(aWeth.balanceOf(address(pool)), 1 ether);
     }
 
     function test_deployed_token_address_refuses_eth() public {
@@ -596,20 +609,15 @@ contract SealDepositAddressTest is SealPoolBase {
 
     // --- Gas measurements ---
 
-    /// First sweep (deploys the address) and a later one, ERC-20 idle and Aave, ETH idle; and a
-    /// rescue. Mock Aave; warm pool positions and factory; each address is new (cold). Mean of 8
-    /// runs (leaf inserts vary).
+    /// First sweep (deploys the address), repeat sweep and rescue. Warm pool positions and
+    /// factory, cold addresses. Three leaves per run rotate each flow through the tree positions.
     function test_gas_deposit_addresses() public {
         depositToken(bob, 1e18, 0);
-        depositToken(bob, 1e18, 1);
         depositEth(bob, 0.1 ether);
-        uint256[6] memory sum;
+        uint256[4] memory sum;
         // Run 0 warms the factory and implementation and is not counted.
         for (uint256 r = 0; r < 9; ++r) {
             if (r == 1) delete sum;
-            // A fifth leaf per run rotates each flow through the tree positions (a leaf insert
-            // costs one compression per subtree it completes).
-            depositToken(bob, 1e18, 0);
             DepositTerms memory depositTerms = termsOf(address(token), 0);
             address account = factory.addressOf(depositTerms);
             pay(account, 100e18);
@@ -622,18 +630,12 @@ contract SealDepositAddressTest is SealPoolBase {
             gasBefore = gasleft();
             factory.sweep(depositTerms, 1e18);
             sum[1] += gasBefore - gasleft();
-            depositTerms = termsOf(address(token), 1);
-            pay(factory.addressOf(depositTerms), 100e18);
-            vm.prank(sweeper);
-            gasBefore = gasleft();
-            factory.sweep(depositTerms, 1e18);
-            sum[2] += gasBefore - gasleft();
             depositTerms = termsOf(address(0), 0);
             payEth(factory.addressOf(depositTerms), 0.1 ether);
             vm.prank(sweeper);
             gasBefore = gasleft();
             factory.sweep(depositTerms, 0.001 ether);
-            sum[3] += gasBefore - gasleft();
+            sum[2] += gasBefore - gasleft();
             depositTerms = termsOf(address(token), 0);
             account = factory.addressOf(depositTerms);
             vm.prank(exchange);
@@ -643,12 +645,11 @@ contract SealDepositAddressTest is SealPoolBase {
             vm.prank(sweeper);
             gasBefore = gasleft();
             factory.rescue(depositTerms, otherRequest, signature);
-            sum[4] += gasBefore - gasleft();
+            sum[3] += gasBefore - gasleft();
         }
         console.log("deposit address: first sweep, ERC-20 idle (deploys)", sum[0] / 8);
         console.log("deposit address: later sweep, ERC-20 idle          ", sum[1] / 8);
-        console.log("deposit address: first sweep, ERC-20 Aave          ", sum[2] / 8);
-        console.log("deposit address: first sweep, ETH idle             ", sum[3] / 8);
-        console.log("deposit address: first rescue, ERC-20 (deploys)    ", sum[4] / 8);
+        console.log("deposit address: first sweep, ETH idle             ", sum[2] / 8);
+        console.log("deposit address: first rescue, ERC-20 (deploys)    ", sum[3] / 8);
     }
 }

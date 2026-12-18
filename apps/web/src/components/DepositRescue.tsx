@@ -62,7 +62,7 @@ async function review(props: Props, fields: Fields, from: number) {
     throw new Error("Choose a wallet address that can receive this asset.");
   const derivers = await Promise.all(
     positions.map(({ position, fees }) =>
-      exchangeDepositDeriver(config, vault, position, fees),
+      exchangeDepositDeriver(config, vault, position, fees, "recover"),
     ),
   );
   for (let i = 0; i < SEARCHED * derivers.length; i++) {

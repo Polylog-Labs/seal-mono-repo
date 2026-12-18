@@ -150,11 +150,31 @@ fn only_a_position_this_relayer_serves_and_can_value_is_taken() {
     config.mode = "profitable".into();
     config.assets.get_mut(&listed.token).unwrap().native_wrapped = false;
     assert_eq!(t.token(&config), Err(Refusal::Unsupported));
-    // On Ethereum an address takes idle positions only, as the factory does.
+}
+
+#[test]
+fn deposit_registration_and_the_factory_probe_only_take_idle_positions() {
     let mut config = support::config();
-    config.chain_id = 1;
-    config.positions[0].mode = "aave".into();
-    assert_eq!(t.token(&config), Err(Refusal::Unsupported));
+    let idle = config.positions[0].clone();
+    let mut earning = idle.clone();
+    earning.mode = "aave".into();
+    earning.id = (idle.id() | (U256::from(1) << 160usize)).into();
+    config.positions.insert(0, earning.clone());
+
+    let mut t = terms();
+    t.position = idle.id;
+    assert!(t.for_registration(&config).is_ok());
+    assert_eq!(probe_terms(&config).unwrap().position, idle.id());
+    t.position = earning.id;
+    assert_eq!(
+        t.for_registration(&config).unwrap_err(),
+        Refusal::Unsupported
+    );
+    // A previous factory's watch can still be read and priced.
+    assert!(t.checked().is_ok());
+    assert_eq!(t.token(&config), Ok(earning.token));
+    config.positions.pop();
+    assert!(probe_terms(&config).is_none());
 }
 
 #[test]

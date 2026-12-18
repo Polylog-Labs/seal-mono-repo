@@ -766,7 +766,7 @@ try {
     chainId: BigInt(FORK_CHAIN_ID),
     pool: contracts.pool,
     factory: contracts.depositAddressFactory,
-    position: usdcPosition,
+    position: USDC_IDLE,
     index: 0,
     fees: { maxFee: 1_000_000n, maxFeeBps: 50 },
   });
