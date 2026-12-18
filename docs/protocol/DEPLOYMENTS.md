@@ -7,36 +7,36 @@
 |                  |                               |
 | ---------------- | ----------------------------- |
 | Chain ID         | 11155111                      |
-| Deployment block | 12,354,772                    |
+| Deployment block | 12,363,426                    |
 | Relayer          | `https://intent.sealpool.app` |
 
 ### Pool and verifiers
 
 | Contract                          | Address                                      |
 | --------------------------------- | -------------------------------------------- |
-| `SealPool`                        | `0x94dCF8e3daf36Cc4521f87Cc1E2667c343990b93` |
-| Hasher (Poseidon1)                | `0xf8a05c801B2165ba0ffF3a6eda21FD80FF188f45` |
-| Transact verifier                 | `0xbffB86Ea1D11DE4a6b2bD598cd1b8218F338AaAd` |
-| Transact constraints              | `0xaf358e00358974B8988722A631cBf138A520934f` |
-| Consolidate verifier              | `0x8bD9AEc7655FA1eF00cdebf85b14ccB8b3b160ED` |
-| Consolidate constraints           | `0x3cca2db1544fAFCE613df6c94D497CA8CA29738D` |
-| `BatchSettlement`                 | `0xba01801C3aF9e3b8eEEF0Ca6D15535F229dA9a1a` |
-| Sixteen-slot root verifier        | `0x21f33A7A49B5232d3E4D57bC04F2F9289100cE1d` |
+| `SealPool`                        | `0x374b530D6Db6E8cB66a98e4826f1b51cF9B0835B` |
+| Hasher (Poseidon1)                | `0x6eFA39F3a3A4038775d43b16835713CeD3AA66C8` |
+| Transact verifier                 | `0x05464d5D1327F1aFCD28Bd409FF570132c91Adc6` |
+| Transact constraints              | `0xce13C4ec02AEA374A420F21f989e708786d55cA7` |
+| Consolidate verifier              | `0x6B4f5a645c94fC094084040f82B20E771354871d` |
+| Consolidate constraints           | `0xA38E01B36D621A06299Dbe050B7892b8f2121767` |
+| `BatchSettlement`                 | `0x517Fc64fc18b70A3700f32cBdff039AB15e679e4` |
+| Sixteen-slot root verifier        | `0x63707b42Eb372A5E844A1D05c9C9f6110a195877` |
 | Pool manager                      | `0x04E7aD617B38D9FCd9A65C8A1b30255350faC8C6` |
 
 ### Adapters
 
 | Contract                             | Address                                      |
 | ------------------------------------ | -------------------------------------------- |
-| Intent adapter                       | `0x321950E037CCbA375cDfAe7D9c47380eC1629472` |
-| RFQ adapter                          | `0x076F79E208EeA1e8BBE79a82Af42bbdE3cC993cB` |
-| Deposit adapter (sponsored deposits) | `0x1A098754099f569BDe9fD35F3143B589CEC53D4b` |
-| Conversion adapter                   | `0x3bbF57F4E4c46FD90737Ef818624D8d9d561257e` |
-| Call adapter                         | `0x28D9B845D59F22947029Ecee7B2754d7d3AF9972` |
-| Route solver                         | `0xFC4bb06B5dD31b1F59905461244146d2A44Ea13a` |
-| Deposit-address factory              | `0x335626c9d04dB35EEfbA011A4c92588d73b5A56A` |
-| Deposit-address implementation       | `0xeBbF9Cc412762BBC4Cd53C67F1e7c1a678EA66A8` |
-| RFQ calldata                         | `0x4c1d3E372e8412415e0F5691199627b9Ad5aF96b` |
+| Intent adapter                       | `0x8254839882c212426F6Fd2518060Deb62da36e1E` |
+| RFQ adapter                          | `0xcC3E0eC5cA01368353c8c3068E14fAe74470eC01` |
+| Deposit adapter (sponsored deposits) | `0x341cAdcE2D3E15fc66f60ff80308377C7E091945` |
+| Conversion adapter                   | `0x10Ca94916bcCF72C459e7F7b9B885B9A6bb4cd14` |
+| Call adapter                         | `0xd09bbFE64A31356634CDf044507622A3785D9fA5` |
+| Route solver                         | `0xB2DE80659FE7B75787cE610231c4A73a79d49889` |
+| Deposit-address factory              | `0xF4a743064e2cf2121683155A24b361F7A732Fa2E` |
+| Deposit-address implementation       | `0xfBdd1ec5EB1EE7237DbDE28cDAbbac606b5197Dd` |
+| RFQ calldata                         | `0xD168844C2b63E758830B4ED72bDfcBf79b870EE2` |
 
 ### Assets and positions
 
@@ -52,7 +52,7 @@ The seven Sepolia assets mirror the twelve Ethereum launch positions. Native ETH
 | wstETH | `0x9468dda60B134d973B65774e031AB154F0122C86` | idle, Aave |
 | EURC  | `0x95cF5b68cFD1AF166987BD07f76d7811f6AF4f04` | idle, Aave |
 
-The [mock Aave V3 market](https://sepolia.etherscan.io/address/0x2D3585eDD14f9d8231B3dC76ffF5e6786BD19FA6) pays fixed annual test rates of 0.1% on ETH, 2% on wstETH and 5% on USDC, USDT and EURC. See [Sepolia operations](../operations/SEPOLIA_SANDBOX.md) for swap liquidity and deployment checks.
+The [mock Aave V3 market](https://sepolia.etherscan.io/address/0x66abe9c8135359144529326B4308690716F76667) pays fixed annual test rates of 0.1% on ETH, 2% on wstETH and 5% on USDC, USDT and EURC. See [Sepolia operations](../operations/SEPOLIA_SANDBOX.md) for swap liquidity and deployment checks.
 
 ## Local fork
 

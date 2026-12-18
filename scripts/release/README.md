@@ -16,6 +16,12 @@ The root `VERSION` file identifies a source release. From a checkout or source a
 `just release-version` to print its version. Change that file in a reviewed PR for each new
 candidate or stable release. Every published version keeps its original tag.
 
+### 0.5.0-rc-0
+
+The [Sepolia deployment](../../docs/protocol/DEPLOYMENTS.md#sepolia) enables deposits
+for all twelve positions. The web wallet, iPhone app and relayer use the same
+[connection files](../../config/sepolia). Notes from earlier pools remain in those pools.
+
 ### 0.4.0-default
 
 The default prover uses 22 root queries with 24-bit query grinding for the 16-slot
