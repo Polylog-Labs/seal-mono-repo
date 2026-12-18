@@ -5119,6 +5119,7 @@
   "Unlock your account to use its wallet.": "请先解锁账户，再使用其中的钱包。",
   "This wallet uses the network SEAL is on.": "此钱包与 SEAL 使用相同的网络。",
   "About SEAL": "关于 SEAL",
+  "App support": "应用支持",
   "App version": "应用版本",
   "Source": "源代码",
   "with local changes": "含本地更改",

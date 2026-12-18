@@ -4,6 +4,7 @@ The default app uses Sepolia. Keep test versions in development or TestFlight.
 This is an internal checklist. Confirm the applicable sections of the
 [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)
 against the final binary and its distribution territories.
+See the [English listing and screenshot instructions](APP_STORE.md) for iPhone and iPad.
 
 ## Before a production build
 
@@ -23,6 +24,9 @@ against the final binary and its distribution territories.
   [terms](https://sealpool.app/tos) and support URL on a new device. Publish reviewed,
   production-accurate text first. Include account removal, data retention, contact and
   provider details. Test all in-app links and every supported language.
+- [ ] Confirm the app name, copyright holder, age rating, content rights, availability,
+  pricing and the support contact in App Store Connect. Provide a reachable reviewer
+  contact and any access instructions in the private App Review fields.
 - [ ] Reconcile the Xcode archive privacy report, all linked dependencies and API uses with
   `PrivacyInfo.xcprivacy`. Review the file timestamp and boot-time reasons against the
   shipping code. Complete [App Privacy](https://developer.apple.com/app-store/app-privacy-details/)
@@ -58,16 +62,30 @@ npx tauri build --bundles app --target universal-apple-darwin --no-sign -- --loc
 npm run check:apple -- --release target/universal-apple-darwin/release/bundle/macos/SEAL.app
 ```
 
-Create the distribution archives from the same clean source and production UI with the
-approved signing workflow. The development tasks rebuild the UI for Sepolia. Keep
-`dist-app` from the release build for comparison. For each exported app, run
+### App Store Connect export
+
+Use the approved team and distribution signing setup in a clean checkout of the release
+commit. The following command builds and checks the unsigned production device bundle
+first, then runs [Tauri’s iOS build](https://v2.tauri.app/distribute/app-store/) with the
+`app-store-connect` export method. Xcode may update provisioning when signing. The export
+stays local and preserves the reviewed build number. The development task `npm run build:ios`
+uses Sepolia and a debugging export.
 
 ```sh
-npm run check:apple -- --signed "$EXPORTED_APP_PATH"
+npm run build:app-store:ios
 ```
 
-This also checks code signing, application identifier and debug entitlements. Verify the
-actual team, certificate, profile, device support and distribution channel separately.
+Keep `apps/web/dist-app` from this build. Set `IPA` to the path that Tauri printed and
+check the signed app inside that export before uploading it.
+
+```sh
+npm run check:apple -- --signed "$IPA"
+```
+
+For Mac, use the approved signing workflow with the same production UI and run
+`npm run check:apple -- --signed "$EXPORTED_APP_PATH"`. The signed checks also verify
+code signing, the application identifier and debug entitlements. Verify the actual team,
+certificate, profile, device support and distribution channel separately.
 
 - [ ] Validate the exported iOS archive in Xcode and install the distribution candidate
   through TestFlight. Test upgrading an existing test installation and a clean install.
@@ -88,9 +106,14 @@ production user data out of screenshots, logs, review notes and support messages
   in the Save panel.
 - [ ] Confirm a fresh install can start without granting permissions. On iPhone, enter and confirm
   a six-digit PIN with a leading zero. Check PIN-only setup and optional Face ID or Touch ID.
-  Cancel the biometric prompt on relaunch and unlock with the PIN. Check retry delays after
+  Cancel Face ID on relaunch. Confirm only the PIN pad and **Restore account** appear for a
+  single PIN account. Open recovery, go Back and retry Face ID. Lock from Settings and wait
+  for inactivity lock on Transfers. Check that neither reveals the wallet or tabs. Enter the
+  PIN and confirm the correct page returns. Check retry delays after
   three wrong PINs across relaunch, inactivity lock, device lock and changed biometric enrollment.
   Verify no sensitive snapshot in the iOS app switcher.
+- [ ] Open every page in More. Check the previous page stays hidden during each switch.
+  Disconnect before a first sync, check the connection hint, reconnect and refresh the balance.
 - [ ] Upgrade a test account in place. Verify the existing unlock, add a PIN in Settings,
   rotate it and reject the old PIN. Restore from an independently saved recovery PDF and set a
   new PIN. Check the address, wallet and history. On Mac check password setup and Touch ID.
@@ -122,8 +145,9 @@ every feature. The sample balance alone cannot demonstrate funded mainnet flows.
    contains the account, backup and privacy controls. On Mac use the sidebar or ⌘,.
 4. Open **Settings → Advanced → Run proof benchmark**. This computes sample proofs
    locally without funds. Export the results through the system share sheet or Save panel.
-5. Lock and reopen the account. Check **Settings → Clear account data** for removal on
-   this device. Confirm only for the disposable account.
+5. Choose **Lock** in Settings. On iPhone, **Restore account** opens recovery. Go Back and
+   enter the PIN. Relaunch to try Face ID if enabled. Check **Settings → Clear account data**
+   for removal on this device. Confirm only for the disposable account.
 
 For 4.2, describe the bundled client, local native proving, device-protected unlock, QR
 account transfer and native export workflow. Provide accurate device screenshots, an

@@ -5119,6 +5119,7 @@
   "Unlock your account to use its wallet.": "ウォレットを使うにはアカウントのロックを解除してください。",
   "This wallet uses the network SEAL is on.": "このウォレットは SEAL と同じネットワークを使います。",
   "About SEAL": "SEAL について",
+  "App support": "アプリのサポート",
   "App version": "アプリのバージョン",
   "Source": "ソースコード",
   "with local changes": "ローカルでの変更あり",

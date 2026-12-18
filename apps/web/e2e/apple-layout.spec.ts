@@ -1188,10 +1188,19 @@ for (const [width, height, scheme] of [
             page.getByRole("group", { name: "Appearance" }),
           ).toBeVisible();
           await checkCollectionHelp(page, info.project.name === "iPhone");
-          if (info.project.name === "iPhone")
+          if (info.project.name === "iPhone") {
             await expect(
               page.getByText("App version", { exact: true }),
             ).toBeAttached();
+            const support = page.getByRole("link", { name: "App support" });
+            const url = "https://sealpool.app/support";
+            await expect(support).toHaveAttribute("href", url);
+            await support.click();
+            await expect(page.locator("html")).toHaveAttribute(
+              "data-external",
+              url,
+            );
+          }
         }
       }
     },

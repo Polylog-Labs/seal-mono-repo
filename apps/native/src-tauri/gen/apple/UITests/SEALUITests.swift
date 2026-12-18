@@ -57,6 +57,40 @@ final class SEALUITests: XCTestCase {
     return (app, page, start)
   }
 
+  // Capture only the built-in sandbox, with no account or recovery data.
+  #if SEAL_STORE_SCREENSHOTS && targetEnvironment(simulator)
+    @MainActor
+    func testStoreScreenshots() {
+      let (app, page, _) = launchAtWelcome()
+      defer { app.terminate() }
+      let tabs = app.tabBars.firstMatch
+      let controls = page.descendants(matching: .any)
+      func snapshot(_ name: String, after element: XCUIElement) {
+        XCTAssertTrue(element.waitForExistence(timeout: 20))
+        // Allow the balance animation and page transition to settle.
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+        capture(name)
+      }
+      func navigate(_ name: String, sidebar: String? = nil) {
+        let button = tabs.exists ? tabs.buttons[name] : page.buttons[sidebar ?? name]
+        XCTAssertTrue(button.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        button.firstMatch.tap()
+      }
+      page.buttons["Try sandbox mode"].firstMatch.tap()
+      let balance = controls.matching(
+        NSPredicate(format: "label BEGINSWITH 'Your example balance $31,'")
+      ).firstMatch
+      snapshot("01-Overview", after: balance)
+      page.buttons["Swap"].firstMatch.tap()
+      snapshot("02-Swap", after: page.buttons["Swap to"].firstMatch)
+      navigate("Transfers", sidebar: "Shielded transfers")
+      snapshot("03-Transfers", after: page.buttons["Review transfer"].firstMatch)
+      navigate("Activity")
+      snapshot(
+        "04-Activity", after: controls.matching(NSPredicate(format: "label == 'Swaps'")).firstMatch)
+    }
+  #endif
+
   // Opt in on a disposable simulator. This flow saves a throwaway account.
   #if SEAL_PIN_TEST && targetEnvironment(simulator)
     @MainActor
@@ -80,13 +114,40 @@ final class SEALUITests: XCTestCase {
       XCTAssertTrue(later.waitForNonExistence(timeout: 8))
       app.terminate()
       app.launch()
-      let forgot = page.buttons["Forgot PIN? Restore account"].firstMatch
-      XCTAssertTrue(forgot.waitForExistence(timeout: 30))
+      let restore = page.buttons["Restore account"].firstMatch
+      let back = page.buttons["Back"].firstMatch
+      let tabs = app.tabBars.firstMatch
+      func checkLock() {
+        XCTAssertTrue(page.staticTexts["Enter your PIN"].firstMatch.waitForExistence(timeout: 30))
+        checkTarget(page.buttons["0"].firstMatch, "0")
+        checkTarget(restore, "Restore account")
+        XCTAssertFalse(start.exists)
+        XCTAssertFalse(page.buttons["Create a new account"].firstMatch.exists)
+        XCTAssertFalse(page.staticTexts["Balance locked"].firstMatch.exists)
+        XCTAssertFalse(back.exists)
+        XCTAssertTrue(tabs.waitForNonExistence(timeout: 5))
+      }
+      checkLock()
+      capture("Locked")
+      restore.tap()
+      checkTarget(back, "Back")
+      back.tap()
+      checkLock()
       enter("987654")
       XCTAssertTrue(
         page.staticTexts["Incorrect PIN. Try again."].firstMatch.waitForExistence(timeout: 15))
       enter(pin)
-      XCTAssertTrue(forgot.waitForNonExistence(timeout: 20))
+      XCTAssertTrue(tabs.waitForExistence(timeout: 20))
+      tabs.buttons["More"].firstMatch.tap()
+      let settings = page.buttons["Settings"].firstMatch
+      checkTarget(settings, "Settings")
+      settings.tap()
+      let lock = page.buttons["Lock"].firstMatch
+      reveal(lock, in: page)
+      lock.tap()
+      checkLock()
+      enter(pin)
+      XCTAssertTrue(tabs.waitForExistence(timeout: 20))
     }
   #endif
 
