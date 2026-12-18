@@ -46,10 +46,12 @@ pragma solidity 0.8.36;
                             SEAL POOL - Built by Polylog Labs
 */
 
+/// @notice Resolve the canonical pool for a pair and fee tier.
 interface IUniswapV3Factory {
     function getPool(address tokenA, address tokenB, uint24 fee) external view returns (address);
 }
 
+/// @notice Uniswap V3 pool operations used for exact-output margin swaps.
 interface IUniswapV3Pool {
     function token0() external view returns (address);
     function token1() external view returns (address);
@@ -63,8 +65,7 @@ interface IUniswapV3Pool {
     ) external returns (int256 amount0, int256 amount1);
 }
 
+/// @notice Settle the active pool's signed token deltas during a swap.
 interface IUniswapV3SwapCallback {
     function uniswapV3SwapCallback(int256 amount0Delta, int256 amount1Delta, bytes calldata data) external;
 }
-
-/// @dev Single-hop V3 entry point on the immutable SwapRouter02 deployment.
