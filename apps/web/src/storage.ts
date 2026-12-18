@@ -17,7 +17,7 @@ import {
   vaultKeysFromPhrase,
 } from "./account-root";
 import { validateTransferRecords } from "./transfer-records";
-import { validateAccountOrigin } from "./account-origin";
+import { earlierCreationBlock, validateAccountOrigin } from "./account-origin";
 import { readSavedValuation } from "./account-valuation";
 import type { Signer } from "ethers";
 import type { AccountVault, Config, Session } from "./types";
@@ -137,7 +137,10 @@ export function mergeAppRecords(
   if (a === undefined || b === undefined) return a ?? b;
   const x = decode<Partial<AccountVault>>(a);
   const y = decode<Partial<AccountVault>>(b);
-  const known = mergeAppFields(x, y);
+  const known = {
+    ...mergeAppFields(x, y),
+    creationBlock: earlierCreationBlock(x.creationBlock, y.creationBlock),
+  };
   const merged: Record<string, unknown> = { ...y, ...x };
   for (const [field, value] of Object.entries(known))
     if (field in merged) merged[field] = value;

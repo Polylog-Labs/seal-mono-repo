@@ -14,6 +14,8 @@ import { KDF_LIMITS } from "./account-file";
 import { initializeAccountStorage } from "./account-storage";
 import { accountLockReleased } from "./storage";
 import { saveWallets } from "./app-wallet";
+import { upsertContact } from "./contacts";
+import { paymentAddress } from "./files";
 import { importedKey, keptWallets, withWallet } from "./ethereum-wallets";
 import { h32 } from "../test-support/pool-state";
 import type { Config, Session } from "./types";
@@ -146,8 +148,33 @@ it("one file alone brings the imported wallet back", async () => {
 
 it("device transfer or chosen account file: an older relayer copy must not drop the imported wallet", async () => {
   const { session, phrase } = await create();
+  const address = paymentAddress(session.vault.keys);
+  session.vault.contacts = upsertContact(
+    [],
+    address,
+    config.chainId,
+    "Old name",
+    1,
+  );
+  const activity = (id: number) => ({
+    id: String(id),
+    kind: "deposit" as const,
+    token: "USDC" as const,
+    amount: "10",
+    timestamp: id,
+    txHash: h32(id),
+  });
+  session.vault.activity = [activity(1)];
   const relayerCopy = (await exportAccountFile(session, { relayer: true }))
     .text;
+  session.vault.contacts = upsertContact(
+    session.vault.contacts,
+    address,
+    config.chainId,
+    "New name",
+    2,
+  );
+  session.vault.activity = [activity(2)];
   session.vault.sealWallet!.notes.push(received(0xd1));
   await importWallet(session);
   const chosen = (await exportAccountFile(session)).text;
@@ -161,6 +188,13 @@ it("device transfer or chosen account file: an older relayer copy must not drop 
   expect(r.skipped).toBe(0);
   // The pool state merged, so the chosen file was read.
   expect(r.session.vault.sealWallet!.notes).toEqual([received(0xd1)]);
+  expect(r.session.vault.contacts).toMatchObject([
+    { address, name: "New name" },
+  ]);
+  expect(r.session.vault.activity).toHaveLength(2);
+  expect(r.session.vault.activity).toEqual(
+    expect.arrayContaining([activity(1), activity(2)]),
+  );
   expect(addresses(r.session)).toEqual([wallet]);
 });
 

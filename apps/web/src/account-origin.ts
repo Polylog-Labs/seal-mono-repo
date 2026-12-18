@@ -25,7 +25,24 @@ export function validateAccountOrigin(
   )
     throw new Error("Invalid account creation block");
 }
-/** Block heights are comparable only within the same deployment. Earlier history always wins. */
+/** A document keeps the first deployment. Compare heights only within that deployment. */
+export function earlierCreationBlock(
+  left: AccountVault["creationBlock"],
+  right: AccountVault["creationBlock"],
+) {
+  if (!left || !right) return left ?? right;
+  if (
+    left.chainId !== right.chainId ||
+    left.deploymentId !== right.deploymentId
+  )
+    return left;
+  return left.number < right.number ||
+    (left.number === right.number && left.hash < right.hash)
+    ? left
+    : right;
+}
+
+/** A device vault only accepts records for its own deployment. */
 export function mergeAccountOrigin(a: AccountVault, b: AccountVault) {
   validateAccountOrigin(a);
   validateAccountOrigin(b);
@@ -42,12 +59,6 @@ export function mergeAccountOrigin(a: AccountVault, b: AccountVault) {
       a.createdAt && b.createdAt
         ? Math.min(a.createdAt, b.createdAt)
         : a.createdAt || b.createdAt,
-    creationBlock:
-      left && right
-        ? left.number < right.number ||
-          (left.number === right.number && left.hash < right.hash)
-          ? left
-          : right
-        : left || right,
+    creationBlock: earlierCreationBlock(left, right),
   };
 }

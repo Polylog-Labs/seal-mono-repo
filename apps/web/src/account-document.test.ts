@@ -264,6 +264,22 @@ describe("merging two copies", () => {
     expect(mergeAppRecords(undefined, b)).toEqual(b);
   });
 
+  it("keeps the earliest creation block of the same deployment in either order", () => {
+    const block = (number: number) => ({
+      creationBlock: {
+        chainId: 1,
+        deploymentId: "pool",
+        number,
+        hash: h32(number),
+      },
+    });
+    expect(mergeAppRecords(block(20), block(10))).toEqual(block(10));
+    expect(mergeAppRecords(block(10), block(20))).toEqual(block(10));
+    const other = block(5);
+    other.creationBlock.deploymentId = "other";
+    expect(mergeAppRecords(block(10), other)).toEqual(block(10));
+  });
+
   it("joins documents pool by pool", () => {
     const other = emptyPositionWalletState(1n, "0x" + "c3".repeat(20));
     const merged = mergeDocuments(
