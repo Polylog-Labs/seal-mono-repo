@@ -71,7 +71,11 @@ payments and does not cover token code or reserve upgrades.
 | §2.3 relation R | `Input.Valid`, `RTransact` |
 | §4.1 `transact`, `transactForAction` | `TxStep`, `settleTx`, `payout`, `redeem`, `pay`, `relayerOr`, `Step.transact`, `Step.transactForAction` |
 | §4.2 ETH in Aave mode, `claim` | `pay` (a failed push is credited), `Step.claim`, `pendingOf` |
+| §4.3 intents and Dutch auctions | `Intent.Order.Admitted`, `Intent.Auction.amountAt`, `Intent.Opens`, `Intent.Settles`, `Intent.Fill`; `Intent.filled` |
+| §4.4 private RFQ | `Rfq.Checks`, `Rfq.Settle`; `Rfq.settled`, `Rfq.bound`, `Rfq.final` |
+| §4.9 fill fee | `Intent.owed`, `Intent.FeeStep`, `Intent.FeeHistory`; `Intent.fee_cap`, `Intent.fee_rise_delayed` |
 | §4.9 listing | `Step.registerPosition`, `Deployment.listable`; `registered_monotone` |
+| §4.11 mode conversion | `Convert.otherMode`, `Convert.Run`; `Convert.converted` |
 | §4.13 memos | `CtxArgs.memoHash` (only its hash is on chain) |
 | §6.2 consolidation public values | `ConsStmt` |
 | §6.3 consolidation relation | `RConsolidate` |
@@ -472,6 +476,50 @@ balance to 107. The holder redeems all shares for ⌊100 × 108 / 101⌋ = 106 u
 leaving one unit in the reserve. The first payment fails and the recipient
 claims all 106 units. Lean checks the entire sequence without extra hypotheses.
 
+## Adapters
+
+Three adapters have theorems of their own. Each models a successful call as the checks
+in the Solidity function and the pool steps it makes, with the adapter as `msg.sender`.
+A revert undoes the whole call, so it is not a step.
+
+* [RFQ](SealPool/RfqSettlement.lean) (§4.4). `Rfq.settled`: a settled trade spends four
+  fresh, distinct nullifiers and appends both proofs' outputs, with each side's agreed
+  note at a fixed place. The pool pays the taker's relayer exactly the fee, from an idle
+  position, and pays nobody else. `Rfq.bound`: a leg proved for one set of terms settles
+  under no other, unless the trade hash or the context hash collides. `Rfq.final`:
+  neither leg can settle again.
+* [Intent price and fee](SealPool/IntentPricing.lean) (§4.3, §4.9). The price stays between
+  the floor and the start, never rises, and rounds up for the owner by less than one unit.
+  The fee comes on top of the owner's credit and is at most 25 basis points. No sequence
+  of calls exceeds that cap, and a rise takes effect at least 14 days after the manager's
+  latest `setFee`, which named that rate.
+* [Intent fill](SealPool/IntentFill.lean) (§4.3, §4.9). `Intent.filled` covers any number of
+  orders in one call. Every owner gets one note in the position they chose, for exactly
+  their credit at that block. The adapter keeps exactly the fees. Fees accrued before the
+  call pay for nothing: the ETH beyond them covers every ETH credit, every ETH fee and the
+  solver's refund. Two orders that spend the same note cannot fill together.
+* [Conversion](SealPool/ConvertSettlement.lean) (§4.11). `Convert.converted`: everything the
+  shares redeem for is redeposited to the precommitment in the proof, in the same token's
+  other mode, except the relayer's fee. The adapter is left with no ETH credit.
+
+`AdapterExample.runs` has one run of each from a reachable state, with the free term hash
+and no hypotheses left. They are a trade with a relayer fee, a conversion from idle to
+Aave, and an ETH purchase halfway through an auction. The spend relation holds for every
+proof in them. After building, run `lake env lean evidence/AdapterAxioms.lean`.
+
+These results are about the model. They assume:
+
+* the compiled adapters behave like the model, which the Foundry suites test and Lean
+  does not prove;
+* tokens move exactly the amount asked. The intent adapter checks this for buy tokens;
+* while a solver's callback runs, any pool calls may happen but the intent adapter's
+  balances do not fall. All of its state-changing functions are non-reentrant;
+* a conversion does not name the adapter as its own relayer. If it did, the fee would be
+  redeposited for the owner too.
+
+The call adapter, route solver, deposit addresses, sponsored deposits and margin
+contracts have no theorems here.
+
 ## Circuit integrity and witness hiding
 
 `SealPool.OpeningBinding.openingCollision` reduces two distinct serialized leaves
@@ -671,8 +719,8 @@ It pins ArkLib and its dependencies in its Lake manifest.
   [DirectEffects](SealPool/DirectEffects.lean) accounts for the fresh
   nullifiers, the shares burned at each position and each payee's
   receipts, including ETH still owed after a failed push. This covers
-  the pool step shared by `transact` and `transactForAction`. It leaves
-  subsequent adapter actions outside the theorem.
+  the pool step shared by `transact` and `transactForAction`. [Adapters](#adapters)
+  covers what three of the adapters do with it.
 
   The theorem assumes a successful modeled step, a log of notes,
   the public checks and hash functions, and satisfying
