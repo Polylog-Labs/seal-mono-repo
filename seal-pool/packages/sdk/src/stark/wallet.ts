@@ -2109,6 +2109,10 @@ export class PositionWallet {
       );
       const { view, inputs } = found;
       relay = found.relay;
+      // A link's keys come from its first input's nullifier (SPEC §1.2), and a batch slot returns
+      // before it settles: a slot that never settled would leave those keys to the note's next link.
+      if (to === "link" && relay?.route === "batch")
+        throw new Error("A payment link goes on the direct route");
       const id = positionHex(position);
       const { helpers } = this.options;
       let memo: string | undefined;

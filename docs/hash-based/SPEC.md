@@ -558,6 +558,12 @@ nullifier `nf0`:
   `pk` is the pending note's `recipientPk`;
 * its viewing secret is `HKDF(Lk, "seal.link", "xwing|<chain>|<pool>|a:<nf0>", 32)`.
 
+Both depend only on `nf0`, and an action that never settles leaves `nf0` unspent: the next
+link funded by the same note would get the same keys, and the holder of the first link could
+claim it. So a link is handed over only once its funding action is on chain, and a link goes on
+the direct route only, never in a batch slot (§B.4), which returns before it settles. The wallet
+SDK refuses a link on the batch route and the app does not offer one.
+
 **Deposit addresses** (§4.12). Address `i` of a position under one fee schedule:
 * has the deposit nonce `n = HKDF(D, "seal.deposit-address",
   "nonce|<chain>|<factory>|<position>|<maxFee>|<maxFeeBps>|<i>", 16)`, with the factory in
