@@ -64,13 +64,13 @@ contract SealPoolBatchTest is Test {
             )
         );
         settlement = new BatchSettlement(IRootVerifier(root));
-        address h = deployCode("Poseidon1KB16.sol:Poseidon1KB16");
+        address hasher = deployCode("Poseidon1KB16.sol:Poseidon1KB16");
         address poolAddress = vm.parseJsonAddress(json, ".pool");
         deployCodeTo(
             "SealPool.sol:SealPool",
             abi.encode(
                 address(new MockTransactVerifier()),
-                h,
+                hasher,
                 address(0),
                 address(0),
                 address(settlement),
@@ -80,37 +80,38 @@ contract SealPoolBatchTest is Test {
             poolAddress
         );
         pool = SealPool(payable(poolAddress));
-        address t = vm.parseJsonAddress(json, ".token");
-        deployCodeTo("MockERC20.sol:MockERC20", t);
-        token = MockERC20(t);
+        address asset = vm.parseJsonAddress(json, ".token");
+        deployCodeTo("MockERC20.sol:MockERC20", asset);
+        token = MockERC20(asset);
         pool.registerPosition(address(0), 0);
-        pool.registerPosition(t, 0);
+        pool.registerPosition(asset, 0);
         token.mint(address(this), 1e30);
         token.approve(address(pool), type(uint256).max);
         vm.deal(address(this), 100 ether);
         assertEq(vm.parseJsonUint(json, ".real"), REAL);
         bytes memory wire = new bytes((REAL + 1) * 304);
-        for (uint256 s = 0; s <= REAL; s++) {
-            uint256[] memory row = vm.parseJsonUintArray(json, string.concat(".slotValues[", vm.toString(s), "]"));
+        for (uint256 slotIndex = 0; slotIndex <= REAL; slotIndex++) {
+            uint256[] memory row =
+                vm.parseJsonUintArray(json, string.concat(".slotValues[", vm.toString(slotIndex), "]"));
             require(row.length == 76, "slot width");
             for (uint256 k = 0; k < 76; k++) {
                 // Montgomery form, little-endian.
-                uint256 monty = mulmod(row[k], 33_554_430, P);
+                uint256 montgomery = mulmod(row[k], 33_554_430, P);
                 for (uint256 b; b < 4; ++b) {
-                    wire[304 * s + 4 * k + b] = bytes32(monty)[31 - b];
+                    wire[304 * slotIndex + 4 * k + b] = bytes32(montgomery)[31 - b];
                 }
-                if (s < REAL) values[s][k] = row[k];
+                if (slotIndex < REAL) values[slotIndex][k] = row[k];
             }
-            if (s == REAL) break;
-            string memory m = string.concat(".meta[", vm.toString(s), "]");
+            if (slotIndex == REAL) break;
+            string memory metadataPath = string.concat(".meta[", vm.toString(slotIndex), "]");
             slots.push(
                 SealPool.BatchSlot(
-                    vm.parseJsonAddress(json, string.concat(m, ".recipient")),
-                    vm.parseJsonAddress(json, string.concat(m, ".relayer")),
-                    vm.parseJsonUint(json, string.concat(m, ".fee")),
-                    vm.parseJsonBytes32(json, string.concat(m, ".memoHash")),
-                    vm.parseJsonBytes32(json, string.concat(m, ".hint")),
-                    vm.parseJsonUint(json, string.concat(m, ".expiry"))
+                    vm.parseJsonAddress(json, string.concat(metadataPath, ".recipient")),
+                    vm.parseJsonAddress(json, string.concat(metadataPath, ".relayer")),
+                    vm.parseJsonUint(json, string.concat(metadataPath, ".fee")),
+                    vm.parseJsonBytes32(json, string.concat(metadataPath, ".memoHash")),
+                    vm.parseJsonBytes32(json, string.concat(metadataPath, ".hint")),
+                    vm.parseJsonUint(json, string.concat(metadataPath, ".expiry"))
                 )
             );
         }
@@ -119,12 +120,13 @@ contract SealPoolBatchTest is Test {
 
     function deposits(uint256 from, uint256 to) internal {
         for (uint256 i = from; i < to; i++) {
-            string memory d = string.concat(".deposits[", vm.toString(i), "]");
-            address tk = vm.parseJsonAddress(json, string.concat(d, ".token"));
-            uint256 amount = vm.parseJsonUint(json, string.concat(d, ".amount"));
-            bytes32 pre = vm.parseJsonBytes32(json, string.concat(d, ".pre"));
-            (bytes32 cm,) = pool.deposit{ value: tk == address(0) ? amount : 0 }(tk, amount, pre, 0, bytes32(0));
-            assertEq(cm, vm.parseJsonBytes32(json, string.concat(d, ".commitment")), "commitment");
+            string memory depositPath = string.concat(".deposits[", vm.toString(i), "]");
+            address asset = vm.parseJsonAddress(json, string.concat(depositPath, ".token"));
+            uint256 amount = vm.parseJsonUint(json, string.concat(depositPath, ".amount"));
+            bytes32 precommitment = vm.parseJsonBytes32(json, string.concat(depositPath, ".pre"));
+            (bytes32 commitment,) =
+                pool.deposit{value: asset == address(0) ? amount : 0}(asset, amount, precommitment, 0, bytes32(0));
+            assertEq(commitment, vm.parseJsonBytes32(json, string.concat(depositPath, ".commitment")), "commitment");
         }
     }
 
@@ -139,43 +141,43 @@ contract SealPoolBatchTest is Test {
         else assertEq(pool.currentRoot(), rootB, "root B");
     }
 
-    function digestAt(uint256 s, uint256 offset) internal view returns (bytes32 d) {
-        uint256 x;
+    function digestAt(uint256 slotIndex, uint256 offset) internal view returns (bytes32 digestWord) {
+        uint256 word;
         for (uint256 k = 0; k < 8; k++) {
-            x = (x << 32) | values[s][offset + k];
+            word = (word << 32) | values[slotIndex][offset + k];
         }
-        d = bytes32(x);
+        digestWord = bytes32(word);
     }
 
-    function nf(uint256 s, uint256 i) internal view returns (bytes32) {
-        return digestAt(s, 8 + 8 * i);
+    function nullifierAt(uint256 slotIndex, uint256 i) internal view returns (bytes32) {
+        return digestAt(slotIndex, 8 + 8 * i);
     }
 
     /// One transaction from `submitter` to `to`, cold as in its own transaction; reverts bubble
     /// up. Returns its gas: 21,000 plus the greater of calldata (4 per zero byte, 16 per other)
     /// with execution and the EIP-7623 floor (10 per token).
-    function send(address to, bytes memory cd) internal returns (uint256 txGas) {
+    function send(address to, bytes memory callData) internal returns (uint256 txGas) {
         VmCool(address(vm)).cool(address(pool));
         VmCool(address(vm)).cool(address(settlement));
         VmCool(address(vm)).cool(root);
-        bool ok;
+        bool success;
         vm.prank(submitter);
-        uint256 g = gasleft();
+        uint256 executionGas = gasleft();
         assembly {
-            ok := call(gas(), to, 0, add(cd, 32), mload(cd), 0, 0)
+            success := call(gas(), to, 0, add(callData, 32), mload(callData), 0, 0)
         }
-        g -= gasleft();
-        if (!ok) {
+        executionGas -= gasleft();
+        if (!success) {
             assembly {
                 returndatacopy(0, 0, returndatasize())
                 revert(0, returndatasize())
             }
         }
         uint256 tokens;
-        for (uint256 i = 0; i < cd.length; i++) {
-            tokens += cd[i] == 0 ? 1 : 4;
+        for (uint256 i = 0; i < callData.length; i++) {
+            tokens += callData[i] == 0 ? 1 : 4;
         }
-        uint256 standard = 4 * tokens + g;
+        uint256 standard = 4 * tokens + executionGas;
         txGas = 21_000 + (standard > 10 * tokens ? standard : 10 * tokens);
         assertLt(txGas, CAP, "transaction gas cap");
     }
@@ -185,10 +187,11 @@ contract SealPoolBatchTest is Test {
     }
 
     /// The first three transactions: both path sets, then the certificate; returns their gas.
-    function certify() internal returns (uint256[3] memory g) {
-        g[0] = send(address(settlement), abi.encodeCall(BatchSettlement.authenticateCompact, (true, friPacket)));
-        g[1] = send(address(settlement), abi.encodeCall(BatchSettlement.authenticateCompact, (false, inputsPacket)));
-        g[2] = send(address(settlement), abi.encodeCall(BatchSettlement.certify, (prefix, digest)));
+    function certify() internal returns (uint256[3] memory proofGas) {
+        proofGas[0] = send(address(settlement), abi.encodeCall(BatchSettlement.authenticateCompact, (true, friPacket)));
+        proofGas[1] =
+            send(address(settlement), abi.encodeCall(BatchSettlement.authenticateCompact, (false, inputsPacket)));
+        proofGas[2] = send(address(settlement), abi.encodeCall(BatchSettlement.certify, (prefix, digest)));
         assertTrue(settlement.certified(digest));
     }
 
@@ -205,20 +208,20 @@ contract SealPoolBatchTest is Test {
         for (uint256 i; i < 304; ++i) {
             pad[i] = packed[REAL * 304 + i];
         }
-        for (uint256 s = REAL + 1; s < 16; ++s) {
+        for (uint256 slotIndex = REAL + 1; slotIndex < 16; ++slotIndex) {
             full = bytes.concat(full, pad);
         }
         assertEq(keccak256(full), digest, "statement digest over the 16 rows");
         for (uint256 i = 48 * 4; i < 304; ++i) {
             assertEq(uint8(pad[i]), 0, "padding row: no asset, output, ctx, scope or refund");
         }
-        for (uint256 s = 0; s < REAL; s++) {
-            SealPool.BatchSlot memory m = slots[s];
-            uint256[8] memory c = pool.transactCtx(
-                m.recipient, m.relayer, m.fee, pool.BATCH_TAG(), m.memoHash, m.hint, m.expiry
+        for (uint256 slotIndex = 0; slotIndex < REAL; slotIndex++) {
+            SealPool.BatchSlot memory slot = slots[slotIndex];
+            uint256[8] memory binding = pool.transactCtx(
+                slot.recipient, slot.relayer, slot.fee, pool.BATCH_TAG(), slot.memoHash, slot.hint, slot.expiry
             );
             for (uint256 k = 0; k < 8; k++) {
-                assertEq(c[k], values[s][62 + k], "ctx bound to the batch tag");
+                assertEq(binding[k], values[slotIndex][62 + k], "ctx bound to the batch tag");
             }
         }
     }
@@ -227,40 +230,43 @@ contract SealPoolBatchTest is Test {
         fund(true);
         uint256 poolEth = address(pool).balance;
         uint256 leaves = pool.nextIndex();
-        address x = slots[0].relayer;
-        address y = slots[2].relayer;
-        address z = slots[3].relayer;
-        uint256[3] memory g = certify();
+        address relayerX = slots[0].relayer;
+        address relayerY = slots[2].relayer;
+        address relayerZ = slots[3].relayer;
+        uint256[3] memory proofGas = certify();
         vm.expectEmit(true, false, false, true, address(pool));
         emit SealPool.BatchSubmitted(digest, 8, 0);
-        uint256 g3 = settle();
+        uint256 settlementGas = settle();
         assertEq(slots[0].recipient.balance, 0.599 ether, "slot 0");
         assertEq(slots[1].recipient.balance, 0.299 ether, "slot 1");
         assertEq(slots[2].recipient.balance, 0.098 ether, "slot 2");
         assertEq(slots[3].recipient.balance, 0.199 ether, "slot 3");
         assertEq(token.balanceOf(slots[4].recipient), 399e6, "slot 4 token");
         assertEq(slots[7].recipient.balance, 0.099 ether, "slot 7");
-        assertEq(x.balance, 0.003 ether, "relayer X: slots 0+1, then 6");
-        assertEq(token.balanceOf(x), 1e6, "relayer X token fee");
-        assertEq(y.balance, 0.003 ether, "relayer Y: slots 2 and 7");
-        assertEq(z.balance, 0.001 ether, "relayer Z: slot 3");
+        assertEq(relayerX.balance, 0.003 ether, "relayer X: slots 0+1, then 6");
+        assertEq(token.balanceOf(relayerX), 1e6, "relayer X token fee");
+        assertEq(relayerY.balance, 0.003 ether, "relayer Y: slots 2 and 7");
+        assertEq(relayerZ.balance, 0.001 ether, "relayer Z: slot 3");
         assertEq(submitter.balance, 0, "the submitter is paid by no slot");
         assertEq(poolEth - address(pool).balance, 1.301 ether, "ETH out");
         assertEq(pool.nextIndex(), leaves + 24, "three leaves per slot");
-        for (uint256 s = 0; s < REAL; s++) {
-            assertTrue(pool.nullifierSpent(nf(s, 0)) && pool.nullifierSpent(nf(s, 1)), "spent");
+        for (uint256 slotIndex = 0; slotIndex < REAL; slotIndex++) {
+            assertTrue(
+                pool.nullifierSpent(nullifierAt(slotIndex, 0)) && pool.nullifierSpent(nullifierAt(slotIndex, 1)),
+                "spent"
+            );
         }
-        console.log("authenticateCompact(fri), authenticateCompact(inputs)", g[0], g[1]);
-        console.log("certify, settle (8 real slots)", g[2], g3);
-        console.log("four transactions", g[0] + g[1] + g[2] + g3);
+        console.log("authenticateCompact(fri), authenticateCompact(inputs)", proofGas[0], proofGas[1]);
+        console.log("certify, settle (8 real slots)", proofGas[2], settlementGas);
+        console.log("four transactions", proofGas[0] + proofGas[1] + proofGas[2] + settlementGas);
     }
 
     /// A slot whose note was spent (directly, say) before settlement is skipped; the other
     /// seven settle and its relayer is paid only for its settled slot.
     function test_spent_slot_skipped_others_settle() public {
         fund(true);
-        stdstore.target(address(pool)).sig("nullifierSpent(bytes32)").with_key(nf(2, 0)).checked_write(true);
-        address y = slots[2].relayer;
+        stdstore.target(address(pool)).sig("nullifierSpent(bytes32)").with_key(nullifierAt(2, 0)).checked_write(true);
+        address relayerY = slots[2].relayer;
         uint256 spent = pool.SKIP_SPENT();
         certify();
         vm.expectEmit(true, false, false, true, address(pool));
@@ -269,8 +275,8 @@ contract SealPoolBatchTest is Test {
         emit SealPool.BatchSubmitted(digest, 7, 1);
         settle();
         assertEq(slots[2].recipient.balance, 0, "spent slot not paid");
-        assertFalse(pool.nullifierSpent(nf(2, 1)), "its other nullifier not recorded");
-        assertEq(y.balance, 0.001 ether, "relayer Y: slot 7 only");
+        assertFalse(pool.nullifierSpent(nullifierAt(2, 1)), "its other nullifier not recorded");
+        assertEq(relayerY.balance, 0.001 ether, "relayer Y: slot 7 only");
         assertEq(slots[3].recipient.balance, 0.199 ether, "next slot paid");
         assertEq(slots[7].recipient.balance, 0.099 ether, "last slot paid");
     }
@@ -279,9 +285,9 @@ contract SealPoolBatchTest is Test {
         fund(false);
         uint256 unknown = pool.SKIP_UNKNOWN_ROOT();
         certify();
-        for (uint256 s = 1; s < REAL; s++) {
+        for (uint256 slotIndex = 1; slotIndex < REAL; slotIndex++) {
             vm.expectEmit(true, false, false, true, address(pool));
-            emit SealPool.BatchSlotSkipped(s, unknown);
+            emit SealPool.BatchSlotSkipped(slotIndex, unknown);
         }
         vm.expectEmit(true, false, false, true, address(pool));
         emit SealPool.BatchSubmitted(digest, 1, 7);
@@ -289,7 +295,7 @@ contract SealPoolBatchTest is Test {
         assertEq(slots[0].recipient.balance, 0.599 ether);
         assertEq(slots[0].relayer.balance, 0.001 ether, "relayer X: slot 0 only");
         assertEq(slots[1].recipient.balance, 0);
-        assertFalse(pool.nullifierSpent(nf(1, 0)));
+        assertFalse(pool.nullifierSpent(nullifierAt(1, 0)));
     }
 
     /// The certificate authenticates the rows. Only settlement spends their nullifiers.
@@ -301,7 +307,7 @@ contract SealPoolBatchTest is Test {
         emit SealPool.BatchSubmitted(digest, 0, REAL);
         settle();
         assertEq(pool.nextIndex(), leaves);
-        assertFalse(pool.nullifierSpent(nf(1, 0)));
+        assertFalse(pool.nullifierSpent(nullifierAt(1, 0)));
         assertEq(slots[1].recipient.balance, 0);
 
         // Only root B becomes known. Slot 0 still names root A.
@@ -310,10 +316,10 @@ contract SealPoolBatchTest is Test {
         emit SealPool.BatchSubmitted(digest, REAL - 1, 1);
         settle();
         assertEq(pool.nextIndex(), leaves + 3 * (REAL - 1));
-        assertFalse(pool.nullifierSpent(nf(0, 0)));
+        assertFalse(pool.nullifierSpent(nullifierAt(0, 0)));
         assertEq(slots[0].recipient.balance, 0);
-        assertTrue(pool.nullifierSpent(nf(1, 0)));
-        assertTrue(pool.nullifierSpent(nf(1, 1)));
+        assertTrue(pool.nullifierSpent(nullifierAt(1, 0)));
+        assertTrue(pool.nullifierSpent(nullifierAt(1, 1)));
         assertEq(slots[1].recipient.balance, 0.299 ether);
 
         vm.expectEmit(true, false, false, true, address(pool));
@@ -341,9 +347,9 @@ contract SealPoolBatchTest is Test {
         uint256 before = address(pool).balance;
         uint256 leaves = pool.nextIndex();
         uint256 spent = pool.SKIP_SPENT();
-        for (uint256 s = 0; s < REAL; s++) {
+        for (uint256 slotIndex = 0; slotIndex < REAL; slotIndex++) {
             vm.expectEmit(true, false, false, true, address(pool));
-            emit SealPool.BatchSlotSkipped(s, spent);
+            emit SealPool.BatchSlotSkipped(slotIndex, spent);
         }
         settle();
         assertEq(address(pool).balance, before, "no funds moved");
@@ -401,7 +407,7 @@ contract SealPoolBatchTest is Test {
     function traceBatch(string memory scenario) internal returns (uint256 payments) {
         console.log("batch-case", scenario, block.timestamp);
         for (uint256 i; i < REAL; ++i) {
-            bool spent = pool.nullifierSpent(nf(i, 0)) || pool.nullifierSpent(nf(i, 1));
+            bool spent = pool.nullifierSpent(nullifierAt(i, 0)) || pool.nullifierSpent(nullifierAt(i, 1));
             console.log("batch-input", i, pool.rootTime(digestAt(i, 0)), spent ? 1 : 0);
         }
         uint256 beforeIndex = pool.nextIndex();
@@ -416,7 +422,10 @@ contract SealPoolBatchTest is Test {
             } else if (entry.emitter == address(token) && entry.topics[0] == MockERC20.Transfer.selector) {
                 assertEq(address(uint160(uint256(entry.topics[1]))), address(pool));
                 console.log(
-                    "batch-payment", uint256(uint160(address(token))), uint256(entry.topics[2]), abi.decode(entry.data, (uint256))
+                    "batch-payment",
+                    uint256(uint160(address(token))),
+                    uint256(entry.topics[2]),
+                    abi.decode(entry.data, (uint256))
                 );
             } else if (entry.emitter == address(pool) && entry.topics[0] == SealPool.BatchSlotSkipped.selector) {
                 console.log("batch-skip", uint256(entry.topics[1]), abi.decode(entry.data, (uint256)));
@@ -447,7 +456,7 @@ contract SealPoolBatchTest is Test {
         assertTrue(vm.revertToStateAndDelete(snap));
 
         assertEq(pool.commitRoot(), vm.parseJsonBytes32(json, ".rootB"));
-        stdstore.target(address(pool)).sig("nullifierSpent(bytes32)").with_key(nf(2, 0)).checked_write(true);
+        stdstore.target(address(pool)).sig("nullifierSpent(bytes32)").with_key(nullifierAt(2, 0)).checked_write(true);
         vm.warp(slots[0].expiry);
         traceBatch("spent");
         assertEq(pool.pending(slots[2].relayer), 0.001 ether, "only slot 7 pays this relayer");
@@ -464,14 +473,14 @@ contract SealPoolBatchTest is Test {
         rejectEth();
         certify();
         assertEq(traceBatch("all"), 12, "six recipient payments and six fee runs");
-        address x = slots[0].relayer;
-        assertEq(pool.pending(x), 0.003 ether, "the first two and the fee-only ETH rows");
-        assertEq(token.balanceOf(x), 1e6, "independent token fee");
-        vm.etch(x, "");
-        vm.prank(x);
+        address relayerX = slots[0].relayer;
+        assertEq(pool.pending(relayerX), 0.003 ether, "the first two and the fee-only ETH rows");
+        assertEq(token.balanceOf(relayerX), 1e6, "independent token fee");
+        vm.etch(relayerX, "");
+        vm.prank(relayerX);
         pool.claim();
-        assertEq(pool.pending(x), 0);
-        assertEq(x.balance, 0.003 ether);
+        assertEq(pool.pending(relayerX), 0);
+        assertEq(relayerX.balance, 0.003 ether);
     }
 
     /// A rejected claim must not consume the grouped fee or the recipient's separate credit.
@@ -526,12 +535,28 @@ contract SealPoolBatchTest is Test {
     }
 
     function test_batches_disabled_without_settlement() public {
-        address h = pool.hasher();
-        MockTransactVerifier mv = new MockTransactVerifier();
-        SealPool p = new SealPool(mv, h, IAaveV3(address(0)), IWETH(address(0)), address(0), IConsolidateVerifier(address(0)), address(this));
+        address hasher = pool.hasher();
+        MockTransactVerifier mockVerifier = new MockTransactVerifier();
+        SealPool targetPool = new SealPool(
+            mockVerifier,
+            hasher,
+            IAaveV3(address(0)),
+            IWETH(address(0)),
+            address(0),
+            IConsolidateVerifier(address(0)),
+            address(this)
+        );
         vm.expectRevert(SealPool.InvalidProof.selector);
-        p.settleVerified(digest, new uint256[76][](1), slots);
+        targetPool.settleVerified(digest, new uint256[76][](1), slots);
         vm.expectRevert(SealPool.NoCode.selector);
-        new SealPool(mv, h, IAaveV3(address(0)), IWETH(address(0)), address(0xbeef), IConsolidateVerifier(address(0)), address(this));
+        new SealPool(
+            mockVerifier,
+            hasher,
+            IAaveV3(address(0)),
+            IWETH(address(0)),
+            address(0xbeef),
+            IConsolidateVerifier(address(0)),
+            address(this)
+        );
     }
 }

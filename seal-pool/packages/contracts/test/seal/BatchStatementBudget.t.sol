@@ -66,12 +66,12 @@ contract BatchStatementBudget {
                     bad := add(i, 1)
                     break
                 }
-                let m := mulmod(x, R_MONTY, P)
-                m := or(
-                    or(shl(24, and(m, 0xff)), shl(8, and(m, 0xff00))),
-                    or(and(shr(8, m), 0xff00), shr(24, m))
+                let montgomery := mulmod(x, R_MONTY, P)
+                montgomery := or(
+                    or(shl(24, and(montgomery, 0xff)), shl(8, and(montgomery, 0xff00))),
+                    or(and(shr(8, montgomery), 0xff00), shr(24, montgomery))
                 )
-                mstore(add(buf, shl(2, i)), shl(224, m))
+                mstore(add(buf, shl(2, i)), shl(224, montgomery))
             }
             result := keccak256(buf, mul(COUNT, 4))
         }
@@ -91,18 +91,18 @@ contract BatchStatementBudgetTest is Test {
         uint256[1216] memory words;
         bytes memory packed = new bytes(4 * words.length);
         bytes memory monty = new bytes(packed.length);
-        for (uint256 s; s < 16; ++s) {
+        for (uint256 slotIndex; slotIndex < 16; ++slotIndex) {
             uint256[] memory row =
-                vm.parseJsonUintArray(json, string.concat(".slotValues[", vm.toString(s), "]"));
+                vm.parseJsonUintArray(json, string.concat(".slotValues[", vm.toString(slotIndex), "]"));
             assertEq(row.length, 76);
             for (uint256 k; k < row.length; ++k) {
                 uint256 x = row[k];
-                uint256 m = mulmod(x, 33_554_430, 2_130_706_433);
-                uint256 j = s * 76 + k;
+                uint256 montgomery = mulmod(x, 33_554_430, 2_130_706_433);
+                uint256 j = slotIndex * 76 + k;
                 words[j] = x;
                 for (uint256 b; b < 4; ++b) {
                     packed[4 * j + b] = bytes32(x)[28 + b];
-                    monty[4 * j + b] = bytes32(m)[31 - b];
+                    monty[4 * j + b] = bytes32(montgomery)[31 - b];
                 }
             }
         }
@@ -117,10 +117,10 @@ contract BatchStatementBudgetTest is Test {
         // Identical, already-warm account access for all calls.
         require(target.code.length != 0);
         uint256 start = gasleft();
-        (bool ok, bytes memory ret) = target.staticcall(data);
+        (bool success, bytes memory result) = target.staticcall(data);
         uint256 execution = start - gasleft();
-        require(ok);
-        assertEq(abi.decode(ret, (bytes32)), expected);
+        require(success);
+        assertEq(abi.decode(result, (bytes32)), expected);
         uint256 intrinsic;
         for (uint256 i; i < data.length; ++i) {
             intrinsic += data[i] == 0 ? 4 : 16;

@@ -101,74 +101,74 @@ contract AdaptersForkTest is Test {
         );
     }
 
-    function pvOf(uint256 id, uint256 shares, TransactPV.Ctx memory c)
+    function encodeStatement(uint256 id, uint256 shares, TransactPV.Ctx memory context)
         internal
         returns (uint256[76] memory)
     {
-        TransactPV.Statement memory s;
-        s.root = pool.commitRoot();
-        s.nullifiers[0] = digest(nonce++);
-        s.nullifiers[1] = digest(nonce++);
-        s.commitments[0] = digest(nonce++);
-        s.commitments[1] = digest(nonce++);
-        s.pubPositionId = id;
-        s.publicOut = shares;
-        return TransactPV.encode(s, address(pool), c);
+        TransactPV.Statement memory statement;
+        statement.root = pool.commitRoot();
+        statement.nullifiers[0] = digest(nonce++);
+        statement.nullifiers[1] = digest(nonce++);
+        statement.commitments[0] = digest(nonce++);
+        statement.commitments[1] = digest(nonce++);
+        statement.pubPositionId = id;
+        statement.publicOut = shares;
+        return TransactPV.encode(statement, address(pool), context);
     }
 
     function intent(uint256 sell, uint128 shares, uint256 buy, uint128 amount)
         internal
         returns (Intent[] memory list)
     {
-        IntentTerms memory t;
-        t.sellPosition = sell;
-        t.sellShares = shares;
-        t.buyPosition = buy;
-        t.startAmount = amount;
-        t.endAmount = amount;
-        t.auctionStart = uint64(block.timestamp);
-        t.auctionEnd = uint64(block.timestamp + 60);
-        t.expiresAt = uint64(block.timestamp + 120);
-        t.receivePrecommitment = digest(nonce++);
-        t.nonce = bytes32(nonce++);
+        IntentTerms memory orderTerms;
+        orderTerms.sellPosition = sell;
+        orderTerms.sellShares = shares;
+        orderTerms.buyPosition = buy;
+        orderTerms.startAmount = amount;
+        orderTerms.endAmount = amount;
+        orderTerms.auctionStart = uint64(block.timestamp);
+        orderTerms.auctionEnd = uint64(block.timestamp + 60);
+        orderTerms.expiresAt = uint64(block.timestamp + 120);
+        orderTerms.receivePrecommitment = digest(nonce++);
+        orderTerms.nonce = bytes32(nonce++);
         list = new Intent[](1);
-        list[0].terms = t;
+        list[0].terms = orderTerms;
         list[0].memoHash = keccak256("fork memo");
-        list[0].pv = pvOf(
+        list[0].pv = encodeStatement(
             sell,
             shares,
             TransactPV.Ctx(
                 address(intents),
                 address(0),
                 0,
-                intents.intentHash(t),
+                intents.intentHash(orderTerms),
                 list[0].memoHash,
                 list[0].hint,
-                t.expiresAt
+                orderTerms.expiresAt
             )
         );
     }
 
-    function swap(address tIn, address tOut, uint256 amountIn)
+    function swap(address inputToken, address tOut, uint256 amountIn)
         internal
         view
         returns (RouteCall memory)
     {
-        ISwapRouter02.ExactInputSingleParams memory p =
-            ISwapRouter02.ExactInputSingleParams(tIn, tOut, 500, address(rs), amountIn, 0, 0);
+        ISwapRouter02.ExactInputSingleParams memory params =
+            ISwapRouter02.ExactInputSingleParams(inputToken, tOut, 500, address(rs), amountIn, 0, 0);
         return RouteCall({
             target: ROUTER,
-            data: abi.encodeCall(ISwapRouter02.exactInputSingle, (p)),
-            token: tIn,
+            data: abi.encodeCall(ISwapRouter02.exactInputSingle, (params)),
+            token: inputToken,
             allowance: amountIn,
             value: 0
         });
     }
 
-    function quote(address tIn, address tOut, uint256 amountIn) internal returns (uint256 out) {
+    function quote(address inputToken, address tOut, uint256 amountIn) internal returns (uint256 out) {
         (out,,,) = IQuoterV2(QUOTER)
             .quoteExactInputSingle(
-                IQuoterV2.QuoteExactInputSingleParams(tIn, tOut, amountIn, 500, 0)
+                IQuoterV2.QuoteExactInputSingleParams(inputToken, tOut, amountIn, 500, 0)
             );
     }
 
@@ -182,10 +182,10 @@ contract AdaptersForkTest is Test {
         RouteCall[] memory route = new RouteCall[](1);
         route[0] = swap(USDC, WETH, 10_000e6);
         uint256 before = IERC20F(WETH).balanceOf(address(this));
-        uint256 g = gasleft();
-        IntentFill[] memory f = rs.fill(list, route);
-        console.log("fork: route solver fill, USDC -> WETH (V3)", g - gasleft());
-        assertEq(f[0].sellAmount, 10_000e6);
+        uint256 gasBefore = gasleft();
+        IntentFill[] memory fills = rs.fill(list, route);
+        console.log("fork: route solver fill, USDC -> WETH (V3)", gasBefore - gasleft());
+        assertEq(fills[0].sellAmount, 10_000e6);
         assertEq(pool.totalShares(wethIdle), limit);
         assertEq(IERC20F(WETH).balanceOf(address(this)) - before, market - limit);
         assertEq(IERC20F(WETH).balanceOf(address(rs)) + IERC20F(USDC).balanceOf(address(rs)), 0);
@@ -220,18 +220,18 @@ contract AdaptersForkTest is Test {
         internal
         returns (uint256 out, uint256 g)
     {
-        bytes32 pre = digest(nonce++);
+        bytes32 precommitment = digest(nonce++);
         uint256 expiry = block.timestamp + 600;
         bytes32 memo = keccak256("convert");
-        uint256[76] memory pv = pvOf(
+        uint256[76] memory values = encodeStatement(
             from,
             shares,
             TransactPV.Ctx(
-                address(conv), address(0), 0, conv.convertHash(to, pre), memo, bytes32(0), expiry
+                address(conv), address(0), 0, conv.convertHash(to, precommitment), memo, bytes32(0), expiry
             )
         );
         g = gasleft();
-        (, out) = conv.convert(hex"", pv, address(0), 0, to, pre, memo, bytes32(0), expiry);
+        (, out) = conv.convert(hex"", values, address(0), 0, to, precommitment, memo, bytes32(0), expiry);
         g -= gasleft();
     }
 
@@ -273,13 +273,13 @@ contract AdaptersForkTest is Test {
             bytes32(0),
             block.timestamp + 600
         );
-        uint256[76] memory pv = pvOf(ethAave, burn, context);
+        uint256[76] memory values = encodeStatement(ethAave, burn, context);
         uint256 idleBefore = address(pool).balance;
 
         vm.prank(submitter);
         pool.transact(
             hex"",
-            pv,
+            values,
             payee,
             relay,
             fee,
@@ -298,7 +298,7 @@ contract AdaptersForkTest is Test {
 
     /// A USDC deposit address on mainnet: idle only; an exchange transfer swept into a note.
     function test_fork_deposit_address() public {
-        DepositTerms memory d = DepositTerms({
+        DepositTerms memory depositTerms = DepositTerms({
             position: usdcIdle,
             precommitment: digest(nonce++),
             hint: bytes32(0),
@@ -306,22 +306,22 @@ contract AdaptersForkTest is Test {
             maxFeeBps: 50,
             rescuer: address(0xbeef)
         });
-        address account = factory.addressOf(d);
+        address account = factory.addressOf(depositTerms);
         assertTrue(IERC20F(USDC).transfer(account, 2000e6));
         address sweeper = makeAddr("sweeper");
         vm.prank(sweeper);
-        uint256 g = gasleft();
-        (,, bytes32 cm, uint256 shares) = factory.sweep(d, 5e6);
-        console.log("fork: deposit address first sweep, USDC idle", g - gasleft());
+        uint256 gasBefore = gasleft();
+        (,, bytes32 commitment, uint256 shares) = factory.sweep(depositTerms, 5e6);
+        console.log("fork: deposit address first sweep, USDC idle", gasBefore - gasleft());
         assertEq(shares, 1995e6);
-        assertEq(cm, pool.noteCommitment(usdcIdle, 1995e6, d.precommitment));
+        assertEq(commitment, pool.noteCommitment(usdcIdle, 1995e6, depositTerms.precommitment));
         assertEq(IERC20F(USDC).balanceOf(sweeper), 5e6);
-        d.position = usdcAave;
+        depositTerms.position = usdcAave;
         vm.expectRevert(
             abi.encodeWithSelector(
                 SealDepositAddressFactory.IdlePositionRequired.selector, usdcAave
             )
         );
-        factory.addressOf(d);
+        factory.addressOf(depositTerms);
     }
 }

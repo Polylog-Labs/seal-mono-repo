@@ -51,10 +51,10 @@ contract SealPoolSharesTest is SealPoolBase {
             uint256 r = uint256(keccak256(abi.encode(seed, step)));
             uint256 op = r % 4;
             if (op <= 1 && n < 8) {
-                uint256 amt = 1 + (r >> 8) % 1e24;
-                if (pool.previewDeposit(address(token), 1, amt) == 0) continue;
-                amounts[n] = amt;
-                shares[n++] = depositToken(alice, amt, 1);
+                uint256 amount = 1 + (r >> 8) % 1e24;
+                if (pool.previewDeposit(address(token), 1, amount) == 0) continue;
+                amounts[n] = amount;
+                shares[n++] = depositToken(alice, amount, 1);
             } else if (op == 2) {
                 accrue((r >> 8) % 300);
             } else if (n > 0) {
@@ -120,10 +120,10 @@ contract SealPoolSharesTest is SealPoolBase {
         uint256 feeUnits = (fee * RAY + idx - 1) / idx;
         if (assets > fee && maximum == feeUnits) {
             // A split would consume the entire budget without paying the receiver.
-            TransactPV.Ctx memory c = ctxOf(recipient, relayer, fee);
-            uint256[76] memory pv = pvOf(stmt(id, minted), c);
+            TransactPV.Ctx memory context = spendContext(recipient, relayer, fee);
+            uint256[76] memory values = encodeStatement(newStatement(id, minted), context);
             vm.expectRevert(SealPool.AaveRedeemsZero.selector);
-            send(pv, c);
+            send(values, context);
             assertEq(aToken.scaledBalanceOf(address(pool)), scaled);
             assertEq(pool.totalShares(id), initial + minted);
             return;
@@ -202,8 +202,8 @@ contract SealPoolSharesTest is SealPoolBase {
         depositToken(alice, first, 1);
         accrue(bps % 5000);
         if (pool.previewDeposit(address(token), 1, second) == 0) return;
-        uint256 s = depositToken(bob, second, 1);
-        assertLe(pool.previewRedeem(id, s), second);
+        uint256 secondShares = depositToken(bob, second, 1);
+        assertLe(pool.previewRedeem(id, secondShares), second);
     }
 
     /// Classic ERC-4626 inflation: the first depositor mints 1 wei of shares-worth, donates a
@@ -249,18 +249,18 @@ contract SealPoolSharesTest is SealPoolBase {
         uint256 shares = depositToken(alice, 1, 1); // 1 token unit: ~10^6 shares
         assertGt(shares, 1);
         assertEq(pool.previewRedeem(id, 1), 0);
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        TransactPV.Statement memory st = stmt(id, 1);
-        uint256[76] memory pv = pvOf(st, c);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 0);
+        TransactPV.Statement memory statement = newStatement(id, 1);
+        uint256[76] memory values = encodeStatement(statement, context);
         vm.expectRevert(SealPool.AaveRedeemsZero.selector);
-        send(pv, c);
-        assertFalse(pool.nullifierSpent(st.nullifiers[0]));
-        assertFalse(pool.nullifierSpent(st.nullifiers[1]));
+        send(values, context);
+        assertFalse(pool.nullifierSpent(statement.nullifiers[0]));
+        assertFalse(pool.nullifierSpent(statement.nullifiers[1]));
         assertEq(pool.totalShares(id), shares);
         // The same note (same nullifiers) spends for a positive amount.
-        st.publicOut = shares;
-        send(pvOf(st, c), c);
-        assertTrue(pool.nullifierSpent(st.nullifiers[0]));
+        statement.publicOut = shares;
+        send(encodeStatement(statement, context), context);
+        assertTrue(pool.nullifierSpent(statement.nullifiers[0]));
         assertEq(pool.totalShares(id), 0);
         assertEq(token.balanceOf(recipient), 1);
     }

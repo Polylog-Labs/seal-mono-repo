@@ -110,16 +110,16 @@ contract SealPoolRealTest is Test {
         tokenB.approve(address(pool), type(uint256).max);
         for (uint256 i = 0; i < 5; ++i) {
             string memory k = string.concat(".deposits[", vm.toString(i), "]");
-            address t = vm.parseJsonAddress(json, string.concat(k, ".token"));
+            address asset = vm.parseJsonAddress(json, string.concat(k, ".token"));
             uint256 mode = vm.parseJsonUint(json, string.concat(k, ".mode"));
             uint256 amount = vm.parseJsonUint(json, string.concat(k, ".amount"));
-            bytes32 pre = vm.parseJsonBytes32(json, string.concat(k, ".pre"));
-            uint256 g = gasleft();
-            (bytes32 cm, uint256 shares) = pool.deposit{ value: t == address(0) ? amount : 0 }(
-                t, amount, pre, mode, bytes32(0)
+            bytes32 precommitment = vm.parseJsonBytes32(json, string.concat(k, ".pre"));
+            uint256 gasBefore = gasleft();
+            (bytes32 commitment, uint256 shares) = pool.deposit{ value: asset == address(0) ? amount : 0 }(
+                asset, amount, precommitment, mode, bytes32(0)
             );
-            depositGas[i] = g - gasleft();
-            assertEq(cm, vm.parseJsonBytes32(json, string.concat(k, ".cm")), "deposit cm");
+            depositGas[i] = gasBefore - gasleft();
+            assertEq(commitment, vm.parseJsonBytes32(json, string.concat(k, ".cm")), "deposit cm");
             assertEq(shares, vm.parseJsonUint(json, string.concat(k, ".shares")), "shares");
         }
         assertEq(pool.currentRoot(), vm.parseJsonBytes32(json, ".root0"), "root after deposits");
@@ -127,83 +127,87 @@ contract SealPoolRealTest is Test {
 
     // ---------------------------------------------------------------- fixture
 
-    function step(string memory name) internal view returns (Step memory s) {
+    function step(string memory name) internal view returns (Step memory transaction) {
         string memory k = string.concat(".", name, ".");
-        s.proof = vm.parseJsonBytes(json, string.concat(k, "proof"));
+        transaction.proof = vm.parseJsonBytes(json, string.concat(k, "proof"));
         uint256[] memory a = vm.parseJsonUintArray(json, string.concat(k, "pv"));
         require(a.length == 76, "pv length");
         for (uint256 i = 0; i < 76; ++i) {
-            s.pv[i] = a[i];
+            transaction.pv[i] = a[i];
         }
-        s.recipient = vm.parseJsonAddress(json, string.concat(k, "recipient"));
-        s.relayer = vm.parseJsonAddress(json, string.concat(k, "relayer"));
-        s.fee = vm.parseJsonUint(json, string.concat(k, "fee"));
-        s.actionHash = vm.parseJsonBytes32(json, string.concat(k, "actionHash"));
-        s.hint = vm.parseJsonBytes32(json, string.concat(k, "hint"));
-        s.memoHash = vm.parseJsonBytes32(json, string.concat(k, "memoHash"));
-        s.expiry = vm.parseJsonUint(json, string.concat(k, "expiry"));
+        transaction.recipient = vm.parseJsonAddress(json, string.concat(k, "recipient"));
+        transaction.relayer = vm.parseJsonAddress(json, string.concat(k, "relayer"));
+        transaction.fee = vm.parseJsonUint(json, string.concat(k, "fee"));
+        transaction.actionHash = vm.parseJsonBytes32(json, string.concat(k, "actionHash"));
+        transaction.hint = vm.parseJsonBytes32(json, string.concat(k, "hint"));
+        transaction.memoHash = vm.parseJsonBytes32(json, string.concat(k, "memoHash"));
+        transaction.expiry = vm.parseJsonUint(json, string.concat(k, "expiry"));
     }
 
-    function nf(string memory name, uint256 i) internal view returns (bytes32) {
+    function fixtureNullifier(string memory name, uint256 i) internal view returns (bytes32) {
         return vm.parseJsonBytes32(json, string.concat(".", name, ".nf[", vm.toString(i), "]"));
     }
 
-    function transactCall(Step memory s) internal view returns (bytes memory) {
+    function transactCall(Step memory transaction) internal view returns (bytes memory) {
         return abi.encodeCall(
             pool.transact,
             (
-                s.proof,
-                s.pv,
-                s.recipient,
-                s.relayer,
-                s.fee,
-                s.actionHash,
-                s.memoHash,
-                s.hint,
-                s.expiry
+                transaction.proof,
+                transaction.pv,
+                transaction.recipient,
+                transaction.relayer,
+                transaction.fee,
+                transaction.actionHash,
+                transaction.memoHash,
+                transaction.hint,
+                transaction.expiry
             )
         );
     }
 
-    function terms() internal view returns (IntentTerms memory t) {
+    function terms() internal view returns (IntentTerms memory orderTerms) {
         bytes32[] memory w = vm.parseJsonBytes32Array(json, ".intent.terms");
-        t.sellPosition = uint256(w[0]);
-        t.sellShares = uint128(uint256(w[1]));
-        t.buyPosition = uint256(w[2]);
-        t.startAmount = uint128(uint256(w[3]));
-        t.endAmount = uint128(uint256(w[4]));
-        t.auctionStart = uint64(uint256(w[5]));
-        t.auctionEnd = uint64(uint256(w[6]));
-        t.expiresAt = uint64(uint256(w[7]));
-        t.receivePrecommitment = w[8];
-        t.nonce = w[9];
+        orderTerms.sellPosition = uint256(w[0]);
+        orderTerms.sellShares = uint128(uint256(w[1]));
+        orderTerms.buyPosition = uint256(w[2]);
+        orderTerms.startAmount = uint128(uint256(w[3]));
+        orderTerms.endAmount = uint128(uint256(w[4]));
+        orderTerms.auctionStart = uint64(uint256(w[5]));
+        orderTerms.auctionEnd = uint64(uint256(w[6]));
+        orderTerms.expiresAt = uint64(uint256(w[7]));
+        orderTerms.receivePrecommitment = w[8];
+        orderTerms.nonce = w[9];
     }
 
     function intentList() internal view returns (Intent[] memory list) {
-        Step memory s = step("intent");
+        Step memory transaction = step("intent");
         list = new Intent[](1);
         list[0] = Intent({
-            terms: terms(), proof: s.proof, pv: s.pv, memoHash: s.memoHash, hint: s.hint
+            terms: terms(),
+            proof: transaction.proof,
+            pv: transaction.pv,
+            memoHash: transaction.memoHash,
+            hint: transaction.hint
         });
     }
 
-    function leg(string memory name) internal view returns (RfqAdapter.Leg memory l) {
-        Step memory s = step(name);
-        l = RfqAdapter.Leg({
-            proof: s.proof,
-            pv: s.pv,
-            relayer: s.relayer,
-            fee: s.fee,
-            memoHash: s.memoHash,
-            hint: s.hint
+    function leg(string memory name) internal view returns (RfqAdapter.Leg memory tradeLeg) {
+        Step memory transaction = step(name);
+        tradeLeg = RfqAdapter.Leg({
+            proof: transaction.proof,
+            pv: transaction.pv,
+            relayer: transaction.relayer,
+            fee: transaction.fee,
+            memoHash: transaction.memoHash,
+            hint: transaction.hint
         });
     }
 
-    function rfqTerms() internal view returns (RfqAdapter.Terms memory t) {
-        t.makerNote = vm.parseJsonBytes32(json, ".rfqMaker.makerNote");
-        t.takerNote = vm.parseJsonBytes32(json, ".rfqMaker.takerNote");
-        t.deadline = vm.parseJsonUint(json, ".rfqMaker.deadline");
-        t.nonce = vm.parseJsonBytes32(json, ".rfqMaker.nonce");
+    function rfqTerms() internal view returns (RfqAdapter.Terms memory trade) {
+        trade.makerNote = vm.parseJsonBytes32(json, ".rfqMaker.makerNote");
+        trade.takerNote = vm.parseJsonBytes32(json, ".rfqMaker.takerNote");
+        trade.deadline = vm.parseJsonUint(json, ".rfqMaker.deadline");
+        trade.nonce = vm.parseJsonBytes32(json, ".rfqMaker.nonce");
     }
 
     // ---------------------------------------------------------------- gas
@@ -290,8 +294,8 @@ contract SealPoolRealTest is Test {
     function test_transfer() public {
         uint256 before = token.balanceOf(address(pool));
         doTransfer();
-        assertTrue(pool.nullifierSpent(nf("transfer", 0)), "nf0");
-        assertTrue(pool.nullifierSpent(nf("transfer", 1)), "nf1 (dummy)");
+        assertTrue(pool.nullifierSpent(fixtureNullifier("transfer", 0)), "nf0");
+        assertTrue(pool.nullifierSpent(fixtureNullifier("transfer", 1)), "nf1 (dummy)");
         assertEq(pool.nextIndex(), 8, "three leaves appended");
         assertEq(token.balanceOf(address(pool)), before, "no tokens moved");
     }
@@ -305,7 +309,7 @@ contract SealPoolRealTest is Test {
         assertEq(token.balanceOf(bob), 195 * E18, "bob");
         assertEq(token.balanceOf(relayer), 5 * E18, "relayer fee");
         assertEq(token.balanceOf(submitter), 0, "submitter received no fee");
-        assertTrue(pool.nullifierSpent(nf("withdraw", 0)), "nf0");
+        assertTrue(pool.nullifierSpent(fixtureNullifier("withdraw", 0)), "nf0");
     }
 
     function test_aave_withdraw_pays_yield() public {
@@ -356,38 +360,48 @@ contract SealPoolRealTest is Test {
         assertEq(pool.totalShares(id), 0);
         assertEq(pool.nextIndex(), 11);
         assertEq(pool.rootTime(root), committedAt);
-        assertTrue(pool.nullifierSpent(nf("aave", 0)));
-        assertTrue(pool.nullifierSpent(nf("aave", 1)));
+        assertTrue(pool.nullifierSpent(fixtureNullifier("aave", 0)));
+        assertTrue(pool.nullifierSpent(fixtureNullifier("aave", 1)));
     }
 
     function test_prepared_exit_past_deadline_keeps_the_note() public {
         pool.commitRoot();
-        Step memory s = step("aave");
+        Step memory transaction = step("aave");
         uint256 id = pool.positionId(address(token), 1);
         uint256 shares = pool.totalShares(id);
-        vm.warp(s.expiry + 1);
+        vm.warp(transaction.expiry + 1);
         vm.expectRevert(SealPool.Expired.selector);
-        pool.transact(s.proof, s.pv, s.recipient, s.relayer, s.fee, s.actionHash, s.memoHash, s.hint, s.expiry);
+        pool.transact(
+            transaction.proof,
+            transaction.pv,
+            transaction.recipient,
+            transaction.relayer,
+            transaction.fee,
+            transaction.actionHash,
+            transaction.memoHash,
+            transaction.hint,
+            transaction.expiry
+        );
         assertEq(pool.totalShares(id), shares);
         assertEq(pool.nextIndex(), 5);
-        assertFalse(pool.nullifierSpent(nf("aave", 0)));
-        assertFalse(pool.nullifierSpent(nf("aave", 1)));
+        assertFalse(pool.nullifierSpent(fixtureNullifier("aave", 0)));
+        assertFalse(pool.nullifierSpent(fixtureNullifier("aave", 1)));
     }
 
     function test_intent_fill() public {
-        IntentTerms memory t = terms();
+        IntentTerms memory orderTerms = terms();
         assertEq(
-            intents.intentHash(t), vm.parseJsonBytes32(json, ".intent.intentHash"), "intentHash"
+            intents.intentHash(orderTerms), vm.parseJsonBytes32(json, ".intent.intentHash"), "intentHash"
         );
         // Halfway through the auction: 0.3 → 0.2 ether, so 0.25 ether.
-        vm.warp(uint256(t.auctionStart) + 500);
+        vm.warp(uint256(orderTerms.auctionStart) + 500);
         uint256 price = 0.25 ether;
         Intent[] memory list = intentList();
         (, uint256 credit, uint256 quoted) = intents.validate(list[0]);
         assertEq(credit, price, "validate credit");
         assertEq(quoted, price, "validate price");
         vm.deal(solver, 1 ether);
-        bytes32 cm = pool.noteCommitment(0, price, t.receivePrecommitment);
+        bytes32 commitment = pool.noteCommitment(0, price, orderTerms.receivePrecommitment);
         uint256 leaves = pool.nextIndex();
         pool.commitRoot();
         vm.recordLogs();
@@ -415,7 +429,7 @@ contract SealPoolRealTest is Test {
                 assertEq(credit_, price, "credit");
                 assertEq(fee, 0, "no fee");
                 assertEq(shares, price, "idle shares");
-                assertEq(c, cm, "owner's note");
+                assertEq(c, commitment, "owner's note");
                 found = true;
             }
         }
@@ -429,8 +443,8 @@ contract SealPoolRealTest is Test {
     function test_intent_fill_fee_on() public {
         vm.store(address(intents), bytes32(uint256(1)), bytes32(uint256(10)));
         assertEq(intents.feeBps(), 10);
-        IntentTerms memory t = terms();
-        vm.warp(uint256(t.auctionStart) + 500);
+        IntentTerms memory orderTerms = terms();
+        vm.warp(uint256(orderTerms.auctionStart) + 500);
         Intent[] memory list = intentList();
         (, uint256 credit, uint256 quoted) = intents.validate(list[0]);
         assertEq(credit, 0.25 ether, "credit");
@@ -452,9 +466,9 @@ contract SealPoolRealTest is Test {
     }
 
     function test_rfq_settle() public {
-        RfqAdapter.Terms memory tr = rfqTerms();
+        RfqAdapter.Terms memory trade = rfqTerms();
         assertEq(
-            rfq.tradeHash(tr.makerNote, tr.takerNote, tr.deadline, tr.nonce),
+            rfq.tradeHash(trade.makerNote, trade.takerNote, trade.deadline, trade.nonce),
             vm.parseJsonBytes32(json, ".rfqMaker.tradeHash"),
             "tradeHash"
         );
@@ -465,22 +479,30 @@ contract SealPoolRealTest is Test {
             settler,
             address(rfq),
             0,
-            abi.encodeCall(rfq.settle, (leg("rfqMaker"), leg("rfqTaker"), tr))
+            abi.encodeCall(rfq.settle, (leg("rfqMaker"), leg("rfqTaker"), trade))
         );
         for (uint256 i = 0; i < 2; ++i) {
-            assertTrue(pool.nullifierSpent(nf("rfqMaker", i)), "maker nf");
-            assertTrue(pool.nullifierSpent(nf("rfqTaker", i)), "taker nf");
+            assertTrue(pool.nullifierSpent(fixtureNullifier("rfqMaker", i)), "maker nf");
+            assertTrue(pool.nullifierSpent(fixtureNullifier("rfqTaker", i)), "taker nf");
         }
         assertEq(address(pool).balance, eth, "no ETH moved");
         assertEq(pool.nextIndex(), 11, "six leaves");
     }
 
     function test_replay_and_redirect_revert() public {
-        Step memory s = step("transfer");
+        Step memory transaction = step("transfer");
         doTransfer();
         vm.expectRevert(SealPool.AlreadySpent.selector);
         pool.transact(
-            s.proof, s.pv, s.recipient, s.relayer, s.fee, s.actionHash, s.memoHash, s.hint, s.expiry
+            transaction.proof,
+            transaction.pv,
+            transaction.recipient,
+            transaction.relayer,
+            transaction.fee,
+            transaction.actionHash,
+            transaction.memoHash,
+            transaction.hint,
+            transaction.expiry
         );
 
         Step memory w = step("withdraw");
@@ -544,25 +566,25 @@ contract SealPoolRealTest is Test {
         vm.expectRevert(SealPool.AlreadySpent.selector);
         intents.fill{ value: 0.3 ether }(list, "");
 
-        RfqAdapter.Terms memory tr = rfqTerms();
-        rfq.settle(leg("rfqMaker"), leg("rfqTaker"), tr);
-        vm.expectRevert(abi.encodeWithSelector(RfqAdapter.AlreadySpent.selector, nf("rfqMaker", 0)));
-        rfq.settle(leg("rfqMaker"), leg("rfqTaker"), tr);
+        RfqAdapter.Terms memory trade = rfqTerms();
+        rfq.settle(leg("rfqMaker"), leg("rfqTaker"), trade);
+        vm.expectRevert(abi.encodeWithSelector(RfqAdapter.AlreadySpent.selector, fixtureNullifier("rfqMaker", 0)));
+        rfq.settle(leg("rfqMaker"), leg("rfqTaker"), trade);
     }
 
     /// Every flow in one sequence, with the table of transaction gas.
     function test_gas_table() public {
         uint256 c = 0;
-        uint256 g = gasleft();
+        uint256 gasBefore = gasleft();
         pool.commitRoot();
-        c = g - gasleft();
+        c = gasBefore - gasleft();
         uint256 transfer = doTransfer();
         uint256 withdraw = doWithdraw();
         aave.setLiquidityIndex(address(token), 1.1e27);
         token.mint(address(aave), 50 * E18);
         uint256 aaveW = run("withdraw Aave", alice, address(pool), 0, transactCall(step("aave")));
-        IntentTerms memory t = terms();
-        vm.warp(uint256(t.auctionStart) + 500);
+        IntentTerms memory orderTerms = terms();
+        vm.warp(uint256(orderTerms.auctionStart) + 500);
         vm.deal(solver, 1 ether);
         uint256 fill = run(
             "intent fill",

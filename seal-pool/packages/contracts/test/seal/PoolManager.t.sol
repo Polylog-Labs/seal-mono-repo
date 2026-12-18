@@ -98,15 +98,15 @@ contract PoolManagerTest is AdapterBase {
 
     function test_intent_buying_unlisted_position_rejected() public {
         MockERC20 c = new MockERC20();
-        Intent memory i = intentOf(terms(sellB, 10e18, idle(address(c)), 20e18, 20e18));
+        Intent memory order = intentOf(terms(sellB, 10e18, idle(address(c)), 20e18, 20e18));
         vm.expectRevert(IntentAdapter.BadBuyPosition.selector);
-        intents.validate(i);
+        intents.validate(order);
         c.mint(solver, 20e18);
         vm.prank(solver);
         c.approve(address(intents), 20e18);
         vm.prank(solver);
         vm.expectRevert(SealPool.PositionNotRegistered.selector);
-        intents.fill(one(i), "");
+        intents.fill(one(order), "");
     }
 
     /// Add-only: no function unlists or disables a position, and the manager has no other
@@ -124,9 +124,9 @@ contract PoolManagerTest is AdapterBase {
         ];
         vm.startPrank(manager);
         for (uint256 k = 0; k < sigs.length; ++k) {
-            (bool ok,) =
+            (bool success,) =
                 address(pool).call(abi.encodeWithSignature(sigs[k], address(token), uint256(0)));
-            assertFalse(ok, sigs[k]);
+            assertFalse(success, sigs[k]);
         }
         vm.stopPrank();
         assertTrue(pool.registered(buyA));
@@ -229,20 +229,20 @@ contract PoolManagerTest is AdapterBase {
 
     function test_fee_accounting_erc20_fill() public {
         _feeOn(25);
-        Intent memory i = intentOf(terms(sellB, 10e18, buyA, 20e18, 20e18));
-        (, uint256 credit, uint256 pays) = intents.validate(i);
+        Intent memory order = intentOf(terms(sellB, 10e18, buyA, 20e18, 20e18));
+        (, uint256 credit, uint256 pays) = intents.validate(order);
         assertEq(credit, 20e18);
         assertEq(pays, 20.05e18);
         token.mint(solver, 20.05e18);
-        bytes32 cm = pool.noteCommitment(buyA, 20e18, i.terms.receivePrecommitment);
+        bytes32 commitment = pool.noteCommitment(buyA, 20e18, order.terms.receivePrecommitment);
         vm.expectEmit(address(intents));
         emit IntentAdapter.IntentFilled(
-            intents.intentHash(i.terms), solver, sellB, buyA, 10e18, 20e18, 0.05e18, 20e18, cm
+            intents.intentHash(order.terms), solver, sellB, buyA, 10e18, 20e18, 0.05e18, 20e18, commitment
         );
         vm.prank(solver);
-        IntentFill[] memory f = intents.fill(one(i), "");
-        assertEq(f[0].buyAmount, 20.05e18);
-        assertEq(f[0].credit, 20e18);
+        IntentFill[] memory fills = intents.fill(one(order), "");
+        assertEq(fills[0].buyAmount, 20.05e18);
+        assertEq(fills[0].credit, 20e18);
         assertEq(token.balanceOf(solver), 0, "solver paid credit + fee");
         assertEq(pool.totalShares(buyA), 20e18, "owner's note holds exactly the credit");
         assertEq(token.balanceOf(address(pool)), 20e18);
@@ -265,9 +265,9 @@ contract PoolManagerTest is AdapterBase {
     function test_fee_accounting_eth_buy() public {
         _feeOn(25);
         vm.deal(solver, 10 ether);
-        Intent memory i = intentOf(terms(sellB, 10e18, 0, 2 ether, 2 ether));
+        Intent memory order = intentOf(terms(sellB, 10e18, 0, 2 ether, 2 ether));
         vm.prank(solver);
-        intents.fill{ value: 3 ether }(one(i), "");
+        intents.fill{ value: 3 ether }(one(order), "");
         assertEq(solver.balance, 10 ether - 2.005 ether, "excess refunded, fee kept");
         assertEq(address(pool).balance, 2 ether);
         assertEq(pool.totalShares(0), 2 ether);
@@ -275,14 +275,14 @@ contract PoolManagerTest is AdapterBase {
         assertEq(address(intents).balance, 0.005 ether);
 
         // Accrued ETH fees never pay for a later fill, and are never refunded to its solver.
-        i = intentOf(terms(sellB, 10e18, 0, 2 ether, 2 ether));
+        order = intentOf(terms(sellB, 10e18, 0, 2 ether, 2 ether));
         vm.prank(solver);
         vm.expectRevert(
             abi.encodeWithSelector(IntentAdapter.Underpaid.selector, 2.004 ether, 2.005 ether)
         );
-        intents.fill{ value: 2.004 ether }(one(i), "");
+        intents.fill{ value: 2.004 ether }(one(order), "");
         vm.prank(solver);
-        intents.fill{ value: 2.5 ether }(one(i), "");
+        intents.fill{ value: 2.5 ether }(one(order), "");
         assertEq(solver.balance, 10 ether - 4.01 ether);
         assertEq(intents.accruedFees(address(0)), 0.01 ether);
         assertEq(address(intents).balance, 0.01 ether);
@@ -294,11 +294,11 @@ contract PoolManagerTest is AdapterBase {
     function test_fee_accounting_crossing_fills() public {
         _feeOn(25);
         depositToken(bob, 21e18, 0);
-        Intent memory a = intentOf(terms(sellB, 10e18, buyA, 20e18, 20e18));
-        Intent memory b = intentOf(terms(buyA, 21e18, sellB, 10e18, 10e18));
+        Intent memory firstOrder = intentOf(terms(sellB, 10e18, buyA, 20e18, 20e18));
+        Intent memory secondOrder = intentOf(terms(buyA, 21e18, sellB, 10e18, 10e18));
         tokenB.mint(solver, 0.025e18);
         vm.prank(solver);
-        intents.fill(two(a, b), "");
+        intents.fill(two(firstOrder, secondOrder), "");
         assertEq(token.balanceOf(solver), 0.95e18);
         assertEq(tokenB.balanceOf(solver), 0);
         assertEq(pool.totalShares(buyA), 20e18);
@@ -315,12 +315,12 @@ contract PoolManagerTest is AdapterBase {
         vm.prank(manager);
         intents.setFee(25);
         vm.warp(block.timestamp + 14 days - 50);
-        Intent memory i = intentOf(terms(sellB, 10e18, buyA, 20e18, 20e18));
+        Intent memory order = intentOf(terms(sellB, 10e18, buyA, 20e18, 20e18));
         vm.warp(block.timestamp + 50);
         intents.activateFee();
         token.mint(solver, 20.05e18);
         vm.prank(solver);
-        intents.fill(one(i), "");
+        intents.fill(one(order), "");
         assertEq(pool.totalShares(buyA), 20e18);
 
         Intent memory j = intentOf(terms(sellB, 10e18, buyA, 20e18, 20e18));
@@ -336,11 +336,11 @@ contract PoolManagerTest is AdapterBase {
 
     function test_claim_fees_pays_only_the_manager() public {
         _feeOn(25);
-        Intent memory i = intentOf(terms(sellB, 10e18, buyA, 20e18, 20e18));
+        Intent memory order = intentOf(terms(sellB, 10e18, buyA, 20e18, 20e18));
         Intent memory j = intentOf(terms(sellB, 10e18, 0, 2 ether, 2 ether));
         token.mint(solver, 20.05e18);
         vm.prank(solver);
-        intents.fill(one(i), "");
+        intents.fill(one(order), "");
         vm.deal(solver, 3 ether);
         vm.prank(solver);
         intents.fill{ value: 2.005 ether }(one(j), "");

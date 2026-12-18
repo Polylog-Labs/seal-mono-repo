@@ -12,31 +12,38 @@ import { RevertingReceiver, ReentrantReceiver } from "./mocks/Receivers.sol";
 contract SealPoolTransactTest is SealPoolBase {
     function test_withdraw_eth_relayed() public {
         depositEth(alice, 1 ether);
-        TransactPV.Statement memory s = stmt(0, 1 ether);
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0.01 ether);
-        uint256[76] memory pv = pvOf(s, c);
-        vm.expectCall(address(verifier), abi.encodeCall(ITransactVerifier.verify, (hex"", pv)));
+        TransactPV.Statement memory statement = newStatement(0, 1 ether);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 0.01 ether);
+        uint256[76] memory values = encodeStatement(statement, context);
+        vm.expectCall(address(verifier), abi.encodeCall(ITransactVerifier.verify, (hex"", values)));
         vm.expectEmit(address(pool));
         emit SealPool.Transact(
-            s.nullifiers[0], s.nullifiers[1], s.commitments[0], s.commitments[1], s.commitments[2], 1, c.memoHash, c.hint
+            statement.nullifiers[0],
+            statement.nullifiers[1],
+            statement.commitments[0],
+            statement.commitments[1],
+            statement.commitments[2],
+            1,
+            context.memoHash,
+            context.hint
         );
         vm.prank(bob);
-        send(pv, c);
+        send(values, context);
         assertEq(recipient.balance, 0.99 ether);
         assertEq(relayer.balance, 0.01 ether);
         assertEq(address(pool).balance, 0);
-        assertTrue(pool.nullifierSpent(s.nullifiers[0]));
-        assertTrue(pool.nullifierSpent(s.nullifiers[1]));
+        assertTrue(pool.nullifierSpent(statement.nullifiers[0]));
+        assertTrue(pool.nullifierSpent(statement.nullifiers[1]));
         assertEq(pool.nextIndex(), 4, "all three outputs inserted");
         assertEq(pool.totalShares(0), 0);
     }
 
     function test_relayer_zero_pays_sender() public {
         depositEth(alice, 1 ether);
-        TransactPV.Ctx memory c = ctxOf(recipient, address(0), 0.1 ether);
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether), c);
+        TransactPV.Ctx memory context = spendContext(recipient, address(0), 0.1 ether);
+        uint256[76] memory values = encodeStatement(newStatement(0, 1 ether), context);
         vm.prank(bob);
-        send(pv, c);
+        send(values, context);
         assertEq(recipient.balance, 0.9 ether);
         assertEq(bob.balance, 100.1 ether);
     }
@@ -72,16 +79,16 @@ contract SealPoolTransactTest is SealPoolBase {
 
     function test_transfer_rejects_fee_or_asset_without_output() public {
         depositEth(alice, 1 ether);
-        TransactPV.Ctx memory c = ctxOf(address(0), relayer, 1);
-        uint256[76] memory pv = pvOf(stmt(0, 0), c);
+        TransactPV.Ctx memory context = spendContext(address(0), relayer, 1);
+        uint256[76] memory values = encodeStatement(newStatement(0, 0), context);
         vm.expectRevert(SealPool.FeeTooHigh.selector);
-        send(pv, c);
-        c = ctxOf(address(0), relayer, 0);
-        TransactPV.Statement memory s = stmt(0, 0);
-        s.pubPositionId = idOf(address(token), 0);
-        pv = pvOf(s, c);
+        send(values, context);
+        context = spendContext(address(0), relayer, 0);
+        TransactPV.Statement memory statement = newStatement(0, 0);
+        statement.pubPositionId = idOf(address(token), 0);
+        values = encodeStatement(statement, context);
         vm.expectRevert(SealPool.PublicAssetWithoutOutput.selector);
-        send(pv, c);
+        send(values, context);
     }
 
     /// A relayed transfer: publicOut = fee, nothing to the recipient.
@@ -94,69 +101,69 @@ contract SealPoolTransactTest is SealPoolBase {
 
     function test_zero_recipient_with_net_rejected() public {
         depositEth(alice, 1 ether);
-        TransactPV.Ctx memory c = ctxOf(address(0), relayer, 0);
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether), c);
+        TransactPV.Ctx memory context = spendContext(address(0), relayer, 0);
+        uint256[76] memory values = encodeStatement(newStatement(0, 1 ether), context);
         vm.expectRevert(SealPool.ZeroRecipient.selector);
-        send(pv, c);
+        send(values, context);
     }
 
     function test_fee_above_assets_rejected() public {
         depositEth(alice, 1 ether);
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 1 ether + 1);
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether), c);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 1 ether + 1);
+        uint256[76] memory values = encodeStatement(newStatement(0, 1 ether), context);
         vm.expectRevert(SealPool.FeeTooHigh.selector);
-        send(pv, c);
+        send(values, context);
     }
 
     function test_shares_above_supply_rejected() public {
         depositEth(alice, 1 ether);
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether + 1), c);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 0);
+        uint256[76] memory values = encodeStatement(newStatement(0, 1 ether + 1), context);
         vm.expectRevert(SealPool.SharesExceedSupply.selector);
-        send(pv, c);
+        send(values, context);
     }
 
     function test_double_spend() public {
         depositEth(alice, 2 ether);
-        TransactPV.Statement memory s = stmt(0, 1 ether);
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        send(pvOf(s, c), c);
+        TransactPV.Statement memory statement = newStatement(0, 1 ether);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 0);
+        send(encodeStatement(statement, context), context);
         // Same pair again.
-        uint256[76] memory pv = pvOf(s, c);
+        uint256[76] memory values = encodeStatement(statement, context);
         vm.expectRevert(SealPool.AlreadySpent.selector);
-        send(pv, c);
+        send(values, context);
         // One spent nullifier in either slot of a fresh proof.
-        TransactPV.Statement memory t = stmt(0, 1 ether);
-        t.nullifiers[0] = s.nullifiers[1];
-        pv = pvOf(t, c);
+        TransactPV.Statement memory otherStatement = newStatement(0, 1 ether);
+        otherStatement.nullifiers[0] = statement.nullifiers[1];
+        values = encodeStatement(otherStatement, context);
         vm.expectRevert(SealPool.AlreadySpent.selector);
-        send(pv, c);
-        t = stmt(0, 1 ether);
-        t.nullifiers[1] = s.nullifiers[0];
-        pv = pvOf(t, c);
+        send(values, context);
+        otherStatement = newStatement(0, 1 ether);
+        otherStatement.nullifiers[1] = statement.nullifiers[0];
+        values = encodeStatement(otherStatement, context);
         vm.expectRevert(SealPool.AlreadySpent.selector);
-        send(pv, c);
+        send(values, context);
     }
 
     function test_same_nullifier_twice_in_one_proof() public {
         depositEth(alice, 1 ether);
-        TransactPV.Statement memory s = stmt(0, 1 ether);
-        s.nullifiers[1] = s.nullifiers[0];
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(s, c);
+        TransactPV.Statement memory statement = newStatement(0, 1 ether);
+        statement.nullifiers[1] = statement.nullifiers[0];
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 0);
+        uint256[76] memory values = encodeStatement(statement, context);
         vm.expectRevert(SealPool.DuplicateNullifier.selector);
-        send(pv, c);
+        send(values, context);
     }
 
     function test_refund_waits_for_root_age_and_excludes_claim() public {
         depositEth(alice, 1 ether);
-        TransactPV.Statement memory spend = stmt(0, 0);
+        TransactPV.Statement memory spend = newStatement(0, 0);
         uint256 eligible = pool.rootTime(spend.root) + pool.REFUND_DELAY();
-        TransactPV.Ctx memory context = ctxOf(address(0), address(0), 0);
+        TransactPV.Ctx memory context = spendContext(address(0), address(0), 0);
         context.expiry = eligible + 1;
-        uint256[76] memory claim = pvOf(spend, context);
+        uint256[76] memory claim = encodeStatement(spend, context);
         spend.refund = true;
-        uint256[76] memory refund = pvOf(spend, context);
+        uint256[76] memory refund = encodeStatement(spend, context);
 
         vm.warp(eligible - 1);
         vm.expectRevert(SealPool.RefundTooEarly.selector);
@@ -172,12 +179,12 @@ contract SealPoolTransactTest is SealPoolBase {
 
     function test_unknown_root() public {
         depositEth(alice, 1 ether);
-        TransactPV.Statement memory s = stmt(0, 1 ether);
-        s.root = digest(999);
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(s, c);
+        TransactPV.Statement memory statement = newStatement(0, 1 ether);
+        statement.root = digest(999);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 0);
+        uint256[76] memory values = encodeStatement(statement, context);
         vm.expectRevert(SealPool.UnknownRoot.selector);
-        send(pv, c);
+        send(values, context);
     }
 
     /// A proof against the current, uncommitted tree commits it; old roots stay valid.
@@ -187,77 +194,77 @@ contract SealPoolTransactTest is SealPoolBase {
         depositEth(alice, 1 ether);
         bytes32 cur = pool.currentRoot();
         assertFalse(pool.knownRoot(cur));
-        TransactPV.Statement memory s = stmt(0, 1 ether);
-        // stmt committed it; undo that to exercise the auto-commit path.
-        s.root = cur;
+        TransactPV.Statement memory statement = newStatement(0, 1 ether);
+        // newStatement committed it; undo that to exercise the auto-commit path.
+        statement.root = cur;
         vm.store(address(pool), keccak256(abi.encode(cur, uint256(33))), bytes32(0));
         assertFalse(pool.knownRoot(cur), "slot of knownRoot");
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        send(pvOf(s, c), c);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 0);
+        send(encodeStatement(statement, context), context);
         assertTrue(pool.knownRoot(cur));
-        s = stmt(0, 1 ether);
-        s.root = old;
-        send(pvOf(s, c), c);
+        statement = newStatement(0, 1 ether);
+        statement.root = old;
+        send(encodeStatement(statement, context), context);
         assertEq(recipient.balance, 2 ether);
     }
 
     function test_wrong_ctx_each_field() public {
         depositEth(alice, 1 ether);
-        TransactPV.Statement memory s = stmt(0, 1 ether);
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0.1 ether);
-        uint256[76] memory pv = pvOf(s, c);
+        TransactPV.Statement memory statement = newStatement(0, 1 ether);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 0.1 ether);
+        uint256[76] memory values = encodeStatement(statement, context);
         for (uint256 f = 0; f < 6; ++f) {
-            TransactPV.Ctx memory d = ctxOf(recipient, relayer, 0.1 ether);
-            if (f == 0) d.recipient = bob;
-            if (f == 1) d.relayer = bob;
-            if (f == 2) d.fee = 0.2 ether;
-            if (f == 3) d.memoHash = keccak256("other memo");
-            if (f == 4) d.expiry = c.expiry + 1;
-            if (f == 5) d.hint = keccak256("changed hint");
+            TransactPV.Ctx memory otherContext = spendContext(recipient, relayer, 0.1 ether);
+            if (f == 0) otherContext.recipient = bob;
+            if (f == 1) otherContext.relayer = bob;
+            if (f == 2) otherContext.fee = 0.2 ether;
+            if (f == 3) otherContext.memoHash = keccak256("other memo");
+            if (f == 4) otherContext.expiry = context.expiry + 1;
+            if (f == 5) otherContext.hint = keccak256("changed hint");
             vm.expectRevert(SealPool.ContextMismatch.selector);
-            send(pv, d);
+            send(values, otherContext);
         }
         // Another chain.
         vm.chainId(block.chainid + 1);
         vm.expectRevert(SealPool.ContextMismatch.selector);
-        send(pv, c);
+        send(values, context);
         vm.chainId(block.chainid - 1);
         // Another pool: ctx built for a different pool address.
-        uint256[76] memory other = TransactPV.encode(s, address(0xbeef), c);
+        uint256[76] memory other = TransactPV.encode(statement, address(0xbeef), context);
         vm.expectRevert(SealPool.ContextMismatch.selector);
-        send(other, c);
+        send(other, context);
         // The right one passes.
-        send(pv, c);
+        send(values, context);
     }
 
     function test_action_hash_unsupported() public {
         depositEth(alice, 1 ether);
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        c.actionHash = keccak256("swap");
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether), c);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 0);
+        context.actionHash = keccak256("swap");
+        uint256[76] memory values = encodeStatement(newStatement(0, 1 ether), context);
         vm.expectRevert(SealPool.ActionUnsupported.selector);
-        send(pv, c);
+        send(values, context);
     }
 
     function test_expiry() public {
         depositEth(alice, 1 ether);
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether), c);
-        vm.warp(c.expiry + 1);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 0);
+        uint256[76] memory values = encodeStatement(newStatement(0, 1 ether), context);
+        vm.warp(context.expiry + 1);
         vm.expectRevert(SealPool.Expired.selector);
-        send(pv, c);
-        vm.warp(c.expiry);
-        send(pv, c);
+        send(values, context);
+        vm.warp(context.expiry);
+        send(values, context);
     }
 
     function test_bad_proof() public {
         depositEth(alice, 1 ether);
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether), c);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 0);
+        uint256[76] memory values = encodeStatement(newStatement(0, 1 ether), context);
         verifier.setAccept(false);
         vm.expectRevert(abi.encodeWithSelector(MockTransactVerifier.VerifyFailed.selector, 0));
-        send(pv, c);
-        SealPool p = new SealPool(
+        send(values, context);
+        SealPool targetPool = new SealPool(
             new FalseTransactVerifier(),
             hasher,
             IAaveV3(address(0)),
@@ -266,27 +273,35 @@ contract SealPoolTransactTest is SealPoolBase {
             NO_CONSOLIDATE,
             manager
         );
-        list(p, address(0), 0);
+        list(targetPool, address(0), 0);
         vm.prank(alice);
-        p.deposit{ value: 1 ether }(address(0), 1 ether, digest(1), 0, bytes32(0));
-        TransactPV.Statement memory s = stmt(0, 1 ether);
-        s.root = p.commitRoot();
-        pv = TransactPV.encode(s, address(p), c);
+        targetPool.deposit{ value: 1 ether }(address(0), 1 ether, digest(1), 0, bytes32(0));
+        TransactPV.Statement memory statement = newStatement(0, 1 ether);
+        statement.root = targetPool.commitRoot();
+        values = TransactPV.encode(statement, address(targetPool), context);
         vm.expectRevert(SealPool.InvalidProof.selector);
-        p.transact(
-            hex"", pv, c.recipient, c.relayer, c.fee, c.actionHash, c.memoHash, c.hint, c.expiry
+        targetPool.transact(
+            hex"",
+            values,
+            context.recipient,
+            context.relayer,
+            context.fee,
+            context.actionHash,
+            context.memoHash,
+            context.hint,
+            context.expiry
         );
     }
 
     function test_non_canonical_values() public {
         depositEth(alice, 1 ether);
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(stmt(0, 1 ether), c);
-        pv[TransactPV.CM_OUT] = TransactPV.P;
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 0);
+        uint256[76] memory values = encodeStatement(newStatement(0, 1 ether), context);
+        values[TransactPV.CM_OUT] = TransactPV.P;
         vm.expectRevert(
             abi.encodeWithSelector(TransactPV.NonCanonicalValue.selector, TransactPV.CM_OUT)
         );
-        send(pv, c);
+        send(values, context);
     }
 
     function test_eth_payout_deferred_and_claimed() public {
@@ -361,14 +376,14 @@ contract SealPoolTransactTest is SealPoolBase {
         uint256 id = idOf(address(token), 1);
         uint256 shares = depositToken(alice, 10e18, 1);
         aave.setPaused(true);
-        TransactPV.Statement memory s = stmt(id, shares);
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(s, c);
+        TransactPV.Statement memory statement = newStatement(id, shares);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 0);
+        uint256[76] memory values = encodeStatement(statement, context);
         vm.expectRevert("paused");
-        send(pv, c);
-        assertFalse(pool.nullifierSpent(s.nullifiers[0]));
+        send(values, context);
+        assertFalse(pool.nullifierSpent(statement.nullifiers[0]));
         aave.setPaused(false);
-        send(pv, c);
+        send(values, context);
         assertEq(token.balanceOf(recipient), 10e18);
     }
 
@@ -376,9 +391,9 @@ contract SealPoolTransactTest is SealPoolBase {
     /// unknown mode in pubAsset is refused.
     function test_unknown_mode_in_pub_asset() public {
         depositEth(alice, 1 ether);
-        TransactPV.Ctx memory c = ctxOf(recipient, relayer, 0);
-        uint256[76] memory pv = pvOf(stmt(uint256(2) << 160, 1), c);
+        TransactPV.Ctx memory context = spendContext(recipient, relayer, 0);
+        uint256[76] memory values = encodeStatement(newStatement(uint256(2) << 160, 1), context);
         vm.expectRevert(SealPool.SharesExceedSupply.selector);
-        send(pv, c);
+        send(values, context);
     }
 }

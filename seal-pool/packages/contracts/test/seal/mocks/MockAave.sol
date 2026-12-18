@@ -4,8 +4,7 @@ pragma solidity ^0.8.28;
 import { IAaveV3 } from "../../../src/contracts/seal/pool/IAaveV3.sol";
 import { MockERC20 } from "./MockERC20.sol";
 
-/// aToken with Aave's scaled balances: balanceOf = scaled · index / RAY (rounded down), so a
-/// rise of the reserve's liquidity index accrues yield to every holder.
+/// @dev Scaled aToken balances accrue yield through the reserve index. Balance reads round down.
 contract MockAToken {
     uint256 internal constant RAY = 1e27;
     address public immutable pool;
@@ -45,7 +44,7 @@ contract MockAToken {
         scaledBalanceOf[from] -= scaled;
     }
 
-    /// Moves `amount` underlying units (rounded up in scaled units); used for donations.
+    /// Donations debit scaled units rounded up.
     function transfer(address to, uint256 amount) external returns (bool) {
         uint256 idx = index();
         uint256 scaled = (amount * RAY + idx - 1) / idx;
@@ -55,8 +54,7 @@ contract MockAToken {
     }
 }
 
-/// Aave V3 Pool with a settable liquidity index per reserve. It holds the underlying; a test
-/// that raises the index mints the matching underlying to it (the borrowers' interest).
+/// @dev Tests that raise a reserve index must fund the corresponding underlying interest.
 contract MockAavePool {
     uint256 internal constant RAY = 1e27;
     mapping(address => address) public aTokenOf;
@@ -91,9 +89,9 @@ contract MockAavePool {
         require(!paused, "paused");
         address aToken = aTokenOf[asset];
         require(aToken != address(0), "no reserve");
-        (bool ok,) =
+        (bool success,) =
             asset.call(abi.encodeCall(MockERC20.transferFrom, (msg.sender, address(this), amount)));
-        require(ok, "pull");
+        require(success, "pull");
         // The reserve floors the scaled mint and rounds the scaled burn up.
         MockAToken(aToken).mintScaled(onBehalfOf, amount * RAY / liquidityIndex[asset]);
     }
@@ -101,13 +99,13 @@ contract MockAavePool {
     function withdraw(address asset, uint256 amount, address to) external returns (uint256) {
         require(!paused, "paused");
         address aToken = aTokenOf[asset];
-        uint256 idx = liquidityIndex[asset];
+        uint256 reserveIndex = liquidityIndex[asset];
         if (amount == type(uint256).max) {
-            amount = MockAToken(aToken).scaledBalanceOf(msg.sender) * idx / RAY;
+            amount = MockAToken(aToken).scaledBalanceOf(msg.sender) * reserveIndex / RAY;
         }
-        MockAToken(aToken).burnScaled(msg.sender, (amount * RAY + idx - 1) / idx);
-        (bool ok,) = asset.call(abi.encodeCall(MockERC20.transfer, (to, amount)));
-        require(ok, "push");
+        MockAToken(aToken).burnScaled(msg.sender, (amount * RAY + reserveIndex - 1) / reserveIndex);
+        (bool success,) = asset.call(abi.encodeCall(MockERC20.transfer, (to, amount)));
+        require(success, "push");
         return amount;
     }
 }

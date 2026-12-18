@@ -8,14 +8,9 @@ interface ISepoliaToken {
     function decimals() external view returns (uint8);
 }
 
-/// @notice The supply side of an Aave V3 market for Sepolia's SEAL pool: Aave's own Sepolia
-/// reserves are over their supply caps or pay nothing. Never a production lending market.
-/// @dev Implements what SealPool and the wallet read (`IAaveV3`, `getConfiguration`,
-/// `getReserveNormalizedIncome`, `ADDRESSES_PROVIDER`). Each reserve accrues a fixed APR into
-/// its liquidity index, as Aave's linear supply interest does between updates. Nobody borrows,
-/// so the interest is minted: a withdrawal short of underlying mints the shortfall from Aave's
-/// permissionless Sepolia faucet, and a reserve the faucet does not mint (WETH) pays from what
-/// was sent to its aToken.
+/// @notice Supply-only test market for the Sepolia pool and wallet.
+/// @dev Each index grows linearly between checkpoints. The Sepolia faucet covers interest
+/// on supported assets. Other reserves, including WETH, require prefunded liquidity.
 contract SepoliaAaveV3 {
     uint256 private constant RAY = 1e27;
     uint256 private constant ACTIVE = 1 << 56;
@@ -33,7 +28,7 @@ contract SepoliaAaveV3 {
     address public immutable admin;
     /// @notice Aave's Sepolia addresses provider, whose price oracle the wallet reads.
     address public immutable addressesProvider;
-    /// @notice Aave's Sepolia faucet: `mint(token, to, amount)`, open to any caller.
+    /// @notice Permissionless Aave Sepolia faucet for supported assets.
     address public immutable faucet;
     mapping(address => Reserve) private reserves;
     uint16 public reserveCount;
@@ -78,7 +73,7 @@ contract SepoliaAaveV3 {
         emit ReserveAdded(asset, address(aToken), aprBps);
     }
 
-    /// @notice A new rate from now; the interest accrued so far stays.
+    /// @notice Checkpoint accrued interest before changing the annual rate.
     function setRate(address asset, uint256 aprBps) external onlyAdmin {
         require(aprBps <= 10_000, "rate");
         // forge-lint: disable-next-line(unsafe-typecast)
@@ -93,6 +88,7 @@ contract SepoliaAaveV3 {
         _call(
             asset, abi.encodeWithSignature("transferFrom(address,address,uint256)", msg.sender, address(aToken), amount)
         );
+        // Round scaled mints down and scaled burns up.
         aToken.mint(onBehalfOf, amount * RAY / reserve.index);
     }
 
@@ -108,7 +104,7 @@ contract SepoliaAaveV3 {
         return amount;
     }
 
-    /// @notice Mints, from the faucet, what the aToken holds less than its holders' claims.
+    /// @notice Cover the accrued shortfall against outstanding aToken balances.
     function backInterest(address asset) external {
         SepoliaAToken aToken = _checkpoint(asset).aToken;
         _mintInterest(asset, address(aToken), aToken.totalSupply());
@@ -120,7 +116,7 @@ contract SepoliaAaveV3 {
         data.configuration = _configuration(asset);
         // forge-lint: disable-next-line(unsafe-typecast)
         data.liquidityIndex = uint128(getReserveNormalizedIncome(asset));
-        // Aave reports rates in ray: 1 bp is 10^23.
+        // One basis point equals 10^23 ray units.
         data.currentLiquidityRate = uint128(reserve.aprBps) * 1e23;
         // forge-lint: disable-next-line(unsafe-typecast)
         data.variableBorrowIndex = uint128(RAY);
@@ -129,7 +125,7 @@ contract SepoliaAaveV3 {
         data.aTokenAddress = address(reserve.aToken);
     }
 
-    /// @notice Active, with the asset's decimals. No cap, no freeze, no virtual accounting.
+    /// @notice Report the active flag and token decimals for listed reserves.
     function getConfiguration(address asset) external view returns (uint256) {
         return address(reserves[asset].aToken) == address(0) ? 0 : _configuration(asset);
     }
@@ -154,20 +150,20 @@ contract SepoliaAaveV3 {
         reserve.updatedAt = uint40(block.timestamp);
     }
 
-    /// Mints the faucet's per-call maximum until `aToken` holds `needed`, at most `MAX_MINTS`
-    /// times. A faucet that refuses leaves what the aToken already holds.
+    /// @dev Bound faucet calls and verify the actual balance even if a mint fails.
     function _mintInterest(address asset, address aToken, uint256 needed) private {
-        uint256 held = ISepoliaToken(asset).balanceOf(aToken);
-        if (held >= needed) return;
-        (bool ok, bytes memory limit) = faucet.staticcall(abi.encodeWithSignature("MAX_MINT_AMOUNT()"));
-        if (ok && limit.length == 32) {
-            uint256 most = abi.decode(limit, (uint256)) * 10 ** ISepoliaToken(asset).decimals();
+        uint256 balanceBefore = ISepoliaToken(asset).balanceOf(aToken);
+        if (balanceBefore >= needed) return;
+        (bool success, bytes memory limit) = faucet.staticcall(abi.encodeWithSignature("MAX_MINT_AMOUNT()"));
+        if (success && limit.length == 32) {
+            uint256 mintLimit = abi.decode(limit, (uint256)) * 10 ** ISepoliaToken(asset).decimals();
             uint256 minted;
-            for (uint256 i; i < MAX_MINTS && held + minted < needed; i++) {
-                uint256 amount = needed - held - minted;
-                if (amount > most) amount = most;
-                (ok,) = faucet.call(abi.encodeWithSignature("mint(address,address,uint256)", asset, aToken, amount));
-                if (!ok) break;
+            for (uint256 i; i < MAX_MINTS && balanceBefore + minted < needed; i++) {
+                uint256 amount = needed - balanceBefore - minted;
+                if (amount > mintLimit) amount = mintLimit;
+                (success,) =
+                    faucet.call(abi.encodeWithSignature("mint(address,address,uint256)", asset, aToken, amount));
+                if (!success) break;
                 minted += amount;
             }
             if (minted > 0) emit InterestMinted(asset, minted);
@@ -176,14 +172,12 @@ contract SepoliaAaveV3 {
     }
 
     function _call(address token, bytes memory data) private {
-        (bool ok, bytes memory ret) = token.call(data);
-        require(ok && (ret.length == 0 || abi.decode(ret, (bool))), "token transfer");
+        (bool success, bytes memory result) = token.call(data);
+        require(success && (result.length == 0 || abi.decode(result, (bool))), "token transfer");
     }
 }
 
-/// @notice A `SepoliaAaveV3` reserve's aToken: scaled balances that grow with the reserve's
-/// liquidity index, holding the reserve's underlying. It has no transfers: SealPool only holds
-/// aTokens and reads their balance.
+/// @notice Nontransferable reserve token whose scaled balance grows with the market index.
 contract SepoliaAToken {
     uint256 private constant RAY = 1e27;
 
@@ -237,8 +231,8 @@ contract SepoliaAToken {
     }
 
     function sendUnderlying(address to, uint256 amount) external onlyPool {
-        (bool ok, bytes memory ret) =
+        (bool success, bytes memory result) =
             UNDERLYING_ASSET_ADDRESS.call(abi.encodeWithSignature("transfer(address,uint256)", to, amount));
-        require(ok && (ret.length == 0 || abi.decode(ret, (bool))), "token transfer");
+        require(success && (result.length == 0 || abi.decode(result, (bool))), "token transfer");
     }
 }

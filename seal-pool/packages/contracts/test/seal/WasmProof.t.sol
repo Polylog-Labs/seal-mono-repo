@@ -17,12 +17,12 @@ contract WasmProofTest is Test {
     uint256 internal constant TRANSACT_CTX_LIMB = 62;
     uint256 internal constant CONSOLIDATE_CTX_LIMB = 80;
 
-    TransactVerifierP100T tv;
-    ConsolidateVerifierP100T cv;
+    TransactVerifierP100T transactVerifier;
+    ConsolidateVerifierP100T consolidationVerifier;
 
     function setUp() public {
-        tv = new TransactVerifierP100T(address(new TransactP100TData()));
-        cv = new ConsolidateVerifierP100T(address(new ConsolidateP100TData()));
+        transactVerifier = new TransactVerifierP100T(address(new TransactP100TData()));
+        consolidationVerifier = new ConsolidateVerifierP100T(address(new ConsolidateP100TData()));
     }
 
     /// The proof and public values of the result at `$name`, or skip.
@@ -32,39 +32,41 @@ contract WasmProofTest is Test {
             vm.skip(true);
             return (false, "", new uint256[](0));
         }
-        string memory j = vm.readFile(path);
-        return (true, vm.parseJsonBytes(j, ".proof"), vm.parseJsonUintArray(j, ".publicValues"));
+        string memory json = vm.readFile(path);
+        return (true, vm.parseJsonBytes(json, ".proof"), vm.parseJsonUintArray(json, ".publicValues"));
     }
 
     function test_verify_wasm_transact() public {
-        (bool ok, bytes memory proof, uint256[] memory a) = result("SEAL_WASM_TRANSACT_PROOF");
-        if (!ok) return;
-        require(a.length == 76, "pv length");
-        uint256[76] memory pv;
+        (bool success, bytes memory proof, uint256[] memory publicValues) = result("SEAL_WASM_TRANSACT_PROOF");
+        if (!success) return;
+        require(publicValues.length == 76, "pv length");
+        uint256[76] memory values;
         for (uint256 i = 0; i < 76; i++) {
-            pv[i] = a[i];
+            values[i] = publicValues[i];
         }
-        uint256 g = gasleft();
-        assertTrue(tv.verify(proof, pv), "wasm transact proof rejected");
-        console.log("wasm transact proof: bytes", proof.length, "verify gas", g - gasleft());
-        pv[TRANSACT_CTX_LIMB] = (pv[TRANSACT_CTX_LIMB] + 1) % P;
-        (bool ok2, bytes memory ret) = address(tv).staticcall(abi.encodeCall(tv.verify, (proof, pv)));
-        assertFalse(ok2 && abi.decode(ret, (bool)), "accepted with a changed ctx");
+        uint256 gasBefore = gasleft();
+        assertTrue(transactVerifier.verify(proof, values), "wasm transact proof rejected");
+        console.log("wasm transact proof: bytes", proof.length, "verify gas", gasBefore - gasleft());
+        values[TRANSACT_CTX_LIMB] = (values[TRANSACT_CTX_LIMB] + 1) % P;
+        (bool callSucceeded, bytes memory returnData) =
+            address(transactVerifier).staticcall(abi.encodeCall(transactVerifier.verify, (proof, values)));
+        assertFalse(callSucceeded && abi.decode(returnData, (bool)), "accepted with a changed ctx");
     }
 
     function test_verify_wasm_consolidate() public {
-        (bool ok, bytes memory proof, uint256[] memory a) = result("SEAL_WASM_CONSOLIDATE_PROOF");
-        if (!ok) return;
-        require(a.length == 93, "pv length");
-        uint256[93] memory pv;
+        (bool success, bytes memory proof, uint256[] memory publicValues) = result("SEAL_WASM_CONSOLIDATE_PROOF");
+        if (!success) return;
+        require(publicValues.length == 93, "pv length");
+        uint256[93] memory values;
         for (uint256 i = 0; i < 93; i++) {
-            pv[i] = a[i];
+            values[i] = publicValues[i];
         }
-        uint256 g = gasleft();
-        assertTrue(cv.verify(proof, pv), "wasm consolidate proof rejected");
-        console.log("wasm consolidate proof: bytes", proof.length, "verify gas", g - gasleft());
-        pv[CONSOLIDATE_CTX_LIMB] = (pv[CONSOLIDATE_CTX_LIMB] + 1) % P;
-        (bool ok2, bytes memory ret) = address(cv).staticcall(abi.encodeCall(cv.verify, (proof, pv)));
-        assertFalse(ok2 && abi.decode(ret, (bool)), "accepted with a changed ctx");
+        uint256 gasBefore = gasleft();
+        assertTrue(consolidationVerifier.verify(proof, values), "wasm consolidate proof rejected");
+        console.log("wasm consolidate proof: bytes", proof.length, "verify gas", gasBefore - gasleft());
+        values[CONSOLIDATE_CTX_LIMB] = (values[CONSOLIDATE_CTX_LIMB] + 1) % P;
+        (bool callSucceeded, bytes memory returnData) =
+            address(consolidationVerifier).staticcall(abi.encodeCall(consolidationVerifier.verify, (proof, values)));
+        assertFalse(callSucceeded && abi.decode(returnData, (bool)), "accepted with a changed ctx");
     }
 }

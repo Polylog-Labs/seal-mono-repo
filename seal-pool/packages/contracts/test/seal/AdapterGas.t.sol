@@ -42,13 +42,13 @@ contract AdapterGasTest is AdapterBase {
     }
 
     function _settle(uint256 fee) internal returns (uint256 g) {
-        RfqAdapter.Terms memory tr = tradeTerms();
-        RfqAdapter.Leg memory m = legOf(tr.takerNote, tr, 0, 0, address(0));
-        RfqAdapter.Leg memory t =
-            legOf(tr.makerNote, tr, fee == 0 ? 0 : a, fee, fee == 0 ? address(0) : relayer);
+        RfqAdapter.Terms memory trade = tradeTerms();
+        RfqAdapter.Leg memory maker = legOf(trade.takerNote, trade, 0, 0, address(0));
+        RfqAdapter.Leg memory taker =
+            legOf(trade.makerNote, trade, fee == 0 ? 0 : a, fee, fee == 0 ? address(0) : relayer);
         vm.prank(relayer);
         g = gasleft();
-        rfq.settle(m, t, tr);
+        rfq.settle(maker, taker, trade);
         g -= gasleft();
     }
 
@@ -58,9 +58,9 @@ contract AdapterGasTest is AdapterBase {
             mean[0] += _fill(one(intentOf(terms(b, 10e18, a, 20e18, 20e18))));
             mean[1] += _fill(one(intentOf(terms(b, 10e18, aAave, 20e18, 20e18))));
             mean[2] += _fill(one(intentOf(terms(aAave, 10e24, b, 30e18, 20e18))));
-            Intent memory x = intentOf(terms(b, 10e18, a, 20e18, 20e18));
-            Intent memory y = intentOf(terms(a, 21e18, b, 10e18, 10e18));
-            mean[3] += _fill(two(x, y));
+            Intent memory firstOrder = intentOf(terms(b, 10e18, a, 20e18, 20e18));
+            Intent memory secondOrder = intentOf(terms(a, 21e18, b, 10e18, 10e18));
+            mean[3] += _fill(two(firstOrder, secondOrder));
         }
         for (uint256 k = 0; k < 4; ++k) {
             mean[k] /= RUNS;
@@ -73,9 +73,9 @@ contract AdapterGasTest is AdapterBase {
             sum[0] += _fill(one(intentOf(terms(b, 10e18, a, 20e18, 20e18))));
             sum[1] += _fill(one(intentOf(terms(b, 10e18, aAave, 20e18, 20e18))));
             sum[2] += _fill(one(intentOf(terms(aAave, 10e24, b, 30e18, 20e18))));
-            Intent memory x = intentOf(terms(b, 10e18, a, 20e18, 20e18));
-            Intent memory y = intentOf(terms(a, 21e18, b, 10e18, 10e18));
-            sum[3] += _fill(two(x, y));
+            Intent memory firstOrder = intentOf(terms(b, 10e18, a, 20e18, 20e18));
+            Intent memory secondOrder = intentOf(terms(a, 21e18, b, 10e18, 10e18));
+            sum[3] += _fill(two(firstOrder, secondOrder));
             sum[4] += _settle(0);
             sum[5] += _settle(1e18);
         }

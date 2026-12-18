@@ -50,13 +50,13 @@ contract DomainsTest is SealPoolBase {
         assertEq(dep.domainSeparator(), _separator("DepositAdapter", address(dep)));
 
         SealDepositAddress da = new SealDepositAddress(pool);
-        Rescue memory r =
+        Rescue memory rescueRequest =
             Rescue({ token: address(1), to: address(2), fee: 3, nonce: 4, deadline: 5 });
-        bytes32 structHash = keccak256(abi.encode(_k("RESCUE_TYPEHASH"), r));
+        bytes32 structHash = keccak256(abi.encode(_k("RESCUE_TYPEHASH"), rescueRequest));
         bytes32 want = keccak256(
             abi.encodePacked(hex"1901", _separator("SealDepositAddress", address(da)), structHash)
         );
-        assertEq(da.rescueDigest(r), want);
+        assertEq(da.rescueDigest(rescueRequest), want);
     }
 
     function _separator(string memory c, address verifyingContract) internal view returns (bytes32) {
@@ -101,18 +101,18 @@ contract DomainsTest is SealPoolBase {
     /// `bytes32 ↔ 8 limbs` over the whole canonical range: limbs → word → limbs, and the word
     /// read from the public values is the word (docs/SPEC.md §0.3).
     function test_digest_limbs_round_trip(uint32[8] memory raw) public view {
-        uint256[76] memory pv;
+        uint256[76] memory values;
         uint256 w;
         for (uint256 i = 0; i < 8; ++i) {
             uint256 l = uint256(raw[i]) % TransactPV.P;
-            pv[TransactPV.ROOT + i] = l;
+            values[TransactPV.ROOT + i] = l;
             w |= l << (32 * (7 - i));
         }
         uint256[8] memory back = TransactPV.digestLimbs(bytes32(w));
         for (uint256 i = 0; i < 8; ++i) {
-            assertEq(back[i], pv[TransactPV.ROOT + i]);
+            assertEq(back[i], values[TransactPV.ROOT + i]);
         }
-        (bytes32 root,,,,,,) = reader.read(pv);
+        (bytes32 root,,,,,,) = reader.read(values);
         assertEq(root, bytes32(w));
     }
 
@@ -131,11 +131,11 @@ contract DomainsTest is SealPoolBase {
 
     /// Any public value ≥ p is refused at its index.
     function test_non_canonical_value_reverts(uint8 index, uint256 v) public {
-        uint256 i = bound(index, 0, TransactPV.N - 1);
+        uint256 invalidIndex = bound(index, 0, TransactPV.N - 1);
         v = bound(v, TransactPV.P, type(uint256).max);
-        uint256[76] memory pv;
-        pv[i] = v;
-        vm.expectRevert(abi.encodeWithSelector(TransactPV.NonCanonicalValue.selector, i));
-        reader.read(pv);
+        uint256[76] memory values;
+        values[invalidIndex] = v;
+        vm.expectRevert(abi.encodeWithSelector(TransactPV.NonCanonicalValue.selector, invalidIndex));
+        reader.read(values);
     }
 }

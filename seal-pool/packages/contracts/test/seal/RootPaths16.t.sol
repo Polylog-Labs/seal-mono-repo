@@ -16,18 +16,18 @@ contract RootPaths16Test is Test {
     uint256[16] statement;
 
     function setUp() public {
-        address d0 = deployCode("RootTransact16P100Data.sol:RootTransact16P100Data0");
-        address d1 = deployCode("RootTransact16P100Data.sol:RootTransact16P100Data1");
-        address d2 = deployCode("RootTransact16P100Data.sol:RootTransact16P100Data2");
+        address table0 = deployCode("RootTransact16P100Data.sol:RootTransact16P100Data0");
+        address table1 = deployCode("RootTransact16P100Data.sol:RootTransact16P100Data1");
+        address table2 = deployCode("RootTransact16P100Data.sol:RootTransact16P100Data2");
         root = RootVerifierTransact16P100(
             deployCode(
-                "RootVerifierTransact16P100.sol:RootVerifierTransact16P100", abi.encode(d0, d1, d2)
+                "RootVerifierTransact16P100.sol:RootVerifierTransact16P100", abi.encode(table0, table1, table2)
             )
         );
         prefix = vm.readFileBinary("test/fixtures/seal/batch/paths/root.prefix");
         inputs = vm.readFileBinary("test/fixtures/seal/batch/paths/root.inputs");
         fri = vm.readFileBinary("test/fixtures/seal/batch/paths/root.fri");
-        // The statement digest of the fixture (`root.digest`, `batch.json` .digest).
+        // The verifier reads the digest as sixteen little-endian 16-bit limbs.
         bytes32 digest = vm.parseJsonBytes32(vm.readFile("test/fixtures/seal/batch/batch.json"), ".digest");
         for (uint256 i; i < 16; ++i) {
             statement[i] = uint8(digest[2 * i]) | (uint256(uint8(digest[2 * i + 1])) << 8);
@@ -80,18 +80,18 @@ contract RootPaths16Test is Test {
     }
 
     function test_rejects_different_sibling_index_leaf_and_length() public {
-        bytes memory x = inputs;
-        x[x.length - 1] ^= 0x01;
+        bytes memory changedInputs = inputs;
+        changedInputs[changedInputs.length - 1] ^= 0x01;
         vm.expectRevert();
-        root.authenticate(false, x);
-        x = inputs;
-        x[127] ^= 0x01;
+        root.authenticate(false, changedInputs);
+        changedInputs = inputs;
+        changedInputs[127] ^= 0x01;
         vm.expectRevert();
-        root.authenticate(false, x);
-        bytes memory y = fri;
-        y[32 * (8 + 20)] ^= 0x01;
+        root.authenticate(false, changedInputs);
+        bytes memory changedFri = fri;
+        changedFri[32 * (8 + 20)] ^= 0x01;
         vm.expectRevert();
-        root.authenticate(true, y);
+        root.authenticate(true, changedFri);
         vm.expectRevert();
         root.authenticate(true, bytes.concat(fri, bytes32(0)));
         vm.expectRevert();

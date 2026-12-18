@@ -11,14 +11,14 @@ import { MockAToken } from "./mocks/MockAave.sol";
 contract SealPoolDepositTest is SealPoolBase {
     function test_deposit_eth_idle() public {
         bytes32 hint = keccak256("deposit hint");
-        bytes32 pre = digest(77);
-        bytes32 want = pool.noteCommitment(0, 1 ether, pre);
+        bytes32 precommitment = digest(77);
+        bytes32 want = pool.noteCommitment(0, 1 ether, precommitment);
         vm.expectEmit(address(pool));
         emit SealPool.Deposit(0, want, 0, 1 ether, 1 ether, hint);
         vm.prank(alice);
-        (bytes32 cm, uint256 shares) =
-            pool.deposit{ value: 1 ether }(address(0), 1 ether, pre, 0, hint);
-        assertEq(cm, want);
+        (bytes32 commitment, uint256 shares) =
+            pool.deposit{ value: 1 ether }(address(0), 1 ether, precommitment, 0, hint);
+        assertEq(commitment, want);
         assertEq(shares, 1 ether);
         assertEq(pool.totalShares(0), 1 ether);
         assertEq(pool.nextIndex(), 1);
@@ -107,17 +107,17 @@ contract SealPoolDepositTest is SealPoolBase {
     }
 
     function test_fee_on_transfer_rejected() public {
-        FeeOnTransferToken fot = new FeeOnTransferToken();
-        aave.listReserve(address(fot));
-        list(pool, address(fot), 0);
-        list(pool, address(fot), 1);
-        fot.mint(alice, 1e20);
+        FeeOnTransferToken feeToken = new FeeOnTransferToken();
+        aave.listReserve(address(feeToken));
+        list(pool, address(feeToken), 0);
+        list(pool, address(feeToken), 1);
+        feeToken.mint(alice, 1e20);
         vm.startPrank(alice);
-        fot.approve(address(pool), type(uint256).max);
+        feeToken.approve(address(pool), type(uint256).max);
         vm.expectRevert(SealPool.InexactTransfer.selector);
-        pool.deposit(address(fot), 1e18, digest(1), 0, bytes32(0));
+        pool.deposit(address(feeToken), 1e18, digest(1), 0, bytes32(0));
         vm.expectRevert(SealPool.InexactTransfer.selector);
-        pool.deposit(address(fot), 1e18, digest(1), 1, bytes32(0));
+        pool.deposit(address(feeToken), 1e18, digest(1), 1, bytes32(0));
         vm.stopPrank();
     }
 
@@ -157,7 +157,7 @@ contract SealPoolDepositTest is SealPoolBase {
     }
 
     function test_aave_disabled_when_zero() public {
-        SealPool p = new SealPool(
+        SealPool targetPool = new SealPool(
             verifier,
             hasher,
             IAaveV3(address(0)),
@@ -166,23 +166,23 @@ contract SealPoolDepositTest is SealPoolBase {
             NO_CONSOLIDATE,
             manager
         );
-        list(p, address(token), 0);
-        list(p, address(0), 0);
+        list(targetPool, address(token), 0);
+        list(targetPool, address(0), 0);
         vm.prank(manager);
         vm.expectRevert(SealPool.AaveDisabled.selector);
-        p.registerPosition(address(token), 1);
+        targetPool.registerPosition(address(token), 1);
         vm.startPrank(alice);
-        token.approve(address(p), type(uint256).max);
+        token.approve(address(targetPool), type(uint256).max);
         vm.expectRevert(SealPool.AaveDisabled.selector);
-        p.deposit(address(token), 1e18, digest(1), 1, bytes32(0));
+        targetPool.deposit(address(token), 1e18, digest(1), 1, bytes32(0));
         vm.expectRevert(SealPool.AaveDisabled.selector);
-        p.deposit{ value: 1 ether }(address(0), 1 ether, digest(1), 1, bytes32(0));
+        targetPool.deposit{ value: 1 ether }(address(0), 1 ether, digest(1), 1, bytes32(0));
         vm.expectRevert(SealPool.AaveDisabled.selector);
-        p.positionId(address(token), 1);
-        p.deposit(address(token), 1e18, digest(1), 0, bytes32(0));
-        p.deposit{ value: 1 ether }(address(0), 1 ether, digest(2), 0, bytes32(0));
+        targetPool.positionId(address(token), 1);
+        targetPool.deposit(address(token), 1e18, digest(1), 0, bytes32(0));
+        targetPool.deposit{ value: 1 ether }(address(0), 1 ether, digest(2), 0, bytes32(0));
         vm.stopPrank();
-        assertEq(p.nextIndex(), 2);
+        assertEq(targetPool.nextIndex(), 2);
     }
 
     function test_constructor_checks() public {
@@ -247,31 +247,31 @@ contract SealPoolDepositTest is SealPoolBase {
 
     /// The commitment binds the position (token and mode), the shares and the precommitment.
     function test_commitment_binds_every_field() public view {
-        bytes32 pre = digest(5);
+        bytes32 precommitment = digest(5);
         uint256 id = idOf(address(token), 0);
-        bytes32 base = pool.noteCommitment(id, 7, pre);
-        assertTrue(base != pool.noteCommitment(idOf(address(token), 1), 7, pre), "mode");
-        assertTrue(base != pool.noteCommitment(idOf(address(0xdead), 0), 7, pre), "token");
-        assertTrue(base != pool.noteCommitment(id, 8, pre), "shares");
-        assertTrue(base != pool.noteCommitment(id, 7 + (1 << 112), pre), "top share limb");
+        bytes32 base = pool.noteCommitment(id, 7, precommitment);
+        assertTrue(base != pool.noteCommitment(idOf(address(token), 1), 7, precommitment), "mode");
+        assertTrue(base != pool.noteCommitment(idOf(address(0xdead), 0), 7, precommitment), "token");
+        assertTrue(base != pool.noteCommitment(id, 8, precommitment), "shares");
+        assertTrue(base != pool.noteCommitment(id, 7 + (1 << 112), precommitment), "top share limb");
         assertTrue(base != pool.noteCommitment(id, 7, digest(6)), "pre");
     }
 
     /// Vectors from seal_core::note::commitment (docs/SPEC.md §1.4) with
     /// pre[i] = 10^6·(i+1) + 7.
     function test_commitment_matches_rust() public view {
-        bytes32 pre = 0x000f4247001e8487002dc6c7003d0907004c4b47005b8d87006acfc7007a1207;
-        assertEq(pool.noteCommitment(0, 1e18, pre), RUST_CM_ETH);
+        bytes32 precommitment = 0x000f4247001e8487002dc6c7003d0907004c4b47005b8d87006acfc7007a1207;
+        assertEq(pool.noteCommitment(0, 1e18, precommitment), RUST_CM_ETH);
         assertEq(
             pool.noteCommitment(
                 idOf(address(0x1111111111111111111111111111111111111111), 1),
                 123_456_789_012_345_678_901_234_567_890,
-                pre
+                precommitment
             ),
             RUST_CM_AAVE
         );
         assertEq(
-            pool.noteCommitment(idOf(address(type(uint160).max), 1), type(uint128).max, pre),
+            pool.noteCommitment(idOf(address(type(uint160).max), 1), type(uint128).max, precommitment),
             RUST_CM_MAX
         );
     }

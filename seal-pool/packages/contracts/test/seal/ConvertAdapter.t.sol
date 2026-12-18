@@ -8,21 +8,20 @@ import { TransactPV } from "../../src/contracts/seal/verifiers/TransactPV.sol";
 import { ConvertAdapter } from "../../src/contracts/seal/adapters/ConvertAdapter.sol";
 import { NoReturnToken } from "./mocks/MockERC20.sol";
 
-/// ConvertAdapter over the mock verifier and mock Aave: idle <-> Aave for an ERC-20 and for ETH,
-/// with yield, a relayer fee, a USDT-style token, and every binding the proof carries.
+/// @dev Exercise conversions in both directions with ETH, ERC-20s and mock Aave yield.
 contract ConvertAdapterTest is SealPoolBase {
-    ConvertAdapter internal conv;
-    uint256 internal tIdle;
-    uint256 internal tAave;
-    uint256 internal eIdle;
-    uint256 internal eAave;
+    ConvertAdapter internal converter;
+    uint256 internal idleToken;
+    uint256 internal aaveToken;
+    uint256 internal idleEth;
+    uint256 internal aaveEth;
 
     struct Call {
         uint256[76] pv;
         address relayer;
         uint256 fee;
         uint256 to;
-        bytes32 pre;
+        bytes32 precommitment;
         bytes32 memoHash;
         bytes32 hint;
         uint256 expiry;
@@ -30,11 +29,11 @@ contract ConvertAdapterTest is SealPoolBase {
 
     function setUp() public override {
         super.setUp();
-        conv = new ConvertAdapter(pool);
-        tIdle = idOf(address(token), 0);
-        tAave = idOf(address(token), 1);
-        eIdle = idOf(address(0), 0);
-        eAave = idOf(address(0), 1);
+        converter = new ConvertAdapter(pool);
+        idleToken = idOf(address(token), 0);
+        aaveToken = idOf(address(token), 1);
+        idleEth = idOf(address(0), 0);
+        aaveEth = idOf(address(0), 1);
         depositToken(alice, 100e18, 0);
         depositToken(alice, 100e18, 1);
         depositEth(alice, 4 ether);
@@ -42,67 +41,81 @@ contract ConvertAdapterTest is SealPoolBase {
         pool.deposit{ value: 4 ether }(address(0), 4 ether, digest(nonce++), 1, bytes32(0));
     }
 
-    /// The owner's proof: `publicOut = shares` of `from`, ctx bound to the adapter and the
-    /// conversion hash of `(to, pre)`.
-    function call_(uint256 from, uint256 shares, uint256 to, address rel, uint256 fee)
+    /// Bind the withdrawal to the adapter, target position and output precommitment.
+    function buildConversion(uint256 from, uint256 shares, uint256 to, address feeRecipient, uint256 fee)
         internal
-        returns (Call memory c)
+        returns (Call memory conversion)
     {
-        c.relayer = rel;
-        c.fee = fee;
-        c.to = to;
-        c.pre = digest(nonce++);
-        c.memoHash = keccak256("convert memo");
-        c.expiry = block.timestamp + 1 hours;
-        TransactPV.Ctx memory x = TransactPV.Ctx(
-            address(conv), rel, fee, conv.convertHash(to, c.pre), c.memoHash, c.hint, c.expiry
+        conversion.relayer = feeRecipient;
+        conversion.fee = fee;
+        conversion.to = to;
+        conversion.precommitment = digest(nonce++);
+        conversion.memoHash = keccak256("convert memo");
+        conversion.expiry = block.timestamp + 1 hours;
+        TransactPV.Ctx memory context = TransactPV.Ctx(
+            address(converter),
+            feeRecipient,
+            fee,
+            converter.convertHash(to, conversion.precommitment),
+            conversion.memoHash,
+            conversion.hint,
+            conversion.expiry
         );
-        c.pv = pvOf(stmt(from, shares), x);
+        conversion.pv = encodeStatement(newStatement(from, shares), context);
     }
 
-    function run(Call memory c) internal returns (bytes32 cm, uint256 shares) {
-        return
-            conv.convert(hex"", c.pv, c.relayer, c.fee, c.to, c.pre, c.memoHash, c.hint, c.expiry);
+    function run(Call memory conversion) internal returns (bytes32 commitment, uint256 shares) {
+        return converter.convert(
+            hex"",
+            conversion.pv,
+            conversion.relayer,
+            conversion.fee,
+            conversion.to,
+            conversion.precommitment,
+            conversion.memoHash,
+            conversion.hint,
+            conversion.expiry
+        );
     }
 
-    function assertClean(address t) internal view {
-        if (t == address(0)) {
-            assertEq(address(conv).balance, 0);
+    function assertClean(address asset) internal view {
+        if (asset == address(0)) {
+            assertEq(address(converter).balance, 0);
         } else {
-            assertEq(token.balanceOf(address(conv)), 0);
-            assertEq(token.allowance(address(conv), address(pool)), 0);
+            assertEq(token.balanceOf(address(converter)), 0);
+            assertEq(token.allowance(address(converter), address(pool)), 0);
         }
     }
 
     function test_idle_to_aave() public {
-        Call memory c = call_(tIdle, 40e18, tAave, address(0), 0);
+        Call memory conversion = buildConversion(idleToken, 40e18, aaveToken, address(0), 0);
         uint256 expect = pool.previewDeposit(address(token), 1, 40e18);
-        bytes32 cmWant = pool.noteCommitment(tAave, expect, c.pre);
-        vm.expectEmit(address(conv));
-        emit ConvertAdapter.Converted(tIdle, tAave, 40e18, 40e18, expect, cmWant);
-        (bytes32 cm, uint256 shares) = run(c);
-        assertEq(cm, cmWant);
+        bytes32 expectedCommitment = pool.noteCommitment(aaveToken, expect, conversion.precommitment);
+        vm.expectEmit(address(converter));
+        emit ConvertAdapter.Converted(idleToken, aaveToken, 40e18, 40e18, expect, expectedCommitment);
+        (bytes32 commitment, uint256 shares) = run(conversion);
+        assertEq(commitment, expectedCommitment);
         assertEq(shares, expect);
-        assertEq(pool.totalShares(tIdle), 60e18);
+        assertEq(pool.totalShares(idleToken), 60e18);
         assertEq(token.balanceOf(address(pool)), 60e18);
         assertEq(aToken.balanceOf(address(pool)), 140e18);
         assertClean(address(token));
         // nf0, nf1 spent; two change notes and the converted note appended.
-        assertTrue(pool.nullifierSpent(TransactPVMem.nf(c.pv, 0)));
+        assertTrue(pool.nullifierSpent(nullifierAt(conversion.pv, 0)));
     }
 
     function test_aave_to_idle_with_yield() public {
         // 10% yield on the Aave reserve.
         aave.setLiquidityIndex(address(token), RAY * 11 / 10);
         token.mint(address(aave), 10e18);
-        uint256 s = pool.totalShares(tAave) / 4;
-        Call memory c = call_(tAave, s, tIdle, address(0), 0);
-        uint256 amount = pool.previewRedeem(tAave, s);
+        uint256 inputShares = pool.totalShares(aaveToken) / 4;
+        Call memory conversion = buildConversion(aaveToken, inputShares, idleToken, address(0), 0);
+        uint256 amount = pool.previewRedeem(aaveToken, inputShares);
         assertApproxEqAbs(amount, 27.5e18, 1e6);
-        (bytes32 cm, uint256 shares) = run(c);
+        (bytes32 commitment, uint256 shares) = run(conversion);
         assertEq(shares, amount);
-        assertEq(cm, pool.noteCommitment(tIdle, amount, c.pre));
-        assertEq(pool.totalShares(tIdle), 100e18 + amount);
+        assertEq(commitment, pool.noteCommitment(idleToken, amount, conversion.precommitment));
+        assertEq(pool.totalShares(idleToken), 100e18 + amount);
         assertClean(address(token));
     }
 
@@ -110,50 +123,50 @@ contract ConvertAdapterTest is SealPoolBase {
         uint256 amountSeed,
         uint256 redemptionSeed
     ) public {
-        uint256 idleBefore = pool.totalShares(tIdle);
-        uint256 aaveBefore = pool.totalShares(tAave);
+        uint256 idleBefore = pool.totalShares(idleToken);
+        uint256 aaveBefore = pool.totalShares(aaveToken);
         uint256 amount = bound(amountSeed, 1, idleBefore);
         uint256 expectedCredit = pool.previewDeposit(address(token), 1, amount);
-        (, uint256 credit) = run(call_(tIdle, amount, tAave, address(0), 0));
+        (, uint256 credit) = run(buildConversion(idleToken, amount, aaveToken, address(0), 0));
         assertEq(credit, expectedCredit);
-        assertEq(pool.totalShares(tIdle), idleBefore - amount);
-        assertEq(pool.totalShares(tAave), aaveBefore + credit);
+        assertEq(pool.totalShares(idleToken), idleBefore - amount);
+        assertEq(pool.totalShares(aaveToken), aaveBefore + credit);
         assertClean(address(token));
 
         uint256 burn = bound(redemptionSeed, pool.VIRTUAL_SHARES(), aaveBefore + credit);
-        uint256 expectedAssets = pool.previewRedeem(tAave, burn);
-        (, uint256 returnedShares) = run(call_(tAave, burn, tIdle, address(0), 0));
+        uint256 expectedAssets = pool.previewRedeem(aaveToken, burn);
+        (, uint256 returnedShares) = run(buildConversion(aaveToken, burn, idleToken, address(0), 0));
         assertEq(returnedShares, expectedAssets);
-        assertEq(pool.totalShares(tIdle), idleBefore - amount + expectedAssets);
-        assertEq(pool.totalShares(tAave), aaveBefore + credit - burn);
+        assertEq(pool.totalShares(idleToken), idleBefore - amount + expectedAssets);
+        assertEq(pool.totalShares(aaveToken), aaveBefore + credit - burn);
         assertEq(token.balanceOf(address(pool)), idleBefore - amount + expectedAssets);
         assertClean(address(token));
     }
 
     function test_eth_both_ways() public {
-        Call memory c = call_(eIdle, 1 ether, eAave, address(0), 0);
+        Call memory conversion = buildConversion(idleEth, 1 ether, aaveEth, address(0), 0);
         uint256 expect = pool.previewDeposit(address(0), 1, 1 ether);
-        (, uint256 shares) = run(c);
+        (, uint256 shares) = run(conversion);
         assertEq(shares, expect);
         assertEq(address(pool).balance, 3 ether);
         assertEq(aWeth.balanceOf(address(pool)), 5 ether);
         assertClean(address(0));
 
-        uint256 s = pool.totalShares(eAave) / 5;
-        uint256 amount = pool.previewRedeem(eAave, s);
-        c = call_(eAave, s, eIdle, address(0), 0);
-        (, shares) = run(c);
+        uint256 inputShares = pool.totalShares(aaveEth) / 5;
+        uint256 amount = pool.previewRedeem(aaveEth, inputShares);
+        conversion = buildConversion(aaveEth, inputShares, idleEth, address(0), 0);
+        (, shares) = run(conversion);
         assertEq(shares, amount);
         assertEq(address(pool).balance, 3 ether + amount);
-        assertEq(pool.totalShares(eIdle), 3 ether + amount);
+        assertEq(pool.totalShares(idleEth), 3 ether + amount);
         assertClean(address(0));
     }
 
     function test_relayer_fee() public {
-        Call memory c = call_(tIdle, 40e18, tAave, relayer, 1e18);
+        Call memory conversion = buildConversion(idleToken, 40e18, aaveToken, relayer, 1e18);
         uint256 expect = pool.previewDeposit(address(token), 1, 39e18);
         vm.prank(relayer);
-        (, uint256 shares) = run(c);
+        (, uint256 shares) = run(conversion);
         assertEq(token.balanceOf(relayer), 1e18);
         assertEq(shares, expect);
         assertEq(aToken.balanceOf(address(pool)), 139e18);
@@ -172,67 +185,79 @@ contract ConvertAdapterTest is SealPoolBase {
         vm.stopPrank();
         uint256 from = idOf(address(usdt), 0);
         for (uint256 i = 0; i < 2; ++i) {
-            run(call_(from, 10e6, idOf(address(usdt), 1), address(0), 0));
-            assertEq(usdt.allowance(address(conv), address(pool)), 0);
-            assertEq(usdt.balanceOf(address(conv)), 0);
+            run(buildConversion(from, 10e6, idOf(address(usdt), 1), address(0), 0));
+            assertEq(usdt.allowance(address(converter), address(pool)), 0);
+            assertEq(usdt.balanceOf(address(converter)), 0);
         }
         assertEq(pool.totalShares(from), 80e6);
     }
 
     function test_rejects_bad_shapes() public {
-        Call memory c = call_(tIdle, 40e18, tIdle, address(0), 0);
+        Call memory conversion = buildConversion(idleToken, 40e18, idleToken, address(0), 0);
         vm.expectRevert(ConvertAdapter.NotTheOtherMode.selector);
-        run(c);
-        c = call_(tIdle, 40e18, idOf(address(0), 1), address(0), 0);
+        run(conversion);
+        conversion = buildConversion(idleToken, 40e18, idOf(address(0), 1), address(0), 0);
         vm.expectRevert(ConvertAdapter.NotTheOtherMode.selector);
-        run(c);
-        c = call_(tIdle, 0, tAave, address(0), 0);
+        run(conversion);
+        conversion = buildConversion(idleToken, 0, aaveToken, address(0), 0);
         vm.expectRevert(ConvertAdapter.NothingWithdrawn.selector);
-        run(c);
-        c = call_(tIdle, 40e18, tAave, address(0), 1e18);
+        run(conversion);
+        conversion = buildConversion(idleToken, 40e18, aaveToken, address(0), 1e18);
         vm.expectRevert(ConvertAdapter.FeeWithoutRelayer.selector);
-        run(c);
+        run(conversion);
         // The whole publicOut as the relayer's fee: nothing left to convert.
-        c = call_(tIdle, 40e18, tAave, relayer, 40e18);
+        conversion = buildConversion(idleToken, 40e18, aaveToken, relayer, 40e18);
         vm.expectRevert(ConvertAdapter.NothingWithdrawn.selector);
-        run(c);
+        run(conversion);
     }
 
     /// The proof binds the target position, the precommitment, the adapter and the ctx.
     function test_binding() public {
-        Call memory c = call_(tIdle, 40e18, tAave, address(0), 0);
-        bytes32 pre = c.pre;
-        c.pre = digest(nonce++);
+        Call memory conversion = buildConversion(idleToken, 40e18, aaveToken, address(0), 0);
+        bytes32 precommitment = conversion.precommitment;
+        conversion.precommitment = digest(nonce++);
         vm.expectRevert(SealPool.ContextMismatch.selector);
-        run(c);
-        c.pre = pre;
-        bytes32 memo = c.memoHash;
-        c.memoHash = bytes32(uint256(1));
+        run(conversion);
+        conversion.precommitment = precommitment;
+        bytes32 memo = conversion.memoHash;
+        conversion.memoHash = bytes32(uint256(1));
         vm.expectRevert(SealPool.ContextMismatch.selector);
-        run(c);
-        c.memoHash = memo;
+        run(conversion);
+        conversion.memoHash = memo;
         // Run directly by anyone else, the recipient differs.
-        bytes32 h = conv.convertHash(c.to, c.pre);
+        bytes32 actionHash = converter.convertHash(conversion.to, conversion.precommitment);
         vm.expectRevert(SealPool.ContextMismatch.selector);
-        pool.transactForAction(hex"", c.pv, address(0), 0, h, c.memoHash, c.hint, c.expiry);
+        pool.transactForAction(
+            hex"", conversion.pv, address(0), 0, actionHash, conversion.memoHash, conversion.hint, conversion.expiry
+        );
         vm.expectRevert(SealPool.ActionUnsupported.selector);
-        pool.transact(hex"", c.pv, address(conv), address(0), 0, h, c.memoHash, c.hint, c.expiry);
-        run(c);
+        pool.transact(
+            hex"",
+            conversion.pv,
+            address(converter),
+            address(0),
+            0,
+            actionHash,
+            conversion.memoHash,
+            conversion.hint,
+            conversion.expiry
+        );
+        run(conversion);
         vm.expectRevert(SealPool.AlreadySpent.selector);
-        run(c);
+        run(conversion);
     }
 
     function test_expired() public {
-        Call memory c = call_(tIdle, 40e18, tAave, address(0), 0);
-        vm.warp(c.expiry + 1);
+        Call memory conversion = buildConversion(idleToken, 40e18, aaveToken, address(0), 0);
+        vm.warp(conversion.expiry + 1);
         vm.expectRevert(SealPool.Expired.selector);
-        run(c);
+        run(conversion);
     }
 
     function test_rejects_stray_eth_and_no_code() public {
         vm.deal(address(this), 1 ether);
-        (bool ok,) = address(conv).call{ value: 1 }("");
-        assertFalse(ok);
+        (bool success,) = address(converter).call{ value: 1 }("");
+        assertFalse(success);
         vm.expectRevert(ConvertAdapter.NoCode.selector);
         new ConvertAdapter(SealPool(payable(address(0xdead))));
     }
@@ -244,37 +269,26 @@ contract ConvertAdapterTest is SealPoolBase {
         for (uint256 r = 0; r < 8; ++r) {
             // A 13th leaf per run rotates each flow through the tree positions.
             depositToken(bob, 1e18, 0);
-            Call memory c = call_(tIdle, 1e18, tAave, address(0), 0);
-            uint256 g = gasleft();
-            run(c);
-            sum[0] += g - gasleft();
-            c = call_(tAave, 1e18, tIdle, address(0), 0);
-            g = gasleft();
-            run(c);
-            sum[1] += g - gasleft();
-            c = call_(eIdle, 0.1 ether, eAave, address(0), 0);
-            g = gasleft();
-            run(c);
-            sum[2] += g - gasleft();
-            c = call_(eAave, 0.1 ether, eIdle, address(0), 0);
-            g = gasleft();
-            run(c);
-            sum[3] += g - gasleft();
+            Call memory conversion = buildConversion(idleToken, 1e18, aaveToken, address(0), 0);
+            uint256 gasBefore = gasleft();
+            run(conversion);
+            sum[0] += gasBefore - gasleft();
+            conversion = buildConversion(aaveToken, 1e18, idleToken, address(0), 0);
+            gasBefore = gasleft();
+            run(conversion);
+            sum[1] += gasBefore - gasleft();
+            conversion = buildConversion(idleEth, 0.1 ether, aaveEth, address(0), 0);
+            gasBefore = gasleft();
+            run(conversion);
+            sum[2] += gasBefore - gasleft();
+            conversion = buildConversion(aaveEth, 0.1 ether, idleEth, address(0), 0);
+            gasBefore = gasleft();
+            run(conversion);
+            sum[3] += gasBefore - gasleft();
         }
         console.log("convert: ERC-20 idle -> Aave", sum[0] / 8);
         console.log("convert: ERC-20 Aave -> idle", sum[1] / 8);
         console.log("convert: ETH idle -> Aave   ", sum[2] / 8);
         console.log("convert: ETH Aave -> idle   ", sum[3] / 8);
-    }
-}
-
-/// Nullifier `k` of in-memory public values (TransactPV reads calldata only).
-library TransactPVMem {
-    function nf(uint256[76] memory pv, uint256 k) internal pure returns (bytes32) {
-        uint256 x;
-        for (uint256 i = 0; i < 8; ++i) {
-            x = (x << 32) | pv[8 + 8 * k + i];
-        }
-        return bytes32(x);
     }
 }

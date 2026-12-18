@@ -53,7 +53,7 @@ contract IntentSolvencyInvariantTest is AdapterBase {
         token.mint(solver, credit + fee);
         vm.prank(solver);
         intents.fill(one(order), "");
-        assertTrue(pool.nullifierSpent(nfOf(order.pv, 0)));
+        assertTrue(pool.nullifierSpent(nullifierAt(order.pv, 0)));
         notesB -= sell;
         notesA += credit;
         outstandingFees += fee;

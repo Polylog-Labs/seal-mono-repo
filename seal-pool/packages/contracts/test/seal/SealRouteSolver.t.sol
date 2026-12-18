@@ -43,25 +43,25 @@ contract SealRouteSolverTest is AdapterBase {
         depositEth(alice, 5 ether);
     }
 
-    function swap(address tIn, address tOut, uint256 amountIn)
+    function swap(address inputToken, address tOut, uint256 amountIn)
         internal
         view
         returns (RouteCall memory)
     {
-        ISwapRouter02.ExactInputSingleParams memory p =
-            ISwapRouter02.ExactInputSingleParams(tIn, tOut, 500, address(rs), amountIn, 0, 0);
+        ISwapRouter02.ExactInputSingleParams memory params =
+            ISwapRouter02.ExactInputSingleParams(inputToken, tOut, 500, address(rs), amountIn, 0, 0);
         return RouteCall({
             target: address(router),
-            data: abi.encodeCall(ISwapRouter02.exactInputSingle, (p)),
-            token: tIn,
+            data: abi.encodeCall(ISwapRouter02.exactInputSingle, (params)),
+            token: inputToken,
             allowance: amountIn,
             value: 0
         });
     }
 
-    function route1(RouteCall memory s) internal pure returns (RouteCall[] memory r) {
-        r = new RouteCall[](1);
-        r[0] = s;
+    function route1(RouteCall memory s) internal pure returns (RouteCall[] memory route) {
+        route = new RouteCall[](1);
+        route[0] = s;
     }
 
     function fixed_(uint256 sell, uint128 shares, uint256 buy, uint128 amount)
@@ -89,10 +89,10 @@ contract SealRouteSolverTest is AdapterBase {
         uint256[2] memory poolBefore = held(address(pool));
         uint256[2] memory routerBefore = held(address(router));
         vm.prank(FILLER);
-        IntentFill[] memory f = rs.fill(list, route);
-        assertEq(f.length, 3);
-        assertEq(f[0].sellAmount, 10e18);
-        assertEq(f[2].buyAmount, 1.9e18);
+        IntentFill[] memory fills = rs.fill(list, route);
+        assertEq(fills.length, 3);
+        assertEq(fills[0].sellAmount, 10e18);
+        assertEq(fills[2].buyAmount, 1.9e18);
         // The filler keeps the margin: 26.2 + 4 - 28 = 2.2 A, and no B.
         assertEq(token.balanceOf(FILLER), 2.2e18);
         assertEq(tokenB.balanceOf(FILLER), 0);
@@ -112,7 +112,7 @@ contract SealRouteSolverTest is AdapterBase {
     }
 
     function test_unused_sold_tokens_and_allowances_do_not_stay() public {
-        Intent memory i = fixed_(b, 10e18, a, 16e18);
+        Intent memory order = fixed_(b, 10e18, a, 16e18);
         RouteCall[] memory route = new RouteCall[](2);
         // A no-selector call granted (and not using) an allowance, then a partial swap.
         route[0] = RouteCall({
@@ -120,7 +120,7 @@ contract SealRouteSolverTest is AdapterBase {
         });
         route[1] = swap(address(tokenB), address(token), 9e18);
         vm.prank(FILLER);
-        rs.fill(one(i), route);
+        rs.fill(one(order), route);
         assertEq(router.calls(), 2);
         assertEq(tokenB.balanceOf(FILLER), 1e18);
         assertEq(token.balanceOf(FILLER), 2e18);
@@ -132,23 +132,23 @@ contract SealRouteSolverTest is AdapterBase {
     /// unwraps, and the solver sends the ETH owed to the adapter.
     function test_eth_both_sides() public {
         Intent memory sellEth = fixed_(eth, 2 ether, b, 5.9e18);
-        RouteCall[] memory r = new RouteCall[](2);
-        r[0] = RouteCall({
+        RouteCall[] memory route = new RouteCall[](2);
+        route[0] = RouteCall({
             target: address(weth),
             data: abi.encodeCall(MockWETH.deposit, ()),
             token: address(0),
             allowance: 0,
             value: 2 ether
         });
-        r[1] = swap(address(weth), address(tokenB), 2 ether);
+        route[1] = swap(address(weth), address(tokenB), 2 ether);
         vm.prank(FILLER);
-        rs.fill(one(sellEth), r);
+        rs.fill(one(sellEth), route);
         assertEq(tokenB.balanceOf(FILLER), 0.1e18);
         assertEq(pool.totalShares(eth), 3 ether);
 
         Intent memory buyEth = fixed_(b, 9e18, eth, 2.9 ether);
-        r[0] = swap(address(tokenB), address(weth), 9e18);
-        r[1] = RouteCall({
+        route[0] = swap(address(tokenB), address(weth), 9e18);
+        route[1] = RouteCall({
             target: address(weth),
             data: abi.encodeCall(MockWETH.withdraw, (3 ether)),
             token: address(0),
@@ -157,7 +157,7 @@ contract SealRouteSolverTest is AdapterBase {
         });
         uint256 before = FILLER.balance;
         vm.prank(FILLER);
-        rs.fill(one(buyEth), r);
+        rs.fill(one(buyEth), route);
         assertEq(FILLER.balance - before, 0.1 ether);
         assertEq(pool.totalShares(eth), 5.9 ether);
         assertEq(address(rs).balance, 0);
@@ -218,12 +218,12 @@ contract SealRouteSolverTest is AdapterBase {
             assertEq(held(address(pool))[0], poolBefore[0]);
             assertEq(held(address(pool))[1], poolBefore[1]);
             assertEq(pool.nextIndex(), leaves);
-            assertFalse(pool.nullifierSpent(nfOf(list[0].pv, 0)));
+            assertFalse(pool.nullifierSpent(nullifierAt(list[0].pv, 0)));
         }
         RouteCall[] memory good = route1(swap(address(tokenB), address(token), 20e18));
         vm.prank(FILLER);
         rs.fill(list, good);
-        assertTrue(pool.nullifierSpent(nfOf(list[1].pv, 0)));
+        assertTrue(pool.nullifierSpent(nullifierAt(list[1].pv, 0)));
         assertEq(token.balanceOf(FILLER), 2e18);
     }
 
@@ -290,19 +290,19 @@ contract SealRouteSolverTest is AdapterBase {
         }
         uint256[2] memory sum;
         for (uint256 r = 0; r < 8; ++r) {
-            Intent memory x = fixed_(b, 10e18, a, 19e18);
+            Intent memory firstOrder = fixed_(b, 10e18, a, 19e18);
             RouteCall[] memory route = route1(swap(address(tokenB), address(token), 10e18));
             vm.prank(FILLER);
-            uint256 g = gasleft();
-            rs.fill(one(x), route);
-            sum[0] += g - gasleft();
-            Intent memory y = fixed_(b, 10e18, a, 19e18);
-            Intent memory z = fixed_(a, 4e18, b, 1.9e18);
+            uint256 gasBefore = gasleft();
+            rs.fill(one(firstOrder), route);
+            sum[0] += gasBefore - gasleft();
+            Intent memory secondOrder = fixed_(b, 10e18, a, 19e18);
+            Intent memory thirdOrder = fixed_(a, 4e18, b, 1.9e18);
             route = route1(swap(address(tokenB), address(token), 8.1e18));
             vm.prank(FILLER);
-            g = gasleft();
-            rs.fill(two(y, z), route);
-            sum[1] += g - gasleft();
+            gasBefore = gasleft();
+            rs.fill(two(secondOrder, thirdOrder), route);
+            sum[1] += gasBefore - gasleft();
         }
         console.log("route solver: one intent, one swap      ", sum[0] / 8);
         console.log("route solver: two crossing, one net swap", sum[1] / 8);

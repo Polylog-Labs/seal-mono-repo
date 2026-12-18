@@ -11,19 +11,17 @@ import { MockConsolidateVerifier } from "./mocks/MockConsolidateVerifier.sol";
 import { MockAavePool, MockAToken } from "./mocks/MockAave.sol";
 import { MockERC20, MockWETH } from "./mocks/MockERC20.sol";
 
-/// A SealPool over the mock verifier, the real Poseidon1KB16 hasher and a mock Aave pool with
-/// two listed reserves (a token and WETH), plus helpers that build public values the way a
-/// prover would.
+/// @dev Pool fixtures use the production Poseidon hasher, mock verifiers and two mock Aave reserves.
 abstract contract SealPoolBase is Test {
     uint256 internal constant RAY = 1e27;
-    /// No batch root verifier: these pools test the direct path (batches: SealPoolBatch.t.sol).
+    /// Direct-path tests disable batch settlement.
     address internal constant NO_BATCH = address(0);
-    /// No consolidation verifier (consolidation: SealPoolConsolidate.t.sol).
+    /// Deployments without a consolidation verifier disable consolidation.
     IConsolidateVerifier internal constant NO_CONSOLIDATE = IConsolidateVerifier(address(0));
 
     SealPool internal pool;
     MockTransactVerifier internal verifier;
-    MockConsolidateVerifier internal cverifier;
+    MockConsolidateVerifier internal consolidationVerifier;
     MockAavePool internal aave;
     MockERC20 internal token;
     MockAToken internal aToken;
@@ -37,13 +35,13 @@ abstract contract SealPoolBase is Test {
     address internal relayer = makeAddr("relayer");
     address internal manager = makeAddr("manager");
 
-    /// Seeds of the nullifiers and commitments handed out by `stmt`.
+    /// Seed for fresh commitments and nullifiers.
     uint256 internal nonce = 1;
 
     function setUp() public virtual {
         hasher = deployCode("Poseidon1KB16.sol:Poseidon1KB16");
         verifier = new MockTransactVerifier();
-        cverifier = new MockConsolidateVerifier();
+        consolidationVerifier = new MockConsolidateVerifier();
         aave = new MockAavePool();
         token = new MockERC20();
         aToken = MockAToken(aave.listReserve(address(token)));
@@ -55,7 +53,7 @@ abstract contract SealPoolBase is Test {
             IAaveV3(address(aave)),
             IWETH(address(weth)),
             NO_BATCH,
-            cverifier,
+            consolidationVerifier,
             manager
         );
         list(pool, address(0), 0);
@@ -72,10 +70,10 @@ abstract contract SealPoolBase is Test {
         token.approve(address(pool), type(uint256).max);
     }
 
-    /// The manager lists `(t, mode)` on `p`.
-    function list(SealPool p, address t, uint256 mode) internal {
+    /// Register a position as the pool manager.
+    function list(SealPool targetPool, address asset, uint256 mode) internal {
         vm.prank(manager);
-        p.registerPosition(t, mode);
+        targetPool.registerPosition(asset, mode);
     }
 
     /// A canonical digest (every 32-bit limb < 2^30 < P), never zero.
@@ -86,8 +84,8 @@ abstract contract SealPoolBase is Test {
         );
     }
 
-    function idOf(address t, uint256 mode) internal pure returns (uint256) {
-        return uint256(uint160(t)) | (mode << 160);
+    function idOf(address asset, uint256 mode) internal pure returns (uint256) {
+        return uint256(uint160(asset)) | (mode << 160);
     }
 
     function depositEth(address from, uint256 amount) internal returns (uint256 shares) {
@@ -105,46 +103,63 @@ abstract contract SealPoolBase is Test {
     }
 
     /// Fresh nullifiers and output commitments against the committed current root.
-    function stmt(uint256 id, uint256 publicOut) internal returns (TransactPV.Statement memory s) {
-        s.root = pool.commitRoot();
-        s.nullifiers[0] = digest(nonce++);
-        s.nullifiers[1] = digest(nonce++);
-        s.commitments[0] = digest(nonce++);
-        s.commitments[1] = digest(nonce++);
-        s.commitments[2] = digest(nonce++);
-        s.pubPositionId = publicOut == 0 ? 0 : id;
-        s.publicOut = publicOut;
+    function newStatement(uint256 id, uint256 publicOut) internal returns (TransactPV.Statement memory statement) {
+        statement.root = pool.commitRoot();
+        statement.nullifiers[0] = digest(nonce++);
+        statement.nullifiers[1] = digest(nonce++);
+        statement.commitments[0] = digest(nonce++);
+        statement.commitments[1] = digest(nonce++);
+        statement.commitments[2] = digest(nonce++);
+        statement.pubPositionId = publicOut == 0 ? 0 : id;
+        statement.publicOut = publicOut;
     }
 
-    function ctxOf(address to, address rel, uint256 fee)
+    function spendContext(address to, address feeRecipient, uint256 fee)
         internal
         view
-        returns (TransactPV.Ctx memory c)
+        returns (TransactPV.Ctx memory context)
     {
-        c = TransactPV.Ctx(
-            to, rel, fee, bytes32(0), keccak256("memo"), bytes32(0), block.timestamp + 1 hours
+        context = TransactPV.Ctx(
+            to, feeRecipient, fee, bytes32(0), keccak256("memo"), bytes32(0), block.timestamp + 1 hours
         );
     }
 
-    function pvOf(TransactPV.Statement memory s, TransactPV.Ctx memory c)
+    function encodeStatement(TransactPV.Statement memory statement, TransactPV.Ctx memory context)
         internal
         view
         returns (uint256[76] memory)
     {
-        return TransactPV.encode(s, address(pool), c);
+        return TransactPV.encode(statement, address(pool), context);
     }
 
-    function send(uint256[76] memory pv, TransactPV.Ctx memory c) internal {
+    /// Read a nullifier from in-memory public values. The production decoder takes calldata.
+    function nullifierAt(uint256[76] memory values, uint256 index) internal pure returns (bytes32) {
+        uint256 word;
+        for (uint256 i; i < TransactPV.DIGEST; ++i) {
+            word = (word << 32) | values[TransactPV.NF + TransactPV.DIGEST * index + i];
+        }
+        return bytes32(word);
+    }
+
+    function send(uint256[76] memory values, TransactPV.Ctx memory context) internal {
         pool.transact(
-            hex"", pv, c.recipient, c.relayer, c.fee, c.actionHash, c.memoHash, c.hint, c.expiry
+            hex"",
+            values,
+            context.recipient,
+            context.relayer,
+            context.fee,
+            context.actionHash,
+            context.memoHash,
+            context.hint,
+            context.expiry
         );
     }
 
-    /// Prove-and-submit in one: a withdrawal of `publicOut` shares of position `id`.
-    function withdraw(uint256 id, uint256 publicOut, address to, address rel, uint256 fee)
+    /// Submit a withdrawal for the specified shares and fee.
+    function withdraw(uint256 id, uint256 publicOut, address to, address feeRecipient, uint256 fee)
         internal
     {
-        TransactPV.Ctx memory c = ctxOf(to, rel, fee);
-        send(pvOf(stmt(id, publicOut), c), c);
+        TransactPV.Ctx memory context = spendContext(to, feeRecipient, fee);
+        send(encodeStatement(newStatement(id, publicOut), context), context);
     }
 }

@@ -19,7 +19,7 @@ contract DepositAdapterTest is SealPoolBase {
         0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141;
 
     DepositAdapter internal adapter;
-    MockPermitERC20 internal ptoken;
+    MockPermitERC20 internal permitToken;
     address internal owner;
 
     event SponsoredDeposit(
@@ -37,310 +37,313 @@ contract DepositAdapterTest is SealPoolBase {
         super.setUp();
         vm.warp(1_000_000);
         adapter = new DepositAdapter(pool);
-        ptoken = new MockPermitERC20();
-        aave.listReserve(address(ptoken));
-        list(pool, address(ptoken), 0);
-        list(pool, address(ptoken), 1);
+        permitToken = new MockPermitERC20();
+        aave.listReserve(address(permitToken));
+        list(pool, address(permitToken), 0);
+        list(pool, address(permitToken), 1);
         owner = vm.addr(OWNER_KEY);
-        ptoken.mint(owner, 100 * AMOUNT);
+        permitToken.mint(owner, 100 * AMOUNT);
     }
 
     // ------------------------------------------------------------------ helpers
 
-    function request(uint256 mode) internal returns (DepositRequest memory r) {
-        r.owner = owner;
-        r.position = idOf(address(ptoken), mode);
-        r.amount = AMOUNT;
-        r.precommitment = digest(nonce++);
-        r.hint = keccak256(abi.encode("deposit hint", nonce));
-        r.memoHash = keccak256(abi.encode("deposit memo", nonce));
-        r.executor = relayer;
-        r.maxFee = MAX_FEE;
-        r.nonce = adapter.nonces(owner);
-        r.deadline = block.timestamp + 600;
+    function buildRequest(uint256 mode) internal returns (DepositRequest memory request) {
+        request.owner = owner;
+        request.position = idOf(address(permitToken), mode);
+        request.amount = AMOUNT;
+        request.precommitment = digest(nonce++);
+        request.hint = keccak256(abi.encode("deposit hint", nonce));
+        request.memoHash = keccak256(abi.encode("deposit memo", nonce));
+        request.executor = relayer;
+        request.maxFee = MAX_FEE;
+        request.nonce = adapter.nonces(owner);
+        request.deadline = block.timestamp + 600;
     }
 
-    function sign(uint256 key, bytes32 d) internal pure returns (bytes memory) {
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, d);
+    function sign(uint256 key, bytes32 messageDigest) internal pure returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, messageDigest);
         return abi.encodePacked(r, s, v);
     }
 
-    function sigOf(DepositRequest memory r) internal view returns (bytes memory) {
-        return sign(OWNER_KEY, adapter.depositDigest(r));
+    function signRequest(DepositRequest memory request) internal view returns (bytes memory) {
+        return sign(OWNER_KEY, adapter.depositDigest(request));
     }
 
-    function permitOf(DepositRequest memory r) internal view returns (bytes memory) {
-        bytes32 h = keccak256(
+    function permitOf(DepositRequest memory request) internal view returns (bytes memory) {
+        bytes32 permitHash = keccak256(
             abi.encode(
-                ptoken.PERMIT_TYPEHASH(),
-                r.owner,
+                permitToken.PERMIT_TYPEHASH(),
+                request.owner,
                 address(adapter),
-                r.amount,
-                ptoken.nonces(r.owner),
-                r.deadline
+                request.amount,
+                permitToken.nonces(request.owner),
+                request.deadline
             )
         );
         return
-            sign(OWNER_KEY, keccak256(abi.encodePacked("\x19\x01", ptoken.DOMAIN_SEPARATOR(), h)));
+            sign(OWNER_KEY, keccak256(abi.encodePacked("\x19\x01", permitToken.DOMAIN_SEPARATOR(), permitHash)));
     }
 
-    function submit(DepositRequest memory r, uint256 fee, bytes memory sig, bytes memory permit)
+    function submit(DepositRequest memory request, uint256 fee, bytes memory signature, bytes memory permit)
         internal
-        returns (bytes32 cm, uint256 shares)
+        returns (bytes32 commitment, uint256 shares)
     {
         vm.prank(relayer);
-        (cm, shares) = adapter.deposit(r, fee, sig, permit);
+        (commitment, shares) = adapter.deposit(request, fee, signature, permit);
     }
 
-    function expectRevertSubmit(DepositRequest memory r, bytes memory sig, bytes4 err) internal {
-        bytes memory permit = permitOf(r);
+    function expectRevertSubmit(DepositRequest memory request, bytes memory signature, bytes4 expectedError) internal {
+        bytes memory permit = permitOf(request);
         vm.prank(relayer);
-        vm.expectRevert(err);
-        adapter.deposit(r, FEE, sig, permit);
+        vm.expectRevert(expectedError);
+        adapter.deposit(request, FEE, signature, permit);
     }
 
     // ------------------------------------------------------------------ success
 
     function test_permitPath() public {
-        DepositRequest memory r = request(0);
-        uint256 ownerBefore = ptoken.balanceOf(owner);
+        DepositRequest memory request = buildRequest(0);
+        uint256 ownerBefore = permitToken.balanceOf(owner);
         uint256 leaves = pool.nextIndex();
-        bytes32 want = pool.noteCommitment(r.position, AMOUNT - FEE, r.precommitment);
+        bytes32 expectedCommitment = pool.noteCommitment(request.position, AMOUNT - FEE, request.precommitment);
         vm.expectEmit(address(pool));
-        emit SealPool.Deposit(r.position, want, leaves, AMOUNT - FEE, AMOUNT - FEE, r.hint);
+        emit SealPool.Deposit(request.position, expectedCommitment, leaves, AMOUNT - FEE, AMOUNT - FEE, request.hint);
         vm.expectEmit(true, true, true, true, address(adapter));
         emit SponsoredDeposit(
-            owner, r.position, relayer, AMOUNT, FEE, AMOUNT - FEE, want, r.memoHash
+            owner, request.position, relayer, AMOUNT, FEE, AMOUNT - FEE, expectedCommitment, request.memoHash
         );
-        (bytes32 cm, uint256 shares) = submit(r, FEE, sigOf(r), permitOf(r));
-        assertEq(cm, want, "note commitment");
+        (bytes32 commitment, uint256 shares) = submit(request, FEE, signRequest(request), permitOf(request));
+        assertEq(commitment, expectedCommitment, "note commitment");
         assertEq(shares, AMOUNT - FEE, "idle shares are token units");
         assertEq(pool.nextIndex(), leaves + 1, "one leaf");
-        assertEq(pool.totalShares(r.position), AMOUNT - FEE);
-        assertEq(ptoken.balanceOf(owner), ownerBefore - AMOUNT, "owner debited amount");
-        assertEq(ptoken.balanceOf(relayer), FEE, "relayer paid fee");
-        assertEq(ptoken.balanceOf(address(pool)), AMOUNT - FEE, "pool holds net");
+        assertEq(pool.totalShares(request.position), AMOUNT - FEE);
+        assertEq(permitToken.balanceOf(owner), ownerBefore - AMOUNT, "owner debited amount");
+        assertEq(permitToken.balanceOf(relayer), FEE, "relayer paid fee");
+        assertEq(permitToken.balanceOf(address(pool)), AMOUNT - FEE, "pool holds net");
         _assertClean();
         assertEq(adapter.nonces(owner), 1, "nonce used");
     }
 
     function test_approvalPath() public {
         vm.prank(owner);
-        ptoken.approve(address(adapter), type(uint256).max);
-        DepositRequest memory r = request(0);
-        (bytes32 cm,) = submit(r, FEE, sigOf(r), "");
-        assertEq(cm, pool.noteCommitment(r.position, AMOUNT - FEE, r.precommitment));
-        assertEq(ptoken.balanceOf(relayer), FEE);
+        permitToken.approve(address(adapter), type(uint256).max);
+        DepositRequest memory request = buildRequest(0);
+        (bytes32 commitment,) = submit(request, FEE, signRequest(request), "");
+        assertEq(commitment, pool.noteCommitment(request.position, AMOUNT - FEE, request.precommitment));
+        assertEq(permitToken.balanceOf(relayer), FEE);
         _assertClean();
     }
 
     function test_zeroFee() public {
-        DepositRequest memory r = request(0);
-        (, uint256 shares) = submit(r, 0, sigOf(r), permitOf(r));
+        DepositRequest memory request = buildRequest(0);
+        (, uint256 shares) = submit(request, 0, signRequest(request), permitOf(request));
         assertEq(shares, AMOUNT);
-        assertEq(ptoken.balanceOf(relayer), 0);
+        assertEq(permitToken.balanceOf(relayer), 0);
         _assertClean();
     }
 
     function test_aavePosition() public {
-        DepositRequest memory r = request(1);
-        r.minShares = (AMOUNT - FEE) * 1e6 / 2; // the rate's floor the owner accepts
-        (bytes32 cm, uint256 shares) = submit(r, FEE, sigOf(r), permitOf(r));
+        DepositRequest memory request = buildRequest(1);
+        request.minShares = (AMOUNT - FEE) * 1e6 / 2; // the rate's floor the owner accepts
+        (bytes32 commitment, uint256 shares) = submit(request, FEE, signRequest(request), permitOf(request));
         assertEq(shares, (AMOUNT - FEE) * 1e6, "first Aave deposit: 10^6 virtual shares");
-        assertEq(cm, pool.noteCommitment(r.position, shares, r.precommitment));
+        assertEq(commitment, pool.noteCommitment(request.position, shares, request.precommitment));
         _assertClean();
     }
 
     /// A permit submitted first by someone else (it is public once broadcast) does not block the
     /// deposit: the failed permit is ignored and the allowance decides.
     function test_frontRunPermit() public {
-        DepositRequest memory r = request(0);
-        bytes memory p = permitOf(r);
-        (bytes32 pr, bytes32 ps) = (bytes32(_slice(p, 0)), bytes32(_slice(p, 32)));
-        ptoken.permit(owner, address(adapter), AMOUNT, r.deadline, uint8(p[64]), pr, ps);
-        submit(r, FEE, sigOf(r), p);
+        DepositRequest memory request = buildRequest(0);
+        bytes memory permitSignature = permitOf(request);
+        (bytes32 permitR, bytes32 permitS) =
+            (bytes32(_slice(permitSignature, 0)), bytes32(_slice(permitSignature, 32)));
+        permitToken.permit(
+            owner, address(adapter), AMOUNT, request.deadline, uint8(permitSignature[64]), permitR, permitS
+        );
+        submit(request, FEE, signRequest(request), permitSignature);
         _assertClean();
     }
 
     function test_cancel() public {
-        DepositRequest memory r = request(0);
-        bytes memory sig = sigOf(r);
+        DepositRequest memory request = buildRequest(0);
+        bytes memory signature = signRequest(request);
         vm.prank(owner);
         adapter.cancel();
-        expectRevertSubmit(r, sig, DepositAdapter.InvalidNonce.selector);
+        expectRevertSubmit(request, signature, DepositAdapter.InvalidNonce.selector);
     }
 
     // ------------------------------------------------------------------ rejections
 
     function test_wrongSigner() public {
-        DepositRequest memory r = request(0);
+        DepositRequest memory request = buildRequest(0);
         expectRevertSubmit(
-            r, sign(OTHER_KEY, adapter.depositDigest(r)), DepositAdapter.InvalidSignature.selector
+            request, sign(OTHER_KEY, adapter.depositDigest(request)), DepositAdapter.InvalidSignature.selector
         );
     }
 
     function test_tamperedField() public {
-        DepositRequest memory r = request(0);
-        bytes memory sig = sigOf(r);
-        r.precommitment = digest(999);
-        expectRevertSubmit(r, sig, DepositAdapter.InvalidSignature.selector);
+        DepositRequest memory request = buildRequest(0);
+        bytes memory signature = signRequest(request);
+        request.precommitment = digest(999);
+        expectRevertSubmit(request, signature, DepositAdapter.InvalidSignature.selector);
     }
 
     function test_hint_is_signed() public {
-        DepositRequest memory r = request(0);
-        bytes memory sig = sigOf(r);
-        r.hint = bytes32(0);
-        expectRevertSubmit(r, sig, DepositAdapter.InvalidSignature.selector);
+        DepositRequest memory request = buildRequest(0);
+        bytes memory signature = signRequest(request);
+        request.hint = bytes32(0);
+        expectRevertSubmit(request, signature, DepositAdapter.InvalidSignature.selector);
     }
 
     function test_replayedNonce() public {
-        DepositRequest memory r = request(0);
-        bytes memory sig = sigOf(r);
-        submit(r, FEE, sig, permitOf(r));
-        expectRevertSubmit(r, sig, DepositAdapter.InvalidNonce.selector);
+        DepositRequest memory request = buildRequest(0);
+        bytes memory signature = signRequest(request);
+        submit(request, FEE, signature, permitOf(request));
+        expectRevertSubmit(request, signature, DepositAdapter.InvalidNonce.selector);
     }
 
     function test_wrongChain() public {
-        DepositRequest memory r = request(0);
-        bytes memory sig = sigOf(r);
+        DepositRequest memory request = buildRequest(0);
+        bytes memory signature = signRequest(request);
         vm.chainId(block.chainid + 1);
-        expectRevertSubmit(r, sig, DepositAdapter.InvalidSignature.selector);
+        expectRevertSubmit(request, signature, DepositAdapter.InvalidSignature.selector);
     }
 
     function test_wrongAdapter() public {
-        DepositRequest memory r = request(0);
-        bytes memory sig = sigOf(r);
+        DepositRequest memory request = buildRequest(0);
+        bytes memory signature = signRequest(request);
         adapter = new DepositAdapter(pool);
-        expectRevertSubmit(r, sig, DepositAdapter.InvalidSignature.selector);
+        expectRevertSubmit(request, signature, DepositAdapter.InvalidSignature.selector);
     }
 
     function test_expired() public {
-        DepositRequest memory r = request(0);
-        bytes memory sig = sigOf(r);
-        vm.warp(r.deadline + 1);
-        expectRevertSubmit(r, sig, DepositAdapter.DepositExpired.selector);
+        DepositRequest memory request = buildRequest(0);
+        bytes memory signature = signRequest(request);
+        vm.warp(request.deadline + 1);
+        expectRevertSubmit(request, signature, DepositAdapter.DepositExpired.selector);
     }
 
     function test_executorMismatch() public {
-        DepositRequest memory r = request(0);
-        bytes memory sig = sigOf(r);
-        bytes memory permit = permitOf(r);
+        DepositRequest memory request = buildRequest(0);
+        bytes memory signature = signRequest(request);
+        bytes memory permit = permitOf(request);
         vm.prank(bob);
         vm.expectRevert(DepositAdapter.Unauthorized.selector);
-        adapter.deposit(r, FEE, sig, permit);
+        adapter.deposit(request, FEE, signature, permit);
     }
 
     function test_feeAboveCap() public {
-        DepositRequest memory r = request(0);
-        bytes memory sig = sigOf(r);
-        bytes memory permit = permitOf(r);
+        DepositRequest memory request = buildRequest(0);
+        bytes memory signature = signRequest(request);
+        bytes memory permit = permitOf(request);
         vm.prank(relayer);
         vm.expectRevert(DepositAdapter.FeeAboveCap.selector);
-        adapter.deposit(r, MAX_FEE + 1, sig, permit);
+        adapter.deposit(request, MAX_FEE + 1, signature, permit);
     }
 
     function test_feeCapNotBelowAmount() public {
-        DepositRequest memory r = request(0);
-        r.maxFee = r.amount;
-        expectRevertSubmit(r, sigOf(r), DepositAdapter.FeeNotBelowAmount.selector);
+        DepositRequest memory request = buildRequest(0);
+        request.maxFee = request.amount;
+        expectRevertSubmit(request, signRequest(request), DepositAdapter.FeeNotBelowAmount.selector);
     }
 
     function test_minShares() public {
-        DepositRequest memory r = request(0);
-        r.minShares = AMOUNT - FEE + 1;
-        bytes memory sig = sigOf(r);
-        bytes memory permit = permitOf(r);
+        DepositRequest memory request = buildRequest(0);
+        request.minShares = AMOUNT - FEE + 1;
+        bytes memory signature = signRequest(request);
+        bytes memory permit = permitOf(request);
         vm.prank(relayer);
         vm.expectRevert(abi.encodeWithSelector(DepositAdapter.TooFewShares.selector, AMOUNT - FEE));
-        adapter.deposit(r, FEE, sig, permit);
+        adapter.deposit(request, FEE, signature, permit);
         assertEq(adapter.nonces(owner), 0, "a revert leaves the nonce unused");
     }
 
     function test_malleableSignature() public {
-        DepositRequest memory r = request(0);
-        (uint8 v, bytes32 rr, bytes32 s) = vm.sign(OWNER_KEY, adapter.depositDigest(r));
+        DepositRequest memory request = buildRequest(0);
+        (uint8 v, bytes32 rSignature, bytes32 s) = vm.sign(OWNER_KEY, adapter.depositDigest(request));
         // The high-s twin recovers the same signer; it must be rejected.
-        bytes32 s2 = bytes32(N - uint256(s));
-        uint8 v2 = v == 27 ? 28 : 27;
-        assertEq(ecrecover(adapter.depositDigest(r), v2, rr, s2), owner, "twin is valid ECDSA");
+        bytes32 highS = bytes32(N - uint256(s));
+        uint8 flippedV = v == 27 ? 28 : 27;
+        assertEq(ecrecover(adapter.depositDigest(request), flippedV, rSignature, highS), owner, "twin is valid ECDSA");
         expectRevertSubmit(
-            r, abi.encodePacked(rr, s2, v2), DepositAdapter.InvalidSignature.selector
+            request, abi.encodePacked(rSignature, highS, flippedV), DepositAdapter.InvalidSignature.selector
         );
     }
 
     function test_badV() public {
-        DepositRequest memory r = request(0);
-        (uint8 v, bytes32 rr, bytes32 s) = vm.sign(OWNER_KEY, adapter.depositDigest(r));
+        DepositRequest memory request = buildRequest(0);
+        (uint8 v, bytes32 rSignature, bytes32 s) = vm.sign(OWNER_KEY, adapter.depositDigest(request));
         expectRevertSubmit(
-            r, abi.encodePacked(rr, s, v - 27), DepositAdapter.InvalidSignature.selector
+            request, abi.encodePacked(rSignature, s, v - 27), DepositAdapter.InvalidSignature.selector
         );
     }
 
     function test_shortSignature() public {
-        DepositRequest memory r = request(0);
-        expectRevertSubmit(r, new bytes(64), DepositAdapter.InvalidSignature.selector);
+        DepositRequest memory request = buildRequest(0);
+        expectRevertSubmit(request, new bytes(64), DepositAdapter.InvalidSignature.selector);
     }
 
     /// r = 0 recovers no address: rejected, not taken as the zero owner.
     function test_zeroSignerRejected() public {
-        DepositRequest memory r = request(0);
-        r.owner = address(0);
+        DepositRequest memory request = buildRequest(0);
+        request.owner = address(0);
         expectRevertSubmit(
-            r,
+            request,
             abi.encodePacked(bytes32(0), bytes32(uint256(1)), uint8(27)),
             DepositAdapter.InvalidSignature.selector
         );
     }
 
     function test_badPermitLength() public {
-        DepositRequest memory r = request(0);
-        bytes memory sig = sigOf(r);
+        DepositRequest memory request = buildRequest(0);
+        bytes memory signature = signRequest(request);
         vm.prank(relayer);
         vm.expectRevert(abi.encodeWithSelector(DepositAdapter.InvalidPermitLength.selector, 64));
-        adapter.deposit(r, FEE, sig, new bytes(64));
+        adapter.deposit(request, FEE, signature, new bytes(64));
     }
 
     function test_noAllowance() public {
-        DepositRequest memory r = request(0);
-        bytes memory sig = sigOf(r);
+        DepositRequest memory request = buildRequest(0);
+        bytes memory signature = signRequest(request);
         vm.prank(relayer);
         vm.expectRevert(DepositAdapter.InsufficientAllowance.selector);
-        adapter.deposit(r, FEE, sig, "");
+        adapter.deposit(request, FEE, signature, "");
     }
 
     function test_ethUnsupported() public {
-        DepositRequest memory r = request(0);
-        r.position = idOf(address(0), 0);
-        expectRevertSubmit(r, sigOf(r), DepositAdapter.EthUnsupported.selector);
+        DepositRequest memory request = buildRequest(0);
+        request.position = idOf(address(0), 0);
+        expectRevertSubmit(request, signRequest(request), DepositAdapter.EthUnsupported.selector);
     }
 
     function test_badPosition() public {
-        DepositRequest memory r = request(0);
-        r.position |= 1 << 200;
-        expectRevertSubmit(r, sigOf(r), SealPool.BadMode.selector);
-        r.position = idOf(address(weth), 1); // WETH has no Aave position
-        expectRevertSubmit(r, sigOf(r), SealPool.BadMode.selector);
+        DepositRequest memory request = buildRequest(0);
+        request.position |= 1 << 200;
+        expectRevertSubmit(request, signRequest(request), SealPool.BadMode.selector);
+        request.position = idOf(address(weth), 1); // WETH has no Aave position
+        expectRevertSubmit(request, signRequest(request), SealPool.BadMode.selector);
     }
 
     function test_feeOnTransferRejected() public {
-        FeeOnTransferToken fot = new FeeOnTransferToken();
-        fot.mint(owner, AMOUNT);
+        FeeOnTransferToken feeToken = new FeeOnTransferToken();
+        feeToken.mint(owner, AMOUNT);
         vm.prank(owner);
-        fot.approve(address(adapter), AMOUNT);
-        DepositRequest memory r = request(0);
-        r.position = idOf(address(fot), 0);
-        bytes memory sig = sigOf(r);
+        feeToken.approve(address(adapter), AMOUNT);
+        DepositRequest memory request = buildRequest(0);
+        request.position = idOf(address(feeToken), 0);
+        bytes memory signature = signRequest(request);
         vm.prank(relayer);
         vm.expectRevert(
             abi.encodeWithSelector(DepositAdapter.InexactPull.selector, AMOUNT - AMOUNT / 100)
         );
-        adapter.deposit(r, FEE, sig, "");
+        adapter.deposit(request, FEE, signature, "");
     }
 
     function test_zeroPrecommitmentRejectedByPool() public {
-        DepositRequest memory r = request(0);
-        r.precommitment = bytes32(0);
-        expectRevertSubmit(r, sigOf(r), SealPool.ZeroPrecommitment.selector);
+        DepositRequest memory request = buildRequest(0);
+        request.precommitment = bytes32(0);
+        expectRevertSubmit(request, signRequest(request), SealPool.ZeroPrecommitment.selector);
     }
 
     // ------------------------------------------------------------------ gas
@@ -350,36 +353,36 @@ contract DepositAdapterTest is SealPoolBase {
     /// a leaf insert costs one compression per subtree it completes).
     function test_gas_sponsoredDeposit() public {
         // Warm the position, the relayer's balance and the tree.
-        DepositRequest memory w = request(0);
-        submit(w, FEE, sigOf(w), permitOf(w));
-        ptoken.mint(alice, 100 * AMOUNT);
+        DepositRequest memory otherRequest = buildRequest(0);
+        submit(otherRequest, FEE, signRequest(otherRequest), permitOf(otherRequest));
+        permitToken.mint(alice, 100 * AMOUNT);
         vm.prank(alice);
-        ptoken.approve(address(pool), type(uint256).max);
+        permitToken.approve(address(pool), type(uint256).max);
         uint256 runs = 8;
         uint256[3] memory sum;
         for (uint256 i = 0; i < runs; ++i) {
-            DepositRequest memory r = request(0);
-            bytes memory sig = sigOf(r);
-            bytes memory p = permitOf(r);
+            DepositRequest memory request = buildRequest(0);
+            bytes memory signature = signRequest(request);
+            bytes memory permitSignature = permitOf(request);
             vm.prank(relayer);
-            uint256 g = gasleft();
-            adapter.deposit(r, FEE, sig, p);
-            sum[0] += g - gasleft();
+            uint256 gasBefore = gasleft();
+            adapter.deposit(request, FEE, signature, permitSignature);
+            sum[0] += gasBefore - gasleft();
 
             vm.prank(owner);
-            ptoken.approve(address(adapter), AMOUNT);
-            r = request(0);
-            sig = sigOf(r);
+            permitToken.approve(address(adapter), AMOUNT);
+            request = buildRequest(0);
+            signature = signRequest(request);
             vm.prank(relayer);
-            g = gasleft();
-            adapter.deposit(r, FEE, sig, "");
-            sum[1] += g - gasleft();
+            gasBefore = gasleft();
+            adapter.deposit(request, FEE, signature, "");
+            sum[1] += gasBefore - gasleft();
 
-            bytes32 pre = digest(nonce++);
+            bytes32 precommitment = digest(nonce++);
             vm.prank(alice);
-            g = gasleft();
-            pool.deposit(address(ptoken), AMOUNT, pre, 0, bytes32(0));
-            sum[2] += g - gasleft();
+            gasBefore = gasleft();
+            pool.deposit(address(permitToken), AMOUNT, precommitment, 0, bytes32(0));
+            sum[2] += gasBefore - gasleft();
         }
         console.log("sponsored deposit, permit (exec gas)  ", sum[0] / runs);
         console.log("sponsored deposit, approval (exec gas)", sum[1] / runs);
@@ -389,8 +392,8 @@ contract DepositAdapterTest is SealPoolBase {
     // ------------------------------------------------------------------ util
 
     function _assertClean() internal view {
-        assertEq(ptoken.balanceOf(address(adapter)), 0, "residual balance");
-        assertEq(ptoken.allowance(address(adapter), address(pool)), 0, "allowance to pool");
+        assertEq(permitToken.balanceOf(address(adapter)), 0, "residual balance");
+        assertEq(permitToken.allowance(address(adapter), address(pool)), 0, "allowance to pool");
     }
 
     function _slice(bytes memory b, uint256 offset) internal pure returns (uint256 x) {

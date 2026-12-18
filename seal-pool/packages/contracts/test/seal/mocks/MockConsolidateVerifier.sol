@@ -3,7 +3,7 @@ pragma solidity ^0.8.28;
 
 import { IConsolidateVerifier } from "../../../src/contracts/seal/verifiers/IConsolidateVerifier.sol";
 
-/// Accepts every proof, or rejects every proof as the real verifier does (`VerifyFailed`).
+/// @dev Accept proofs by default or simulate the verifier's VerifyFailed revert.
 contract MockConsolidateVerifier is IConsolidateVerifier {
     bool public accept = true;
 
@@ -19,7 +19,7 @@ contract MockConsolidateVerifier is IConsolidateVerifier {
     }
 }
 
-/// Returns false instead of reverting: the pool must not take that as a pass.
+/// @dev The pool must also reject a verifier that returns false.
 contract FalseConsolidateVerifier is IConsolidateVerifier {
     function verify(bytes calldata, uint256[93] calldata) external pure returns (bool) {
         return false;

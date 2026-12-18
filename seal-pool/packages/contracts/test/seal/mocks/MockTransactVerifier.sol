@@ -3,7 +3,7 @@ pragma solidity ^0.8.28;
 
 import { ITransactVerifier } from "../../../src/contracts/seal/verifiers/ITransactVerifier.sol";
 
-/// Accepts every proof, or rejects every proof as the real verifier does (`VerifyFailed`).
+/// @dev Accept proofs by default or simulate the verifier's VerifyFailed revert.
 contract MockTransactVerifier is ITransactVerifier {
     bool public accept = true;
 
@@ -19,7 +19,7 @@ contract MockTransactVerifier is ITransactVerifier {
     }
 }
 
-/// Returns false instead of reverting: the pool must not take that as a pass.
+/// @dev The pool must also reject a verifier that returns false.
 contract FalseTransactVerifier is ITransactVerifier {
     function verify(bytes calldata, uint256[76] calldata) external pure returns (bool) {
         return false;

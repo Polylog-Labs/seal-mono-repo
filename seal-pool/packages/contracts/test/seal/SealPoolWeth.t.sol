@@ -66,7 +66,7 @@ contract SealPoolWethTest is SealPoolBase {
     }
 
     function test_disabled_without_weth() public {
-        SealPool p = new SealPool(
+        SealPool targetPool = new SealPool(
             verifier,
             hasher,
             IAaveV3(address(aave)),
@@ -77,12 +77,12 @@ contract SealPoolWethTest is SealPoolBase {
         );
         vm.prank(alice);
         vm.expectRevert(SealPool.BadMode.selector);
-        p.deposit{ value: 1 ether }(address(0), 1 ether, digest(1), 1, bytes32(0));
+        targetPool.deposit{ value: 1 ether }(address(0), 1 ether, digest(1), 1, bytes32(0));
     }
 
     function test_rejects_stray_eth() public {
         vm.prank(alice);
-        (bool ok,) = address(pool).call{ value: 1 ether }("");
-        assertFalse(ok);
+        (bool success,) = address(pool).call{ value: 1 ether }("");
+        assertFalse(success);
     }
 }

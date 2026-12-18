@@ -37,7 +37,7 @@ contract FaucetToken {
     }
 }
 
-/// Aave's Sepolia faucet: anyone mints up to 10,000 whole tokens a call, of the tokens it mints.
+/// @dev Mirror the Sepolia faucet limit of 10,000 whole tokens per call for supported assets.
 contract Faucet {
     uint256 public constant MAX_MINT_AMOUNT = 10_000;
     mapping(address => bool) public refuses;
@@ -150,7 +150,7 @@ contract SepoliaAaveV3Test is Test {
         vm.prank(user);
         uint256 alices = aave.withdraw(address(usdc), type(uint256).max, user);
         assertApproxEqAbs(bobs, 1025e6, 1);
-        // Two half-year periods compound once: 1000 · 1.025².
+        // The midyear checkpoint compounds the first six months of interest.
         assertApproxEqAbs(alices, 1050.625e6, 1);
         assertEq(aUsdc.scaledTotalSupply(), 0);
     }

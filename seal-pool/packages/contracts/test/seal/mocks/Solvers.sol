@@ -5,7 +5,7 @@ import { IntentAdapter, Intent } from "../../../src/contracts/seal/adapters/Inte
 import { IIntentSolver, IntentFill } from "../../../src/contracts/seal/routing/IIntentSolver.sol";
 import { MockERC20 } from "./MockERC20.sol";
 
-/// An AMM stand-in: swaps at a fixed rate `num / den` from its own inventory.
+/// @dev Exchange inventory at a fixed rate of num / den.
 contract MockDex {
     uint256 public immutable num;
     uint256 public immutable den;
@@ -25,8 +25,7 @@ contract MockDex {
     }
 }
 
-/// A solver with no capital: in the callback it sells what it received on the DEX and approves
-/// the adapter for what it owes; it keeps the difference.
+/// @dev Fund the buy leg from the sell proceeds and retain the surplus.
 contract CallbackSolver is IIntentSolver {
     IntentAdapter public immutable adapter;
     MockDex public immutable dex;
@@ -43,10 +42,10 @@ contract CallbackSolver is IIntentSolver {
     function intentCallback(IntentFill[] calldata fills, bytes calldata) external {
         require(msg.sender == address(adapter), "adapter");
         for (uint256 i = 0; i < fills.length; ++i) {
-            IntentFill calldata f = fills[i];
-            MockERC20(f.sellToken).approve(address(dex), f.sellAmount);
-            dex.swap(f.sellToken, f.buyToken, f.sellAmount);
-            MockERC20(f.buyToken).approve(address(adapter), f.buyAmount);
+            IntentFill calldata fill = fills[i];
+            MockERC20(fill.sellToken).approve(address(dex), fill.sellAmount);
+            dex.swap(fill.sellToken, fill.buyToken, fill.sellAmount);
+            MockERC20(fill.buyToken).approve(address(adapter), fill.buyAmount);
         }
     }
 }

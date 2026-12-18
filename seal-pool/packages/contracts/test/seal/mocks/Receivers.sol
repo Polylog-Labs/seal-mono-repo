@@ -3,7 +3,7 @@ pragma solidity ^0.8.28;
 
 import { SealPool } from "../../../src/contracts/seal/pool/SealPool.sol";
 
-/// Rejects ETH until `open` is set; can then claim its deferred payouts.
+/// @dev Reject ETH until opened, then claim any deferred payments.
 contract RevertingReceiver {
     bool public open;
 
@@ -31,9 +31,9 @@ contract ReentrantReceiver {
 
     receive() external payable {
         try pool.claim() { }
-        catch (bytes memory r) {
+        catch (bytes memory reasonData) {
             // forge-lint: disable-next-line(unsafe-typecast)
-            reason = bytes4(r);
+            reason = bytes4(reasonData);
         }
     }
 }

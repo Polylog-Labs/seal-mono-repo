@@ -47,7 +47,7 @@ contract SealRouteSelectorTest is AdapterBase {
         );
         rs.fill(one(order), route);
         assertEq(pool.nextIndex(), leaves);
-        assertFalse(pool.nullifierSpent(nfOf(order.pv, 0)));
+        assertFalse(pool.nullifierSpent(nullifierAt(order.pv, 0)));
     }
 
     function test_common_multicall_wrappers_are_refused() public view {

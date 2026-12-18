@@ -27,33 +27,47 @@ abstract contract PoolMarginBase is SealPoolBase {
         );
     }
 
-    function trade(address collateral, address debt, bytes32 salt) internal view returns (MarginTypes.Action memory a) {
-        a.account = adapter.accountFor(controller, salt);
-        a.controller = controller;
-        a.collateral = collateral;
-        a.debt = debt;
-        a.salt = salt;
-        a.poolFee = 500;
-        a.deadline = block.timestamp + 1 hours;
-        a.margin = 1 ether;
-        a.flashAmount = 0.1 ether;
-        a.maxDebt = 400e6;
-        a.maxSwapInput = a.maxDebt;
-        a.maxFlashFee = 0.001 ether;
-        a.minHealthFactor = 1.5 ether;
+    function trade(
+        address collateral,
+        address debt,
+        bytes32 salt
+    ) internal view returns (MarginTypes.Action memory action) {
+        action.account = adapter.accountFor(controller, salt);
+        action.controller = controller;
+        action.collateral = collateral;
+        action.debt = debt;
+        action.salt = salt;
+        action.poolFee = 500;
+        action.deadline = block.timestamp + 1 hours;
+        action.margin = 1 ether;
+        action.flashAmount = 0.1 ether;
+        action.maxDebt = 400e6;
+        action.maxSwapInput = action.maxDebt;
+        action.maxFlashFee = 0.001 ether;
+        action.minHealthFactor = 1.5 ether;
     }
 
-    function sign(MarginTypes.Action memory a) internal view returns (bytes memory) {
-        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, adapter.actionHash(a));
+    function sign(MarginTypes.Action memory action) internal view returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(key, adapter.actionHash(action));
         return abi.encodePacked(r, s, v);
     }
 
-    function spend(MarginTypes.Action memory a, TransactPV.Statement memory s)
-        internal view returns (SealPoolMarginAdapter.Spend memory p)
-    {
-        p.pv = pvOf(s, TransactPV.Ctx(
-            address(adapter), a.relayer, a.relayerFee, adapter.actionHash(a), p.memoHash, p.hint, a.deadline
-        ));
+    function spend(
+        MarginTypes.Action memory action,
+        TransactPV.Statement memory inputs
+    ) internal view returns (SealPoolMarginAdapter.Spend memory authorization) {
+        authorization.pv = encodeStatement(
+            inputs,
+            TransactPV.Ctx(
+                address(adapter),
+                action.relayer,
+                action.relayerFee,
+                adapter.actionHash(action),
+                authorization.memoHash,
+                authorization.hint,
+                action.deadline
+            )
+        );
     }
 }
 
@@ -65,7 +79,7 @@ contract PoolMarginTest is PoolMarginBase {
         super.setUp();
         deployAdapter(address(aave), address(this), address(0));
         depositEth(alice, 1 ether);
-        statement = stmt(0, 1 ether);
+        statement = newStatement(0, 1 ether);
         order = trade(address(weth), address(token), statement.nullifiers[0]);
         IAaveV3.ReserveData memory reserve = aave.getReserveData(address(token));
         reserve.variableDebtTokenAddress = address(token);
@@ -165,37 +179,37 @@ contract PoolMarginForkTest is PoolMarginBase {
 
     function test_reduce_with_relayer_fee_and_reject_bad_settlement() public {
         depositEth(alice, 1 ether);
-        TransactPV.Statement memory s = stmt(0, 1 ether);
-        MarginTypes.Action memory a = trade(WETH, USDC, s.nullifiers[0]);
-        adapter.fund(a, sign(a), spend(a, s));
-        SealMarginAccount account = SealMarginAccount(a.account);
+        TransactPV.Statement memory statement = newStatement(0, 1 ether);
+        MarginTypes.Action memory action = trade(WETH, USDC, statement.nullifiers[0]);
+        adapter.fund(action, sign(action), spend(action, statement));
+        SealMarginAccount account = SealMarginAccount(action.account);
         uint256 debt = account.debtBalance();
 
-        a.operation = MarginTypes.Operation.REDUCE;
-        a.nonce = 1;
-        a.margin = 0;
-        a.flashAmount = debt / 2;
-        a.maxFlashFee = 1e6;
-        a.withdrawAmount = 0.2 ether;
-        a.maxSwapInput = 0.1 ether;
-        a.minAssetsOut = 0.09 ether;
-        a.outputPrecommitment = uint256(digest(nonce++));
-        a.relayer = relayer;
-        a.relayerFee = 0.001 ether;
-        bytes memory signature = sign(a);
+        action.operation = MarginTypes.Operation.REDUCE;
+        action.nonce = 1;
+        action.margin = 0;
+        action.flashAmount = debt / 2;
+        action.maxFlashFee = 1e6;
+        action.withdrawAmount = 0.2 ether;
+        action.maxSwapInput = 0.1 ether;
+        action.minAssetsOut = 0.09 ether;
+        action.outputPrecommitment = uint256(digest(nonce++));
+        action.relayer = relayer;
+        action.relayerFee = 0.001 ether;
+        bytes memory signature = sign(action);
         vm.prank(relayer);
         vm.expectRevert(SealPoolMarginAdapter.InvalidSettlement.selector);
-        adapter.settle(a, signature);
+        adapter.settle(action, signature);
         assertEq(account.nonce(), 1);
         assertEq(account.debtBalance(), debt);
 
-        a.recoveryHash = digest(nonce++);
-        signature = sign(a);
+        action.recoveryHash = digest(nonce++);
+        signature = sign(action);
         vm.prank(relayer);
-        adapter.settle(a, signature);
-        assertEq(IERC20(WETH).balanceOf(relayer), a.relayerFee);
-        assertApproxEqAbs(account.debtBalance(), debt - a.flashAmount, 2);
-        assertGe(pool.totalShares(0), a.minAssetsOut);
+        adapter.settle(action, signature);
+        assertEq(IERC20(WETH).balanceOf(relayer), action.relayerFee);
+        assertApproxEqAbs(account.debtBalance(), debt - action.flashAmount, 2);
+        assertGe(pool.totalShares(0), action.minAssetsOut);
         assertEq(IERC20(WETH).balanceOf(address(adapter)), 0);
     }
 
@@ -204,18 +218,18 @@ contract PoolMarginForkTest is PoolMarginBase {
         vm.warp(block.timestamp + fees.DELAY());
         fees.activateFees();
         depositEth(alice, 1 ether);
-        TransactPV.Statement memory s = stmt(0, 1 ether);
-        MarginTypes.Action memory a = trade(WETH, USDC, s.nullifiers[0]);
-        adapter.fund(a, sign(a), spend(a, s));
-        SealMarginAccount account = SealMarginAccount(a.account);
+        TransactPV.Statement memory statement = newStatement(0, 1 ether);
+        MarginTypes.Action memory action = trade(WETH, USDC, statement.nullifiers[0]);
+        adapter.fund(action, sign(action), spend(action, statement));
+        SealMarginAccount account = SealMarginAccount(action.account);
         uint256 health = account.healthFactor();
 
         depositEth(alice, 0.1 ether);
-        a.operation = MarginTypes.Operation.ADD_COLLATERAL;
-        a.nonce++;
-        a.margin = 0.1 ether;
-        a.flashAmount = 0;
-        adapter.fund(a, sign(a), spend(a, stmt(0, a.margin)));
+        action.operation = MarginTypes.Operation.ADD_COLLATERAL;
+        action.nonce++;
+        action.margin = 0.1 ether;
+        action.flashAmount = 0;
+        adapter.fund(action, sign(action), spend(action, newStatement(0, action.margin)));
         assertGt(account.healthFactor(), health);
 
         uint256 debt = account.debtBalance();
@@ -225,43 +239,43 @@ contract PoolMarginForkTest is PoolMarginBase {
         IERC20(USDC).approve(address(pool), amount);
         pool.deposit(USDC, amount, digest(nonce++), 0, digest(nonce++));
         vm.stopPrank();
-        a.operation = MarginTypes.Operation.REPAY;
-        a.nonce++;
-        a.margin = amount;
-        a.refundPrecommitment = uint256(digest(nonce++));
-        a.recoveryHash = digest(nonce++);
-        a.minRefundShares = 49e6;
-        a.settlementPosition = USDC;
-        bytes32 cm = adapter.fund(a, sign(a), spend(a, stmt(uint160(USDC), amount)));
-        assertNotEq(cm, bytes32(0));
+        action.operation = MarginTypes.Operation.REPAY;
+        action.nonce++;
+        action.margin = amount;
+        action.refundPrecommitment = uint256(digest(nonce++));
+        action.recoveryHash = digest(nonce++);
+        action.minRefundShares = 49e6;
+        action.settlementPosition = USDC;
+        bytes32 commitment = adapter.fund(action, sign(action), spend(action, newStatement(uint160(USDC), amount)));
+        assertNotEq(commitment, bytes32(0));
         assertEq(account.debtBalance(), 0);
         assertApproxEqAbs(pool.totalShares(uint160(USDC)), 50e6, 2);
         assertEq(IERC20(USDC).allowance(address(adapter), address(pool)), 0);
 
-        a.operation = MarginTypes.Operation.CLOSE;
-        a.nonce++;
-        a.margin = 0;
-        a.refundPrecommitment = 0;
-        a.recoveryHash = 0;
-        a.minRefundShares = 0;
-        a.settlementPosition = address(0);
-        a.minAssetsOut = 1 ether;
-        a.maxProtocolFee = 0.01 ether;
-        a.pendingShield = true;
-        adapter.settle(a, sign(a));
+        action.operation = MarginTypes.Operation.CLOSE;
+        action.nonce++;
+        action.margin = 0;
+        action.refundPrecommitment = 0;
+        action.recoveryHash = 0;
+        action.minRefundShares = 0;
+        action.settlementPosition = address(0);
+        action.minAssetsOut = 1 ether;
+        action.maxProtocolFee = 0.01 ether;
+        action.pendingShield = true;
+        adapter.settle(action, sign(action));
         uint256 pending = account.pendingAssets();
-        assertGt(pending, a.minAssetsOut);
+        assertGt(pending, action.minAssetsOut);
         uint256 fee = adapter.protocolFees(IERC20(WETH));
         assertGt(fee, 0);
         assertEq(pool.totalShares(0), 0);
 
-        a.operation = MarginTypes.Operation.SHIELD;
-        a.nonce++;
-        a.pendingShield = false;
-        a.maxProtocolFee = 0;
-        a.outputPrecommitment = uint256(digest(nonce++));
-        a.recoveryHash = digest(nonce++);
-        adapter.settle(a, sign(a));
+        action.operation = MarginTypes.Operation.SHIELD;
+        action.nonce++;
+        action.pendingShield = false;
+        action.maxProtocolFee = 0;
+        action.outputPrecommitment = uint256(digest(nonce++));
+        action.recoveryHash = digest(nonce++);
+        adapter.settle(action, sign(action));
         assertEq(pool.totalShares(0), pending);
         assertEq(account.pendingAssets(), 0);
         assertEq(adapter.claimFees(IERC20(WETH)), fee);
@@ -271,30 +285,30 @@ contract PoolMarginForkTest is PoolMarginBase {
     function test_loop_from_aave_note_and_unloop_into_wsteth() public {
         vm.prank(alice);
         (, uint256 shares) = pool.deposit{value: 1.1 ether}(address(0), 1.1 ether, digest(nonce++), 1, digest(nonce++));
-        TransactPV.Statement memory s = stmt(1 << 160, shares);
-        MarginTypes.Action memory a = trade(WSTETH, WETH, s.nullifiers[0]);
-        a.operation = MarginTypes.Operation.LOOP;
-        a.poolFee = 100;
-        a.maxDebt = 0.101 ether;
-        a.minAssetsOut = 0.6 ether;
-        a.refundPrecommitment = uint256(digest(nonce++));
-        a.recoveryHash = digest(nonce++);
-        a.minRefundShares = 0.09 ether;
-        adapter.fund(a, sign(a), spend(a, s));
+        TransactPV.Statement memory statement = newStatement(1 << 160, shares);
+        MarginTypes.Action memory action = trade(WSTETH, WETH, statement.nullifiers[0]);
+        action.operation = MarginTypes.Operation.LOOP;
+        action.poolFee = 100;
+        action.maxDebt = 0.101 ether;
+        action.minAssetsOut = 0.6 ether;
+        action.refundPrecommitment = uint256(digest(nonce++));
+        action.recoveryHash = digest(nonce++);
+        action.minRefundShares = 0.09 ether;
+        adapter.fund(action, sign(action), spend(action, statement));
         assertApproxEqAbs(pool.totalShares(0), 0.1 ether, 3);
-        a.operation = MarginTypes.Operation.UNLOOP;
-        a.nonce++;
-        a.margin = 0;
-        a.flashAmount = 0;
-        a.maxSwapInput = 0.2 ether;
-        a.refundPrecommitment = 0;
-        a.minRefundShares = 0;
-        a.outputPrecommitment = uint256(digest(nonce++));
-        a.recoveryHash = digest(nonce++);
-        a.settlementPosition = WSTETH;
-        adapter.settle(a, sign(a));
-        assertEq(SealMarginAccount(a.account).debtBalance(), 0);
-        assertGt(pool.totalShares(uint160(WSTETH)), a.minAssetsOut);
+        action.operation = MarginTypes.Operation.UNLOOP;
+        action.nonce++;
+        action.margin = 0;
+        action.flashAmount = 0;
+        action.maxSwapInput = 0.2 ether;
+        action.refundPrecommitment = 0;
+        action.minRefundShares = 0;
+        action.outputPrecommitment = uint256(digest(nonce++));
+        action.recoveryHash = digest(nonce++);
+        action.settlementPosition = WSTETH;
+        adapter.settle(action, sign(action));
+        assertEq(SealMarginAccount(action.account).debtBalance(), 0);
+        assertGt(pool.totalShares(uint160(WSTETH)), action.minAssetsOut);
         assertEq(IERC20(WSTETH).allowance(address(adapter), address(pool)), 0);
     }
 }
