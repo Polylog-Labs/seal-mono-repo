@@ -1,4 +1,4 @@
-import { mergeVaultMaterial } from "./account-merge-material";
+import { mergeAppFields, mergeVaultMaterial } from "./account-merge-material";
 export { mergeVaultMaterial } from "./account-merge-material";
 import {
   AccountChangedError,
@@ -17,7 +17,7 @@ import {
   vaultKeysFromPhrase,
 } from "./account-root";
 import { validateTransferRecords } from "./transfer-records";
-import { validateAccountOrigin } from "./account-origin";
+import { earlierCreationBlock, validateAccountOrigin } from "./account-origin";
 import { readSavedValuation } from "./account-valuation";
 import type { Signer } from "ethers";
 import type { AccountVault, Config, Session } from "./types";
@@ -124,6 +124,27 @@ export function appRecords(vault: AccountVault): Json | undefined {
   for (const field of APP_FIELDS)
     if (vault[field] !== undefined) app[field] = vault[field];
   return Object.keys(app).length ? encode(app) : undefined;
+}
+
+/**
+ * Two copies' app records as the account document carries them, each record by its own rule
+ * (`mergeAppFields`). A record this version doesn't know is kept as it is, for a version that does.
+ */
+export function mergeAppRecords(
+  a: Json | undefined,
+  b: Json | undefined,
+): Json | undefined {
+  if (a === undefined || b === undefined) return a ?? b;
+  const x = decode<Partial<AccountVault>>(a);
+  const y = decode<Partial<AccountVault>>(b);
+  const known = {
+    ...mergeAppFields(x, y),
+    creationBlock: earlierCreationBlock(x.creationBlock, y.creationBlock),
+  };
+  const merged: Record<string, unknown> = { ...y, ...x };
+  for (const [field, value] of Object.entries(known))
+    if (field in merged) merged[field] = value;
+  return encode(merged);
 }
 
 /**

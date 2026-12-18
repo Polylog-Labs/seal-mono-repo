@@ -59,6 +59,7 @@ import {
   assertUnlocked,
   decryptVault,
   mergeAccountVault,
+  mergeAppRecords,
   newVault,
   openIndependentAccount,
   poolEntryOf,
@@ -1059,11 +1060,14 @@ async function restoreAccount(
       opened.push(
         (await readAccountFile(options.chosenFile, vaultKey)).document,
       );
-    const document = opened.reduce((a, b) => mergeDocuments(a, b), {
-      stack: STACK,
-      exportedAt: 0,
-      pools: [],
-    } as AccountDocument);
+    const document = opened.reduce(
+      (a, b) => mergeDocuments(a, b, mergeAppRecords),
+      {
+        stack: STACK,
+        exportedAt: 0,
+        pools: [],
+      } as AccountDocument,
+    );
     const fromFiles = opened.map((o) => o.name).filter(Boolean) as string[];
     const name =
       existing?.name ??
@@ -1263,6 +1267,7 @@ export async function exportAccountFile(
       exportedAt,
       pools: await registryEntries(session.address, session.encryptionKey),
     },
+    mergeAppRecords,
   );
   const text = await sealAccountFile(
     session.encryptionKey,
