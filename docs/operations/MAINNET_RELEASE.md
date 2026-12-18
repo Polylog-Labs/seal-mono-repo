@@ -42,7 +42,9 @@ Deploy the pool with the Ethereum profile's `authorities.poolManager`. The share
 
 Build the reviewed checkout with `just build-contracts`. Set `ETHEREUM_MAINNET_RPC` to the endpoint being rehearsed and run `node --experimental-strip-types scripts/deploy/ethereum.ts`. Preflight checks the Keccak-256 hash of each of the 18 selected creation bytecodes against the Ethereum profile before reading the Safe and external dependencies. The SHA-256 plan identifier binds the Git commit and release profile, including those hashes. The driver uses the verified artifacts for deployment. A changed compiler build requires a new rehearsal and reviewed pins. For a loopback Anvil fork, use chain ID 1, add `--fork --budget <total-ETH> --max-gwei <per-gas-cap> --directory <private-run>`, and repeat the same command to resume. The driver uses Python 3 and the operating system’s advisory lock on the private run directory. An interrupted process releases that lock automatically. Every deployment step writes its signed transaction before submission. A resume rechecks receipts, creation addresses, calldata, and remaining gas budget.
 
-For a separately authorized live deployment, the release owner supplies the deployment signer through `SEAL_DEPLOYER_PRIVATE_KEY`, uses `--broadcast` in place of `--fork`, and passes the reviewed `--plan-sha256`. The Safe remains the pool manager. Provide its owners the unsigned `safe-launch.json` from the run directory. A rerun exports only the remaining registrations.
+For a separately authorized live deployment, the release owner supplies the deployment signer through `SEAL_DEPLOYER_PRIVATE_KEY`, uses `--broadcast` in place of `--fork`, and passes the reviewed `--plan-sha256`. The signed fee cap defaults to strictly below 0.3 gwei including the tip. Use `--max-gwei` for an explicit limit. The Safe remains the pool manager. Keep the full unsigned `safe-launch.json` from the inactive deployment for the owners. Reruns preserve the original batch. A partial activation stops verification.
+
+Use `just test-production-deployment ethereum` to exercise this driver on a local fork. The [deployment guide](../../scripts/deploy/README.md) covers Base, fee limits and recovery after interruption.
 
 For an example of a resumed run, see the [deployment and activation receipts](evidence/ethereum-deploy-resume-fork.json).
 
@@ -130,7 +132,7 @@ Use `just test-seal-fork` to rehearse activation with simulated owner approvals 
 
 ## Finalize and publish
 
-After activation, run `node --experimental-strip-types scripts/deploy/ethereum.ts --finalize --directory <private-run> --site <public-site.json>`. The reviewed site file names the public `rpcUrl` and `relayerUrl`. Finalization checks each launch position, deployment receipt, current runtime pin, manager and zero initial intent fee. It writes `mainnet-config.json`, `relayer-pins.json`, and `deployment-receipts.json`. A fork catalog is marked as a fork. Review the three public records before promoting them. Keep the private deployment journal in its original directory for receipt reconciliation.
+After activation, run `node --experimental-strip-types scripts/deploy/ethereum.ts --finalize --directory <private-run> --site <public-site.json> --nonce "$nonce"`. The reviewed site file names the public `rpcUrl` and `relayerUrl`. Finalization checks each launch position, deployment receipt, current runtime pin, manager and zero initial intent fee. It writes `mainnet-config.json`, `relayer-pins.json`, and `deployment-receipts.json`. A fork catalog is marked as a fork. Review the three public records before promoting them. Keep the private deployment journal in its original directory for receipt reconciliation.
 
 Wait for the activation receipt to finalize before running `just build-mainnet`.
 The hosted build checks the deployment commit and profile digest, the named

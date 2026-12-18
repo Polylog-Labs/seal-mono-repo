@@ -29,7 +29,7 @@ function chain() {
   const mined = new Map<string, { status: number; address?: string }>();
   let nonce = 0;
   const provider = {
-    async waitForTransaction(hash: string) {
+    async getTransactionReceipt(hash: string) {
       const outcome = mined.get(hash);
       if (!outcome) return null;
       return {
@@ -225,7 +225,7 @@ function reorgChain() {
     async getTransaction(hash: string) {
       return pool.has(hash) || mined.has(hash) ? { hash } : null;
     },
-    async waitForTransaction(hash: string) {
+    async getTransactionReceipt(hash: string) {
       if (!mined.has(hash) && pool.has(hash)) {
         const block = ++height;
         const blockHash = `0xb${block}`;
@@ -242,11 +242,8 @@ function reorgChain() {
         contractAddress: null,
       };
     },
-    async getTransactionReceipt(hash: string) {
-      const where = mined.get(hash);
-      return where
-        ? { blockNumber: where.block, blockHash: where.blockHash }
-        : null;
+    async getBlockNumber() {
+      return height + 1;
     },
     async getBlock(number: number) {
       return { hash: canonical.get(number) };

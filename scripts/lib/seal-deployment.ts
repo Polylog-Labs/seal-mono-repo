@@ -389,10 +389,10 @@ export async function registerTestPositions(
 ) {
   const provider = pool.runner?.provider;
   assert.ok(provider, "A connected pool is required");
-  assert.notEqual(
-    (await provider.getNetwork()).chainId,
-    1n,
-    "Use the Safe listing batch on Ethereum",
+  const { chainId } = await provider.getNetwork();
+  assert.ok(
+    chainId !== 1n && chainId !== 8453n,
+    "Use the Safe listing batch on Ethereum and Base",
   );
   const positions = sealPositions(listings);
   for (const { id, token, mode, symbol } of positions) {

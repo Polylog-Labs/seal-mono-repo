@@ -17,7 +17,19 @@ export const ethereumWeth = ethereum.assets.find(
 
 /** The positions selected by the Ethereum profile, including native ETH in WETH's modes. */
 export function ethereumLaunchPositions() {
-  const assets = ethereum.assets.map((asset) => ({
+  return launchPositions(ethereum.assets, ethereumWeth);
+}
+
+export function launchPositions(
+  profileAssets: {
+    symbol: string;
+    address: string;
+    decimals: number;
+    modes: string[];
+  }[],
+  weth: string,
+) {
+  const assets = profileAssets.map((asset) => ({
     ...asset,
     modes: asset.modes.map((mode) => {
       assert.ok(
@@ -27,7 +39,7 @@ export function ethereumLaunchPositions() {
       return mode;
     }),
   }));
-  const positions = sealPositions(sealListings(assets, ethereumWeth));
+  const positions = sealPositions(sealListings(assets, weth));
   for (const { token, symbol, mode } of positions) {
     if (mode === "aave")
       assert.ok(
@@ -91,11 +103,12 @@ export async function ethereumListingBatch(
   return listingFile(to, safe, pending);
 }
 
-/** The file is deterministic. Only the deployment resume path uses a subset. */
+/** The inactive deployment record always carries the complete reviewed batch. */
 export function listingFile(
   to: string,
   safe: string,
   positions: readonly SealPosition[],
+  chainId: 1 | 8453 = 1,
 ) {
   const calls: ManagerCall[] = positions.map(({ token, mode }) => ({
     to,
@@ -107,11 +120,13 @@ export function listingFile(
     values: { token, mode: mode === "idle" ? "0" : "1" },
   }));
   return transactionBuilderBatch({
-    chainId: 1,
+    chainId,
     safe,
     calls,
     name: "SEAL launch positions",
     description:
-      "Register the Ethereum profile's launch positions and open deposits.",
+      chainId === 1
+        ? "Register the Ethereum profile's launch positions and open deposits."
+        : "Register the Base profile's launch positions and open deposits.",
   });
 }

@@ -27,9 +27,18 @@ export const SEAL_ABI_CONTRACTS = [
 export type SealArtifact = {
   abi: any[];
   bytecode: { object: string; linkReferences?: object };
-  deployedBytecode: { object: string };
+  deployedBytecode: {
+    object: string;
+    immutableReferences?: Record<string, { start: number; length: number }[]>;
+  };
   metadata?: { settings?: { optimizer?: { runs?: number }; viaIR?: boolean } };
-  ast: { absolutePath: string };
+  ast: {
+    absolutePath: string;
+    nodes?: {
+      name?: string;
+      nodes?: { id: number; name: string; mutability?: string }[];
+    }[];
+  };
 };
 
 const listings = new Map<string, Promise<string[]>>();

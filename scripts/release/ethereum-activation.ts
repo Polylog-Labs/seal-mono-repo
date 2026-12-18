@@ -9,22 +9,24 @@ import {
   ZeroAddress,
   concat,
   dataLength,
-  getAddress,
   keccak256,
   solidityPacked,
   type JsonRpcProvider,
   type Log,
 } from "ethers";
-import profile from "../../seal-pool/packages/contracts/deployments/profiles/ethereum.json" with { type: "json" };
 import { retry } from "../lib/deploy-chain.ts";
 import { sha256Hex } from "../lib/deploy-plan.ts";
+import { listingFile } from "../lib/ethereum-listings.ts";
 import {
-  ethereumLaunchPositions,
-  listingFile,
-} from "../lib/ethereum-listings.ts";
+  productionProfile,
+  type ProductionProfile,
+} from "../lib/production-profile.ts";
 
-const manager = getAddress(profile.authorities.poolManager);
-const positions = ethereumLaunchPositions();
+type LaunchTarget = Pick<
+  ProductionProfile,
+  "poolManager" | "chainId" | "positions"
+>;
+const ethereum = productionProfile("ethereum");
 const pool = new Interface([
   "function registerPosition(address token,uint256 mode)",
   "event PositionRegistered(uint256 indexed positionId,address indexed token,uint256 mode)",
@@ -91,8 +93,10 @@ export function launchAction(
   address: string,
   bytes: Uint8Array,
   nonce: bigint,
+  target: LaunchTarget = ethereum,
 ) {
-  const file = listingFile(address, manager, positions);
+  const { poolManager: manager, positions, chainId } = target;
+  const file = listingFile(address, manager, positions, chainId);
   const expected = Buffer.from(JSON.stringify(file, null, 2) + "\n");
   assert.ok(expected.equals(bytes), "Different Safe launch file");
   const calls = positions.map(({ token, id }) => {
@@ -118,7 +122,7 @@ export function launchAction(
     refundReceiver: ZeroAddress,
   };
   const hash = TypedDataEncoder.hash(
-    { chainId: 1, verifyingContract: manager },
+    { chainId, verifyingContract: manager },
     types,
     { ...action, nonce },
   );
@@ -134,7 +138,7 @@ export function launchAction(
     action.gasToken,
     action.refundReceiver,
   ] as const;
-  return { address, args, hash };
+  return { address, args, hash, manager, positions, chainId };
 }
 
 type Request = ReturnType<typeof launchAction>;
@@ -147,11 +151,12 @@ export function checkExecution(
   transaction: string,
   logs: readonly Pick<Log, "address" | "topics" | "data">[],
 ) {
+  const { manager, positions, chainId } = plan;
   assert.ok(
     signed.hash === transaction &&
       signed.isSigned() &&
       signed.from &&
-      signed.chainId === 1n &&
+      signed.chainId === BigInt(chainId) &&
       signed.to === manager &&
       signed.value === 0n,
     "Different signed activation",
@@ -201,22 +206,30 @@ export async function checkLaunch(
   address: string,
   batch: LaunchFile,
   events: Registration[],
+  target: LaunchTarget = ethereum,
 ) {
+  const { poolManager: manager } = target;
   const contract = new Contract(manager, safe, rpc);
   const at = { blockTag: height };
   const current: bigint = await retry(() => contract.nonce(at));
-  const nonce = batch.nonce ?? current;
-  const plan = launchAction(address, batch.bytes, nonce);
+  const activation = events[0];
+  // The independent release comparison requires the reviewed nonce. For a
+  // standalone finalization without it, verify the first Safe execution of
+  // that block. A later execution in the same block needs an explicit nonce.
+  assert.ok(
+    activation || batch.nonce === undefined,
+    "Unexpected activation phase",
+  );
+  const nonce: bigint =
+    batch.nonce ??
+    (activation
+      ? await retry(() => contract.nonce({ blockTag: activation.block - 1 }))
+      : current);
+  const plan = launchAction(address, batch.bytes, nonce, target);
   assert.equal(
     await retry(() => contract.getTransactionHash(...plan.args, nonce, at)),
     plan.hash,
     "Safe hash disagrees with the local EIP-712 calculation",
-  );
-  const activation = events[0];
-  assert.equal(
-    Boolean(activation),
-    batch.nonce !== undefined,
-    "Unexpected activation phase",
   );
   const block = activation?.block ?? height;
   const code = await retry(() => rpc.getCode(multiSend, block));
