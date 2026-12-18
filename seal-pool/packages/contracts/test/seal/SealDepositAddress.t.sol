@@ -222,16 +222,19 @@ contract SealDepositAddressTest is SealPoolBase {
         depositTerms = termsOf(address(weth), 1);
         vm.expectRevert(SealPool.BadMode.selector);
         factory.addressOf(depositTerms);
-        // On Ethereum mainnet, idle positions only.
+        // On Ethereum mainnet and Base, idle positions only.
         depositTerms = termsOf(address(token), 1);
         factory.addressOf(depositTerms);
-        vm.chainId(1);
-        vm.expectRevert(
-            abi.encodeWithSelector(
-                SealDepositAddressFactory.IdlePositionRequired.selector, depositTerms.position
-            )
-        );
-        factory.addressOf(depositTerms);
+        uint256[2] memory production = [uint256(1), 8453];
+        for (uint256 i; i < production.length; ++i) {
+            vm.chainId(production[i]);
+            vm.expectRevert(
+                abi.encodeWithSelector(
+                    SealDepositAddressFactory.IdlePositionRequired.selector, depositTerms.position
+                )
+            );
+            factory.addressOf(depositTerms);
+        }
     }
 
     function test_constructor_needs_code() public {
