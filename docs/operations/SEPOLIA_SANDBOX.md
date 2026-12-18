@@ -174,7 +174,7 @@ receipts against finalized blocks. If a block hash changed, use the same journal
 and confirm the canonical transaction before updating the public record.
 Review `testnet-config.json`, `relayer-pins.json` and
 `deployment-receipts.json` before placing them in `config/sepolia`. Keep
-the signed journals private. Repeat the [release checks](MAINNET_RELEASE.md#candidate-manifest)
+the signed journals private. Repeat the [release checks](MAINNET_RELEASE.md#launch-gates)
 and wallet exercise with the installed service before cutover.
 
 ## Compare the deployment with the build

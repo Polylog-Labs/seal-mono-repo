@@ -29,7 +29,7 @@ Run `just check-ethereum-build` from the candidate checkout for the local build
 report. Rehearse the same Ethereum state with `just measure-gas --block NUMBER`
 and `just test-mixed-batches --block NUMBER`. Use an archive RPC for fork reads.
 Regenerating the gas catalog changes measured receipts. Follow the
-[launch guide](../../docs/operations/MAINNET_RELEASE.md#recursive-ethereum-candidate)
+[launch guide](../../docs/operations/MAINNET_RELEASE.md#release-candidate)
 for the separate freeze comparison and release evidence.
 
 ### Tag a release
