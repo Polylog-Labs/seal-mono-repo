@@ -1381,6 +1381,15 @@ test("Settings jumps to the selected section and moves keyboard focus", async ({
   else await navigateMobile(page, "Settings");
   const picker = page.getByRole("combobox", { name: "Jump to section" });
   await expect(picker).toBeVisible();
+  const origin =
+    info.project.name === "Safari" ? "" : "https://app.sealpool.app";
+  await expect(page.getByRole("link", { name: "View pool" })).toHaveAttribute(
+    "href",
+    origin + "/stats",
+  );
+  await expect(
+    page.getByRole("link", { name: "Relayer dashboard" }),
+  ).toHaveAttribute("href", origin + "/maker");
   if (info.project.name !== "Safari") {
     const docs = page.getByRole("link", { name: "Docs", exact: true });
     await expect(docs).toHaveAttribute("href", "https://docs.sealpool.app/");

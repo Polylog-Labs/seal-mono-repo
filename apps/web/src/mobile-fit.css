@@ -136,8 +136,7 @@
   :root .account-step > .text-button,
   :root .panel-heading .text-button,
   :root .deposit-earning .text-button,
-  :root .setting-row .text-button,
-  :root .protocol-fees-pool {
+  :root .setting-row .text-button {
     min-height: 44px;
     display: inline-flex;
     align-items: center;

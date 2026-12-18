@@ -12,6 +12,9 @@ export const feePercent = (bps: number) => `${bps / 100}%`;
 /** A fee rate as the app shows it: "No protocol fee" at 0. */
 export const feeText = (bps: number) =>
   bps === 0 ? en("No protocol fee") : feePercent(bps);
+export const feeReadError = en(
+  "Current fees could not be refreshed. Transaction quotes always check onchain rates.",
+);
 /** The fee contract a deployment names: its intent adapter. */
 export function feeContracts(config: Config): ProtocolFeeContracts {
   return { intentAdapter: config.walletDeployment?.intents };
@@ -74,9 +77,7 @@ export function useProtocolFees(config: Config) {
           setState({
             key,
             value: entry.value,
-            error: en(
-              "Current fees could not be refreshed. Transaction quotes always check onchain rates.",
-            ),
+            error: feeReadError,
           });
       } finally {
         entry.pending = undefined;

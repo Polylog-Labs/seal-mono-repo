@@ -1,4 +1,6 @@
+import { readProtocolFees } from "@seal-pool/sdk/protocol-fees";
 import { positionHex } from "@seal-pool/sdk/stark";
+import { feeContracts } from "../fee-policy";
 import { readOnchainPrices } from "../onchain-prices";
 import { valuePortfolio, type UsdPrices } from "../prices";
 import { accountRpc } from "../rpc";
@@ -88,8 +90,11 @@ export async function poolSnapshot(config: Config, history: History) {
   const seal = config.sealPool!;
   const rpc = accountRpc(config);
   const head = history.view.head;
-  const [prices, positions] = await Promise.all([
+  const [prices, fees, positions] = await Promise.all([
     readOnchainPrices(config).catch((): UsdPrices => ({})),
+    readProtocolFees(rpc, feeContracts(config), head.number).catch(
+      () => undefined,
+    ),
     Promise.all(
       seal.positions.map(async (p) => ({
         symbol: p.symbol,
@@ -104,7 +109,7 @@ export async function poolSnapshot(config: Config, history: History) {
   ]);
   if ((await rpc.getBlock(head.number))?.hash !== head.hash)
     throw new Error("Chain changed during sync");
-  return { balances: poolBalances(positions), prices, at: Date.now() };
+  return { balances: poolBalances(positions), prices, fees, at: Date.now() };
 }
 
 /** Failure to read one vault leaves that token's balance unknown. */

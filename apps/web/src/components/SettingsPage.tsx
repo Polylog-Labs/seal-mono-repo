@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, List } from "lucide-react";
+import { ArrowUpRight, ChevronDown, List } from "lucide-react";
 import { t } from "../../../shared/i18n/core";
 import { useLocale } from "../language";
+import { hostedWalletOrigin } from "../network";
+import { appShell } from "../platform/shell";
 import "./settings-page.css";
 
 /**
@@ -10,6 +12,21 @@ import "./settings-page.css";
  */
 export function SettingsPage({ children }: { children: ReactNode }) {
   return <div className="settings-page">{children}</div>;
+}
+
+/** Keep the wallet open. Installed apps open the dashboards in the system browser. */
+export function SettingsDashboardLink({ path }: { path: "/stats" | "/maker" }) {
+  return (
+    <a
+      className="button secondary settings-dashboard-link"
+      href={appShell ? hostedWalletOrigin + path : path}
+      target="_blank"
+      rel="noreferrer"
+    >
+      {path === "/stats" ? t("View pool") : t("Relayer dashboard")}
+      <ArrowUpRight size={15} aria-hidden="true" />
+    </a>
+  );
 }
 
 /** Use the platform picker with the headings actually on this network.

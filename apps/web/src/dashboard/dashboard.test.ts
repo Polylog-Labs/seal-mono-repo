@@ -677,6 +677,7 @@ describe("public pool stats", () => {
     const at = Date.now();
     const snapshot: Snapshot = {
       at,
+      fees: undefined,
       balances: poolBalances(positions),
       prices: { USDC: { usd: 1, updatedAt: at } },
     };

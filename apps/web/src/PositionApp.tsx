@@ -25,7 +25,10 @@ import {
 } from "./transaction-explorer";
 import { AdvancedProofBenchmarks } from "./components/AdvancedProofBenchmarks";
 import { RelayersPage } from "./components/RelayersPage";
-import { RelayerSettings } from "./components/RelayerSettings";
+import {
+  RelayerDashboardPanel,
+  RelayerSettings,
+} from "./components/RelayerSettings";
 import {
   AccountOverview,
   AccountPreferences,
@@ -10569,10 +10572,8 @@ export function PositionApp({
               celebration={celebration}
               setCelebration={setCelebration}
             />
-            <ProtocolFeesPanel
-              config={config}
-              onViewPool={() => navigate("pool")}
-            />
+            <ProtocolFeesPanel config={config} />
+            <RelayerDashboardPanel config={config} />
             <PriceSettings />
             <RpcSettings config={config} locked={busy} />
             {accountSettings}

@@ -37,6 +37,10 @@ test("stats render the same cards throughout setup, history and pricing", async 
   const summaries = page.locator(".stats-metrics .dashboard-total");
   const chart = page.locator(".stats-history");
   const table = page.locator(".stats-assets");
+  const fees = page.getByRole("region", { name: "Protocol fees" });
+  await expect(
+    fees.locator(".protocol-fees-summary .dashboard-skeleton"),
+  ).toHaveCount(1);
   await expect(summaries.locator(".dashboard-skeleton")).toHaveCount(3);
   await expect(chart.locator(".dashboard-bars-pending")).toBeVisible();
   await expect(table.locator(".dashboard-skeleton").first()).toBeVisible();
@@ -64,6 +68,53 @@ test("stats render the same cards throughout setup, history and pricing", async 
   await expect(page.locator(".dashboard-skeleton")).toHaveCount(0);
   expect(await firstCard!.evaluate((el) => el.isConnected)).toBe(true);
   await expect(picker).toHaveValue("USDC");
+});
+
+test("pool fees use the displayed block and an unavailable rate leaves activity visible", async ({
+  page,
+}) => {
+  const rates = new Map([
+    ["feeBps()", 5],
+    ["MAX_FEE_BPS()", 25],
+    ["pendingFeeBps()", 10],
+    ["feeAvailableAt()", 2_000_000_000],
+    ["FEE_INCREASE_DELAY()", 14 * 86400],
+  ]);
+  const blocks = new Set<number>();
+  await servePool(page, mock, undefined, ({ method, params }) => {
+    if (method !== "eth_call") return;
+    for (const [signature, value] of rates) {
+      if (params[0].data !== id(signature).slice(0, 10)) continue;
+      blocks.add(Number(params[1]));
+      return word(value);
+    }
+  });
+  await page.goto("/stats");
+  const fees = page.getByRole("region", { name: "Protocol fees" });
+  const current = fees.locator(".protocol-fees-summary dd").first();
+  await expect(current).toHaveText("0.05% · paid by the solver");
+  expect(blocks).toEqual(new Set([mock.walletDeployment.fromBlock + 1]));
+  await expect(fees.getByRole("link", { name: "View pool" })).toHaveCount(0);
+  await fees.getByText(/1 scheduled/).click();
+  const row = fees.getByRole("row", { name: /Swap and limit-order fills/ });
+  await expect(row.getByRole("cell")).toHaveText([
+    "0.05%",
+    "0.25%",
+    /0.1% · Eligible/,
+  ]);
+
+  // A rate above the contract cap must never appear as a free trade.
+  rates.set("feeBps()", 26);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(current).toHaveText("Unavailable");
+  await expect(fees.getByRole("status")).toContainText(
+    "Current fees could not be refreshed",
+  );
+  await expect(page.locator(".stats-metrics strong").last()).toHaveText("0");
+  rates.set("feeBps()", 0);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(current).toHaveText("No protocol fee");
+  await expect(fees.getByRole("status")).toHaveCount(0);
 });
 
 test("public stats show exact token flows, current idle and Aave balances and private actions without a wallet or relayer", async ({

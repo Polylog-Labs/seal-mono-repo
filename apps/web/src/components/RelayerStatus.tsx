@@ -179,7 +179,7 @@ export function RelayerStatusProvider({
   );
 }
 
-export function RelayerStatus() {
+export function RelayerStatus({ badge = false }: { badge?: boolean }) {
   const { status } = useContext(RelayerAvailabilityContext);
   const label = {
     Checking: t("Checking"),
@@ -190,6 +190,7 @@ export function RelayerStatus() {
   return (
     <small
       role="status"
+      className={badge ? "tag" : undefined}
       title={
         status === "Reload needed"
           ? t(
@@ -203,7 +204,7 @@ export function RelayerStatus() {
         color: status === "Reachable" ? "var(--status-good)" : undefined,
       }}
     >
-      · {label}
+      {badge ? label : `· ${label}`}
     </small>
   );
 }

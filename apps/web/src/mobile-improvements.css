@@ -98,6 +98,13 @@
   border-radius: 8px;
   background: #102b26;
 }
+.panel-title-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
 .protocol-fees-summary {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -121,9 +128,6 @@
   font-weight: 600;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-.protocol-fees > .panel-heading {
-  margin-bottom: 16px;
 }
 .protocol-fee-details {
   margin-top: 12px;
@@ -292,10 +296,6 @@
     max-width: 50%;
     white-space: normal;
     text-align: right;
-  }
-  .protocol-fees .panel-heading {
-    gap: 12px;
-    flex-wrap: wrap;
   }
   .backup-actions {
     display: grid;

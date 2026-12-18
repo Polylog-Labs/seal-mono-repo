@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowLeftRight, Landmark, ShieldCheck } from "lucide-react";
 import { plural, t } from "../../../shared/i18n/core";
 import { InfoTooltip } from "../components/InfoTooltip";
+import { ProtocolFeePolicy } from "../components/ProtocolFeesPanel";
 import { TokenBadge } from "../components/TokenBadge";
+import { feeReadError } from "../fee-policy";
 import { money } from "../math";
 import { commify } from "../number-format";
 import type { Config } from "../types";
@@ -371,6 +373,17 @@ function Stats({ config }: { config?: Config }) {
         </p>
       )}
       <Summary config={config} scan={scan} range={range} />
+      <ProtocolFeePolicy
+        className="dashboard-card"
+        config={config}
+        value={scan.snapshot?.fees}
+        error={
+          !scan.snapshot?.fees && (scan.ready || !scan.loading)
+            ? feeReadError
+            : undefined
+        }
+        loading={<Skeleton />}
+      />
     </>
   );
 }

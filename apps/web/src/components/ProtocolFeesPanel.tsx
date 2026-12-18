@@ -1,7 +1,17 @@
+import type { ReactNode } from "react";
 import { ArrowRight } from "lucide-react";
-import type { FeeRate } from "@seal-pool/sdk/protocol-fees";
+import type {
+  FeeRate,
+  ProtocolFeeSnapshot,
+} from "@seal-pool/sdk/protocol-fees";
 import type { Config } from "../types";
-import { feePercent, feeText, useProtocolFees } from "../fee-policy";
+import {
+  feeContracts,
+  feePercent,
+  feeText,
+  useProtocolFees,
+} from "../fee-policy";
+import { SettingsDashboardLink } from "./SettingsPage";
 import { dateLocale, en, say, t } from "../../../shared/i18n/core";
 /** No fee parameter exists for these: 0% by construction, and no key can enable one. */
 const unpriced = [
@@ -25,11 +35,55 @@ export function ProtocolFeesPanel({
   onViewPool,
 }: {
   config: Config;
-  /** Opens the Pool page in place. */
+  /** The sandbox has its own Pool page and no public history. */
   onViewPool?: () => void;
 }) {
   const { value, error } = useProtocolFees(config);
-  const hasIntents = Boolean(config.walletDeployment?.intents || config.preview);
+  return (
+    <ProtocolFeePolicy
+      className="panel settings-panel"
+      config={config}
+      value={value}
+      error={error}
+    >
+      {onViewPool ? (
+        <button
+          type="button"
+          className="button secondary settings-dashboard-link"
+          onClick={onViewPool}
+        >
+          {t("View pool")} <ArrowRight size={15} />
+        </button>
+      ) : (
+        <SettingsDashboardLink path="/stats" />
+      )}
+    </ProtocolFeePolicy>
+  );
+}
+
+/** Settings follows the latest policy. Pool stats supplies its displayed block's snapshot. */
+export function ProtocolFeePolicy({
+  className,
+  config,
+  value,
+  error,
+  loading,
+  children,
+}: {
+  className: string;
+  config?: Config;
+  value?: ProtocolFeeSnapshot;
+  error?: string;
+  loading?: ReactNode;
+  children?: ReactNode;
+}) {
+  const hasIntents =
+    !config || config.preview || !!feeContracts(config).intentAdapter;
+  const missing = value
+    ? "—"
+    : error
+      ? t("Unavailable")
+      : (loading ?? t("Loading…"));
   // Every fee this deployment can charge, read from its contract.
   const rated: { label: string; rate?: FeeRate; payer?: string }[] = [
     ...(hasIntents
@@ -45,25 +99,18 @@ export function ProtocolFeesPanel({
   const scheduled = rated.filter((row) => row.rate?.pending.availableAt).length;
   return (
     <section
-      className="panel settings-panel protocol-fees"
+      className={`${className} protocol-fees`}
       aria-label={t("Protocol fees")}
+      aria-busy={!value && !error}
     >
       <div className="panel-heading">
-        <div className="protocol-fees-title">
+        <div className="panel-title-group">
           <h2>{t("Protocol fees")}</h2>
           <span className="tag">
-            {config.preview ? t("Launch preview") : t("Onchain policy")}
+            {config?.preview ? t("Launch preview") : t("Onchain policy")}
           </span>
         </div>
-        {onViewPool && (
-          <button
-            type="button"
-            className="button secondary protocol-fees-pool"
-            onClick={onViewPool}
-          >
-            {t("View pool")} <ArrowRight size={15} />
-          </button>
-        )}
+        {children}
       </div>
       {error && (
         <p role="status" className="fine-print">
@@ -79,11 +126,7 @@ export function ProtocolFeesPanel({
                 ? rate.bps === 0 || !payer
                   ? say(feeText(rate.bps))
                   : `${feePercent(rate.bps)} · ${payer}`
-                : value
-                  ? "—"
-                  : error
-                    ? t("Unavailable")
-                    : t("Loading…")}
+                : missing}
             </dd>
           </div>
         ))}
@@ -123,13 +166,7 @@ export function ProtocolFeesPanel({
                 <tr key={label}>
                   <th scope="row">{label}</th>
                   <td data-label={t("Current")}>
-                    {rate
-                      ? say(feeText(rate.bps))
-                      : value
-                        ? "—"
-                        : error
-                          ? t("Unavailable")
-                          : t("Loading…")}
+                    {rate ? say(feeText(rate.bps)) : missing}
                   </td>
                   <td data-label={t("Hard cap")}>
                     {rate ? feePercent(rate.cap) : "—"}

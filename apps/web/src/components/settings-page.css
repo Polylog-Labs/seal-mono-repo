@@ -51,20 +51,43 @@
   margin-top: 0;
 }
 
-/* Protocol fees: title and tag on the left, the Pool link on the right. */
-.settings-page .protocol-fees-title {
-  display: flex;
-  align-items: center;
+/* Both dashboard links share a header with the corresponding settings. */
+.settings-page :is(.protocol-fees, .settings-relayer) > .panel-heading {
   flex-wrap: wrap;
-  gap: 10px;
-  min-width: 0;
+  gap: 12px;
+  margin-bottom: 16px;
 }
-.settings-page .protocol-fees-pool {
-  flex-shrink: 0;
+.settings-page .settings-dashboard-link {
+  max-width: 100%;
   min-height: 34px;
   padding: 7px 12px;
   font-size: 12px;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.settings-dashboard-link svg {
+  flex: none;
+}
+@media (max-width: 760px) {
+  .settings-page .settings-dashboard-link {
+    width: 100%;
+    min-height: 44px;
+    font-size: 14px;
+  }
+}
+.settings-relayer > p {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+.settings-relayer > p strong {
+  color: var(--text);
 }
 
 /* Dev: always last. Arrivals from "Settings → Dev" links land below the bar. */
@@ -134,12 +157,6 @@
   }
   .settings-page .setting-row > div:first-child {
     min-width: 145px;
-  }
-}
-@media (max-width: 640px) {
-  .settings-page .protocol-fees > .panel-heading {
-    flex-wrap: wrap;
-    align-items: flex-start;
   }
 }
 /* Beside an open dock, the page is as wide as the settings column, so the two sit together,
