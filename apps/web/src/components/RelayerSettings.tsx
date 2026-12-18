@@ -11,6 +11,7 @@ import {
 import { returnToRpcSettings } from "../rpc-preferences";
 import { RelayerStatus } from "./RelayerStatus";
 import { RelayerList } from "./RelayerList";
+import { SettingsDashboardLink } from "./SettingsPage";
 import { en, plural, say, t } from "../../../shared/i18n/core";
 import "./RpcSettings.css";
 
@@ -22,6 +23,35 @@ const host = (url?: string) => {
   }
 };
 
+function relayerLabel(current?: string, saved?: string) {
+  if (!current) return t("No default relayer");
+  return saved
+    ? t("Custom relayer · {relayer}", { relayer: current })
+    : t("Default relayer · {relayer}", { relayer: current });
+}
+
+export function RelayerDashboardPanel({ config }: { config: Config }) {
+  const current = host(config.relayerUrl);
+  return (
+    <section
+      className="panel settings-panel settings-relayer"
+      aria-label={t("Relayer status")}
+    >
+      <div className="panel-heading">
+        <div className="panel-title-group">
+          <h2>{t("Relayer status")}</h2>
+          {current && <RelayerStatus badge />}
+        </div>
+        <SettingsDashboardLink path="/maker" />
+      </div>
+      <p>
+        <strong>{config.chainName}</strong>
+        <span>{relayerLabel(current, savedRelayerUrl(config))}</span>
+      </p>
+    </section>
+  );
+}
+
 /** Settings → Advanced: which relayer submits private actions. */
 export function RelayerSettings({
   config,
@@ -31,6 +61,7 @@ export function RelayerSettings({
   locked?: boolean;
 }) {
   const saved = savedRelayerUrl(config);
+  const current = host(config.relayerUrl);
   const [url, setUrl] = useState(saved || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -78,7 +109,6 @@ export function RelayerSettings({
       setError((failure as Error).message);
     }
   };
-  const current = host(config.relayerUrl);
   return (
     <>
       <section
@@ -89,18 +119,8 @@ export function RelayerSettings({
           <h2>{t("Relayer")}</h2>
         </div>
         <p>
-          <strong>{config.chainName}</strong> ·{" "}
-          {saved
-            ? t("Custom relayer · {relayer}", { relayer: current ?? "" })
-            : current
-              ? t("Default relayer · {relayer}", { relayer: current })
-              : t("No default relayer")}
-          {current && (
-            <>
-              {" "}
-              <RelayerStatus />
-            </>
-          )}
+          <strong>{config.chainName}</strong> · {relayerLabel(current, saved)}{" "}
+          {current && <RelayerStatus />}
         </p>
         <p className="fine-print">
           {t(

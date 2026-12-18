@@ -37,6 +37,40 @@ async function advanced(page: Page) {
   return page.getByRole("region", { name: "Relayer", exact: true });
 }
 
+test("Settings links to both dashboards without opening Advanced or leaving the wallet", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route(`${DEFAULT}/**`, (route) =>
+    route.fulfill({ json: info(PINNED) }),
+  );
+  await loadSettings(page);
+  const picker = page.getByRole("combobox", { name: "Jump to section" });
+  await picker.selectOption({ label: "Relayer status" });
+  const relay = page.getByRole("region", {
+    name: "Relayer status",
+    exact: true,
+  });
+  await expect(relay.getByRole("heading")).toBeFocused();
+  await expect(relay.getByRole("status")).toHaveText("Reachable");
+  await expect(relay).toContainText("Default relayer · intent.sealpool.app");
+  await expect(page.locator("details.advanced-settings")).not.toHaveAttribute(
+    "open",
+    "",
+  );
+  const pool = page.getByRole("region", { name: "Protocol fees" });
+  for (const [section, name, href] of [
+    [pool, "View pool", "/stats"],
+    [relay, "Relayer dashboard", "/maker"],
+  ] as const) {
+    const link = section.getByRole("link", { name });
+    await expect(link).toHaveAttribute("href", href);
+    await expect(link).toHaveAttribute("target", "_blank");
+    await expect(link).toHaveAttribute("rel", "noreferrer");
+    expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  }
+});
+
 test("a custom relayer is tested, saved, discovered with its own key, and reset", async ({
   page,
 }) => {
@@ -87,6 +121,9 @@ test("a custom relayer is tested, saved, discovered with its own key, and reset"
   await Promise.all([page.waitForEvent("load"), save.click()]);
   panel = await advanced(page);
   await expect(panel).toContainText("Custom relayer · relay.example.test");
+  await expect(
+    page.getByRole("region", { name: "Relayer status", exact: true }),
+  ).toContainText("Custom relayer · relay.example.test");
   // Discovered from the custom relayer: its key matches, so it is reachable.
   // Kept with the default relayer's pinned key it would say "Reload needed".
   await expect(panel.getByRole("status").first()).toContainText("Reachable");

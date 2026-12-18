@@ -513,8 +513,23 @@
   margin: -10px 0 18px;
 }
 .stats-history,
+.dashboard-card.protocol-fees,
 .dashboard-page .stats-notice {
   margin-top: 20px;
+}
+.dashboard-card .protocol-fee-details {
+  margin: 0;
+}
+.dashboard-card .protocol-fees-summary dd {
+  white-space: normal;
+  text-align: right;
+  font-size: 14px;
+}
+.dashboard-card .protocol-fees-summary .dashboard-skeleton {
+  width: 7em;
+}
+.dashboard-card .protocol-fee-details > p {
+  margin-top: 12px;
 }
 .stats-history .dashboard-bars {
   height: 190px;

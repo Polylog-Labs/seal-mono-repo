@@ -51,6 +51,10 @@ for (const width of [1440, 390, 360]) {
       ),
     ).toBe(true);
     await panel.screenshot({ path: info.outputPath(`fee-panel-${width}.png`) });
+    await panel.getByRole("button", { name: "View pool" }).click();
+    await expect(page).toHaveURL(
+      (url) => url.pathname === "/sandbox" && url.hash === "#pool",
+    );
   });
 }
 test("configured swap tiers apply in the sandbox while deposits and withdrawals stay free", async ({
