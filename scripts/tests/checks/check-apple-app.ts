@@ -14,7 +14,11 @@ import {
 } from "../../release/apple-wallet.ts";
 
 const { values, positionals } = parseArgs({
-  options: { release: { type: "boolean" }, signed: { type: "boolean" } },
+  options: {
+    release: { type: "boolean" },
+    signed: { type: "boolean" },
+    sepolia: { type: "boolean" },
+  },
   allowPositionals: true,
 });
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -24,6 +28,11 @@ const config = JSON.parse(
   readFileSync(join(native, "tauri.conf.json"), "utf8"),
 );
 const release = Boolean(values.release || values.signed);
+assert.ok(
+  !values.sepolia || release,
+  "Use --sepolia with --release or --signed",
+);
+const mode = values.sepolia ? "sepolia" : release ? "mainnet" : "development";
 
 function plist(file: string, input?: Buffer) {
   return JSON.parse(
@@ -72,6 +81,7 @@ function checkSignature(path: string, mac: boolean) {
 
 async function bundle(path: string) {
   const mac = existsSync(join(path, "Contents/Info.plist"));
+  assert.ok(!mac || !values.sepolia, "The Sepolia release is for iOS");
   const contents = mac ? join(path, "Contents") : path;
   const resources = mac ? join(contents, "Resources") : path;
   const info = plist(join(contents, "Info.plist"));
@@ -156,7 +166,7 @@ async function bundle(path: string) {
   );
   assert.equal(privacy.NSPrivacyTracking, false);
   const record = readFileSync(join(resources, "seal-build-inputs.json"));
-  const build = await checkAppleWallet(root, site, record, release);
+  const build = await checkAppleWallet(root, site, record, mode);
   // Xcode moves the debug build's code into a dylib for simulator previews.
   const debug = executable + ".debug.dylib";
   const simulator =
@@ -165,7 +175,7 @@ async function bundle(path: string) {
   const binary = simulator && existsSync(debug) ? debug : executable;
   if (binary !== executable)
     await checkAppleBinary(executable, target, minimum);
-  await checkAppleBinary(binary, target, minimum, record);
+  await checkAppleBinary(binary, target, minimum, record, release);
   if (values.signed) checkSignature(path, mac);
   console.log(
     `${mac ? "macOS" : "iOS"} ${config.version}, minimum ${minimum}, ${build.target}, ${build.commit}${build.modified ? " (modified)" : ""}`,
@@ -179,7 +189,7 @@ if (!positionals.length) {
       root,
       site,
       readFileSync(join(site, walletBuildRecord)),
-      release,
+      mode,
     ),
   );
 }

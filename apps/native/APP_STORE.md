@@ -1,4 +1,4 @@
-# SEAL for iPhone and iPad
+# SEAL for iPhone and iPad on Sepolia
 
 Draft English listing for App Store Connect. Confirm the name is available, the approved
 territories support the features below and the screenshots match the release build.
@@ -8,11 +8,11 @@ Use the [release checklist and reviewer walkthrough](APP_REVIEW.md) before submi
 
 | Field | Draft |
 | --- | --- |
-| Name | SEAL – Private Wallet |
-| Subtitle | Send, receive and swap |
+| Name | SEAL – Sepolia Wallet |
+| Subtitle | Ethereum testnet transfers |
 | Primary category | Finance |
 | Bundle ID | `app.sealpool.wallet` |
-| Keywords | ethereum,crypto,self-custody,payments,transfers,qr,backup,privacy,assets,activity |
+| Keywords | self-custody,developer,shielded,payments,qr,backup,privacy,assets,activity,swap |
 | Privacy policy | https://sealpool.app/privacy |
 | Support URL | https://sealpool.app/support |
 
@@ -20,20 +20,22 @@ The support page is a proposed route. Add a monitored support email, phone numbe
 other approved [contact information](https://developer.apple.com/help/app-store-connect/reference/app-information/platform-version-information/).
 Verify the [published page](https://sealpool.app/support) from Settings → About SEAL →
 App support before entering its URL.
-The current [terms](https://sealpool.app/tos) describe the test release. Get the public
-terms and privacy disclosures reviewed for the production service.
+The [terms](https://sealpool.app/tos) cover sandbox and testnet accounts. Confirm that
+the published terms and privacy disclosures match the services shipped with this build.
 
 ## Promotional text
 
-Explore SEAL with a sample balance. Try a transfer, review a swap and follow your activity in the built-in sandbox before setting up a wallet.
+Use SEAL on Ethereum Sepolia. Send test tokens, review shielded transfers and generate proofs on your device. Explore the sandbox with a sample balance.
 
 ## Description
 
-SEAL is a self-custody wallet for Ethereum. Send and receive shielded payments, review swaps and keep track of activity on your iPhone or iPad.
+SEAL is a self-custody wallet for Ethereum’s Sepolia test network. Use test tokens to try shielded payments, review swaps and check transactions on your iPhone or iPad. SEAL also includes a sandbox with simulated balances.
+
+This version supports Sepolia and the sandbox only. Test tokens and demo funds have no monetary value. Do not send real assets to this wallet.
 
 Try it first
 
-Choose Try sandbox mode to explore with example funds. Practice sending a payment and see how it appears in Activity. Sandbox balances are simulated and have no monetary value.
+Choose Try sandbox mode to explore with example funds. Practice sending a payment and see how it appears in Activity. Tap the network name on Overview to switch to Sepolia. Sandbox balances stay separate.
 
 Manage your wallet
 
@@ -41,6 +43,7 @@ Manage your wallet
 - Share your receiving address or QR code. Review the recipient, amount and fees before sending.
 - Compare the assets in a swap and check the details before you confirm.
 - Set a six-digit PIN. On supported devices you can also use Face ID or Touch ID.
+- Follow your device language automatically or choose a language in Settings.
 
 Keep your recovery information safe
 

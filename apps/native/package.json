@@ -17,7 +17,9 @@
     "check:apple": "node --experimental-strip-types ../../scripts/tests/checks/check-apple-app.ts",
     "build:release:ui": "node --experimental-strip-types ../../scripts/build/build-web.ts --target mainnet --shell app && npm run check:apple -- --release",
     "build:release:ios": "npm run build:release:ui && sh scripts/build-ios.sh device && npm run check:apple -- --release target/xcode-iphoneos/Build/Products/release-iphoneos/SEAL.app",
+    "build:release:ios:sepolia": "node --experimental-strip-types ../../scripts/build/build-web.ts --target testnet --shell app --app-distribution && npm run check:apple -- --release --sepolia && sh scripts/build-ios.sh device && npm run check:apple -- --release --sepolia target/xcode-iphoneos/Build/Products/release-iphoneos/SEAL.app",
     "build:app-store:ios": "npm run build:release:ios && tauri ios build --ci --export-method app-store-connect -- --locked",
+    "build:app-store:ios:sepolia": "npm run build:release:ios:sepolia && tauri ios build --ci --export-method app-store-connect -- --locked",
     "build:release:mac": "npm run build:release:ui && tauri build --bundles app --no-sign -- --locked && npm run check:apple -- --release target/release/bundle/macos/SEAL.app",
     "dev:ios": "npm run build:ui && tauri ios dev --no-dev-server-wait"
   },
