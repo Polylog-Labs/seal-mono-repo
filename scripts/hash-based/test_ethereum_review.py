@@ -1,12 +1,46 @@
 """The V1 review links the same role graph and revision before and after a run."""
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
+import compiled_runtime
 from compiled_runtime import immutable_layout
 from ethereum_review import LINKS, check_comparison, resolve_links, verifier_parameters
 
 
 class Review(unittest.TestCase):
+    def test_openzeppelin_build_link_requires_the_exact_source_and_hash(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            contracts = root / "seal-pool/packages/contracts"
+            lib = contracts / "lib"
+            lib.mkdir(parents=True)
+            package = root / ".local/solidity-compat/openzeppelin-contracts"
+            package.mkdir(parents=True)
+            (lib / package.name).symlink_to(package, target_is_directory=True)
+            source = package / "IERC20.sol"
+            source.write_text("interface IERC20 {}")
+            name = "lib/openzeppelin-contracts/IERC20.sol"
+            artifact = {"metadata": {"sources": {name: {"keccak256": "expected"}}}}
+            with (
+                patch.multiple(compiled_runtime, ROOT=root, CONTRACTS=contracts),
+                patch.object(compiled_runtime, "source_hash", return_value="expected") as digest,
+            ):
+                compiled_runtime.verify_artifact_sources(artifact)
+                digest.assert_called_once_with(source)
+                digest.return_value = "changed"
+                with self.assertRaisesRegex(ValueError, "differs from candidate source"):
+                    compiled_runtime.verify_artifact_sources(artifact)
+                digest.reset_mock()
+                other = package / "Other.sol"
+                source.rename(other)
+                source.symlink_to(other)
+                with self.assertRaisesRegex(ValueError, "Unexpected compiler source"):
+                    compiled_runtime.verify_artifact_sources(artifact)
+                digest.assert_not_called()
+
     def test_enabled_routes(self):
         self.assertEqual(len(LINKS), 13)
         addresses = {name: {"address": f"{i:#042x}"} for i, name in enumerate(LINKS, 1)}
