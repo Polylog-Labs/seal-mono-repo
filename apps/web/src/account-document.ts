@@ -790,14 +790,15 @@ export function rebasePoolState(
   return merged;
 }
 
-/** Two copies of the document: each pool's entries merged, `mergeApp` joining the app records. */
+/**
+ * Two copies of the document: each pool's entries merged, `mergeApp` joining the app records
+ * (`mergeAppRecords` in storage.ts). It has no default: keeping one copy's app records drops the
+ * other's, and an imported wallet's key is in no other place.
+ */
 export function mergeDocuments(
   a: AccountDocument,
   b: AccountDocument,
-  mergeApp: (x: Json | undefined, y: Json | undefined) => Json | undefined = (
-    x,
-    y,
-  ) => x ?? y,
+  mergeApp: (x: Json | undefined, y: Json | undefined) => Json | undefined,
 ): AccountDocument {
   const pools = new Map<string, PoolEntry>();
   for (const entry of [...a.pools, ...b.pools]) {
