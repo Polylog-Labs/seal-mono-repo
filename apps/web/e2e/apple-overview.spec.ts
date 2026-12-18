@@ -78,6 +78,13 @@ for (const mode of ["wallet", "sandbox"])
         );
       for (const name of labels) {
         await expect(menu).toBeVisible();
+        const row = menu.getByRole("button", { name, exact: true });
+        const colors = () =>
+          row.evaluate((button) => {
+            const { backgroundColor, color } = getComputedStyle(button);
+            return { backgroundColor, color };
+          });
+        const idle = await colors();
         // Inspect each DOM commit. A screenshot after navigation misses a
         // single frame of the balance between the list and the destination.
         await overview.evaluate((old) => {
@@ -91,12 +98,20 @@ for (const mode of ["wallet", "sandbox"])
             subtree: true,
           });
         });
-        await menu.getByRole("button", { name, exact: true }).click();
+        await row.tap();
         await expect(menu).toHaveCount(0);
         await expect(overview).toHaveCount(0);
         await expect(page.locator("html"), name).not.toHaveAttribute(
           "data-exposed-overview",
         );
+        await more.tap();
+        await expect(row).toBeVisible();
+        expect(await colors(), name).toEqual(idle);
+        await page
+          .getByRole("dialog", { name: "More" })
+          .getByRole("button", { name: "Back" })
+          .tap();
+        await expect(menu).toHaveCount(0);
         await tabs
           .getByRole("button", { name: "Overview", exact: true })
           .click();

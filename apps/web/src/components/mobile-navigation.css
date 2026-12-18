@@ -122,7 +122,8 @@
     margin-left: auto;
     color: var(--muted);
   }
-  .mobile-more-pages button.active,
+  /* On iPhone the More tab shows the selection. Rows only light up during a press. */
+  :root:not([data-native-os="ios"]) .mobile-more-pages button.active,
   .mobile-more-pages button:active {
     background: var(--blue-soft);
     color: var(--blue);
