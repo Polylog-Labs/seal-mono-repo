@@ -4,9 +4,6 @@ Run `just formally-verify` from the repository root to build the [SealPool model
 with its pinned Lean toolchain. The model states its assumptions and maps its definitions to
 the protocol specification.
 
-The [STARK soundness review](hash-based/STARK_SOUNDNESS_REVIEW.md) records the
-verifier and recursive proof obligations and the starting Lean theorems.
-
 Run `just formally-verify-stark-arklib` for the opening-batching, client opening simulator, conditional FRI polynomial distribution, concrete client and settlement-root FRI folding bounds, Keccak transcript sampling bounds, packed Yul multiplication and squaring, and KoalaBear share-conservation proofs with the locked ArkLib, Mathlib and CompPoly dependencies.
 
 ArkLib's pinned FRI extractor proves knowledge soundness for its interactive

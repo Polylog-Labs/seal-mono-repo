@@ -1,6 +1,6 @@
 # Recipient privacy in the hash-based release
 
-Reviewed on 12 December 2026 against [the memo format](../../../docs/hash-based/SPEC.md) and the implementations linked below. This updates the [design review](design-review.md), which predates the current pool and hosted maker. It covers passive observers with candidate public addresses, the services involved in delivery, and what the wallet checks when opening a message.
+Reviewed on 12 December 2026 against [the memo format](../../../docs/hash-based/SPEC.md) and the implementations linked below. It covers passive observers with candidate public addresses, the services involved in delivery, and what the wallet checks when opening a message.
 
 ## What the literature supports
 
