@@ -56,7 +56,7 @@ Two copies of the document (a device's, a file's, a backup's) merge without hist
 | `notes`     | `cm`        | the copy holding more of the opening; else the one whose canonical JSON sorts first                                                                            |
 | `requests`  | `nonce`     | every field either holds; `until` the later                                                                                                                    |
 | `sent`      | `cm`        | every field either holds; `tx` the one known                                                                                                                   |
-| `intents`   | `id`        | every field either holds; `cancelled` moves one way: none, `"pending"`, the transaction                                                                        |
+| `intents`   | `id`        | A discarded proof stays `0x`. Cancellation progresses from absent to `"pending"` to the transaction hash.                                                      |
 | `legs`      | `tradeHash` | every field either holds; `receives` the one known                                                                                                             |
 | `inFlight`  | `id`        | the SDK's `mergeInFlight`: the copy further along (`proved` < `submitted` < `broadcast` < `expired` < `replaced` < `mined`) wins, keeping what the other knows |
 | `announced` | `cm`        | either; dropped once the note is in `notes` or `sent`                                                                                                          |

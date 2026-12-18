@@ -1,4 +1,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { JsonRpcProvider } from "ethers";
+import {
+  PoolView,
+  PositionWallet,
+  emptyPositionWalletState,
+  type StarkHelpers,
+} from "@seal-pool/sdk/stark";
+import { loadHelpers } from "./stark-prover";
 import {
   APP_FIELDS,
   decryptVault,
@@ -6,12 +14,21 @@ import {
   mergeAccountVault,
   newVault,
   saveVault,
+  VaultSizeError,
   vaultWords,
 } from "./storage";
 import { vaultKeysFromPhrase } from "./account-root";
-import { importVaultKey } from "./account-file";
+import { importVaultKey, sealAccountFile, STACK } from "./account-file";
+import { MAX_BACKUP_FILE } from "./account-backup-crypto";
+import { encodeAccountDocument } from "./account-document";
 import { base64ToBytes, parse } from "./account-codec";
-import { sampleState, h32 } from "../test-support/pool-state";
+import {
+  CHAIN_ID,
+  POOL,
+  sampleState,
+  h32,
+  inFlightRecord,
+} from "../test-support/pool-state";
 import type { AccountVault, Session } from "./types";
 
 const phrase = `${"abandon ".repeat(23)}art`;
@@ -87,6 +104,72 @@ describe("the device vault", () => {
     expect(opened.notes).toEqual([]);
     expect(opened).not.toHaveProperty("positionWallet");
   });
+
+  it("makes room for a withdrawal on the first sync of a nearly full vault", async () => {
+    const { vault, key } = await vaultOf();
+    const state = emptyPositionWalletState(CHAIN_ID, POOL);
+    const proofBytes = 79_300;
+    const [order] = sampleState({ proofBytes }).intents;
+    state.intents = Array.from({ length: 37 }, (_, i) => ({
+      ...order,
+      id: h32(i),
+    }));
+    const encrypted = await encryptVault({ ...vault, sealWallet: state }, key);
+    const opened = await decryptVault(encrypted, key);
+    const withdrawal = {
+      ...inFlightRecord(0x60, "proved", proofBytes),
+      operation: "withdraw" as const,
+    };
+    withdrawal.request!.operation = "withdraw";
+    const withWithdrawal = () =>
+      encryptVault(
+        {
+          ...opened,
+          sealWallet: { ...opened.sealWallet!, inFlight: [withdrawal] },
+        },
+        key,
+      );
+    await expect(withWithdrawal()).rejects.toThrow(VaultSizeError);
+
+    const rpc = new JsonRpcProvider("http://127.0.0.1:1");
+    rpc.destroy();
+    const wallet = new PositionWallet({
+      chainId: CHAIN_ID,
+      pool: POOL,
+      deploymentBlock: 0,
+      positions: [],
+      rpc,
+      words: phrase,
+      helpers: (await loadHelpers()) as unknown as StarkHelpers,
+      prove: (() => {
+        throw new Error("unused");
+      }) as never,
+      state: opened.sealWallet,
+      save: async (next) => {
+        opened.sealWallet = next;
+      },
+    });
+    const view = new PoolView(
+      { number: 1, hash: h32(1), timestamp: order.expiresAt + 1 },
+      [],
+    );
+    vi.spyOn(wallet.history, "sync").mockResolvedValue(view);
+    await wallet.sync();
+    const restored = (await decryptVault(await withWithdrawal(), key))
+      .sealWallet!;
+    expect(restored.intents).toHaveLength(37);
+    expect(restored.intents.every((i) => i.intent.proof === "0x")).toBe(true);
+    expect(restored.inFlight[0].request).toEqual(withdrawal.request);
+    const backup = await sealAccountFile(
+      key,
+      encodeAccountDocument({
+        stack: STACK,
+        exportedAt: Date.now(),
+        pools: [{ chainId: String(CHAIN_ID), pool: POOL, state: restored }],
+      }),
+    );
+    expect(backup.length).toBeLessThanOrEqual(MAX_BACKUP_FILE);
+  }, 30_000);
 
   it("never holds the pool's history", () => {
     expect(APP_FIELDS as readonly string[]).not.toContain("poolHistory");

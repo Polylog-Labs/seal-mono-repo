@@ -2,7 +2,8 @@ import { expect, it, vi } from "vitest";
 import type { Intent } from "@seal-pool/sdk/stark";
 import { hubRefused, resumeOrders, unsentOrders } from "./order-resume";
 
-const intent = (n: number) => ({ terms: { nonce: n } }) as unknown as Intent;
+const intent = (n: number) =>
+  ({ terms: { nonce: n }, proof: "0x01" }) as unknown as Intent;
 const row = (
   id: string,
   status: string,

@@ -63,6 +63,9 @@ export async function orderResumeAccountFixture(
       intentHash(BigInt(config.chainId), pool.intents!, terms),
       terms,
     );
+    // The presentation fixture uses "0x", which now means the proof was discarded.
+    // Both orders here still have a proof to publish to the stand-in hub.
+    record.intent.proof = "0x01";
     return {
       record,
       order: {

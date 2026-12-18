@@ -250,6 +250,17 @@ describe("merging two copies", () => {
     ).toBeLessThan(8_000);
     expect(mergePoolStates(full, finished).intents).toEqual(finished.intents);
     expect(mergePoolStates(finished, full).intents).toEqual(finished.intents);
+    // A cancellation was started on the older device only. Its pending flag sorts
+    // before the proof, but must not bring that proof back into the account.
+    full.intents[0].cancelled = "pending";
+    for (const merged of [
+      mergePoolStates(full, finished),
+      mergePoolStates(finished, full),
+      rebasePoolState(finished, full, full),
+    ]) {
+      expect(merged.intents[0].cancelled).toBe("pending");
+      expect(merged.intents[0].intent.proof).toBe("0x");
+    }
   });
 
   it("refuses copies of two pools", () => {

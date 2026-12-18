@@ -677,6 +677,14 @@ function joinInFlight(a: InFlightRecord, b: InFlightRecord) {
   return mergeInFlight(x, y);
 }
 
+/** A stale copy can supply cancellation history, but never restore a discarded proof. */
+function joinIntent(a: IntentRecord, b: IntentRecord) {
+  const merged = combine(a, b, { cancelled: cancellation });
+  if (a.intent.proof === "0x" || b.intent.proof === "0x")
+    merged.intent = { ...merged.intent, proof: "0x" };
+  return merged;
+}
+
 /**
  * Two copies of one pool's state (`PositionWalletState`): every record either copy holds, each
  * kept once. An announced payment goes once its note is held; memos are read again from the
@@ -708,12 +716,7 @@ export function mergePoolStates(
       (x, y) => combine(x, y, { until: max }),
     ),
     sent,
-    intents: union(
-      a.intents,
-      b.intents,
-      (i) => lower(i.id),
-      (x, y) => combine(x, y, { cancelled: cancellation }),
-    ),
+    intents: union(a.intents, b.intents, (i) => lower(i.id), joinIntent),
     legs: union(
       a.legs,
       b.legs,
