@@ -113,16 +113,18 @@ function account() {
       const pre =
         witness.toPre ??
         h.pendPre(opening.recipientPk, opening.refundPk, opening.rho);
+      const cm = h.noteCommitment(USDC.id, shares, pre);
+      const note = { ...opening, position: USDC.id, shares, cm };
       const result = {
         method: "transact",
         root: ROOT,
         nf: [nf, hex(0x700)],
-        cm: [h.noteCommitment(USDC.id, shares, pre), hex(0x701), hex(0x702)],
+        cm: [cm, hex(0x701), hex(0x702)],
         expiry: witness.expiry,
         calldata: "0x",
         hint: hex(0),
-        ...(witness.toPendingPk ? { paymentNote: opening } : {}),
-        ...(witness.toLink ? { linkNote: opening } : {}),
+        ...(witness.toPendingPk ? { paymentNote: note } : {}),
+        ...(witness.toLink ? { linkNote: note } : {}),
       };
       return { result: result as unknown as TransactResult, ms: 1 };
     };
@@ -211,6 +213,99 @@ describe("a payment's sender record", () => {
     await wallet.sync();
     expect(wallet.state.sent).toMatchObject([{ kind: "pending", tx: TX }]);
     expect(await wallet.payments()).toMatchObject([{ direction: "outgoing" }]);
+  });
+
+  it.each(["pending", "link"] as const)(
+    "recovers a %s payment from an older saved request before it is discarded",
+    async (kind) => {
+      const { wallet, relay, land, open, saved } = account();
+      let before: PositionWalletState | undefined;
+      const out = await wallet.transfer(
+        undefined,
+        USDC.id,
+        40n,
+        kind === "link" ? "link" : to,
+        relay((proof, memo) => {
+          before = saved();
+          land(proof, memo);
+        }),
+      );
+      // An older client persisted the request but did not yet have a sender record.
+      const reopened = open({ ...before!, sent: [] });
+      await reopened.sync();
+      expect(saved().sent).toEqual(wallet.state.sent);
+      expect(await reopened.exportPayment(out.commitment)).toEqual(out.file);
+      expect(reopened.state.sent).toHaveLength(1);
+    },
+  );
+
+  it("ignores incomplete requests and openings that do not reproduce the mined payment", async () => {
+    const { wallet, relay, land, open, saved } = account();
+    let before: PositionWalletState | undefined;
+    await wallet.transfer(
+      undefined,
+      USDC.id,
+      40n,
+      to,
+      relay((proof, memo) => {
+        before = saved();
+        land(proof, memo);
+      }),
+    );
+    const missing = structuredClone(before!);
+    missing.inFlight[0].commitments = [];
+    const mismatch = structuredClone(before!);
+    const proof = mismatch.inFlight[0].request!.proof as TransactResult;
+    proof.paymentNote!.shares = "41";
+    for (const state of [missing, mismatch]) {
+      const reopened = open({ ...state, sent: [] });
+      await reopened.sync();
+      expect(reopened.state.sent).toEqual([]);
+    }
+  });
+
+  it("keeps the mined hash when the relay reported a different transaction", async () => {
+    const { wallet, relay, land, saved } = account();
+    const submit = relay(land);
+    const send = submit.submit;
+    submit.submit = async (...args) => {
+      await send(...args);
+      return { transactionHash: hex(0x777) };
+    };
+    await wallet.transfer(undefined, USDC.id, 40n, to, submit);
+    expect(saved().sent[0].tx).toBe(TX);
+  });
+
+  it("does not submit or leave a sent payment if the first save fails", async () => {
+    const { wallet, relay } = account();
+    await wallet.sync();
+    vi.spyOn(wallet.options, "save").mockRejectedValueOnce(
+      new Error("disk full"),
+    );
+    const submit = vi.fn();
+    await expect(
+      wallet.transfer(undefined, USDC.id, 40n, to, relay(submit)),
+    ).rejects.toThrow("disk full");
+    expect(submit).not.toHaveBeenCalled();
+    expect(wallet.state.sent).toEqual([]);
+    expect(wallet.inFlight()).toEqual([]);
+  });
+
+  it("drops a payment refused on admission and keeps one with an unknown outcome", async () => {
+    for (const [error, kept] of [
+      [new RelayerError(422, "invalid_intent"), 0],
+      [new Error("connection lost"), 1],
+    ] as const) {
+      const { wallet, relay, saved } = account();
+      const submit = relay(() => {
+        throw error;
+      });
+      await expect(
+        wallet.transfer(undefined, USDC.id, 40n, to, submit),
+      ).rejects.toThrow(error);
+      expect(saved().sent).toHaveLength(kept);
+      expect(wallet.inFlight()).toHaveLength(kept);
+    }
   });
 
   it("is dropped when the action expires without landing", async () => {
