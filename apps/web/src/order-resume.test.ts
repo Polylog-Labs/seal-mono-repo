@@ -17,6 +17,8 @@ it("lists only proved, open orders no hub accepted yet, records older than the m
     row("0x4", "expired"),
     row("0x5", "filled"),
     row("0x6", "withdrawn"),
+    // Filled, then reorganised out: its proof is gone, so there is nothing to send.
+    row("0x7", "open", { intent: { ...intent(7), proof: "0x" } }),
   ];
   expect(unsentOrders(rows).map((r) => r.id)).toEqual(["0x1"]);
 });

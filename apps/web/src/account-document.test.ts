@@ -240,6 +240,18 @@ describe("merging two copies", () => {
     );
   });
 
+  it("keeps a finished order without its proof, whichever copy still has it", () => {
+    const full = sampleState({ proofBytes: 79_000 });
+    const finished = structuredClone(full);
+    finished.intents[0].intent.proof = "0x";
+    expect(roundTrip(finished).intents).toEqual(finished.intents);
+    expect(
+      JSON.stringify(encodePoolState({ ...finished, inFlight: [] })).length,
+    ).toBeLessThan(8_000);
+    expect(mergePoolStates(full, finished).intents).toEqual(finished.intents);
+    expect(mergePoolStates(finished, full).intents).toEqual(finished.intents);
+  });
+
   it("refuses copies of two pools", () => {
     expect(() =>
       mergePoolStates(

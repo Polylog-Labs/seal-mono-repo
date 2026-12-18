@@ -35,7 +35,11 @@ export const unsentOrders = <Row extends ResumableOrder>(
 ): (Row & { intent: Intent })[] =>
   rows.filter(
     (row): row is Row & { intent: Intent } =>
-      row.status === "open" && Boolean(row.intent) && !row.published,
+      row.status === "open" &&
+      Boolean(row.intent) &&
+      // Its proof was dropped as final, then a reorganisation undid the fill: nothing to send.
+      row.intent!.proof !== "0x" &&
+      !row.published,
   );
 
 /**
