@@ -249,7 +249,7 @@ test("the account app's Overview and Swap fit every width", async ({
 }) => {
   await page.route("https://**/*", (route) => route.abort());
   await serveAaveRates(page);
-  await installPool(page, mock);
+  await fundedAccount(page);
   const title = page.getByRole("banner").getByRole("heading", { level: 1 });
   await expect(title).toHaveText("Overview");
   for (const width of WIDTHS) {
@@ -388,11 +388,11 @@ test("the Swap page has three tabs, and Swap is a market order with no route", a
   await page.goto(swapFixture("?mode=market"));
   const ticket = page.getByRole("region", { name: "Swap assets" });
   const tabs = ticket.getByRole("group", { name: "Order type" });
-  await expect(tabs.getByRole("button")).toHaveText([
-    "Swap",
-    "Limit",
-    "Private quotes",
-  ]);
+  // The small-screen RFQ abbreviation is hidden at this width.
+  await expect(tabs.getByRole("button")).toHaveText(
+    ["Swap", "Limit", "Private quotes"],
+    { useInnerText: true },
+  );
   await expect(tabs.getByRole("button", { name: "Swap" })).toHaveAttribute(
     "aria-pressed",
     "true",
