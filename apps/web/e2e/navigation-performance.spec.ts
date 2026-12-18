@@ -1,11 +1,11 @@
 import { expect, test, type Page } from "./fixtures/test";
-import config from "../test-support/sepolia-config.json" with { type: "json" };
+import { saveLockedAccount } from "./fixtures/account-setup";
+import { accountCatalog } from "./fixtures/seal-pool";
+import config from "../test-support/fork-deployment.ts";
 
 test.beforeEach(async ({ page }) => {
   // Exercise the real account app even when the local server has no deployment.
-  await page.route(/\/(?:local|testnet)-config\.json(?:\?|$)/, (route) =>
-    route.fulfill({ json: config }),
-  );
+  await page.route(accountCatalog, (route) => route.fulfill({ json: config }));
 });
 
 async function nextFrameNavigation(page: Page, label: string) {
@@ -27,6 +27,8 @@ for (const path of ["/", "/sandbox"]) {
   test(`${path} navigation responds on the next frame while data is pending`, async ({
     page,
   }) => {
+    // A first visit opens signup, which has no main navigation.
+    if (path === "/") await saveLockedAccount(page, config);
     // Deliberately leave reads pending. Navigating must never wait for them.
     await page.route("**/api/market?*", () => {});
     await page.route("**/api/*rpc*", () => {});
