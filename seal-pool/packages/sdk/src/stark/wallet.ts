@@ -111,6 +111,7 @@ import {
 } from "./position.js";
 import {
   isFinalBatchSlot,
+  transactionHashOf,
   MEMO_READS_AT_ONCE,
   readMemos,
   type MemoStore,
@@ -506,15 +507,6 @@ function elementsOf(value: unknown, length: number, what: string): number[] {
   )
     throw new Error(`The payment's ${what} is damaged`);
   return [...value];
-}
-
-/**
- * A transaction hash a relayer reported, lowercase; undefined when it isn't one. The chain settles
- * the action either way, and a value that isn't a hash would leave the saved account unreadable.
- */
-function transactionHashOf(value: unknown): string | undefined {
-  const text = typeof value === "string" ? lower(value) : "";
-  return HEX32.test(text) ? text : undefined;
 }
 
 /** Role 3 only announced the precommitment. A newer memo must also
@@ -1644,7 +1636,10 @@ export class PositionWallet {
           },
         };
       this.progress("confirming");
-      await this.landed(id, commitments, options.deadline);
+      const view = await this.landed(id, commitments, options.deadline);
+      // The chain knows the final hash even if the relay omitted it or the transaction was repriced.
+      transactionHash =
+        transactionHashOf(view.spentBy(nullifiers[0])) ?? transactionHash;
     } else {
       if (!options.signer) throw new Error("Give a signer or a relayer");
       // A holder can exit even if a previously reachable memo store goes
@@ -2686,7 +2681,7 @@ export class PositionWallet {
           relay,
           witness: { hintOp: "split" },
         });
-        record.cancelled = out.transactionHash ?? "relayed";
+        record.cancelled = out.transactionHash ?? "pending";
         await this.save();
         return out;
       } catch (error) {

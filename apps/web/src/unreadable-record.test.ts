@@ -18,7 +18,10 @@ import {
   unlockPrivateAccount,
 } from "./private-account";
 import { KDF_LIMITS } from "./account-file";
-import { initializeAccountStorage } from "./account-storage";
+import {
+  initializeAccountStorage,
+  readAccountStorage,
+} from "./account-storage";
 import { accountLockReleased, saveVault } from "./storage";
 import { sealWalletStorage } from "./wallet-storage";
 import { loadHelpers } from "./stark-prover";
@@ -182,6 +185,11 @@ it.each([
   "%s",
   async (_name, first, outcome) => {
     const { session, wallet, h, words } = await account();
+    const linkKey = h.depositNote(
+      "zoo ".repeat(23) + "vote",
+      11155111n,
+      POOL,
+    ).sk;
     const pending = {
       recipientPk: other(h),
       refundPk: other(h),
@@ -203,7 +211,7 @@ it.each([
           ),
           kind: "link",
           pending,
-          linkSk: [first, 2, 3, 4, 5, 6, 7, 8],
+          linkSk: outcome === "OK" ? linkKey : [first, ...linkKey.slice(1)],
         }),
     )!;
     expect(await said(wallet.importPayment(file))).toContain(outcome);
@@ -262,6 +270,7 @@ it.each([
       route: "batch",
       quoteId: "slot-1",
     });
+    await wallet.markInFlight(h32(0x60), "submitted");
     const relay = relayClient({
       url: "https://relayer.example",
       chainId: 11155111n,
@@ -269,11 +278,15 @@ it.each([
       fetch: (async () =>
         Response.json({ state: "settled", transactionHash })) as typeof fetch,
     });
+    expect((await relay.status("slot-1")).transactionHash).toBe(kept);
     vi.mocked(wallet.history.sync).mockRejectedValue(new Error("offline"));
     await expect(wallet.followBatch(h32(0x60), relay)).rejects.toThrow(
       "offline",
     );
-    expect(wallet.state.inFlight[0]).toMatchObject({ state: "broadcast" });
+    // Without a valid hash the action stays submitted until the chain confirms it.
+    expect(wallet.state.inFlight[0].state).toBe(
+      kept ? "broadcast" : "submitted",
+    );
     expect(wallet.state.inFlight[0].transactionHash).toBe(kept);
     await reopens(session, words);
   },
@@ -282,6 +295,8 @@ it.each([
 
 it("a record the reader refuses fails the save, and the last good copy still opens", async () => {
   const { session, words } = await account();
+  const before = await readAccountStorage(session.storageKey);
+  expect(before).toBeTruthy();
   const { notes } = session.vault.sealWallet!;
   notes.push({
     position: USDC.id,
@@ -291,6 +306,16 @@ it("a record the reader refuses fails the save, and the last good copy still ope
     source: "received",
   });
   await expect(saveVault(session)).rejects.toThrow("nothing was saved");
+  expect(await readAccountStorage(session.storageKey)).toBe(before);
   notes.pop();
   await reopens(session, words);
 }, 60_000);
+
+it("also checks the encoded app records before replacing the last good copy", async () => {
+  const { session } = await account();
+  const before = await readAccountStorage(session.storageKey);
+  // A non-list would fail checkVault on the next unlock.
+  session.vault.transactions = {} as never;
+  await expect(saveVault(session)).rejects.toThrow("nothing was saved");
+  expect(await readAccountStorage(session.storageKey)).toBe(before);
+});
