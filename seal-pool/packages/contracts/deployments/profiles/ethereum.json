@@ -158,7 +158,7 @@
       "CallAdapter": "0x612d658fa95c52177b2d5bb92abb9c5f0559e4c2025fbe9914b13d92f7dd2512",
       "ConvertAdapter": "0xb824524ac845e29833bd6e79a6f42a7d90544991052d188dba31995db0f803e3",
       "SealRouteSolver": "0x57c595061ac0d1b56699532d6e55bac00da7ce6a6e9328212ac3fdbff8fc9679",
-      "SealDepositAddressFactory": "0xa2f92ec00a4843c03eb6dd72d4201e12e680b6aeae5184fc1b4efff473abefde"
+      "SealDepositAddressFactory": "0x3355d932032baa9691ff30f126bf40acfceb5ebe95b82f9df5b3ddeaad80a937"
     },
     "codeHashes": {
       "block": 26492534,
