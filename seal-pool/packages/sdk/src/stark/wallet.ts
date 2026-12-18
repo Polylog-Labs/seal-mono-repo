@@ -208,6 +208,7 @@ export interface SentPayment {
 export interface IntentRecord {
   id: string;
   adapter: string;
+  /** Its `proof` is `"0x"` once the order can no longer fill. */
   intent: Intent;
   nullifiers: string[];
   receivePre: string;
@@ -691,6 +692,7 @@ export class PositionWallet {
       this.last = view;
       this.chainTime = BigInt(view.time);
       let changed = await this.scanMemos(view, previous);
+      changed = this.dropFinalOrderProofs(view) || changed;
       changed =
         reconcileInFlightRecords(this.state.inFlight, {
           chainTime: this.chainTime,
@@ -709,6 +711,26 @@ export class PositionWallet {
     this.applying = update.catch(() => {});
     await update;
     return view;
+  }
+
+  /**
+   * Drops the proof of each order that can no longer fill: a note it spends is spent (it filled, or
+   * was cancelled), or it expired. A proof is about 160 KB in the saved account, so a few dozen
+   * finished orders would stop the account from saving. The terms stay, for the order's history.
+   */
+  private dropFinalOrderProofs(view: PoolView) {
+    let changed = false;
+    for (const record of this.state.intents) {
+      if (record.intent.proof === "0x") continue;
+      if (
+        record.expiresAt >= view.time &&
+        !record.nullifiers.some((nf) => view.isSpent(nf))
+      )
+        continue;
+      record.intent = { ...record.intent, proof: "0x" };
+      changed = true;
+    }
+    return changed;
   }
 
   private async view() {
