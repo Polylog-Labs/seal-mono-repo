@@ -53,7 +53,9 @@ sandbox. The test records Overview, Swap, Transfers and Activity as PNG attachme
 the Xcode test report. The examples contain no real account data.
 
 From `apps/native`, set the two variables to the simulator UDIDs. Use an iPhone with a
-6.9-inch display and a 13-inch iPad. Run one at a time.
+6.9-inch display and a 13-inch iPad. In each simulator, turn on Settings →
+Accessibility → Motion → Reduce Motion to keep the balance digits still. Run one
+at a time. The swap example requests a quote in the sandbox and stops before review.
 
 ```sh
 npm run build:ui

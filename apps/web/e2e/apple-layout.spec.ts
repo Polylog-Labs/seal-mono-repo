@@ -928,6 +928,41 @@ async function checkCollectionHelp(page: Page, native: boolean) {
   await expect(toggle).toBeChecked();
 }
 
+test(
+  "iPad toolbar and sidebar respect the system insets",
+  { tag: "@ios" },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1032, height: 1376 });
+    await fundedAccount(page);
+    await page.addStyleTag({
+      content:
+        ":root { --safe-top: 32px !important; --safe-bottom: 21px !important; }",
+    });
+    for (const [width, height] of [
+      [1032, 1376],
+      [1376, 1032],
+    ]) {
+      await page.setViewportSize({ width, height });
+      for (const selector of [
+        ".mac-sidebar .brand",
+        ".topnav-title",
+        ".topnav .topbar-actions",
+      ]) {
+        const control = page.locator(selector);
+        await expect(control).toBeVisible();
+        expect(
+          (await control.boundingBox())!.y,
+          selector,
+        ).toBeGreaterThanOrEqual(32);
+      }
+      const settings = await page
+        .locator(".mac-sidebar > .mac-settings")
+        .boundingBox();
+      expect(settings!.y + settings!.height).toBeLessThanOrEqual(height - 21);
+    }
+  },
+);
+
 test("macOS overview", { tag: "@mac" }, async ({ page }, info) => {
   await fundedAccount(page);
   await expect(page.getByTestId("asset-USDC")).toBeVisible();

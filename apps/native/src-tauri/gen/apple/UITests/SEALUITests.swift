@@ -66,7 +66,7 @@ final class SEALUITests: XCTestCase {
       let tabs = app.tabBars.firstMatch
       let controls = page.descendants(matching: .any)
       func snapshot(_ name: String, after element: XCUIElement) {
-        XCTAssertTrue(element.waitForExistence(timeout: 20))
+        XCTAssertTrue(element.waitForExistence(timeout: 40), name)
         // Allow the balance animation and page transition to settle.
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
         capture(name)
@@ -80,14 +80,31 @@ final class SEALUITests: XCTestCase {
       let balance = controls.matching(
         NSPredicate(format: "label BEGINSWITH 'Your example balance $31,'")
       ).firstMatch
+      XCTAssertTrue(balance.waitForExistence(timeout: 20))
+      let syncing = controls.matching(
+        NSPredicate(format: "label IN %@", ["Syncing balance", "Syncing"])
+      ).firstMatch
+      XCTAssertTrue(syncing.waitForNonExistence(timeout: 20))
       snapshot("01-Overview", after: balance)
-      page.buttons["Swap"].firstMatch.tap()
-      snapshot("02-Swap", after: page.buttons["Swap to"].firstMatch)
       navigate("Transfers", sidebar: "Shielded transfers")
       snapshot("03-Transfers", after: page.buttons["Review transfer"].firstMatch)
       navigate("Activity")
       snapshot(
         "04-Activity", after: controls.matching(NSPredicate(format: "label == 'Swaps'")).firstMatch)
+
+      // Type last so keyboard focus indicators don't carry over to other pages.
+      navigate("Overview")
+      let swap = page.buttons["Swap"].firstMatch
+      XCTAssertTrue(swap.wait(for: \.isHittable, toEqual: true, timeout: 10))
+      swap.tap()
+      let amount = page.textFields["Swap amount"].firstMatch
+      XCTAssertTrue(amount.wait(for: \.isHittable, toEqual: true, timeout: 10))
+      amount.tap()
+      amount.typeText("100")
+      page.staticTexts["Sell"].firstMatch.tap()
+      XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+      let rate = controls.matching(NSPredicate(format: "label BEGINSWITH '1 USDT ='")).firstMatch
+      snapshot("02-Swap", after: rate)
     }
   #endif
 
