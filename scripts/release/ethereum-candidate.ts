@@ -14,26 +14,21 @@ import {
   type JsonRpcProvider,
   type Log,
 } from "ethers";
-import profile from "../../seal-pool/packages/contracts/deployments/profiles/ethereum.json" with { type: "json" };
 import poolAbi from "../../seal-pool/packages/sdk/src/abi/SealPool.json" with { type: "json" };
 import {
   connect,
-  dependencyProblems,
   detectTarget,
   isLoopback,
   retry,
 } from "../lib/deploy-chain.ts";
 import { sha256Hex } from "../lib/deploy-plan.ts";
-import { ethereumPlanSha256 } from "../lib/ethereum-creations.ts";
 import {
-  ethereumLaunchPositions,
-  ethereumWeth,
-} from "../lib/ethereum-listings.ts";
+  productionProfile,
+  verifyProductionNetwork,
+  type NetworkName,
+} from "../lib/production-profile.ts";
 import { verifyEthereumVerifierWiring } from "../lib/ethereum-verifiers.ts";
-import {
-  verifyEthereumPoolManager,
-  type deploySealPool,
-} from "../lib/seal-deployment.ts";
+import type { deploySealPool } from "../lib/seal-deployment.ts";
 import {
   checkLaunch,
   launchNonce,
@@ -46,12 +41,8 @@ import {
   type Receipts,
 } from "./ethereum-creations.ts";
 
-const manager = getAddress(profile.authorities.poolManager);
-const dependencies = Object.entries(
-  profile.deployment.codeHashes.contracts,
-).map(([address, pin]) => ({ address, ...pin }));
-const positions = ethereumLaunchPositions();
-type Candidate = {
+const ethereum = productionProfile("ethereum");
+export type Candidate = {
   config: Awaited<ReturnType<typeof deploySealPool>>["config"];
   receipts: Receipts;
   release: {
@@ -66,26 +57,31 @@ type Candidate = {
   };
 };
 
-export function candidateInventory(candidate: Candidate, target: string) {
+export function candidateInventory(
+  candidate: Candidate,
+  target: string,
+  network = ethereum,
+) {
+  const { poolManager: manager, dependencies, positions, profile } = network;
   const { config, receipts, release } = candidate;
   assert.match(release.commit, /^[a-f0-9]{40}$/);
   assert.equal(release.target, target, "Different deployment target");
   assert.equal(
     release.planSha256,
-    ethereumPlanSha256(release.commit),
+    network.planSha256(release.commit),
     "Different deployment plan",
   );
   assert.equal(release.dependencyCount, dependencies.length);
   assert.equal(
     release.creationCount,
-    Object.keys(profile.deployment.creationCodeHashes).length,
+    Object.keys(network.creationCodeHashes).length,
   );
   assert.equal(release.positions, positions.length);
   for (const record of [config, receipts, release])
-    assert.equal(record.chainId, 1);
+    assert.equal(record.chainId, network.chainId);
   for (const record of [config, release])
     assert.equal(getAddress(record.poolManager), manager);
-  assert.equal(getAddress(config.weth), getAddress(ethereumWeth));
+  assert.equal(getAddress(config.weth), network.weth);
   assert.equal(getAddress(config.aavePool), getAddress(profile.aavePool));
   assert.deepEqual(
     config.positions,
@@ -107,7 +103,7 @@ export function candidateInventory(candidate: Candidate, target: string) {
 
 type Anchor = { number: number; hash: string };
 
-async function anchor(
+export async function anchor(
   rpc: JsonRpcProvider,
   tag: number | "latest" | "finalized",
 ): Promise<Anchor> {
@@ -136,13 +132,16 @@ export function commonBlock(heads: Anchor[], block?: number) {
 
 const seal = new Interface(poolAbi);
 const registered = seal.getEvent("PositionRegistered")!;
-export function listedPosition(log: Pick<Log, "data" | "topics">) {
+export function listedPosition(
+  log: Pick<Log, "data" | "topics">,
+  approved = ethereum.positions,
+) {
   assert.ok(
     log.topics.length === 3 && isHexString(log.data, 32),
     "Malformed registration",
   );
   const fields = seal.decodeEventLog(registered, log.data, log.topics);
-  const expected = positions.find((p) => BigInt(p.id) === fields.positionId);
+  const expected = approved.find((p) => BigInt(p.id) === fields.positionId);
   assert.ok(
     expected &&
       getAddress(expected.token) === fields.token &&
@@ -159,6 +158,7 @@ async function registrations(
   start: number,
   height: number,
   active: boolean,
+  approved = ethereum.positions,
 ) {
   const result: Registration[] = [];
   for (let from = start; from <= height; from += 1000) {
@@ -179,7 +179,7 @@ async function registrations(
           log.blockNumber <= to,
         "Wrong activation log",
       );
-      const expected = listedPosition(log);
+      const expected = listedPosition(log, approved);
       const receipt = await retry(() =>
         rpc.getTransactionReceipt(log.transactionHash),
       );
@@ -209,7 +209,7 @@ async function registrations(
   }
   assert.deepEqual(
     result.map((row) => row.id).sort(),
-    active ? positions.map((p) => p.id).sort() : [],
+    active ? approved.map((p) => p.id).sort() : [],
     "Unexpected registered positions",
   );
   return result.sort((a, b) => a.id.localeCompare(b.id));
@@ -222,14 +222,17 @@ export async function inspectCandidate(
   block: Anchor,
   active: boolean,
   batch?: LaunchFile,
+  network = ethereum,
 ) {
-  const { byName, roles } = candidateInventory(candidate, target);
+  const { poolManager: manager, dependencies, positions, profile } = network;
+  const { byName, roles } = candidateInventory(candidate, target, network);
   const { number: height } = block;
   const transactions = await checkCreations(
     rpc,
     candidate.receipts,
     byName,
     height,
+    network,
   );
   for (const row of byName.values()) {
     const code = await retry(() => rpc.getCode(row.address, height));
@@ -240,12 +243,7 @@ export async function inspectCandidate(
       "Different deployed runtime",
     );
   }
-  assert.deepEqual(
-    await dependencyProblems(rpc, dependencies, height),
-    [],
-    "Different Ethereum dependency",
-  );
-  await verifyEthereumPoolManager(rpc, manager, height);
+  await verifyProductionNetwork(rpc, network, height);
   await verifyEthereumVerifierWiring(
     rpc,
     height,
@@ -273,7 +271,7 @@ export async function inspectCandidate(
   );
   const pool = new Contract(roles.pool, poolAbi, rpc);
   assert.equal(await pool.POOL_MANAGER(at), manager);
-  assert.equal(await pool.weth(at), getAddress(ethereumWeth));
+  assert.equal(await pool.weth(at), network.weth);
   assert.equal(await pool.aavePool(at), getAddress(profile.aavePool));
   const adapter = new Contract(
     roles.intentAdapter,
@@ -293,6 +291,7 @@ export async function inspectCandidate(
     candidate.config.deploymentBlock,
     height,
     active,
+    positions,
   );
   for (const asset of profile.assets.filter((asset) =>
     asset.modes.includes("aave"),
@@ -306,7 +305,8 @@ export async function inspectCandidate(
       );
   }
   const launch =
-    batch && (await checkLaunch(rpc, height, roles.pool, batch, events));
+    batch &&
+    (await checkLaunch(rpc, height, roles.pool, batch, events, network));
   assert.deepEqual(
     await anchor(rpc, height),
     block,
@@ -333,12 +333,12 @@ export function endpoints(
   primary?: string,
   second?: string,
 ) {
-  assert.ok(primary, "Set ETHEREUM_MAINNET_RPC");
+  assert.ok(primary, "Set the primary network RPC");
   if (rehearsal) {
     assert.ok(isLoopback(primary), "Rehearsal requires loopback Anvil");
     return [primary];
   }
-  assert.ok(second, "Set ETHEREUM_SECONDARY_RPC");
+  assert.ok(second, "Set the secondary network RPC");
   const urls = [primary, second].map((url) => new URL(url));
   assert.ok(
     urls.every(
@@ -352,7 +352,7 @@ export function endpoints(
   return [primary, second];
 }
 
-async function main(checking: (step: string) => void) {
+async function main(name: NetworkName, checking: (step: string) => void) {
   const { values } = parseArgs({
     options: {
       candidate: { type: "string" },
@@ -361,6 +361,7 @@ async function main(checking: (step: string) => void) {
       block: { type: "string" },
       activated: { type: "boolean" },
       rehearsal: { type: "boolean" },
+      "pool-manager": { type: "string" },
     },
   });
   assert.ok(values.candidate, "Supply --candidate PATH");
@@ -369,6 +370,8 @@ async function main(checking: (step: string) => void) {
   const nonce = launchNonce(active, values.launch, values.nonce);
   if (rehearsal && values.block !== undefined)
     throw new Error("Rehearsals only check the current head");
+  checking("selecting the deployment profile and manager");
+  const network = productionProfile(name, values["pool-manager"]);
   checking("reading the original deployment candidate");
   const bytes = await readFile(resolve(values.candidate));
   const candidate: Candidate = JSON.parse(bytes.toString());
@@ -379,11 +382,13 @@ async function main(checking: (step: string) => void) {
   checking("selecting the deployment RPC providers");
   const urls = endpoints(
     rehearsal,
-    process.env.ETHEREUM_MAINNET_RPC,
-    process.env.ETHEREUM_SECONDARY_RPC,
+    process.env[network.profile.rpcEnvironment],
+    name === "base"
+      ? process.env.BASE_SECONDARY_RPC
+      : process.env.ETHEREUM_SECONDARY_RPC,
   );
   const providers = urls.map((url) =>
-    connect(url, 1, rehearsal ? 12_000 : 30_000),
+    connect(url, network.chainId, rehearsal ? 12_000 : 30_000),
   );
   try {
     checking("verifying the network and deployment target");
@@ -393,14 +398,13 @@ async function main(checking: (step: string) => void) {
     assert.ok(
       targets.every(
         (target) =>
-          target.chainId === 1 && target.kind === (rehearsal ? "fork" : "live"),
+          target.chainId === network.chainId &&
+          target.kind === (rehearsal ? "fork" : "live"),
       ),
       "Wrong network",
     );
     const target =
-      targets[0].kind === "fork"
-        ? "fork-" + targets[0].forkBlockHash
-        : "ethereum";
+      targets[0].kind === "fork" ? "fork-" + targets[0].forkBlockHash : name;
     checking("selecting the common verification block");
     const heads = await Promise.all(
       providers.map((rpc) => anchor(rpc, rehearsal ? "latest" : "finalized")),
@@ -422,11 +426,20 @@ async function main(checking: (step: string) => void) {
       block,
       active,
       batch,
+      network,
     );
     checking("cross-checking the result with the second provider");
     for (const peer of providers.slice(1))
       assert.deepEqual(
-        await inspectCandidate(peer, candidate, target, block, active, batch),
+        await inspectCandidate(
+          peer,
+          candidate,
+          target,
+          block,
+          active,
+          batch,
+          network,
+        ),
         result,
         "Provider disagreement",
       );
@@ -450,13 +463,20 @@ async function main(checking: (step: string) => void) {
     for (const rpc of providers) rpc.destroy();
   }
 }
-if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
+export async function compareCandidate(network: NetworkName) {
   // Only print local stage names. RPC and parser errors can contain credentials or file data.
   let stage = "parsing options (use --block only for live checks)";
-  main((name) => {
+  await main(network, (name) => {
     stage = name;
   }).catch(() => {
-    console.error("Ethereum deployment comparison failed while " + stage);
+    console.error(
+      (network === "base" ? "Base" : "Ethereum") +
+        " deployment comparison failed while " +
+        stage,
+    );
     process.exitCode = 1;
   });
 }
+
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename)
+  await compareCandidate("ethereum");

@@ -19,6 +19,7 @@
  * unconfirmed again and is waited for (or re-broadcast) on the next run.
  */
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
@@ -30,6 +31,7 @@ import {
   type TransactionRequest,
   type TransactionResponse,
 } from "ethers";
+import { retry, sleep } from "./deploy-chain.ts";
 
 export const JOURNAL_FILE = "deployment-journal.json";
 export const JOURNAL_KIND = "seal-deployment-journal-v1";
@@ -78,12 +80,20 @@ export type JournalRecord = {
 
 const now = () => new Date().toISOString();
 
-async function writeAtomic(path: string, value: unknown) {
-  const temporary = `${path}.${process.pid}.tmp`;
+export async function writeAtomic(path: string, value: unknown) {
+  const temporary = `${path}.${randomUUID()}.tmp`;
   await writeFile(temporary, JSON.stringify(value, null, 2) + "\n", {
     mode: 0o600,
+    flag: "wx",
+    flush: true,
   });
   await rename(temporary, path);
+  const directory = await open(dirname(path), "r");
+  try {
+    await directory.sync();
+  } finally {
+    await directory.close();
+  }
 }
 
 /** Reconcile a saved signature with the operation and current operator limits before reuse. */
@@ -290,7 +300,8 @@ export class DeploymentJournal {
     }
     if (entry.status !== "confirmed" && entry.raw) {
       // Unknown to the endpoint: never sent, dropped, or reorganized out.
-      if (!(await this.provider.getTransaction(entry.hash))) {
+      const hash = entry.hash;
+      if (!(await retry(() => this.provider.getTransaction(hash)))) {
         await broadcast(entry.raw);
       }
       if (entry.status === "signed") {
@@ -310,17 +321,34 @@ export class DeploymentJournal {
     timeoutMs = 600_000,
   ) {
     const { step } = entry;
-    // Ten minutes covers a congested block; a transaction that never mines
-    // needs a person to decide between waiting and replacing it.
-    const receipt = await this.provider.waitForTransaction(
-      entry.hash,
-      confirmations,
-      timeoutMs,
-    );
-    assert.ok(
-      receipt,
-      `${step}: ${entry.hash} is not mined; resolve it by hand`,
-    );
+    // A reorg can replace a block at the same height. Poll receipts even when
+    // no new block event arrives, including when a lagging RPC catches up.
+    const deadline = Date.now() + timeoutMs;
+    let receipt: TransactionReceipt | null;
+    for (;;) {
+      receipt = await retry(() =>
+        this.provider.getTransactionReceipt(entry.hash),
+      );
+      if (
+        receipt &&
+        (confirmations <= 1 ||
+          (await retry(() => this.provider.getBlockNumber())) >=
+            receipt.blockNumber + confirmations - 1)
+      )
+        break;
+      const remaining = deadline - Date.now();
+      assert.ok(
+        remaining > 0,
+        `${step}: ${entry.hash} has not confirmed. Resume with the same journal.`,
+      );
+      await sleep(Math.min(remaining, confirmations === 1 ? 500 : 4000));
+    }
+    if (entry.status === "confirmed")
+      assert.ok(
+        entry.block === receipt.blockNumber &&
+          entry.blockHash === (receipt.blockHash ?? undefined),
+        `${step}: confirmation changed. Recheck the journal.`,
+      );
     assert.equal(receipt.status, 1, `${step} reverted (${entry.hash})`);
     entry.kind = kind;
     entry.contract ??= contract;
@@ -350,13 +378,15 @@ export class DeploymentJournal {
     for (const entry of this.record.steps) {
       if (entry.status !== "confirmed" || (entry.block ?? 0) < fromBlock)
         continue;
-      const receipt = await this.provider.getTransactionReceipt(entry.hash);
+      const receipt = await retry(() =>
+        this.provider.getTransactionReceipt(entry.hash),
+      );
       const canonical =
         receipt &&
         receipt.blockNumber === entry.block &&
         (!entry.blockHash ||
           (receipt.blockHash === entry.blockHash &&
-            (await this.provider.getBlock(entry.block))?.hash ===
+            (await retry(() => this.provider.getBlock(entry.block!)))?.hash ===
               entry.blockHash));
       if (canonical) continue;
       (entry.reorged ??= []).push({
@@ -372,7 +402,10 @@ export class DeploymentJournal {
       delete entry.gasUsed;
       reorganized.push(entry.step);
     }
-    if (reorganized.length) await this.save();
+    if (reorganized.length) {
+      delete this.record.completedAt;
+      await this.save();
+    }
     return reorganized;
   }
 

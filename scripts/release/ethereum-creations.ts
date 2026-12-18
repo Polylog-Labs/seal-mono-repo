@@ -33,7 +33,13 @@ export type Receipts = {
 };
 
 const pins = ethereum.deployment.creationCodeHashes;
-const children = {
+const ethereumNetwork = {
+  chainId: 1,
+  aavePool: ethereum.aavePool,
+  weth: ethereumWeth,
+  poolManager: ethereum.authorities.poolManager,
+};
+export const children = {
   TransactConstraintsP100T: "TransactVerifierP100T",
   ConsolidateConstraintsP100T: "ConsolidateVerifierP100T",
   SealDepositAddress: "SealDepositAddressFactory",
@@ -41,7 +47,10 @@ const children = {
 
 // An independent description of the constructor arguments in deploySealPool.
 // Each parameter is an address. Force a decision here on every profile change.
-export function constructors(address: (name: string) => string) {
+export function constructors(
+  address: (name: string) => string,
+  network = ethereumNetwork,
+) {
   const pool = address("SealPool");
   return {
     Poseidon1KB16: [],
@@ -59,11 +68,11 @@ export function constructors(address: (name: string) => string) {
     SealPool: [
       address("TransactVerifierP100T"),
       address("Poseidon1KB16"),
-      ethereum.aavePool,
-      ethereumWeth,
+      network.aavePool,
+      network.weth,
       address("BatchSettlement"),
       address("ConsolidateVerifierP100T"),
-      ethereum.authorities.poolManager,
+      network.poolManager,
     ],
     IntentAdapter: [pool],
     RfqAdapter: [pool],
@@ -102,8 +111,8 @@ export function checkInventory(
     "Wrong contract inventory",
   );
   assert.deepEqual(
-    receipts.transactions.map((t) => t.step).sort(),
-    Object.keys(pins).sort(),
+    receipts.transactions.map((t) => t.step),
+    Object.keys(pins),
     "Wrong creation inventory",
   );
   const byAddress = new Map(entries.map((c) => [getAddress(c.address), c]));
@@ -148,12 +157,13 @@ export function checkSignedCreation(
   hash: string,
   from: string,
   address: string,
+  chainId = 1,
 ) {
   assert.ok(
     signed.hash === hash &&
       signed.from === from &&
       signed.to === null &&
-      signed.chainId === 1n &&
+      signed.chainId === BigInt(chainId) &&
       signed.type === 2 &&
       signed.value === 0n &&
       signed.gasLimit <= BigInt(ethereum.deployment.txGasCap) &&
@@ -172,11 +182,17 @@ export async function checkCreations(
   receipts: Receipts,
   byName: Map<string, SealJournalEntry>,
   height: number,
+  network = ethereumNetwork,
 ) {
   const from = getAddress(receipts.deployer);
-  assert.notEqual(from, getAddress(ethereum.authorities.poolManager));
-  const args = constructors((name) => getAddress(byName.get(name)!.address));
+  assert.equal(receipts.chainId, network.chainId, "Wrong creation chain");
+  assert.notEqual(from, getAddress(network.poolManager));
+  const args = constructors(
+    (name) => getAddress(byName.get(name)!.address),
+    network,
+  );
   const checked = [];
+  let firstNonce: number | undefined;
   for (const record of receipts.transactions) {
     const name = record.step as keyof typeof pins;
     const { hash, block, blockHash } = record;
@@ -202,7 +218,13 @@ export async function checkCreations(
     const signed = Transaction.from(tx);
     const address = getAddress(record.address);
     assert.equal(tx.from, from, "Different deployment signer");
-    checkSignedCreation(signed, hash, from, address);
+    checkSignedCreation(signed, hash, from, address, network.chainId);
+    firstNonce ??= signed.nonce;
+    assert.equal(
+      signed.nonce,
+      firstNonce + checked.length,
+      "Unexpected deployment nonce",
+    );
     assert.equal(
       dataLength(signed.data),
       byName.get(name)!.initcodeBytes,

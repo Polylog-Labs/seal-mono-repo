@@ -38,6 +38,11 @@ check-launch-freeze:
 check-ethereum-candidate *args: check-launch-freeze
     @{{node}} scripts/release/ethereum-candidate.ts "$@"
 
+# Compare the Base candidate using the reviewed --pool-manager address and two finalized RPCs.
+[group('release')]
+check-base-candidate *args: check-launch-freeze
+    @{{node}} scripts/release/base-candidate.ts "$@"
+
 # Collect finalized Sepolia runtime, receipt and hosted build evidence. Requires Anvil on 18545.
 [group('release')]
 check-sepolia-release *args: check-launch-freeze

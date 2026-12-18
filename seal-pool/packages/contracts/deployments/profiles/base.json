@@ -1,0 +1,124 @@
+{
+  "version": 1,
+  "name": "base",
+  "chainId": 8453,
+  "rpcEnvironment": "BASE_MAINNET_RPC",
+  "publicRpc": "https://mainnet.base.org",
+  "forkBlock": 71985595,
+  "forkBlockHash": "0xdf6a6b6e878c667ef7ad0c7a7fc0be9a779a592f545bc9868c8fb2dc4c82e80c",
+  "aavePool": "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5",
+  "gasPriceOracle": "0x420000000000000000000000000000000000000F",
+  "assets": [
+    {
+      "symbol": "USDC",
+      "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+      "decimals": 6,
+      "modes": ["idle", "aave"],
+      "aToken": "0x4e65fE4DbA92790696d040ac24Aa414708F5c0AB"
+    },
+    {
+      "symbol": "WETH",
+      "address": "0x4200000000000000000000000000000000000006",
+      "decimals": 18,
+      "modes": ["idle", "aave"],
+      "aToken": "0xD4a0e0b9149BCee3C920d2E00b5dE09138fd8bb7"
+    },
+    {
+      "symbol": "wstETH",
+      "address": "0xc1CBa3fCea344f92D9239c08C0568f6F2F0ee452",
+      "decimals": 18,
+      "modes": ["idle", "aave"],
+      "aToken": "0x99CBC45ea5bb7eF3a5BC08FB1B7E56bB2442Ef0D"
+    }
+  ],
+  "deployment": {
+    "txGasCap": 16777216,
+    "confirmations": 3,
+    "codeHashes": {
+      "contracts": {
+        "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5": {
+          "name": "Aave V3 Pool (proxy)",
+          "codeHash": "0xffcb26fbebbe09d9b0d8baef76a1fa218989be6c279b7acf9865d8fb6e0718ce",
+          "implementation": {
+            "slot": "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc",
+            "address": "0xf248Dd0AdB01e78043e8a423b8504c8129F11918",
+            "codeHash": "0xa4d2855cd851dc69a5bef2dfc99504ab6b101f29c5353a4b043eece444780771"
+          }
+        },
+        "0x420000000000000000000000000000000000000F": {
+          "name": "GasPriceOracle (proxy)",
+          "codeHash": "0x1f958654ab06a152993e7a0ae7b6dbb0d4b19265cc9337b8789fe1353bd9dc35",
+          "implementation": {
+            "slot": "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc",
+            "address": "0x4f1db3c6AbD250ba86E0928471A8F7DB3AFd88F1",
+            "codeHash": "0xe9fc7c96c4db0d6078e3d359d7e8c982c350a513cb2c31121adf5e1e8a446614"
+          }
+        },
+        "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913": {
+          "name": "USDC",
+          "codeHash": "0xa6705a10bb756b5dea144591118be77d7af0c3eee3bf2dfe2583dcb0364fefab",
+          "implementation": {
+            "slot": "0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3",
+            "address": "0x2Ce6311ddAE708829bc0784C967b7d77D19FD779",
+            "codeHash": "0x11b75a237997ab8328f65b2d5a55c10f0346d0a175741ed42ddf4f2c66b9e873"
+          }
+        },
+        "0x4e65fE4DbA92790696d040ac24Aa414708F5c0AB": {
+          "name": "Aave USDC receipt (proxy)",
+          "codeHash": "0x59d2fd2a4bad76f979bc2c1da50504e072f4b3bb64f5429302a384ad9c0706f2",
+          "implementation": {
+            "slot": "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc",
+            "address": "0x273E4B97C3f5280AFf4949Aa19a27fF54968458D",
+            "codeHash": "0xb766d075565868563fa6712eed3c6c90afb71dc004230146eb77d8c6ed721145"
+          }
+        },
+        "0x4200000000000000000000000000000000000006": {
+          "name": "WETH",
+          "codeHash": "0x8a3a1f6a9f9dce633117adee5b458245835a8645a8c8726a26382a4622508b1c"
+        },
+        "0xD4a0e0b9149BCee3C920d2E00b5dE09138fd8bb7": {
+          "name": "Aave WETH receipt (proxy)",
+          "codeHash": "0x59d2fd2a4bad76f979bc2c1da50504e072f4b3bb64f5429302a384ad9c0706f2",
+          "implementation": {
+            "slot": "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc",
+            "address": "0x273E4B97C3f5280AFf4949Aa19a27fF54968458D",
+            "codeHash": "0xb766d075565868563fa6712eed3c6c90afb71dc004230146eb77d8c6ed721145"
+          }
+        },
+        "0xc1CBa3fCea344f92D9239c08C0568f6F2F0ee452": {
+          "name": "wstETH",
+          "codeHash": "0x93d3f113d81097295a93cbfd054d390c99a34e1525054645567aa9c8c675812e",
+          "implementation": {
+            "slot": "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc",
+            "address": "0x69ce2505CE515C0203160450157366F927243309",
+            "codeHash": "0x6c1e363303f940b2facd3fe5a2315849d64dc4653d3277109314991ae1ddfa7e"
+          }
+        },
+        "0x99CBC45ea5bb7eF3a5BC08FB1B7E56bB2442Ef0D": {
+          "name": "Aave wstETH receipt (proxy)",
+          "codeHash": "0x59d2fd2a4bad76f979bc2c1da50504e072f4b3bb64f5429302a384ad9c0706f2",
+          "implementation": {
+            "slot": "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc",
+            "address": "0x273E4B97C3f5280AFf4949Aa19a27fF54968458D",
+            "codeHash": "0xb766d075565868563fa6712eed3c6c90afb71dc004230146eb77d8c6ed721145"
+          }
+        }
+      }
+    },
+    "safe": {
+      "version": "1.5.0",
+      "singleton": "0xFf51A5898e281Db6DfC7855790607438dF2ca44b",
+      "proxyCodeHash": "0x4e381985ca68b3e5d27b4425fa581c19cf33146d3f887a3cfca96f55528ea46f",
+      "singletonCodeHash": "0xdda019cbd7c867a533a2a86e5c53434fdc50b13122b5a5ddb4a8df61b31c20f2",
+      "fallbackHandlers": [
+        "0x0000000000000000000000000000000000000000",
+        "0x3EfCBb83A4A7AfcB4F68D501E2c2203a38be77f4"
+      ],
+      "minThreshold": 2
+    },
+    "safeL2": {
+      "address": "0xEdd160fEBBD92E350D4D398fb636302fccd67C7e",
+      "codeHash": "0x180193227186ccb85316c94db1f0d156ed932b14712cfaac78901899178572dc"
+    }
+  }
+}

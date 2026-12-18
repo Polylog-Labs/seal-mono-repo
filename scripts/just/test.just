@@ -315,6 +315,11 @@ review-v1-root *counts:
 test-seal-fork *args: build-sdk build-contracts
     {{node}} scripts/tests/integration/seal-pool-fork.ts "$@"
 
+# Exercise the production CLI on an isolated Ethereum or Base fork, including recovery and activation.
+[group('fork')]
+test-production-deployment network *args: build-sdk build-contracts
+    {{node}} scripts/tests/integration/production-deployment.ts "$@"
+
 # Rehearse a Sepolia deploy, restart, local reorg and withdrawals on Anvil. Use --block N to repeat an origin.
 [group('fork')]
 test-sepolia-fork *args: build-sdk build-contracts
