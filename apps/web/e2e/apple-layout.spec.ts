@@ -1664,6 +1664,15 @@ test(
     await more.click();
     const list = page.getByRole("navigation", { name: "More pages" });
     await expect(list.getByRole("button")).toHaveCount(8);
+    const groups = list.getByRole("group");
+    if (info.project.name === "iPhone") {
+      await expect(groups).toHaveCount(2);
+      const top = await groups.first().boundingBox();
+      const bottom = await groups.last().boundingBox();
+      expect(bottom!.y).toBeGreaterThan(top!.y + top!.height);
+    } else {
+      await expect(groups).toHaveCount(1);
+    }
     await expect(more).toHaveAttribute("aria-expanded", "true");
     await expect(page.locator(".mobile-tabs .active")).toHaveAccessibleName(
       "More",

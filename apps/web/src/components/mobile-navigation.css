@@ -81,8 +81,12 @@
     box-shadow: 0 0 0 2px var(--bg);
   }
 
-  /* More is a page above the same tab bar, with a single grouped list. */
+  /* Keep every section together with dividers only between its own rows. */
   .mobile-more-pages {
+    display: grid;
+    gap: 20px;
+  }
+  .mobile-more-section {
     display: grid;
     overflow: clip;
     background: var(--surface);
@@ -122,8 +126,7 @@
     margin-left: auto;
     color: var(--muted);
   }
-  /* On iPhone the More tab shows the selection. Rows only light up during a press. */
-  :root:not([data-native-os="ios"]) .mobile-more-pages button.active,
+  .mobile-more-pages button.active,
   .mobile-more-pages button:active {
     background: var(--blue-soft);
     color: var(--blue);

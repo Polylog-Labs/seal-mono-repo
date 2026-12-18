@@ -71,11 +71,21 @@ for (const mode of ["wallet", "sandbox"])
       const overview = page.locator(".overview-top");
       await more.click();
       await expect(menu).toBeVisible();
-      const labels = await menu
-        .getByRole("button")
-        .evaluateAll((items) =>
-          items.map((button) => button.getAttribute("aria-label")!),
+      const sections = await menu
+        .getByRole("group")
+        .evaluateAll((groups) =>
+          groups.map((group) =>
+            Array.from(
+              group.querySelectorAll("button"),
+              (button) => button.getAttribute("aria-label")!,
+            ),
+          ),
         );
+      expect(sections).toEqual([
+        ["Swap", "Shield", "Pool", "Proof of funds"],
+        ["Relayers", "Gas", "Status", "Settings"],
+      ]);
+      const labels = sections.flat();
       for (const name of labels) {
         await expect(menu).toBeVisible();
         const row = menu.getByRole("button", { name, exact: true });
