@@ -44,14 +44,14 @@ __ROOT_ENTRY__
 
     function _verify(bytes calldata proof, uint256[16] calldata st, uint256 stage) internal view {
 __DATA_LOCALS__        assembly {
-            // ---------------------------------------------------------------- failures
+            // --- Failures ---
             function fail(code) {
                 mstore(0, shl(224, ERR_SELECTOR))
                 mstore(4, code)
                 revert(0, 36)
             }
 
-            // ---------------------------------------------------------------- bytes
+            // --- Bytes ---
             function bswap32(x) -> y {
                 y := or(or(shl(24, and(x, 0xff)), shl(8, and(x, 0xff00))), or(and(shr(8, x), 0xff00), shr(24, x)))
             }
@@ -79,7 +79,7 @@ __DATA_LOCALS__        assembly {
                 p := add(M_DIG, shl(5, add(mul(slot, NUM_QUERIES), q)))
             }
 
-            // ---------------------------------------------------------------- base field
+            // --- Base field ---
             function finv(x) -> y {
                 if iszero(x) { fail(10) }
                 y := 1
@@ -109,7 +109,7 @@ __DATA_LOCALS__        assembly {
                 v := mulmod(mulmod(tab(D_GI0, and(n, 0xff)), tab(D_GI1, and(shr(8, n), 0xff)), P), tab(D_GI2, shr(16, n)), P)
             }
 
-            // ---------------------------------------------------------------- extension field
+            // --- Extension field ---
             function ef_red(s) -> r {
                 let m := and(shr(32, add(s, EF_K32)), EF_L1)
                 r := sub(s, mul(m, P))
@@ -212,7 +212,7 @@ __EF_MUL__
                 }
             }
 
-            // ---------------------------------------------------------------- lazy wide forms
+            // --- Lazy wide forms ---
             // Lazy accumulators of Montgomery words -> canonical packed EF (× R^{-1}).
             function lazy_to_ef(A, B) -> e {
                 e := mulmod(and(A, 0x1fffffffffffffffffffff), RINV, P)
@@ -353,7 +353,7 @@ __EF_MUL__
                 }
             }
 
-            // ---------------------------------------------------------------- FRI folding
+            // --- FRI folding ---
             // One radix-2 step (times 2): (a + b) + β·(a - b)·u for the pair (a at x, b at -x),
             // u = 1/x, β given wide at wp; a and b packed canonical.
             function fold2(a, b, u, wp) -> r {
@@ -457,7 +457,7 @@ __EF_MUL__
                 r := or(r, shl(204, mulmod(shr(204, e), R_MONTY, P)))
             }
 
-            // ---------------------------------------------------------------- transcript
+            // --- Transcript ---
             function t_obs_cd(o, n) {
                 let l := mload(M_TL)
                 calldatacopy(add(M_TB, l), o, n)
@@ -578,7 +578,7 @@ __EF_MUL__
                 mstore(M_FINAL, rd_raw(add(cd, CD_FINAL_POLY))) // Montgomery form
             }
 
-            // ---------------------------------------------------------------- constraints
+            // --- Constraints ---
             // The table programs (seal_agg::evm::compile): 8-byte instructions
             // op | dst | a | b on the word array V. FOLD accumulates a·b. LIN dst, n is followed
             // by ceil(n/2) words of two terms (slot:16 | coefficient index:16); it accumulates
@@ -632,7 +632,7 @@ __EF_MUL__
                 }
             }
 
-            // ---------------------------------------------------------------- Merkle
+            // --- Merkle ---
             function h2(a, b) -> h {
                 mstore(0, a)
                 mstore(32, b)
@@ -793,7 +793,7 @@ __EF_MUL__
                 sp2 := sp
             }
 
-            // ---------------------------------------------------------------- drivers
+            // --- Drivers ---
             // Descriptor tables (u32, seal_agg::evm::sol): D_TAB per table
             // [log_n, g^-1, chunks, first chunk claim, first quotient matrix, program start, end, 0],
             // D_LK per lookup table [V slot, local claim, next claim, columns], D_QK/D_QS per
@@ -1061,9 +1061,9 @@ __EF_MUL__
                 sp2 := sp
             }
 
-            // ---------------------------------------------------------------- generated
+            // --- Generated ---
 __GEN_FUNCTIONS__
-            // ---------------------------------------------------------------- main
+            // --- Main ---
             {
                 let cd := proof.offset
                 let len := proof.length

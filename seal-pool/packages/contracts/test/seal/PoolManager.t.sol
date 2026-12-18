@@ -22,7 +22,7 @@ contract PoolManagerTest is AdapterBase {
         depositB(alice, 100e18);
     }
 
-    // ------------------------------------------------------------- listing
+    // --- Listing ---
 
     function test_constructor_rejects_zero_manager() public {
         vm.expectRevert(SealPool.ZeroManager.selector);
@@ -132,7 +132,7 @@ contract PoolManagerTest is AdapterBase {
         assertTrue(pool.registered(buyA));
     }
 
-    // ---------------------------------------------------------------- fee
+    // --- Fee policy ---
 
     function _feeOn(uint16 bps) internal {
         vm.prank(manager);

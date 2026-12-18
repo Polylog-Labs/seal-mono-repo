@@ -62,7 +62,7 @@ library TransactPV {
         uint256 expiry;
     }
 
-    // ---------------------------------------------------------------- decoding
+    // --- Decoding ---
 
     /// Check canonical field elements independently of the verifier before any tree insertion.
     function checkCanonical(uint256[N] calldata pv) internal pure {
@@ -129,7 +129,7 @@ library TransactPV {
         return pv[REFUND] != 0;
     }
 
-    // ---------------------------------------------------------------- encoding
+    // --- Encoding ---
 
     /// `h = keccak256(abi.encode(SCOPE_TAG, chainId, pool))`, `scope[i] = (h >> 30i) mod 2^30`,
     /// i < 5.
@@ -244,7 +244,7 @@ library TransactPV {
         pv[REFUND] = statement.refund ? 1 : 0;
     }
 
-    // ---------------------------------------------------------------- private
+    // --- Digest helpers ---
 
     function _digest(uint256[N] calldata pv, uint256 offset) private pure returns (bytes32 digest) {
         uint256 word;

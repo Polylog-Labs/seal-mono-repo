@@ -96,7 +96,7 @@ contract DomainsTest is SealPoolBase {
         assertLt(2 ** TransactPV.SHARE_LIMB_BITS, TransactPV.P);
     }
 
-    // ---------------------------------------------------------------- encodings
+    // --- Encoding ---
 
     /// `bytes32 ↔ 8 limbs` over the whole canonical range: limbs → word → limbs, and the word
     /// read from the public values is the word (docs/SPEC.md §0.3).

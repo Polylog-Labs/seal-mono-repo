@@ -192,7 +192,7 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
         emit ProtocolFeesClaimed(address(token), amount);
     }
 
-    // -------------------------------------------------------------------- Authorization
+    // --- Authorization ---
 
     function _authorizeFunding(
         MarginTypes.Action calldata action,
@@ -260,7 +260,7 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
         }
     }
 
-    // -------------------------------------------------------------------- Funding
+    // --- Funding ---
 
     function _open(MarginTypes.Action calldata action) private {
         IMarginAave aave = SealMarginAccount(IMPLEMENTATION).AAVE();
@@ -307,7 +307,7 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
         if (input.balanceOf(action.account) - accountBefore != action.margin) revert InexactTransfer();
     }
 
-    // -------------------------------------------------------------------- Settlement
+    // --- Settlement ---
 
     function _settleFees(MarginTypes.Action calldata action, IERC20 token, uint256 gross, uint256 fee) private {
         if (action.relayerFee > gross / MarginConstants.RELAYER_FEE_DIVISOR) revert InvalidRelayer();

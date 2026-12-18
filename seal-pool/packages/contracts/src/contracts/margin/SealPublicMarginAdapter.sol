@@ -282,7 +282,7 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
         emit ControllerRevisionAdvanced(controller, ++controllerRevision[controller]);
     }
 
-    // -------------------------------------------------------------------- Funding and exits
+    // --- Funding and exits ---
 
     /// @dev Funded actions pay no protocol fee. Refund only input received during this action.
     /// REPAY and LOOP use debt as input, so the adapter must also protect its collateral balance.
@@ -373,7 +373,7 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
         if (fee > maximum) revert RelayerFeeTooHigh(fee, maximum);
     }
 
-    // -------------------------------------------------------------------- Validation and authorization
+    // --- Validation and authorization ---
 
     function _validateBatchAction(
         MarginTypes.Action calldata action,
@@ -449,7 +449,7 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
                 && abi.decode(result, (bytes32)) == bytes32(IERC1271.isValidSignature.selector);
     }
 
-    // -------------------------------------------------------------------- Accounts and markets
+    // --- Accounts and markets ---
 
     /// @dev Both creation paths initialize the clone before announcing the position.
     /// The caller records the first market and emits events in the order specific to that path.

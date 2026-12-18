@@ -82,14 +82,14 @@ contract ConsolidateVerifierP100T is IConsolidateVerifier, ConsolidateP100TConst
         address data = DATA;
         address ood = OOD;
         assembly {
-            // ---------------------------------------------------------------- failures (shared fragment, templates/field.yul)
+            // --- Failures (shared fragment, templates/field.yul) ---
             function fail(code) {
                 mstore(0, shl(224, ERR_SELECTOR))
                 mstore(4, code)
                 revert(0, 36)
             }
 
-            // ---------------------------------------------------------------- bytes
+            // --- Bytes ---
             function bswap32(x) -> y {
                 y := or(or(shl(24, and(x, 0xff)), shl(8, and(x, 0xff00))), or(and(shr(8, x), 0xff00), shr(24, x)))
             }
@@ -113,7 +113,7 @@ contract ConsolidateVerifierP100T is IConsolidateVerifier, ConsolidateP100TConst
                 v := shr(224, mload(add(add(M_DATA, off), shl(2, i))))
             }
 
-            // ---------------------------------------------------------------- base field
+            // --- Base field ---
             function finv(x) -> y {
                 if iszero(x) { fail(10) }
                 y := 1
@@ -125,7 +125,7 @@ contract ConsolidateVerifierP100T is IConsolidateVerifier, ConsolidateP100TConst
                 }
             }
 
-            // ---------------------------------------------------------------- extension field
+            // --- Extension field ---
             // Lane masks/constants (51-bit lanes at 0, 51, 102, 153, 204).
             // L1  = 1 in every lane;  PL = P in every lane;  K32 = 2^32 - P in every lane.
             function ef_red(s) -> r {
@@ -235,7 +235,7 @@ contract ConsolidateVerifierP100T is IConsolidateVerifier, ConsolidateP100TConst
                 let n := and(ef_mul(a, r), 0x7ffffffffffff)
                 r := ef_mulb(r, finv(n))
             }
-            // ---------------------------------------------------------------- calldata decoding
+            // --- Calldata decoding ---
             // Montgomery little-endian extension element at calldata o -> canonical packed.
             function rd_ef(o) -> e {
                 let w := bswapw(calldataload(o))
@@ -410,7 +410,7 @@ contract ConsolidateVerifierP100T is IConsolidateVerifier, ConsolidateP100TConst
                 r := or(r, shl(153, mod(and(B, 0x1fffffffffffffffffffff), P)))
                 r := or(r, shl(204, mod(shr(85, B), P)))
             }
-            // ---------------------------------------------------------------- transcript
+            // --- Transcript ---
             function t_obs_cd(o, n) {
                 let l := mload(M_TL)
                 calldatacopy(add(M_TB, l), o, n)
@@ -459,7 +459,7 @@ contract ConsolidateVerifierP100T is IConsolidateVerifier, ConsolidateP100TConst
                 e := or(e, shl(204, t_f()))
             }
 
-            // ---------------------------------------------------------------- unrolled dot products
+            // --- Unrolled dot products ---
             // Σ_t v_t·w_t over the random-batch values of a query (generated, unrolled).
             function dot_other(o, A0, B0) -> A, B {
                 A := A0
@@ -1425,7 +1425,7 @@ contract ConsolidateVerifierP100T is IConsolidateVerifier, ConsolidateP100TConst
                 A := add(A, mul(v, mload(0x60e0)))
                 B := add(B, mul(v, mload(0x6100)))
             }
-            // ---------------------------------------------------------------- stages
+            // --- Stages ---
             // The constraint stage, called right after α_pcs is drawn: its input is assembled in
             // place behind the claimed openings, which still sit in the transcript buffer.
             function ood_check(pvp, o, stageAddr) {
@@ -1924,7 +1924,7 @@ contract ConsolidateVerifierP100T is IConsolidateVerifier, ConsolidateP100TConst
                 if iszero(and(eq(end, add(M_LIST, 64)), and(iszero(mload(M_LIST)), eq(mload(add(M_LIST, 32)), root)))) { fail(8) }
                 sp2 := sp
             }
-            // ---------------------------------------------------------------- main
+            // --- Main ---
             {
                 let cd := proof.offset
                 let len := proof.length

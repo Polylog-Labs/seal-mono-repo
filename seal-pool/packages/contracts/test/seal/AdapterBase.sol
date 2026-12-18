@@ -88,7 +88,7 @@ abstract contract AdapterBase is SealPoolBase {
         orders[1] = secondOrder;
     }
 
-    // ------------------------------------------------------------------- RFQ
+    // --- RFQ ---
 
     /// Bind the counterparty's payment in output zero to the trade hash.
     function legOf(bytes32 note, RfqAdapter.Terms memory trade, uint256 id, uint256 fee, address feeRecipient)

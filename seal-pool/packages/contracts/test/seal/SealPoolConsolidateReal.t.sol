@@ -81,7 +81,7 @@ contract SealPoolConsolidateRealTest is Test {
         assertEq(pool.currentRoot(), vm.parseJsonBytes32(json, ".root0"), "root after deposits");
     }
 
-    // ---------------------------------------------------------------- fixture
+    // --- Fixture ---
 
     function consolidateCall() internal view returns (bytes memory) {
         uint256[] memory a = vm.parseJsonUintArray(json, ".consolidate.pv");
@@ -130,7 +130,7 @@ contract SealPoolConsolidateRealTest is Test {
         return vm.parseJsonBytes32(json, string.concat(".", name, ".nf[", vm.toString(i), "]"));
     }
 
-    // ---------------------------------------------------------------- gas
+    // --- Gas measurements ---
 
     /// `max(21000 + 4·tokens + exec, 21000 + 10·tokens)`.
     function txGas(bytes memory cdata, uint256 exec) internal pure returns (uint256) {
@@ -185,7 +185,7 @@ contract SealPoolConsolidateRealTest is Test {
         return run("consolidate (relayed, 3 notes + 5 dummies -> 1)", relayer, consolidateCall());
     }
 
-    // ---------------------------------------------------------------- flows
+    // --- Settlement flows ---
 
     function test_consolidate_then_withdraw_merged_note() public {
         uint256 leaves = pool.nextIndex();

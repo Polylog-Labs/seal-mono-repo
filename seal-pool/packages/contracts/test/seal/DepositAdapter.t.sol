@@ -45,7 +45,7 @@ contract DepositAdapterTest is SealPoolBase {
         permitToken.mint(owner, 100 * AMOUNT);
     }
 
-    // ------------------------------------------------------------------ helpers
+    // --- Helpers ---
 
     function buildRequest(uint256 mode) internal returns (DepositRequest memory request) {
         request.owner = owner;
@@ -99,7 +99,7 @@ contract DepositAdapterTest is SealPoolBase {
         adapter.deposit(request, FEE, signature, permit);
     }
 
-    // ------------------------------------------------------------------ success
+    // --- Success ---
 
     function test_permitPath() public {
         DepositRequest memory request = buildRequest(0);
@@ -173,7 +173,7 @@ contract DepositAdapterTest is SealPoolBase {
         expectRevertSubmit(request, signature, DepositAdapter.InvalidNonce.selector);
     }
 
-    // ------------------------------------------------------------------ rejections
+    // --- Rejections ---
 
     function test_wrongSigner() public {
         DepositRequest memory request = buildRequest(0);
@@ -346,7 +346,7 @@ contract DepositAdapterTest is SealPoolBase {
         expectRevertSubmit(request, signRequest(request), SealPool.ZeroPrecommitment.selector);
     }
 
-    // ------------------------------------------------------------------ gas
+    // --- Gas measurements ---
 
     /// Adapter + pool execution of a warm sponsored deposit (idle position, tree non-empty),
     /// permit and approval paths, against a plain warm `SealPool.deposit` (mean of 8 runs:
@@ -389,7 +389,7 @@ contract DepositAdapterTest is SealPoolBase {
         console.log("plain SealPool.deposit idle (exec gas)", sum[2] / runs);
     }
 
-    // ------------------------------------------------------------------ util
+    // --- Assertions and decoding ---
 
     function _assertClean() internal view {
         assertEq(permitToken.balanceOf(address(adapter)), 0, "residual balance");

@@ -244,7 +244,7 @@ contract IntentAdapter {
         if (refund != 0) _pay(address(0), msg.sender, refund);
     }
 
-    // -------------------------------------------------------------------- Fees
+    // --- Fees ---
 
     /// @notice Replace a pending change. Only increases require a delay.
     /// @dev Only the pool manager may set fees. The lock fixes the fee throughout each fill.
@@ -283,7 +283,7 @@ contract IntentAdapter {
         emit FeesClaimed(token, amount);
     }
 
-    // -------------------------------------------------------------------- Admission
+    // --- Admission ---
 
     /// Admission and execution apply the same sale checks. During a fill, the pool checks
     /// the remaining spend conditions in transactForAction.
@@ -332,7 +332,7 @@ contract IntentAdapter {
         }
     }
 
-    // -------------------------------------------------------------------- Fills
+    // --- Fills ---
 
     function _openFill(Intent calldata intent) private returns (IntentFill memory fillInfo) {
         IntentTerms calldata terms = intent.terms;

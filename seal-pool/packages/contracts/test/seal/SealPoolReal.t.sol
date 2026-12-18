@@ -125,7 +125,7 @@ contract SealPoolRealTest is Test {
         assertEq(pool.currentRoot(), vm.parseJsonBytes32(json, ".root0"), "root after deposits");
     }
 
-    // ---------------------------------------------------------------- fixture
+    // --- Fixture ---
 
     function step(string memory name) internal view returns (Step memory transaction) {
         string memory k = string.concat(".", name, ".");
@@ -210,7 +210,7 @@ contract SealPoolRealTest is Test {
         trade.nonce = vm.parseJsonBytes32(json, ".rfqMaker.nonce");
     }
 
-    // ---------------------------------------------------------------- gas
+    // --- Gas measurements ---
 
     /// `max(21000 + 4·tokens + exec, 21000 + 10·tokens)`.
     function txGas(bytes memory cdata, uint256 exec) internal pure returns (uint256) {
@@ -267,7 +267,7 @@ contract SealPoolRealTest is Test {
         console.log("    tx gas", total);
     }
 
-    // ---------------------------------------------------------------- flows
+    // --- Settlement flows ---
 
     function doTransfer() internal returns (uint256) {
         pool.commitRoot();

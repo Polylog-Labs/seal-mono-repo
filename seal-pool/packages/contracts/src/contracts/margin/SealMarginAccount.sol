@@ -334,7 +334,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         executing = false;
     }
 
-    // -------------------------------------------------------------------- Callbacks
+    // --- Callbacks ---
 
     /// @notice Stake LOOP margin and borrowed WETH, then supply the minted wstETH.
     /// @dev Aave opens variable debt after this callback. No premium or repayment is due here.
@@ -407,7 +407,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         swapInput.safeTransfer(msg.sender, amountIn);
     }
 
-    // -------------------------------------------------------------------- Authorization
+    // --- Authorization ---
 
     function _checkAdapter() private view {
         if (msg.sender != ADAPTER) revert Unauthorized();
@@ -444,7 +444,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         pendingAssets = pendingAssetsOf[action.collateral];
     }
 
-    // -------------------------------------------------------------------- Position operations
+    // --- Position operations ---
 
     /// @dev Only REDUCE requires an open position. Closed accounts may hold residual collateral.
     function _validatePositionStatus(MarginTypes.Operation operation) private view {
@@ -553,7 +553,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         withdrawnCollateral = AAVE.withdraw(address(collateral), _closeWithdrawal(requested), address(this));
     }
 
-    // -------------------------------------------------------------------- Proceeds and balances
+    // --- Proceeds and balances ---
 
     /// @dev CLOSE already charged the fee. Clear the ledger before transferring the pending balance.
     function _withdrawPending(MarginTypes.Action calldata action) private returns (uint256 released) {
@@ -607,7 +607,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         collateral.safeTransfer(ADAPTER, action.relayerFee + protocolFee);
     }
 
-    // -------------------------------------------------------------------- Account constraints
+    // --- Account constraints ---
 
     /// @dev Purpose survives closure so staked loop collateral can never back a trading position.
     function _checkPurpose(MarginTypes.Action calldata action) private {
@@ -662,7 +662,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         status = pendingAssetCount != 0 ? Status.PENDING_SHIELD : Status.CLOSED;
     }
 
-    // -------------------------------------------------------------------- Loans and staking
+    // --- Loans and staking ---
 
     function _flash(
         MarginTypes.Action calldata action,
@@ -806,7 +806,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         collateral.forceApprove(address(AAVE), 0);
     }
 
-    // -------------------------------------------------------------------- Swaps
+    // --- Swaps ---
 
     /// @dev An UNLOOP callback uses the output immediately for Aave repayment. Only an
     /// ordinary swap must increase the output balance by the exact requested amount.

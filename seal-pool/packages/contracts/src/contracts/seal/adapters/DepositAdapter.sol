@@ -248,7 +248,7 @@ contract DepositAdapter {
         if (received != fee) revert InexactFee(received);
     }
 
-    // -------------------------------------------------------------------- Signatures
+    // --- Signatures ---
 
     function _domainSeparator() private view returns (bytes32) {
         bytes memory encoded = abi.encode(DOMAIN_TYPEHASH, NAME_HASH, VERSION_HASH, block.chainid, address(this));

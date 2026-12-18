@@ -115,7 +115,7 @@ contract SealDepositAddressTest is SealPoolBase {
         rescueRequest = Rescue({ token: asset, to: to, fee: fee, nonce: n, deadline: block.timestamp + 1 hours });
     }
 
-    // ------------------------------------------------------------------ address
+    // --- Address ---
 
     /// CREATE2 over the 45-byte proxy with `abi.encode(terms)` appended, salt 0, the factory.
     function test_address_known_from_formula() public {
@@ -239,7 +239,7 @@ contract SealDepositAddressTest is SealPoolBase {
         new SealDepositAddressFactory(SealPool(payable(address(0xdead))));
     }
 
-    // ------------------------------------------------------------------ sweeps
+    // --- Sweeps ---
 
     function test_exchange_withdrawal_becomes_the_note_minus_the_fee() public {
         DepositTerms memory depositTerms = termsOf(address(token), 0);
@@ -416,7 +416,7 @@ contract SealDepositAddressTest is SealPoolBase {
         assertFalse(success);
     }
 
-    // ------------------------------------------------------------------ rescue
+    // --- Rescue ---
 
     function test_rescuer_moves_a_mistaken_token_and_the_submitter_is_paid() public {
         DepositTerms memory depositTerms = termsOf(address(token), 0);
@@ -594,7 +594,7 @@ contract SealDepositAddressTest is SealPoolBase {
         return abi.encodePacked(r, s, v);
     }
 
-    // ------------------------------------------------------------------ gas
+    // --- Gas measurements ---
 
     /// First sweep (deploys the address) and a later one, ERC-20 idle and Aave, ETH idle; and a
     /// rescue. Mock Aave; warm pool positions and factory; each address is new (cold). Mean of 8

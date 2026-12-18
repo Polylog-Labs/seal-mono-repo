@@ -77,14 +77,14 @@ contract RootVerifierTransact16P100 {
         address data1 = DATA1;
         address data2 = DATA2;
         assembly {
-            // ---------------------------------------------------------------- failures
+            // --- Failures ---
             function fail(code) {
                 mstore(0, shl(224, ERR_SELECTOR))
                 mstore(4, code)
                 revert(0, 36)
             }
 
-            // ---------------------------------------------------------------- bytes
+            // --- Bytes ---
             function bswap32(x) -> y {
                 y := or(or(shl(24, and(x, 0xff)), shl(8, and(x, 0xff00))), or(and(shr(8, x), 0xff00), shr(24, x)))
             }
@@ -112,7 +112,7 @@ contract RootVerifierTransact16P100 {
                 p := add(M_DIG, shl(5, add(mul(slot, NUM_QUERIES), q)))
             }
 
-            // ---------------------------------------------------------------- base field
+            // --- Base field ---
             function finv(x) -> y {
                 if iszero(x) { fail(10) }
                 y := 1
@@ -142,7 +142,7 @@ contract RootVerifierTransact16P100 {
                 v := mulmod(mulmod(tab(D_GI0, and(n, 0xff)), tab(D_GI1, and(shr(8, n), 0xff)), P), tab(D_GI2, shr(16, n)), P)
             }
 
-            // ---------------------------------------------------------------- extension field
+            // --- Extension field ---
             function ef_red(s) -> r {
                 let m := and(shr(32, add(s, EF_K32)), EF_L1)
                 r := sub(s, mul(m, P))
@@ -268,7 +268,7 @@ contract RootVerifierTransact16P100 {
                 }
             }
 
-            // ---------------------------------------------------------------- lazy wide forms
+            // --- Lazy wide forms ---
             // Lazy accumulators of Montgomery words -> canonical packed EF (× R^{-1}).
             function lazy_to_ef(A, B) -> e {
                 e := mulmod(and(A, 0x1fffffffffffffffffffff), RINV, P)
@@ -409,7 +409,7 @@ contract RootVerifierTransact16P100 {
                 }
             }
 
-            // ---------------------------------------------------------------- FRI folding
+            // --- FRI folding ---
             // One radix-2 step (times 2): (a + b) + β·(a - b)·u for the pair (a at x, b at -x),
             // u = 1/x, β given wide at wp; a and b packed canonical.
             function fold2(a, b, u, wp) -> r {
@@ -513,7 +513,7 @@ contract RootVerifierTransact16P100 {
                 r := or(r, shl(204, mulmod(shr(204, e), R_MONTY, P)))
             }
 
-            // ---------------------------------------------------------------- transcript
+            // --- Transcript ---
             function t_obs_cd(o, n) {
                 let l := mload(M_TL)
                 calldatacopy(add(M_TB, l), o, n)
@@ -634,7 +634,7 @@ contract RootVerifierTransact16P100 {
                 mstore(M_FINAL, rd_raw(add(cd, CD_FINAL_POLY))) // Montgomery form
             }
 
-            // ---------------------------------------------------------------- constraints
+            // --- Constraints ---
             // The table programs (seal_agg::evm::compile): 8-byte instructions
             // op | dst | a | b on the word array V. FOLD accumulates a·b. LIN dst, n is followed
             // by ceil(n/2) words of two terms (slot:16 | coefficient index:16); it accumulates
@@ -688,7 +688,7 @@ contract RootVerifierTransact16P100 {
                 }
             }
 
-            // ---------------------------------------------------------------- Merkle
+            // --- Merkle ---
             function h2(a, b) -> h {
                 mstore(0, a)
                 mstore(32, b)
@@ -849,7 +849,7 @@ contract RootVerifierTransact16P100 {
                 sp2 := sp
             }
 
-            // ---------------------------------------------------------------- drivers
+            // --- Drivers ---
             // Descriptor tables (u32, seal_agg::evm::sol): D_TAB per table
             // [log_n, g^-1, chunks, first chunk claim, first quotient matrix, program start, end, 0],
             // D_LK per lookup table [V slot, local claim, next claim, columns], D_QK/D_QS per
@@ -1117,7 +1117,7 @@ contract RootVerifierTransact16P100 {
                 sp2 := sp
             }
 
-            // ---------------------------------------------------------------- generated
+            // --- Generated ---
             function inject(h, end) {
                 switch h
                 case 22 { inject_tree(end, 64, 1) inject_tree(end, 96, 7) inject_tree(end, 128, 13) inject_tree(end, 160, 19) }
@@ -1127,7 +1127,7 @@ contract RootVerifierTransact16P100 {
                 case 8 { inject_tree(end, 64, 5) inject_tree(end, 96, 11) inject_tree(end, 128, 17) inject_tree(end, 160, 23) }
                 default { }
             }
-            // ---------------------------------------------------------------- main
+            // --- Main ---
             {
                 let cd := proof.offset
                 let len := proof.length

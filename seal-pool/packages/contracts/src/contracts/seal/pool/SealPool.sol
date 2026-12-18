@@ -290,7 +290,7 @@ contract SealPool {
         rootTime[Poseidon1Zeros.zero(TREE_DEPTH)] = block.timestamp;
     }
 
-    // -------------------------------------------------------------------- Positions
+    // --- Positions ---
 
     /// @notice Permanently list a position for deposits. Only the pool manager may list.
     /// @dev An idle aToken would count the same balance as its underlying Aave position.
@@ -327,7 +327,7 @@ contract SealPool {
         return Position.encode(token, mode);
     }
 
-    // -------------------------------------------------------------------- Deposits
+    // --- Deposits ---
 
     /// @notice Deposit ETH (token zero) or exact-transfer ERC-20s into a registered position.
     /// @dev Idle shares equal the deposited amount. Aave shares use the pre-supply exchange rate.
@@ -408,7 +408,7 @@ contract SealPool {
         if (IERC20Min(token).balanceOf(address(this)) - balanceBefore != amount) revert InexactTransfer();
     }
 
-    // -------------------------------------------------------------------- Commitment tree
+    // --- Commitment tree ---
 
     /// @notice Whether the pool has recorded a root for proof verification.
     function knownRoot(bytes32 root) public view returns (bool) {
@@ -464,7 +464,7 @@ contract SealPool {
         }
     }
 
-    // -------------------------------------------------------------------- Individual spends
+    // --- Individual spends ---
 
     /// @notice Spend two notes, append payment, change and fee notes, and pay any public output.
     /// @dev A zero relayer directs the public fee to the submitter. Refunds require a root
@@ -538,7 +538,7 @@ contract SealPool {
         if (rootTime[root] == 0 && root != commitRoot()) revert UnknownRoot();
     }
 
-    // -------------------------------------------------------------------- Shared spend accounting
+    // --- Shared spend accounting ---
 
     function _readNullifiers(uint256[76] calldata values) private pure returns (bytes32, bytes32) {
         return (TransactPV.nullifier(values, 0), TransactPV.nullifier(values, 1));
@@ -567,7 +567,7 @@ contract SealPool {
         emit Transact(spend.firstNullifier, spend.secondNullifier, payment, change, feeNote, firstIndex, memoHash, hint);
     }
 
-    // -------------------------------------------------------------------- Consolidation
+    // --- Consolidation ---
 
     /// @notice Merge up to eight notes of one owner and position into a single private note.
     /// @dev Real and dummy inputs consume nullifiers identically to hide the input count.
@@ -616,7 +616,7 @@ contract SealPool {
         }
     }
 
-    // -------------------------------------------------------------------- Batch settlement
+    // --- Batch settlement ---
 
     /// @notice Settle up to 16 rows authenticated by the batch verifier, in statement order.
     /// @dev Invalid calldata reverts the batch. State conflicts and failed Aave redemptions
@@ -782,7 +782,7 @@ contract SealPool {
         if (!success) revert TokenCallFailed();
     }
 
-    // -------------------------------------------------------------------- Payouts
+    // --- Payouts ---
 
     function _checkedSupply(uint256 id, uint256 shares) private view returns (uint256 supply) {
         supply = totalShares[id];
@@ -912,7 +912,7 @@ contract SealPool {
         emit Claimed(msg.sender, amount);
     }
 
-    // -------------------------------------------------------------------- Views
+    // --- Views ---
 
     /// @notice Context limbs for a consolidation proof (SPEC §6.2).
     function consolidateCtx(
@@ -984,7 +984,7 @@ contract SealPool {
         return _noteCommitment(id, shares, pre);
     }
 
-    // -------------------------------------------------------------------- Hashing
+    // --- Hashing ---
 
     /// The first Poseidon block binds the owner and asset. The second binds the shares.
     /// The precommitment is canonical and the share count fits in 128 bits (SPEC §1.4).
