@@ -668,6 +668,7 @@
   "Authorize limit order": "Авторизовать лимитный ордер",
   "Auto-lock": "Автоблокировка",
   "Auto-save to a folder": "Автосохранение в папку",
+  "Automatic ({language})": "Автоматически ({language})",
   "Automatic backup": "Автоматическая резервная копия",
   "Automatic backup is on. The first copy is on its way.": "Автоматические резервные копии включены. Первая копия уже создаётся.",
   "Automatic delivery will retry in the background.": "Автоматическая доставка повторится в фоне.",

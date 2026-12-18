@@ -8,35 +8,16 @@ for (const width of [1440, 390, 320]) {
     await page.setViewportSize({ width, height: 1000 });
     await serveSwapQuotes(page);
     await page.goto("/sandbox?network=ethereum#swap");
-    await expect(
-      page.locator(".network-tag .network-logo-sandbox"),
-    ).toHaveCount(0);
     const ticket = page.locator(".swap-page-ticket");
     // Each side of the ticket says where it is paid and received.
     await expect(ticket.getByTitle("Pay on Sandbox")).toHaveText("Sell");
     await expect(ticket.getByTitle("Receive on Sandbox")).toHaveText("Buy");
-    // The top bar names the sandbox; on phones (where its bottom bar holds the
-    // pages) it has no room for the yellow mode pill as well, and at 320px the
-    // network button itself folds into the bar's menu (nav-fit.ts).
+    // Even on small phones the network remains available in the header.
     const banner = page.getByRole("banner");
-    if (width > 320)
-      await expect(
-        banner.getByRole("button", { name: "Network: Sandbox", exact: true }),
-      ).toBeVisible();
-    else {
-      await banner
-        .getByRole("button", { name: "Quick settings", exact: true })
-        .click();
-      await expect(
-        page.getByRole("button", { name: "Network: Sandbox", exact: true }),
-      ).toBeVisible();
-      await page.keyboard.press("Escape");
-    }
-    if (width > 760)
-      await expect(page.locator(".environment-mode-pill")).toHaveCSS(
-        "background-color",
-        "rgb(254, 240, 138)",
-      );
+    await expect(
+      banner.getByRole("button", { name: "Network: Sandbox", exact: true }),
+    ).toBeInViewport({ ratio: 1 });
+    await expect(banner.locator(".network-logo-sandbox")).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     const review = ticket.getByRole("button", {
       name: "Review swap",
@@ -76,7 +57,10 @@ for (const width of [1440, 390, 320]) {
       dialog.getByRole("button", { name: "Confirm demo swap", exact: true }),
     ).toBeEnabled();
     await dialog
-      .getByRole("button", { name: "Close dialog", exact: true })
+      .getByRole("button", {
+        name: width <= 760 ? "Back" : "Close dialog",
+        exact: true,
+      })
       .click();
     await expect(dialog).toHaveCount(0);
     await ticket

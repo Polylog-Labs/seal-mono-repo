@@ -8,11 +8,24 @@ import {
   type Locale,
 } from "../../shared/i18n/core";
 
-/**
- * The language of this browser: English unless the person chose another one. It is kept beside
- * the theme, never in the account file. `?lang=` on arrival (from the landing page) sets it.
- */
+/** A manual choice lives beside the theme, never in the account file. */
 export const LANGUAGE_KEY = "seal:language";
+type LanguagePreference = Locale | "system";
+let preference: LanguagePreference = "system";
+declare global {
+  interface Window {
+    __SEAL_IOS_LANGUAGE__?: string;
+  }
+}
+
+/** iOS matches the device or per-app language to the bundle before the wallet starts. */
+export function systemLanguage(): Locale {
+  const match =
+    import.meta.env.VITE_SHELL === "app" && window.__SEAL_IOS_LANGUAGE__;
+  if (match === "zh-Hans") return "zh-CN";
+  return isLocale(match) ? match : "en";
+}
+
 // Each catalog is its own chunk: only the chosen language is downloaded.
 const catalogs = import.meta.glob<{ default: Catalog }>(
   "../../shared/i18n/locales/*/*.json",
@@ -37,23 +50,29 @@ export function startingLanguage(): Locale {
   }
   try {
     const saved = localStorage.getItem(LANGUAGE_KEY);
-    if (isLocale(saved)) return saved;
+    if (isLocale(saved)) {
+      preference = saved;
+      return saved;
+    }
   } catch {
     /* Storage may be disabled in a private browser. */
   }
-  return "en";
+  preference = "system";
+  return systemLanguage();
 }
 
-function save(locale: Locale) {
+function save(choice: LanguagePreference) {
+  preference = choice;
   try {
-    localStorage.setItem(LANGUAGE_KEY, locale);
+    if (choice === "system") localStorage.removeItem(LANGUAGE_KEY);
+    else localStorage.setItem(LANGUAGE_KEY, choice);
   } catch {
     /* The language still works for this session. */
   }
 }
 
 /** Loads and shows `locale`. A catalog that fails to load leaves the language as it is. */
-export async function showLanguage(locale: Locale) {
+export async function showLanguage(locale: Locale, onLoaded?: () => void) {
   const turn = ++asked;
   const parts = await Promise.all(
     Object.entries(catalogs)
@@ -62,14 +81,19 @@ export async function showLanguage(locale: Locale) {
   );
   // A later choice made while this one loaded wins.
   if (turn !== asked) return;
+  onLoaded?.();
   activate(locale, Object.assign({}, ...parts.map((part) => part.default)));
   document.documentElement.lang = locale;
 }
 
-export async function chooseLanguage(locale: Locale) {
-  save(locale);
-  await showLanguage(locale);
+export function chooseLanguage(choice: LanguagePreference) {
+  return showLanguage(choice === "system" ? systemLanguage() : choice, () =>
+    save(choice),
+  );
 }
+
+export const useLanguagePreference = () =>
+  useSyncExternalStore(onLocale, () => preference);
 
 /** Re-renders with the language; returns it. */
 export const useLocale = () =>
@@ -78,7 +102,11 @@ export const useLocale = () =>
 /** Another tab's choice applies here too. */
 export function followLanguage() {
   window.addEventListener("storage", (event) => {
-    if (event.key === LANGUAGE_KEY && isLocale(event.newValue))
-      void showLanguage(event.newValue).catch(() => {});
+    if (event.key !== LANGUAGE_KEY) return;
+    const choice = event.newValue ?? "system";
+    if (choice !== "system" && !isLocale(choice)) return;
+    void showLanguage(choice === "system" ? systemLanguage() : choice, () => {
+      preference = choice;
+    }).catch(() => {});
   });
 }

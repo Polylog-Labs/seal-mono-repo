@@ -232,7 +232,7 @@ test("network picker only offers usable destinations and can return from the dem
   await shot(page, info.project.name + "-Demo");
   await expect(network("Sandbox")).not.toHaveAttribute("aria-controls");
   await network("Sandbox").click();
-  await expect(network("Sandbox")).toHaveAttribute(
+  await expect(page.locator(".network-tag")).toHaveAttribute(
     "aria-controls",
     "network-menu",
   );
@@ -240,11 +240,119 @@ test("network picker only offers usable destinations and can return from the dem
   await expect(options).toHaveCount(2);
   await expect(options.first()).toContainText("Sandbox");
   await expect(options.last()).toContainText("Sepolia");
+  await expect(options.first()).toHaveAttribute("aria-checked", "true");
+  await expect(options.last()).toHaveAttribute("aria-checked", "false");
   await shot(page, info.project.name + "-Networks");
+  if (info.project.name !== "macOS") {
+    const picker = page.getByRole("dialog", { name: "Network", exact: true });
+    await expect(picker).toBeVisible();
+    await expect(network("Sandbox")).toBeHidden();
+    await picker.getByRole("button", { name: "Back" }).click();
+    await expect(balance).toBeVisible();
+    await network("Sandbox").click();
+    await expect(options.first()).toHaveAttribute("aria-checked", "true");
+  }
   await options.last().click();
   await expect(network("Sepolia")).toHaveCount(0);
   await expect(accountSignup(page)).toBeVisible();
   await expect(page.getByText(/\$31,415/)).toHaveCount(0);
+});
+
+test("the phone gear and network open pages with Back to Overview @phone", async ({
+  page,
+}, info) => {
+  await installPool(page, mock);
+  await page.getByRole("button", { name: "Try sandbox mode" }).click();
+  const banner = page.getByRole("banner");
+  const gear = banner.getByRole("button", { name: "Settings", exact: true });
+  const network = banner.getByRole("button", { name: "Network: Sandbox" });
+  const back = page.getByRole("button", { name: "Back", exact: true });
+  const balance = page.getByTestId("private-balance");
+  const language = page.getByRole("combobox", { name: "Language" });
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(balance).toBeVisible();
+    await expect(network).toBeInViewport({ ratio: 1 });
+    if (width >= 360)
+      await expect(network.locator(".network-name")).toBeVisible();
+    await gear.click();
+    await expect(page.locator(".nav-menu-panel")).toBeHidden();
+    await expect(language).toBeInViewport({ ratio: 1 });
+    await expect(language).toHaveValue(
+      info.project.name === "iPhone" ? "system" : "en",
+    );
+    await shot(page, info.project.name + "-PhoneSettings-" + width);
+    await banner.getByRole("button", { name: /^Notifications/ }).click();
+    const notifications = page.getByRole("dialog", { name: "Notifications" });
+    await expect(notifications).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await back.click();
+    await expect(balance).toBeVisible();
+    await navigateMobile(page, "Activity");
+    await expect(page.locator(".topnav-title")).toHaveText("Activity");
+    await network.click();
+    await expect(
+      page.getByRole("menuitemradio", { checked: true }),
+    ).toContainText("Demo funds");
+    await expect(back).toBeInViewport({ ratio: 1 });
+    await back.click();
+    await expect(balance).toBeVisible();
+    await expect(network).toBeVisible();
+  }
+});
+
+test("Automatic follows the iPhone language until a manual choice, including across launches @ios", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.__SEAL_IOS_LANGUAGE__ =
+      sessionStorage.getItem("test-locale") ?? "es";
+  });
+  await installPool(page, mock);
+  const html = page.locator("html");
+  const picker = page.locator(".settings-language select");
+  const saved = () =>
+    page.evaluate(() => localStorage.getItem("seal:language"));
+  await expect(html).toHaveAttribute("lang", "es");
+  await page.getByRole("button", { name: "Probar el modo sandbox" }).click();
+  await page
+    .getByRole("banner")
+    .getByRole("button", { name: "Ajustes", exact: true })
+    .click();
+  await expect(picker).toHaveValue("system");
+  await expect(picker.locator("option:checked")).toHaveText(
+    "Automático (Español)",
+  );
+  expect(await saved()).toBeNull();
+  // Explicitly selecting the same language must still change the preference.
+  await picker.selectOption("es");
+  await expect(picker).toHaveValue("es");
+  expect(await saved()).toBe("es");
+  await page.evaluate(() => sessionStorage.setItem("test-locale", "zh-Hans"));
+  await page.reload();
+  await expect(html).toHaveAttribute("lang", "es");
+  await expect(picker).toHaveValue("es");
+  await picker.selectOption("system");
+  await expect(html).toHaveAttribute("lang", "zh-CN");
+  expect(await saved()).toBeNull();
+  await page.evaluate(() => sessionStorage.setItem("test-locale", "pt-BR"));
+  await page.reload();
+  await expect(html).toHaveAttribute("lang", "pt-BR");
+  await expect(picker).toHaveValue("system");
+  await page.evaluate(() =>
+    sessionStorage.setItem("test-locale", "unsupported"),
+  );
+  await page.reload();
+  await expect(picker).toHaveValue("system");
+  await expect(html).toHaveAttribute("lang", "en");
+  // A failed download must leave both the displayed language and saved choice intact.
+  await page.route("**/i18n/locales/tr/**", (route) => route.abort());
+  await picker.selectOption("tr");
+  await expect(
+    page.getByText("Couldn’t load that language. Try again."),
+  ).toBeVisible();
+  await expect(picker).toHaveValue("system");
+  expect(await saved()).toBeNull();
 });
 
 function pullGesture(card: Locator) {
@@ -718,6 +826,23 @@ test("Settings switches between a funded account and the separate sandbox", asyn
   expect(live).toEqual(
     mac ? [] : ["Deposit", "Swap", "Send", "Receive", "Withdraw"],
   );
+  if (!mac) {
+    const banner = page.getByRole("banner");
+    const network = banner.getByRole("button", { name: "Network: Sepolia" });
+    await expect(network.locator(".network-name")).toBeVisible();
+    await network.click();
+    await expect(
+      page.getByRole("menuitemradio", { checked: true }),
+    ).toContainText("Sepolia");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(amount).toContainText("$25.00");
+    await banner.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(
+      page.getByRole("combobox", { name: "Language" }),
+    ).toBeVisible();
+    await banner.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(amount).toContainText("$25.00");
+  }
   await go("Settings");
   const start = page.getByRole("button", { name: "Try sandbox", exact: true });
   await expect(start).toHaveAccessibleDescription(/demo funds/);

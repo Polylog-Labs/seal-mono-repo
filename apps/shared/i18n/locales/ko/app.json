@@ -548,6 +548,7 @@
   "Authorize limit order": "지정가 주문 승인",
   "Auto-lock": "자동 잠금",
   "Auto-save to a folder": "폴더에 자동 저장",
+  "Automatic ({language})": "자동 ({language})",
   "Automatic backup": "자동 백업",
   "Automatic backup is on. The first copy is on its way.": "자동 백업이 켜졌어요. 첫 번째 사본을 보내고 있어요.",
   "Automatic delivery will retry in the background.": "자동 전달은 백그라운드에서 다시 시도돼요.",

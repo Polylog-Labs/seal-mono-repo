@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { ChevronLeft } from "lucide-react";
+import { ChevronLeft, Settings } from "lucide-react";
+import { usePhonePage } from "../../../shared/use-phone-layout";
 import { say, t } from "../../../shared/i18n/core";
 import { NetworkMenu } from "../NetworkMenu";
 import { backFromPanel } from "../modal-state";
@@ -40,6 +41,8 @@ export function AppToolbar({
     onNavigateIntent,
     fit,
   } = nav;
+  const phonePage = usePhonePage();
+  const inSettings = phonePage && destination === "settings";
   return (
     <header
       className="topbar topnav"
@@ -48,16 +51,18 @@ export function AppToolbar({
         asset ? "asset" : destination === "overview" ? undefined : destination
       }
     >
-      {asset ? (
+      {asset || inSettings ? (
         <button
           className={sidebar ? "icon-button asset-back" : "brand asset-back"}
           type="button"
           aria-label={t("Back")}
           onClick={() => {
-            if (!backFromPanel()) asset.back();
+            if (backFromPanel()) return;
+            if (asset) asset.back();
+            else navigate("overview");
           }}
         >
-          <ChevronLeft size={24} aria-hidden="true" />
+          <ChevronLeft size={inSettings ? 26 : 24} aria-hidden="true" />
         </button>
       ) : (
         !sidebar && <AppBrand navigate={navigate} celebration={celebration} />
@@ -71,42 +76,65 @@ export function AppToolbar({
                 <NavigationButton key={item.page} item={item} nav={nav} />
               ))}
           </nav>
-          {(more.length > 0 || !fit.value.language) && (
-            <NavMenu
-              labelled={!fit.mobile}
-              pages={more}
-              links={
-                fit.mobile || appShell
-                  ? undefined
-                  : [{ label: t("Docs"), href: DOCS }]
-              }
-              page={destination}
-              incoming={incoming}
-              navigate={navigate}
-              onNavigateIntent={onNavigateIntent}
-              tools={
-                fit.value.tools > 0 && settings
-                  ? [
-                      {
-                        key: "settings",
-                        label: say(settings.label),
-                        icon: <settings.icon size={18} aria-hidden="true" />,
-                        active: destination === "settings",
-                        select: () => navigate("settings"),
-                      },
-                    ]
-                  : undefined
-              }
-              footer={
-                !fit.value.language ? (
-                  <>
-                    {fit.value.tools > 1 && <NetworkMenu config={config} />}
-                    <LanguageMenu row={fit.mobile} />
-                    {fit.value.tools > 0 && notifications}
-                  </>
-                ) : undefined
-              }
-            />
+          {fit.mobile && settings ? (
+            inSettings ? (
+              notifications
+            ) : (
+              <button
+                type="button"
+                className="icon-button topnav-icon"
+                aria-label={say(settings.label)}
+                onPointerEnter={() => onNavigateIntent?.("settings")}
+                onFocus={() => onNavigateIntent?.("settings")}
+                onTouchStart={() => onNavigateIntent?.("settings")}
+                onClick={() => navigate("settings")}
+              >
+                <Settings size={22} aria-hidden="true" />
+              </button>
+            )
+          ) : (
+            (more.length > 0 || !fit.value.language) && (
+              <NavMenu
+                labelled={!fit.mobile}
+                pages={more}
+                links={
+                  fit.mobile || appShell
+                    ? undefined
+                    : [{ label: t("Docs"), href: DOCS }]
+                }
+                page={destination}
+                incoming={incoming}
+                navigate={navigate}
+                onNavigateIntent={onNavigateIntent}
+                tools={
+                  fit.value.tools > 0 && settings
+                    ? [
+                        {
+                          key: "settings",
+                          label: say(settings.label),
+                          icon: <settings.icon size={18} aria-hidden="true" />,
+                          active: destination === "settings",
+                          select: () => navigate("settings"),
+                        },
+                      ]
+                    : undefined
+                }
+                footer={
+                  !fit.value.language ? (
+                    <>
+                      {fit.value.tools > 1 && (
+                        <NetworkMenu
+                          config={config}
+                          onBack={() => navigate("overview")}
+                        />
+                      )}
+                      <LanguageMenu row={fit.mobile} />
+                      {fit.value.tools > 0 && notifications}
+                    </>
+                  ) : undefined
+                }
+              />
+            )
           )}
         </div>
       )}

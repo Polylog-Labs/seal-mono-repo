@@ -628,6 +628,7 @@
   "Authorize limit order": "Autorizar orden límite",
   "Auto-lock": "Bloqueo automático",
   "Auto-save to a folder": "Guardar automáticamente en una carpeta",
+  "Automatic ({language})": "Automático ({language})",
   "Automatic backup": "Respaldo automático",
   "Automatic backup is on. The first copy is on its way.": "El respaldo automático está activado. La primera copia está en camino.",
   "Automatic delivery will retry in the background.": "La entrega automática se reintentará en segundo plano.",

@@ -169,6 +169,24 @@ final class SEALUITests: XCTestCase {
   #endif
 
   @MainActor
+  func testAutomaticLanguage() throws {
+    #if targetEnvironment(simulator)
+      continueAfterFailure = false
+      let app = XCUIApplication()
+      defer { app.terminate() }
+      app.launchArguments = ["-AppleLanguages", "(es)", "-AppleLocale", "es_ES"]
+      app.launch()
+      let page = app.webViews.firstMatch
+      let create = page.buttons["Crear cuenta"].firstMatch
+      XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 25))
+      XCTAssertFalse(page.buttons["Create account"].firstMatch.exists)
+      capture("Spanish welcome")
+    #else
+      throw XCTSkip("Use an empty iPhone simulator.")
+    #endif
+  }
+
+  @MainActor
   func testPinSetupAndMismatch() throws {
     #if targetEnvironment(simulator)
       let (app, page, start) = launchAtWelcome()
@@ -216,6 +234,7 @@ final class SEALUITests: XCTestCase {
       let tabs = app.tabBars.firstMatch
       XCTAssertFalse(tabs.exists)
       XCTAssertFalse(page.buttons["Quick settings"].firstMatch.exists)
+      XCTAssertFalse(page.buttons["Settings"].firstMatch.exists)
       XCTAssertFalse(page.buttons["More"].firstMatch.exists)
       capture("Welcome")
       restore.tap()
@@ -232,7 +251,8 @@ final class SEALUITests: XCTestCase {
       let controls = page.descendants(matching: .any)
       let demo = page.buttons["Network: Sandbox"].firstMatch
       XCTAssertTrue(demo.waitForExistence(timeout: 10))
-      XCTAssertTrue(page.buttons["Quick settings"].firstMatch.isHittable)
+      let gear = page.buttons["Settings"].firstMatch
+      checkTarget(gear, "Settings")
       checkTarget(page.links["SEAL home"].firstMatch, "SEAL home")
       XCTAssertTrue(tabs.waitForExistence(timeout: 10))
       XCTAssertEqual(tabs.buttons.count, 4)
@@ -241,6 +261,20 @@ final class SEALUITests: XCTestCase {
         checkTarget(tab, name)
         XCTAssertEqual(tab.isSelected, name == "Overview", name)
       }
+
+      gear.tap()
+      checkTarget(goBack, "Settings back")
+      XCTAssertTrue(controls["Language"].firstMatch.waitForExistence(timeout: 5))
+      capture("Settings picker")
+      goBack.tap()
+      XCTAssertTrue(gear.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertTrue(tabs.buttons["Overview"].firstMatch.isSelected)
+      demo.tap()
+      checkTarget(goBack, "Network back")
+      capture("Network")
+      goBack.tap()
+      XCTAssertTrue(demo.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertTrue(tabs.buttons["Overview"].firstMatch.isSelected)
 
       // WKWebView must expose dialog openers as buttons to assistive technology.
       let swap = page.buttons["Swap"].firstMatch

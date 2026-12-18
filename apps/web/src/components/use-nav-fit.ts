@@ -34,6 +34,8 @@ export function useNavFit(
     if (!header || !copy || sidebar) return;
     const media = window.matchMedia(PHONE_QUERY);
     const update = () => {
+      // A full-page picker hides its own toolbar. Keep its opener mounted.
+      if (!header.clientWidth) return;
       const actions = header.querySelector<HTMLElement>(".topbar-actions");
       const brand = header.querySelector<HTMLElement>(".brand");
       if (!actions || !brand) return;

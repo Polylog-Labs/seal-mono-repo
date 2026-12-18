@@ -548,6 +548,7 @@
   "Authorize limit order": "授权限价单",
   "Auto-lock": "自动锁定",
   "Auto-save to a folder": "自动保存到文件夹",
+  "Automatic ({language})": "自动（{language}）",
   "Automatic backup": "自动备份",
   "Automatic backup is on. The first copy is on its way.": "自动备份已开启。第一份副本正在上传。",
   "Automatic delivery will retry in the background.": "自动送达会在后台重试。",

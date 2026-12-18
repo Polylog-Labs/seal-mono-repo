@@ -132,3 +132,41 @@
     color: var(--blue);
   }
 }
+
+/* The phone's network selector uses the same full-page Back bar as More. */
+.network-page-options {
+  display: grid;
+  overflow: clip;
+  border-radius: 18px;
+  background: var(--surface);
+}
+.network-page-options .network-option {
+  position: relative;
+  margin: 0;
+  padding: 16px;
+  background: transparent;
+  border-radius: 0;
+  outline-offset: -3px;
+}
+.network-page-options .network-option + .network-option::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 58px;
+  height: 1px;
+  background: var(--border);
+}
+.network-page-options .network-option:active {
+  background: var(--blue-soft);
+}
+.network-page-options .network-option-name strong {
+  font: 550 17px/1.25 var(--sans);
+}
+.network-page-options .network-option-name small {
+  font: 400 14px/1.35 var(--sans);
+}
+.network-page-options .network-page-sandbox {
+  border-radius: 50%;
+  padding: 5px;
+  background: var(--blue-soft);
+  color: var(--blue);
+}

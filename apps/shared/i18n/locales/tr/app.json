@@ -588,6 +588,7 @@
   "Authorize limit order": "Limit emrini yetkilendir",
   "Auto-lock": "Otomatik kilit",
   "Auto-save to a folder": "Bir klasöre otomatik kaydet",
+  "Automatic ({language})": "Otomatik ({language})",
   "Automatic backup": "Otomatik yedekleme",
   "Automatic backup is on. The first copy is on its way.": "Otomatik yedekleme açık. İlk kopya yolda.",
   "Automatic delivery will retry in the background.": "Otomatik iletim arka planda yeniden denenecek.",
