@@ -399,6 +399,7 @@ export const pages = tabs.flatMap((tab) =>
 // repository path instead of a link.
 export const unpublished = new Set([
   "operations/INCIDENTS.md",
+  "operations/MAINNET_REHEARSALS.md",
   "operations/MULTISIGS.md",
 ]);
 export const tabById = new Map(tabs.map((tab) => [tab.id, tab]));

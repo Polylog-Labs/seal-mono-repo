@@ -39,6 +39,6 @@ deployed code. The modeled bounds are conditional. The joint Fiat–Shamir
 reduction, AIR refinement and generated-verifier refinement remain open.
 The classical analysis gives no numerical quantum forgery bound.
 
-Use the [deployment guide](docs/operations/MAINNET_RELEASE.md#launch-decision)
+Use the [deployment guide](docs/operations/MAINNET_RELEASE.md#launch-gates)
 for release decisions. The [earlier circuit report](https://github.com/Polylog-Labs/seal-mono-repo/blob/a42e7304c96c3cc4d560d5976067d76609636596/SECURITY.md#hash-based-circuit-release-review)
 records the previous 20-query settlement profile.

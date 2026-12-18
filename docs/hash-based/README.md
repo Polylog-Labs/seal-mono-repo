@@ -4,7 +4,7 @@ SealPool holds ETH and tokens in idle and Aave positions. A wallet proves
 that it can spend a note and that value is conserved. The pool checks the
 proof, records spent nullifiers and appends the new commitments.
 
-> See the [deployment guide](../operations/MAINNET_RELEASE.md#launch-decision) for release decisions.
+> See the [deployment guide](../operations/MAINNET_RELEASE.md#launch-gates) for release decisions.
 
 ## What you can do
 
