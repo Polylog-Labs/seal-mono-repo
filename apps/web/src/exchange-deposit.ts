@@ -69,7 +69,7 @@ export function exchangeDepositGate(
     return { kind: "no-factory", network: config.chainName };
   const fees = exchangeDepositFees(position);
   const canIssue = (p: ExchangePosition) =>
-    config.chainId !== 1 || p.mode === "idle";
+    (config.chainId !== 1 && config.chainId !== 8453) || p.mode === "idle";
   if (!canIssue(position)) return { kind: "custody" };
   if (fees) return { kind: "ready", fees };
   const takes = [
