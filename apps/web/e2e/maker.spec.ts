@@ -10,6 +10,7 @@ import { encodeAccountDocument } from "../src/account-document";
 import mock from "../test-support/fork-deployment";
 import {
   accountCatalog,
+  deferredResponse,
   emptySealPool,
   rpcUrl,
   servePool,
@@ -29,6 +30,51 @@ const health = {
   },
 };
 const healthUrl = mock.relayerUrl + "/relay/health";
+
+test("maker keeps the cards mounted while the network and executor load", async ({
+  page,
+}) => {
+  const catalog = deferredResponse();
+  const status = deferredResponse();
+  await page.route(accountCatalog, async (route) => {
+    await catalog.promise;
+    await route.fulfill({ json: { ...mock, rpcUrl, rpcFallbacks: [] } });
+  });
+  await emptySealPool(page, mock);
+  await page.route(healthUrl, async (route) => {
+    await status.promise;
+    await route.fulfill({ json: health });
+  });
+  await page.goto("/maker");
+  const fees = page.locator(".maker-fees");
+  const host = page.locator(".maker-health");
+  const select = page.getByRole("button", { name: "Change relayer" });
+  await expect(host.locator("dd .dashboard-skeleton")).toHaveCount(4);
+  await expect(fees.locator(".dashboard-bars-pending")).toBeVisible();
+  await expect(select).toBeDisabled();
+  const title = await page
+    .getByRole("heading", { name: "Relayer dashboard" })
+    .elementHandle();
+  await expect(
+    page.getByRole("button", { name: "Import maker account" }),
+  ).toBeDisabled();
+  catalog.release();
+  await expect(select).toBeEnabled();
+  await expect(page.getByText(/^Block /)).toBeVisible();
+  await expect(fees.locator(".dashboard-bars-pending")).toBeVisible();
+  await expect(
+    page.getByText(/Select a relayer|No fees recorded|No relayer selected/),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Import fee notes" }),
+  ).toBeDisabled();
+  status.release();
+  await expect(
+    fees.getByText("No fees recorded for this executor."),
+  ).toBeVisible();
+  await expect(page.locator(".dashboard-skeleton")).toHaveCount(0);
+  expect(await title!.evaluate((el) => el.isConnected)).toBe(true);
+});
 const upload = (text: string) => ({
   name: "export.json",
   mimeType: "application/json",
@@ -113,6 +159,15 @@ test("public fees, local fee export, executor switch and offline history on a ph
     "SHOULD_NOT_BE_DISPLAYED",
   );
   await expect(page.getByText("2.25 USDC", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "1 day", exact: true }).click();
+  await expect(page.locator(".dashboard-bars button")).toHaveCount(1);
+  await page.getByLabel("Date (UTC)").fill("2020-01-01");
+  await expect(page.getByText("No fees in this period.")).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth,
+    ),
+  ).toBe(true);
   await page.getByRole("button", { name: "30 days" }).click();
   const bars = page
     .getByRole("group", { name: "Fees earned in UTC" })

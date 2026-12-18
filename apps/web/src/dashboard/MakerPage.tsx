@@ -18,6 +18,7 @@ import { Fills, Inventory } from "./Inventory";
 import {
   DashboardFrame,
   DashboardHeading,
+  Skeleton,
   useDashboardHistory,
 } from "./DashboardFrame";
 
@@ -156,8 +157,9 @@ function useClearPrivate(active: boolean, clear: () => void) {
   }, [active, clear]);
 }
 
-function Dashboard({ config }: { config: Config }) {
-  const [target, setTarget] = useState(config.relayerUrl ?? "");
+function Dashboard({ config }: { config?: Config }) {
+  const [selected, setTarget] = useState<string>();
+  const target = selected ?? config?.relayerUrl ?? "";
   const [health, setHealth] = useState<Health | null>();
   const scan = useDashboardHistory(config, "maker");
   const { history, loading, failed, refresh, checkForUpdates } = scan;
@@ -172,9 +174,10 @@ function Dashboard({ config }: { config: Config }) {
   useClearPrivate(!!(maker || ledger || modal), clear);
 
   const direct = target.startsWith("0x");
+  const checking = !config || (!!target && !direct && health === undefined);
   const executor = direct ? target : health?.executor;
   useEffect(() => {
-    if (!target || direct) return;
+    if (!config || !target || direct) return;
     const controller = new AbortController();
     const { signal } = controller;
     const check = async () => {
@@ -197,7 +200,7 @@ function Dashboard({ config }: { config: Config }) {
     };
   }, [config, target, direct, refresh]);
 
-  const status = relayerStatus(target, health);
+  const status = checking ? t("Checking…") : relayerStatus(target, health);
   const online = health?.live && !health.paused && !health.funding;
   const close = () => setModal(undefined);
   const startImport = (kind: "account" | "fees") => {
@@ -217,16 +220,22 @@ function Dashboard({ config }: { config: Config }) {
       <section
         className="dashboard-card maker-health"
         aria-label={t("Relayer status")}
+        aria-busy={checking}
       >
         <div>
           <div className="maker-host">
             <strong title={target}>
-              {direct
-                ? shortAddress(target)
-                : target.replace(/^https?:\/\//, "") || "—"}
+              {!config ? (
+                <Skeleton />
+              ) : direct ? (
+                shortAddress(target)
+              ) : (
+                target.replace(/^https?:\/\//, "") || "—"
+              )}
             </strong>
             <button
               className="icon-button"
+              disabled={!config}
               aria-label={t("Change relayer")}
               title={t("Change relayer")}
               onClick={() => setModal("relay")}
@@ -246,29 +255,42 @@ function Dashboard({ config }: { config: Config }) {
         <dl>
           <div>
             <dt>{t("Executor")}</dt>
-            <dd title={executor}>{executor ? shortAddress(executor) : "—"}</dd>
+            <dd title={executor}>
+              {checking ? (
+                <Skeleton />
+              ) : executor ? (
+                shortAddress(executor)
+              ) : (
+                "—"
+              )}
+            </dd>
           </div>
           <div>
             <dt>{t("Gas balance")}</dt>
             <dd title={health?.gas}>
-              {health?.gas
-                ? tokenAmountText(parseEther(health.gas), 18, "ETH", "down")
-                : "—"}
+              {checking ? (
+                <Skeleton />
+              ) : health?.gas ? (
+                tokenAmountText(parseEther(health.gas), 18, "ETH", "down")
+              ) : (
+                "—"
+              )}
             </dd>
           </div>
           <div>
             <dt>{t("Maker")}</dt>
-            <dd>{makerState(health ?? undefined)}</dd>
+            <dd>{checking ? <Skeleton /> : makerState(health ?? undefined)}</dd>
           </div>
           <div>
             <dt>{t("Open quotes")}</dt>
-            <dd>{health?.quotes ?? "—"}</dd>
+            <dd>{checking ? <Skeleton /> : (health?.quotes ?? "—")}</dd>
           </div>
         </dl>
       </section>
       <div className="dashboard-grid">
         <FeePanel
-          seal={config.sealPool!}
+          seal={config?.sealPool}
+          checking={checking}
           history={history}
           executor={executor}
           loading={loading}
@@ -283,7 +305,7 @@ function Dashboard({ config }: { config: Config }) {
           onImport={() => startImport("account")}
         />
       </div>
-      {maker && (
+      {config && maker && (
         <Fills
           key={maker.pk + maker.exportedAt}
           config={config}
@@ -299,7 +321,7 @@ function Dashboard({ config }: { config: Config }) {
           )}
         </p>
       )}
-      {modal === "relay" && (
+      {config && modal === "relay" && (
         <SelectRelayer
           config={config}
           target={target}
@@ -314,7 +336,7 @@ function Dashboard({ config }: { config: Config }) {
           }}
         />
       )}
-      {history && modal === "account" && (
+      {config && history && modal === "account" && (
         <ImportDialog
           config={config}
           history={history}
@@ -324,7 +346,7 @@ function Dashboard({ config }: { config: Config }) {
           source={{ kind: "account", open: setMaker }}
         />
       )}
-      {history && modal === "fees" && executor && (
+      {config && history && modal === "fees" && executor && (
         <ImportDialog
           key={executor}
           config={config}

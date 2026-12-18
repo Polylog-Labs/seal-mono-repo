@@ -24,7 +24,7 @@ export function Inventory({
   disabled,
   onImport,
 }: {
-  config: Config;
+  config?: Config;
   maker?: Maker;
   disabled: boolean;
   onImport: () => void;
@@ -32,7 +32,7 @@ export function Inventory({
   const [rates, setRates] = useState<Rates>();
   useEffect(() => {
     setRates(undefined);
-    if (!maker) return;
+    if (!maker || !config) return;
     let active = true;
     void makerRates(config, maker.block).then((result) => {
       if (active) setRates(result);
@@ -54,7 +54,7 @@ export function Inventory({
           <LockKeyhole size={18} />
         )}
       </header>
-      {maker ? (
+      {maker && config ? (
         <>
           <p>
             {t("Private balances at block {block}", {
@@ -124,7 +124,12 @@ export function Inventory({
         </>
       ) : (
         <div className="maker-locked">
-          <img src="/illustrations/seal-privacy.webp" alt="" />
+          <img
+            src="/illustrations/seal-privacy.webp"
+            width={640}
+            height={640}
+            alt=""
+          />
           <h3>{t("Private balances and RFQ fills")}</h3>
           <p>
             {t(

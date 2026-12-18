@@ -4,7 +4,8 @@ import { plural, t } from "../../../shared/i18n/core";
 import { InfoTooltip } from "../components/InfoTooltip";
 import { formatUtcDateTime } from "../date-time";
 import { formatTokenAmount } from "../token-amount";
-import { BarChart, PeriodPicker, exact } from "./BarChart";
+import { BarChart, ChartSkeleton, PeriodPicker, exact } from "./BarChart";
+import { DashboardSelect, Skeleton } from "./DashboardFrame";
 import type { Range } from "./ranges";
 import type { SealPoolDeployment } from "../types";
 import type { History } from "./history";
@@ -76,6 +77,7 @@ function FeeChart({
 
 export function FeePanel({
   seal,
+  checking,
   history,
   executor,
   ledger,
@@ -83,7 +85,8 @@ export function FeePanel({
   failed,
   onImport,
 }: {
-  seal: SealPoolDeployment;
+  seal?: SealPoolDeployment;
+  checking: boolean;
   history?: History;
   executor?: string;
   ledger?: FeeLedger;
@@ -94,23 +97,39 @@ export function FeePanel({
   const [chosen, setChosen] = useState("");
   const [range, setRange] = useState<Range>(7);
   const { series, unmatched } = useMemo(() => {
-    if (!history || !executor)
+    if (!seal || !history || !executor)
       return { series: new Map<string, Series>(), unmatched: 0 };
     const { fees, unmatched } = earnedFees(history, executor, ledger);
     return { series: feeSeries(fees, history.days, seal.positions), unmatched };
   }, [executor, history, ledger, seal]);
   const id = series.has(chosen) ? chosen : series.keys().next().value;
   const line = id && series.get(id);
+  const pending = !failed && (checking || (!history && loading));
   return (
-    <section className="dashboard-card maker-fees" aria-labelledby="maker-fees">
+    <section
+      className="dashboard-card maker-fees"
+      aria-labelledby="maker-fees"
+      aria-busy={pending}
+    >
       <header>
         <h2 id="maker-fees">{t("Fees earned")}</h2>
-        {line && <PeriodPicker range={range} setRange={setRange} />}
+        <PeriodPicker
+          range={range}
+          setRange={setRange}
+          time={history?.view.time}
+        />
       </header>
-      {line && history ? (
+      {pending ? (
+        <>
+          <div className="dashboard-total">
+            <Skeleton />
+          </div>
+          <ChartSkeleton />
+        </>
+      ) : line && history ? (
         <>
           {series.size > 1 && (
-            <select
+            <DashboardSelect
               value={id}
               aria-label={t("Fee asset")}
               onChange={(e) => setChosen(e.target.value)}
@@ -120,10 +139,10 @@ export function FeePanel({
                   {unit(row)}
                 </option>
               ))}
-            </select>
+            </DashboardSelect>
           )}
           <FeeChart
-            key={id + String(range)}
+            key={id + (typeof range === "object" ? range.day : range)}
             series={line}
             time={history.view.time}
             range={range}

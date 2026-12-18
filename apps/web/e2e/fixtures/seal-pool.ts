@@ -9,6 +9,16 @@ import original from "../../test-support/fork-deployment.ts";
  */
 export type PoolConfig = typeof original;
 export const rpcUrl = "https://position-rpc.example.test/";
+
+/** Hold a mocked response until the test has checked the pending state. */
+export function deferredResponse() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
 const selector = (signature: string) => id(signature).slice(0, 10);
 export type RpcRequest = { id: number; method: string; params: any[] };
 type RpcResult = (request: RpcRequest) => string | undefined;

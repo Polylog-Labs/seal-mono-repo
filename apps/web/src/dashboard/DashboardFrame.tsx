@@ -2,10 +2,11 @@ import {
   useEffect,
   useRef,
   useState,
+  type ComponentProps,
   type ReactNode,
   type ComponentType,
 } from "react";
-import { ArrowUpRight, RefreshCw } from "lucide-react";
+import { ArrowUpRight, ChevronDown, RefreshCw } from "lucide-react";
 import { t } from "../../../shared/i18n/core";
 import { shortAddress } from "../components/AddressAvatar";
 import { AppBrand } from "../components/AppBrand";
@@ -18,13 +19,32 @@ import type { Config } from "../types";
 import { readHistory, type History } from "./history";
 import "./dashboard.css";
 
-export function useDashboardHistory(config: Config, page: "maker" | "stats") {
+export function DashboardSelect(props: ComponentProps<"select">) {
+  return (
+    <span className="dashboard-select">
+      <select {...props} />
+      <ChevronDown aria-hidden="true" size={16} />
+    </span>
+  );
+}
+
+export function Skeleton() {
+  return (
+    <span aria-hidden="true" className="balance-skeleton dashboard-skeleton" />
+  );
+}
+
+export function useDashboardHistory(
+  config: Config | undefined,
+  page: "maker" | "stats",
+) {
   const [history, setHistory] = useState<History>();
   const lastScan = useRef<{ at: number; history: History }>(undefined);
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
+    if (!config) return;
     const controller = new AbortController();
     const { signal } = controller;
     setLoading(true);
@@ -104,12 +124,14 @@ export function DashboardFrame({
   Content,
 }: {
   operator?: boolean;
-  Content: ComponentType<{ config: Config }>;
+  Content: ComponentType<{ config?: Config }>;
 }) {
   const title = operator ? t("Relayer dashboard") : t("Pool stats");
 
   const [networks, setNetworks] = useState<Config[]>();
-  const [config, setConfig] = useState<Config>();
+  const [initial, setInitial] = useState<Config>();
+  const [selection, setSelection] = useState<Config>();
+  const config = selection ?? initial;
   const [error, setError] = useState(false);
   useEffect(() => {
     document.title = title + " · SEAL";
@@ -128,7 +150,7 @@ export function DashboardFrame({
           .filter((c) => !c.preview && c.sealPool)
           .map((c) => withCustomRpc(operator ? withCustomRelayer(c) : c));
         setNetworks(list);
-        setConfig(
+        setInitial(
           list.find((c) => c.deploymentId === selected.deploymentId) ?? list[0],
         );
       })
@@ -150,15 +172,17 @@ export function DashboardFrame({
         </a>
       </header>
       <main>
-        {networks && config ? (
+        {!error && (!networks || config) ? (
           <>
             <div className="dashboard-network">
-              {networks.length > 1 ? (
-                <select
+              {!config || !networks ? (
+                <Skeleton />
+              ) : networks.length > 1 ? (
+                <DashboardSelect
                   aria-label={t("Network")}
                   value={config.deploymentId}
                   onChange={(e) =>
-                    setConfig(
+                    setSelection(
                       networks.find((c) => c.deploymentId === e.target.value),
                     )
                   }
@@ -168,15 +192,20 @@ export function DashboardFrame({
                       {c.chainName}
                     </option>
                   ))}
-                </select>
+                </DashboardSelect>
               ) : (
                 config.chainName
               )}
-              <span title={config.pool}>
-                {t("Pool {address}", { address: shortAddress(config.pool) })}
-              </span>
+              {config ? (
+                <span title={config.pool}>
+                  {t("Pool {address}", { address: shortAddress(config.pool) })}
+                </span>
+              ) : (
+                <Skeleton />
+              )}
             </div>
-            <Content key={config.deploymentId} config={config} />
+            {/* Remount only on a network switch, clearing the previous network's private data. */}
+            <Content key={selection?.deploymentId} config={config} />
           </>
         ) : (
           <section className="dashboard-card">
@@ -193,11 +222,9 @@ export function DashboardFrame({
               </>
             ) : (
               <p>
-                {networks
-                  ? t(
-                      "This page needs a live pool. This build only has a sandbox.",
-                    )
-                  : t("Loading…")}
+                {t(
+                  "This page needs a live pool. This build only has a sandbox.",
+                )}
               </p>
             )}
           </section>

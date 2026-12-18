@@ -6,10 +6,12 @@ import { TokenBadge } from "../components/TokenBadge";
 import { money } from "../math";
 import { commify } from "../number-format";
 import type { Config } from "../types";
-import { BarChart, exact, PeriodPicker } from "./BarChart";
+import { BarChart, ChartSkeleton, exact, PeriodPicker } from "./BarChart";
 import {
   DashboardFrame,
   DashboardHeading,
+  DashboardSelect,
+  Skeleton,
   useDashboardHistory,
 } from "./DashboardFrame";
 import type { History } from "./history";
@@ -30,21 +32,12 @@ function usd(value?: number) {
       : money(value);
 }
 
-function Summary({
-  config,
-  history,
-  range,
-}: {
-  config: Config;
-  history: History;
-  range: Range;
-}) {
-  const [metric, setMetric] = useState<"volume" | "actions">("volume");
-  const [asset, setAsset] = useState("");
+function useStats(config?: Config) {
+  const scan = useDashboardHistory(config, "stats");
+  const { history } = scan;
   const [read, setRead] = useState<{ history: History; snapshot?: Snapshot }>();
-  const snapshot = read?.history === history ? read.snapshot : undefined;
-  const ready = read?.history === history;
   useEffect(() => {
+    if (!config || !history) return;
     let active = true;
     void poolSnapshot(config, history).then(
       (snapshot) => {
@@ -59,19 +52,44 @@ function Summary({
     };
   }, [config, history]);
 
-  const { tokens } = config;
+  // Show raw activity immediately on first load. On refresh, keep the last
+  // block and its balances together until the replacement is ready.
+  return {
+    ...scan,
+    history: read?.history ?? history,
+    loading: scan.loading || history !== read?.history,
+    ready: !!read,
+    snapshot: read?.snapshot,
+  };
+}
+
+function Summary({
+  config,
+  scan,
+  range,
+}: {
+  config?: Config;
+  scan: ReturnType<typeof useStats>;
+  range: Range;
+}) {
+  const [metric, setMetric] = useState<"volume" | "actions">("volume");
+  const [asset, setAsset] = useState("");
+  const { history, snapshot, ready } = scan;
+  const pending = !history && scan.loading;
+  const pricing = !ready && scan.loading;
+  const tokens = config?.tokens ?? [];
   const actionHelp = t(
     "Each private proof counts once, including both legs of an RFQ. One person can act many times, so this count cannot measure the size of your anonymity set.",
   );
   const stats = useMemo(
-    () => poolStats(config.sealPool!, history, range),
+    () => config && history && poolStats(config.sealPool!, history, range),
     [config, history, range],
   );
-  const { total, buckets } = stats;
+  const total = stats?.total;
   const token = tokens.find((t) => t.symbol === asset);
   const tvl = snapshot && dollars(tokens, snapshot.balances, snapshot);
   const flow = (tally: typeof total) => {
-    if (!snapshot || stats.unlisted) return;
+    if (!snapshot || !tally || stats?.unlisted) return;
     const deposits = dollars(tokens, tally.deposits, snapshot);
     const withdrawals = dollars(tokens, tally.withdrawals, snapshot);
     if (deposits === undefined || withdrawals === undefined) return;
@@ -79,7 +97,7 @@ function Summary({
   };
   const volume = flow(total);
   const unit = token?.symbol ?? "USD";
-  const bars = buckets.map((row) => {
+  const bars = stats?.buckets.map((row) => {
     const { start, end } = row;
     if (metric === "actions")
       return { start, end, amount: BigInt(row.actions) };
@@ -107,12 +125,15 @@ function Summary({
       : token
         ? exact(amount, token.decimals) + " " + token.symbol
         : usd(Number(amount) / 1e8);
-  const part = (field: "deposits" | "withdrawals") =>
-    token
+  const part = (field: "deposits" | "withdrawals") => {
+    if (pending || (!token && pricing)) return <Skeleton />;
+    return token && total
       ? exact(total[field].get(token.symbol) ?? 0n, token.decimals) +
-        " " +
-        token.symbol
+          " " +
+          token.symbol
       : usd(volume?.[field]);
+  };
+  const chartPending = pending || (metric === "volume" && !token && pricing);
   return (
     <>
       <div className="stats-metrics">
@@ -121,8 +142,8 @@ function Summary({
             <h2>{t("Volume")}</h2>
             <ArrowLeftRight size={20} />
           </header>
-          <strong className="dashboard-total">
-            {!ready ? "…" : usd(volume?.total)}
+          <strong className="dashboard-total" aria-busy={pricing}>
+            {pricing ? <Skeleton /> : usd(volume?.total)}
           </strong>
           <p>{t("Deposits + withdrawals")}</p>
         </section>
@@ -131,7 +152,9 @@ function Summary({
             <h2>{t("Total value locked (TVL)")}</h2>
             <Landmark size={20} />
           </header>
-          <strong className="dashboard-total">{!ready ? "…" : usd(tvl)}</strong>
+          <strong className="dashboard-total" aria-busy={pricing}>
+            {pricing ? <Skeleton /> : usd(tvl)}
+          </strong>
           <p>{t("Current idle and Aave balances")}</p>
         </section>
         <section className="dashboard-card">
@@ -144,18 +167,28 @@ function Summary({
             </h2>
             <ShieldCheck size={20} />
           </header>
-          <strong className="dashboard-total">{commify(total.actions)}</strong>
+          <strong className="dashboard-total" aria-busy={pending}>
+            {pending ? <Skeleton /> : total ? commify(total.actions) : "—"}
+          </strong>
           <p>
-            {plural(
-              total.transactions,
-              "# pool transaction",
-              "# pool transactions",
-            )}
-            {config.sealPool!.rfqAdapter && (
-              <>
-                {" · "}
-                {plural(total.fills, "# RFQ fill", "# RFQ fills")}
-              </>
+            {pending ? (
+              <Skeleton />
+            ) : (
+              total && (
+                <>
+                  {plural(
+                    total.transactions,
+                    "# pool transaction",
+                    "# pool transactions",
+                  )}
+                  {config?.sealPool?.rfqAdapter && (
+                    <>
+                      {" · "}
+                      {plural(total.fills, "# RFQ fill", "# RFQ fills")}
+                    </>
+                  )}
+                </>
+              )
             )}
           </p>
         </section>
@@ -170,6 +203,7 @@ function Summary({
       <section
         className="dashboard-card stats-history"
         aria-label={t("Pool activity")}
+        aria-busy={chartPending}
       >
         <header>
           <div className="dashboard-period">
@@ -189,8 +223,9 @@ function Summary({
             </button>
           </div>
           {metric === "volume" && (
-            <select
+            <DashboardSelect
               aria-label={t("Volume asset")}
+              disabled={!config}
               value={asset}
               onChange={(e) => setAsset(e.target.value)}
             >
@@ -200,7 +235,7 @@ function Summary({
                   {t.symbol}
                 </option>
               ))}
-            </select>
+            </DashboardSelect>
           )}
         </header>
         {metric === "volume" && (
@@ -213,13 +248,17 @@ function Summary({
             </span>
           </p>
         )}
-        {metric === "volume" && !volume && !token ? (
-          <p className="dashboard-empty">
-            {ready ? t("USD volume unavailable") : t("Loading…")}
-          </p>
+        {chartPending ? (
+          <ChartSkeleton />
+        ) : !bars ? (
+          <p className="dashboard-empty">{t("Pool history unavailable")}</p>
+        ) : metric === "volume" && !volume && !token ? (
+          <p className="dashboard-empty">{t("USD volume unavailable")}</p>
         ) : (
           <BarChart
-            key={metric + unit + range}
+            key={
+              metric + unit + (typeof range === "object" ? range.day : range)
+            }
             title={metric === "volume" ? t("Volume") : t("Private actions")}
             decimals={metric === "actions" ? 0 : (token?.decimals ?? 8)}
             format={label}
@@ -238,6 +277,7 @@ function Summary({
       <section
         className="dashboard-card dashboard-table stats-assets"
         aria-labelledby="stats-assets"
+        aria-busy={pricing}
       >
         <header>
           <h2 id="stats-assets">{t("Deposits and withdrawals by asset")}</h2>
@@ -253,30 +293,47 @@ function Summary({
             </tr>
           </thead>
           <tbody>
-            {tokens.map(({ symbol, decimals }) => {
-              const balance = snapshot?.balances.get(symbol);
-              return (
-                <tr key={symbol}>
-                  <th scope="row">
-                    <span>
-                      <TokenBadge symbol={symbol} small /> {symbol}
-                    </span>
-                  </th>
-                  <td data-label={t("Deposits")}>
-                    {exact(total.deposits.get(symbol) ?? 0n, decimals)}
-                  </td>
-                  <td data-label={t("Withdrawals")}>
-                    {exact(total.withdrawals.get(symbol) ?? 0n, decimals)}
-                  </td>
-                  <td data-label={t("Volume")}>
-                    {exact(volumeOf(total, symbol), decimals)}
-                  </td>
-                  <td data-label={t("Current TVL")}>
-                    {balance === undefined ? "—" : exact(balance, decimals)}
-                  </td>
-                </tr>
-              );
-            })}
+            {(config?.tokens ?? Array.from({ length: 7 }, () => undefined)).map(
+              (row, index) => {
+                const amount = (value?: bigint, busy = pending) => {
+                  if (busy) return <Skeleton />;
+                  return row && value !== undefined
+                    ? exact(value, row.decimals)
+                    : "—";
+                };
+                const flows = row && total;
+                return (
+                  <tr key={row?.symbol ?? index}>
+                    <th scope="row">
+                      {row ? (
+                        <span>
+                          <TokenBadge symbol={row.symbol} small /> {row.symbol}
+                        </span>
+                      ) : (
+                        <Skeleton />
+                      )}
+                    </th>
+                    <td data-label={t("Deposits")}>
+                      {amount(flows && (flows.deposits.get(row.symbol) ?? 0n))}
+                    </td>
+                    <td data-label={t("Withdrawals")}>
+                      {amount(
+                        flows && (flows.withdrawals.get(row.symbol) ?? 0n),
+                      )}
+                    </td>
+                    <td data-label={t("Volume")}>
+                      {amount(flows && volumeOf(flows, row.symbol))}
+                    </td>
+                    <td data-label={t("Current TVL")}>
+                      {amount(
+                        row && snapshot?.balances.get(row.symbol),
+                        pricing,
+                      )}
+                    </td>
+                  </tr>
+                );
+              },
+            )}
           </tbody>
         </table>
         <p>
@@ -289,22 +346,31 @@ function Summary({
   );
 }
 
-function Stats({ config }: { config: Config }) {
-  const scan = useDashboardHistory(config, "stats");
+function Stats({ config }: { config?: Config }) {
+  const scan = useStats(config);
   const [range, setRange] = useState<Range>("all");
   return (
     <>
       <DashboardHeading title={t("Pool stats")} scan={scan}>
-        <PeriodPicker range={range} setRange={setRange} />
+        <PeriodPicker
+          range={range}
+          setRange={setRange}
+          time={scan.history?.view.time}
+        />
       </DashboardHeading>
-      {(config.testAssets || config.chainId === 11155111 || config.local) && (
+      {(!config ||
+        config.testAssets ||
+        config.chainId === 11155111 ||
+        config.local) && (
         <p className="stats-testnet">
-          {t("Test network · USD values are for reference only.")}
+          {config ? (
+            t("Test network · USD values are for reference only.")
+          ) : (
+            <Skeleton />
+          )}
         </p>
       )}
-      {scan.history && (
-        <Summary config={config} history={scan.history} range={range} />
-      )}
+      <Summary config={config} scan={scan} range={range} />
     </>
   );
 }

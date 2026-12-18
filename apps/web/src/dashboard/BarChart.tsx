@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { dateLocale, plural, t } from "../../../shared/i18n/core";
 import { commify, decimalUnits } from "../number-format";
+import { Skeleton } from "./DashboardFrame";
+import { utcDay } from "./history";
 import type { Range } from "./ranges";
 
 export const exact = (amount: bigint, decimals: number) =>
@@ -24,22 +26,66 @@ export function dayText(day: number, year = true) {
 export function PeriodPicker({
   range,
   setRange,
+  time,
 }: {
   range: Range;
   setRange: (range: Range) => void;
+  time?: number;
 }) {
+  const period = typeof range === "object" ? 1 : range;
+  const today = time === undefined ? undefined : utcDay(time);
+  const date = (day: number) =>
+    new Date(day * 86_400_000).toISOString().slice(0, 10);
   return (
-    <div className="dashboard-period">
-      {([7, 30, "all"] as const).map((value) => (
-        <button
-          type="button"
-          key={value}
-          aria-pressed={range === value}
-          onClick={() => setRange(value)}
-        >
-          {value === "all" ? t("All time") : plural(value, "# day", "# days")}
-        </button>
-      ))}
+    <div className="dashboard-range">
+      <div className="dashboard-period">
+        {([1, 7, 30, "all"] as const).map((value) => (
+          <button
+            type="button"
+            key={value}
+            aria-pressed={period === value}
+            onClick={() => setRange(value)}
+          >
+            {value === "all" ? t("All time") : plural(value, "# day", "# days")}
+          </button>
+        ))}
+      </div>
+      {period === 1 && today !== undefined && (
+        <input
+          type="date"
+          aria-label={t("Date (UTC)")}
+          max={date(today)}
+          value={date(typeof range === "object" ? range.day : today)}
+          onChange={(event) => {
+            const day = event.currentTarget.valueAsNumber / 86_400_000;
+            if (Number.isFinite(day) && day <= today) setRange({ day });
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+export function ChartSkeleton() {
+  return (
+    <div className="dashboard-plot" aria-hidden="true">
+      <div className="dashboard-scale">
+        <Skeleton />
+        <Skeleton />
+        <Skeleton />
+      </div>
+      <div className="dashboard-bars dashboard-bars-pending">
+        {Array.from({ length: 12 }, (_, i) => (
+          <Skeleton key={i} />
+        ))}
+      </div>
+      <div className="dashboard-axis">
+        <Skeleton />
+        <Skeleton />
+      </div>
+      <p className="dashboard-caption">
+        <Skeleton />
+      </p>
     </div>
   );
 }

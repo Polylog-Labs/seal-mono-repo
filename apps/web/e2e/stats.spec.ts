@@ -4,13 +4,67 @@ import mock from "../test-support/fork-deployment";
 import { openPage } from "./fixtures/account-setup";
 import {
   accountCatalog,
+  deferredResponse,
   emptySealPool,
+  layerPoolRpc,
   rpcUrl,
   servePool,
 } from "./fixtures/seal-pool";
 import { expect, test } from "./fixtures/test";
 
 const word = (n: number | string) => toBeHex(n, 32);
+
+test("stats render the same cards throughout setup, history and pricing", async ({
+  page,
+}) => {
+  const catalog = deferredResponse();
+  const history = deferredResponse();
+  const balances = deferredResponse();
+  await page.route(accountCatalog, async (route) => {
+    await catalog.promise;
+    await route.fulfill({ json: { ...mock, rpcUrl, rpcFallbacks: [] } });
+  });
+  await emptySealPool(page, mock);
+  layerPoolRpc(page, async ({ method, params }) => {
+    if (method === "eth_getLogs") await history.promise;
+    if (
+      method === "eth_call" &&
+      params[0].data.startsWith(id("totalShares(uint256)").slice(0, 10))
+    )
+      await balances.promise;
+  });
+  await page.goto("/stats");
+  const summaries = page.locator(".stats-metrics .dashboard-total");
+  const chart = page.locator(".stats-history");
+  const table = page.locator(".stats-assets");
+  await expect(summaries.locator(".dashboard-skeleton")).toHaveCount(3);
+  await expect(chart.locator(".dashboard-bars-pending")).toBeVisible();
+  await expect(table.locator(".dashboard-skeleton").first()).toBeVisible();
+  const picker = page.getByRole("combobox", { name: "Volume asset" });
+  await expect(picker).toBeDisabled();
+  await expect(picker).toHaveCSS("appearance", "none");
+  await expect(picker.locator("..").locator("svg")).toBeVisible();
+  const firstCard = await summaries.first().elementHandle();
+  catalog.release();
+  await expect(picker).toBeEnabled();
+  await expect(
+    table.getByRole("row", { name: /USDC/ }).locator("td .dashboard-skeleton"),
+  ).toHaveCount(4);
+  await expect(summaries.locator(".dashboard-skeleton")).toHaveCount(3);
+  history.release();
+  await expect(summaries.last()).toHaveText("0");
+  await expect(summaries.locator(".dashboard-skeleton")).toHaveCount(2);
+  await expect(chart.locator(".dashboard-bars-pending")).toBeVisible();
+  await picker.selectOption("USDC");
+  await expect(chart.getByText("No activity in this period.")).toBeVisible();
+  await expect(
+    table.getByRole("row", { name: /USDC/ }).locator("td .dashboard-skeleton"),
+  ).toHaveCount(1);
+  balances.release();
+  await expect(page.locator(".dashboard-skeleton")).toHaveCount(0);
+  expect(await firstCard!.evaluate((el) => el.isConnected)).toBe(true);
+  await expect(picker).toHaveValue("USDC");
+});
 
 test("public stats show exact token flows, current idle and Aave balances and private actions without a wallet or relayer", async ({
   page,
@@ -128,6 +182,17 @@ test("public stats show exact token flows, current idle and Aave balances and pr
     page.getByRole("row", { name: /WBTC/ }).getByRole("cell"),
   ).toHaveText(["0", "0", "0", "0"]);
   await page.getByLabel("Volume asset").selectOption("USDC");
+  await page.getByRole("button", { name: "1 day", exact: true }).click();
+  const date = page.getByLabel("Date (UTC)");
+  const currentDay = await date.inputValue();
+  await expect(
+    page.getByRole("group", { name: "Volume" }).getByRole("button"),
+  ).toHaveCount(1);
+  await date.fill("2020-01-01");
+  await expect(totals).toHaveText(["$0.00", "$8.51", "0"]);
+  await expect(page.getByText("No activity in this period.")).toBeVisible();
+  await date.fill(currentDay);
+  await expect(totals).toHaveText(["$15.50", "$8.51", "1"]);
   await page.getByRole("button", { name: "7 days" }).click();
   const bars = page.getByRole("group", { name: "Volume" }).getByRole("button");
   await expect(bars).toHaveCount(7);
@@ -151,7 +216,22 @@ test("public stats show exact token flows, current idle and Aave balances and pr
     ),
   ).toBe(true);
   missing = true;
+  const refreshing = deferredResponse();
+  const finish = deferredResponse();
+  layerPoolRpc(page, async ({ method, params }) => {
+    if (
+      method === "eth_call" &&
+      params[0].data.startsWith(id("totalShares(uint256)").slice(0, 10))
+    ) {
+      refreshing.release();
+      await finish.promise;
+    }
+  });
   await page.getByRole("button", { name: "Refresh" }).click();
+  await refreshing.promise;
+  await expect(totals).toHaveText(["$15.50", "$8.51", "1"]);
+  await expect(page.locator(".dashboard-skeleton")).toHaveCount(0);
+  finish.release();
   await expect(page.getByText(/Incomplete totals are hidden/)).toBeVisible();
   await expect(totals).toHaveText(["$15.50", "—", "1"]);
   await expect(

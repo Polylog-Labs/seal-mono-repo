@@ -1,6 +1,7 @@
 import { utcDay } from "./history";
 
-export type Range = 7 | 30 | "all";
+// 1 follows the latest block's UTC day. Choosing a date pins that day on refresh.
+export type Range = 1 | 7 | 30 | "all" | { day: number };
 
 /** Fill quiet days with zero. For long histories combine adjacent days
  * into at most 30 equal-width buckets and keep their actual date bounds. */
@@ -9,6 +10,7 @@ export function dateBuckets(
   time: number,
   range: Range,
 ) {
+  if (typeof range === "object") return [{ start: range.day, end: range.day }];
   const last = utcDay(time);
   let first = last;
   if (range === "all") {

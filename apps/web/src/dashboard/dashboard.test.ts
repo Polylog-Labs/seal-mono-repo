@@ -427,6 +427,11 @@ it("keeps Aave shares separate from token fees and preserves whole units across 
   expect(lines.get(aave.id)?.days.get(60)?.note).toBe(40n);
   const days = lines.get(idle.token)!.days;
   const time = 60 * 86400 + 86399;
+  expect(feeBuckets(days, time, 1)).toEqual([
+    { start: 60, end: 60, payouts: 30n, notes: 0n, amount: 30n },
+  ]);
+  expect(feeBuckets(days, time, { day: 10 })[0].amount).toBe(10n);
+  expect(feeBuckets(days, time + 1, 1)[0].amount).toBe(0n);
   const week = feeBuckets(days, time, 7);
   expect(week.map((b) => b.amount)).toEqual([0n, 0n, 0n, 0n, 0n, 0n, 30n]);
   expect(
@@ -601,6 +606,12 @@ describe("public pool stats", () => {
       volumeOf(all.total, "USDC"),
     );
     const week = poolStats(deployment, h, 7);
+    const today = poolStats(deployment, h, 1);
+    expect(today.buckets).toHaveLength(1);
+    expect(volumeOf(today.total, "USDC")).toBe(11050000n);
+    const earlier = poolStats(deployment, h, { day: all.buckets[0].start });
+    expect(earlier.total.transactions).toBe(1);
+    expect(earlier.total.withdrawals.size).toBe(0);
     expect(week.total.deposits.get("USDC")).toBe(6000000n);
     expect(week.total.transactions).toBe(1);
     expect(week.buckets.map((b) => volumeOf(b, "USDC"))).toEqual([
