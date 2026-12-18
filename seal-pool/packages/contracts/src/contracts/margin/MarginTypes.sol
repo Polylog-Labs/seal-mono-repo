@@ -155,7 +155,9 @@ library MarginTypes {
     /// The caller supplies a rate bounded by the protocol ceiling.
     function closingFee(uint256 withdrawn, uint256 feeBps) internal pure returns (uint256) {
         uint256 denominator = MarginConstants.FEE_DENOMINATOR;
-        return withdrawn / denominator * feeBps + withdrawn % denominator * feeBps / denominator;
+        uint256 quotient = withdrawn / denominator;
+        uint256 remainder = withdrawn % denominator;
+        return quotient * feeBps + (remainder * feeBps) / denominator;
     }
 
     /// @dev Fees and the signed net minimum must all fit in gross proceeds.

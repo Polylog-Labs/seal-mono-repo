@@ -198,28 +198,32 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
         MarginTypes.Action calldata action,
         bytes calldata signature
     ) private view returns (bytes32) {
-        if (
-            !MarginTypes.funded(action.operation) || action.margin == 0 || action.maxProtocolFee != 0
-                || action.pendingShield || action.outputPrecommitment != 0 || action.minSharesOut != 0
-        ) revert InvalidAction();
-        if (action.relayerFee > action.margin / MarginConstants.RELAYER_FEE_DIVISOR) revert InvalidRelayer();
+        if (!MarginTypes.funded(action.operation)) revert InvalidAction();
+        if (action.margin == 0) revert InvalidAction();
+        if (action.maxProtocolFee != 0 || action.pendingShield) revert InvalidAction();
+        if (action.outputPrecommitment != 0 || action.minSharesOut != 0) revert InvalidAction();
+
+        uint256 maxRelayerFee = action.margin / MarginConstants.RELAYER_FEE_DIVISOR;
+        if (action.relayerFee > maxRelayerFee) revert InvalidRelayer();
         return _authorize(action, signature);
     }
 
     function _authorizeExit(MarginTypes.Action calldata action, bytes calldata signature) private view {
-        if (
-            MarginTypes.funded(action.operation) || action.operation == MarginTypes.Operation.WITHDRAW_PENDING
-                || action.margin != 0 || action.refundPrecommitment != 0 || action.minRefundShares != 0
-        ) revert InvalidAction();
+        if (MarginTypes.funded(action.operation)) revert InvalidAction();
+        if (action.operation == MarginTypes.Operation.WITHDRAW_PENDING) revert InvalidAction();
+        if (action.margin != 0) revert InvalidAction();
+        if (action.refundPrecommitment != 0 || action.minRefundShares != 0) revert InvalidAction();
+
         _authorize(action, signature);
-        if (action.pendingShield) {
-            if (
-                action.operation != MarginTypes.Operation.CLOSE || action.outputPrecommitment != 0
-                    || action.minSharesOut != 0 || action.recoveryHash != 0 || action.settlementPosition != address(0)
-            ) revert InvalidSettlement();
-        } else {
-            _checkSettlement(action, action.collateral);
-        }
+        if (action.pendingShield) _checkDeferredSettlement(action);
+        else _checkSettlement(action, action.collateral);
+    }
+
+    /// @dev A deferred close leaves proceeds in the account. The later SHIELD supplies the deposit terms.
+    function _checkDeferredSettlement(MarginTypes.Action calldata action) private pure {
+        if (action.operation != MarginTypes.Operation.CLOSE) revert InvalidSettlement();
+        if (action.outputPrecommitment != 0 || action.minSharesOut != 0) revert InvalidSettlement();
+        if (action.recoveryHash != 0 || action.settlementPosition != address(0)) revert InvalidSettlement();
     }
 
     function _authorize(
