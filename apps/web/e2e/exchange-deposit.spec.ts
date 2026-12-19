@@ -5,11 +5,19 @@ import mock from "../test-support/fork-deployment.ts";
 import {
   accountDock,
   openAssetAction,
+  saveLockedAccount,
   setupCode,
   unlockAccount,
 } from "./fixtures/account-setup";
 import { fundedSealPool } from "./fixtures/funded-pool";
-import { installPool, rpcUrl, type PoolConfig } from "./fixtures/seal-pool";
+import {
+  installPool,
+  layerPoolRpc,
+  rpcUrl,
+  servePool,
+  type PoolConfig,
+  type RpcRequest,
+} from "./fixtures/seal-pool";
 import { testXWingKey } from "../test-support/xwing-key";
 
 /**
@@ -91,15 +99,26 @@ async function depositRelayer(page: Page, sweeps = true) {
  * Answers the deposit-address factory as the contract would: `quote` recomputes the address. An
  * address added to the returned `funded` holds 1 USDC from then on.
  */
-function depositAddressFactory() {
-  const factory = mock.walletDeployment.depositAddresses;
+function depositAddressFactory(
+  factory = mock.walletDeployment.depositAddresses,
+  fundFirst = false,
+) {
   const abi = new Interface(DEPOSIT_ADDRESS_FACTORY_ABI);
   const quoted = Object.assign([] as string[], { funded: new Set<string>() });
-  function answer(q: { method: string; params: any[] }) {
+  function answer(q: RpcRequest) {
     const call = q.method === "eth_call" ? q.params[0] : undefined;
-    if (q.method === "eth_getCode") return "0x";
     if (call?.to?.toLowerCase() !== factory.toLowerCase()) return;
     const [terms] = abi.decodeFunctionData("quote", call.data);
+    if (terms.position >> 160n)
+      return {
+        jsonrpc: "2.0",
+        id: q.id,
+        error: {
+          code: 3,
+          message: "execution reverted",
+          data: abi.encodeErrorResult("IdlePositionRequired", [terms.position]),
+        },
+      };
     const account = depositAddressOf({
       factory,
       terms: {
@@ -111,12 +130,17 @@ function depositAddressFactory() {
         rescuer: terms.rescuer,
       },
     });
+    if (fundFirst && !quoted.length) quoted.funded.add(account);
     quoted.push(account);
-    return abi.encodeFunctionResult("quote", [
-      account,
-      quoted.funded.has(account) ? 1_000_000n : 0n,
-      0n,
-    ]);
+    return {
+      jsonrpc: "2.0",
+      id: q.id,
+      result: abi.encodeFunctionResult("quote", [
+        account,
+        quoted.funded.has(account) ? 1_000_000n : 0n,
+        0n,
+      ]),
+    };
   }
   return { answer, quoted };
 }
@@ -136,7 +160,10 @@ async function openFundedAccount(
     }),
   );
   const { answer, quoted } = depositAddressFactory();
-  await installPool(page, deployment, undefined, answer);
+  await installPool(page, deployment, undefined, (q) =>
+    q.method === "eth_getCode" ? "0x" : undefined,
+  );
+  layerPoolRpc(page, answer);
   const commitment = await page.evaluate(
     async ({ config, position, recoveryChecked }) => {
       const path = "/e2e/fixtures/funded-account.ts";
@@ -162,6 +189,14 @@ const openShield = (page: Page) =>
     .getByRole("button", { name: "Shield", exact: true })
     .click();
 
+/** A first visit opens account setup. A locked account can open Shield. */
+async function openLockedShield(page: Page, deployment: PoolConfig) {
+  await servePool(page, deployment);
+  await saveLockedAccount(page, deployment);
+  await page.goto("/");
+  await openShield(page);
+}
+
 test("Ethereum Aave positions direct the user to a wallet deposit", async ({
   page,
 }) => {
@@ -177,7 +212,7 @@ test("Ethereum Aave positions direct the user to a wallet deposit", async ({
   });
   await page.goto("/e2e/fixtures/exchange-deposit-network.html?existing");
   await expect(
-    page.getByText(/Ethereum deposit addresses require idle custody/),
+    page.getByText(/Deposit addresses require idle custody/),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy address" })).toHaveCount(
     0,
@@ -187,8 +222,7 @@ test("Ethereum Aave positions direct the user to a wallet deposit", async ({
 test("the Shield page's deposit offers a deposit from an exchange beside the wallet", async ({
   page,
 }) => {
-  await installPool(page, mock);
-  await openShield(page);
+  await openLockedShield(page, mock);
   const card = page.locator(".shield-card");
   const from = card.getByRole("group", { name: "Deposit from" });
   await expect(from.getByRole("button")).toHaveText([
@@ -199,7 +233,7 @@ test("the Shield page's deposit offers a deposit from an exchange beside the wal
     from.getByRole("button", { name: "From a wallet" }),
   ).toHaveAttribute("aria-pressed", "true");
   await from.getByRole("button", { name: "Send to an address" }).click();
-  // No account yet: the address comes from its recovery words, so it asks for one.
+  // Deriving an address needs the unlocked account's recovery words.
   const exchange = card.getByRole("region", {
     name: "Deposit address",
   });
@@ -304,6 +338,46 @@ async function openAddress(page: Page) {
   return card.getByRole("region", { name: "Deposit address" });
 }
 
+/** A reload asks for the password if the browser couldn't restore the in-memory unlock. */
+async function reopenAddress(page: Page) {
+  await page.reload();
+  const exchange = await openAddress(page);
+  await expect(exchange).toBeVisible();
+  const open = exchange.getByRole("button", { name: "Open account" });
+  if (await open.isVisible()) await unlockAccount(page, FIXTURE_PASSWORD, open);
+  return exchange;
+}
+
+test("a previous factory's deposit stays recoverable while only the new address is registered", async ({
+  page,
+}) => {
+  const previousDepositAddressFactory = `0x${"ee".repeat(20)}`;
+  const registered = await depositRelayer(page);
+  const current = await openFundedAccount(page, {
+    ...relayed,
+    sealPool: { ...relayed.sealPool, previousDepositAddressFactory },
+  });
+  const previous = depositAddressFactory(previousDepositAddressFactory, true);
+  layerPoolRpc(page, previous.answer);
+  const exchange = await openAddress(page);
+  await expect.poll(() => registered.length).toBe(1);
+  await expect.poll(() => previous.quoted.funded.size).toBe(1);
+  const [original] = previous.quoted.funded;
+  const [{ address }] = registered;
+  expect(current).toContain(address);
+  expect(address).not.toBe(original);
+  await expect(exchange.locator(".exchange-deposit-code")).toHaveText(address);
+  await exchange.locator(".deposit-rescue > summary").click();
+  const waiting = exchange.locator(".exchange-deposit-pending");
+  await expect(waiting).toContainText(original);
+  await expect(waiting).toContainText("1 USDC");
+  await expect(waiting).toContainText("wallet to sweep");
+  await expect(
+    waiting.getByRole("button", { name: "Ask the relayer to sweep it" }),
+  ).toHaveCount(0);
+  expect(registered).toHaveLength(1);
+});
+
 test("exchange deposits wait for recovery confirmation while existing funds remain recoverable", async ({
   page,
 }) => {
@@ -380,10 +454,8 @@ test("the address is the same at every opening, and shows before the chain is re
       await held;
     return route.fallback();
   });
-  // The account stays open across a reload.
-  await page.reload();
   const reads = quoted.length;
-  const again = await openAddress(page);
+  const again = await reopenAddress(page);
   await expect(again.locator(".exchange-deposit-code")).toHaveText(first);
   await expect(
     again.getByRole("img", { name: "QR code of the deposit address" }),
@@ -407,9 +479,7 @@ test("funds at the address stay in progress through a relayer polling gap", asyn
   await expect(exchange).toContainText("Waiting for transfer");
   // A deposit arrives. At the next opening the same address shows, with what waits at it.
   quoted.funded.add(first);
-  // The account stays open across a reload.
-  await page.reload();
-  const again = await openAddress(page);
+  const again = await reopenAddress(page);
   const progress = again.locator(".exchange-deposit-sweep");
   await expect(progress.getByRole("status")).toContainText("Relayer sweep");
   await expect(progress).toContainText("Received 1 USDC.");
@@ -494,11 +564,10 @@ test("the Deposit panel offers an address beside the wallet, and says why for a 
 test("a deployment without a deposit-address contract says so on the Shield page", async ({
   page,
 }) => {
-  await installPool(page, {
+  await openLockedShield(page, {
     ...mock,
     sealPool: { ...mock.sealPool!, depositAddressFactory: undefined },
   });
-  await openShield(page);
   const card = page.locator(".shield-card");
   await card
     .getByRole("group", { name: "Deposit from" })

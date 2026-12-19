@@ -27,6 +27,7 @@ import {
   encodeDepositQuote,
   encodeDepositRescue,
   encodeDepositSweep,
+  recoverDepositAddress,
   signDepositRescue,
   validateDepositTerms,
 } from "./depositAddress.js";
@@ -38,7 +39,7 @@ import {
   signDepositPermit,
 } from "./deposit.js";
 import { openDepositHint, wordKeys } from "./memo.js";
-import { positionId } from "./position.js";
+import { positionId, positionOf } from "./position.js";
 import { REPOSITORY, loadNodeProver } from "./testProver.js";
 
 // seal-core writes these vectors from its independent implementation.
@@ -50,7 +51,8 @@ const keys = wordKeys(words);
 const vector = vectors.depositAddresses[0];
 const factory: string = vector.factory;
 const chainId = BigInt(vectors.chainId);
-const options = {
+// The Rust recovery vector is an address issued for an Aave position.
+const legacy = {
   helpers: await loadNodeProver(),
   words,
   chainId,
@@ -62,30 +64,65 @@ const options = {
   index: vector.index as number,
   fees: { maxFee: BigInt(vector.maxFee), maxFeeBps: Number(vector.maxFeeBps) },
 };
+const options = {
+  ...legacy,
+  position: positionId(positionOf(legacy.position).token, "idle"),
+};
 const deposit = deriveDepositAddress(options);
 const { terms, address, token } = deposit;
 // All Solidity integers decode as bigint, including uint16.
 const expectedTerms = {
   ...terms,
-  position: BigInt(vector.position),
+  position: BigInt(options.position),
   maxFeeBps: BigInt(vector.maxFeeBps),
 };
 
 describe("exchange deposits", () => {
-  it("matches the Rust nonce and recovery hint, including after restoration", () => {
-    expect(deposit.nonce).toBe(vector.nonce);
-    expect(terms.hint).toBe(vector.hint);
+  it("recovers an older Aave address with the Rust nonce and recovery hint", () => {
+    const previous = recoverDepositAddress(legacy);
+    expect(previous.address).toBe("0x9Fb8CfA66f4Ce47d946d0126C7c720957456ab60");
+    expect(previous.nonce).toBe(vector.nonce);
+    expect(previous.terms.hint).toBe(vector.hint);
     const recovered = openDepositHint(
       keys.recoveryKey,
       chainId,
       options.pool,
-      terms.hint,
+      previous.terms.hint,
     )!;
     expect(hexlify(recovered)).toBe("0x" + vector.nonce);
     expect(
       depositAddressRescuer(keys.depositAddressKey, chainId, factory, recovered)
         .address,
-    ).toBe(terms.rescuer);
+    ).toBe(previous.terms.rescuer);
+    const request = {
+      token: ZeroAddress,
+      to: previous.terms.rescuer,
+      fee: 0n,
+      nonce: 0n,
+      deadline: 1_900_000_000n,
+    };
+    const signature = signDepositRescue(
+      previous.rescuer.privateKey,
+      chainId,
+      previous.address,
+      request,
+    );
+    for (const [method, data] of [
+      ["quote", encodeDepositQuote(previous.terms)],
+      ["sweep", encodeDepositSweep(previous.terms, 0n)],
+      ["rescue", encodeDepositRescue(previous.terms, request, signature)],
+    ]) {
+      const [actual] = factoryAbi.decodeFunctionData(method, data);
+      expect(actual.toObject()).toEqual({
+        ...previous.terms,
+        position: BigInt(legacy.position),
+        maxFeeBps: BigInt(legacy.fees.maxFeeBps),
+      });
+    }
+  });
+
+  it("keeps existing idle addresses and separates fee schedules and indices", () => {
+    expect(address).toBe("0x7eDf51015ee637313cE4D5C71746546C0Fd935CD");
     expect(
       depositAddressOf({
         factory,
@@ -104,15 +141,26 @@ describe("exchange deposits", () => {
     ).not.toBe(address);
   });
 
-  it("requires an idle position on Ethereum", () => {
-    const mainnet = { ...options, chainId: 1n };
-    expect(() => deriveDepositAddress(mainnet)).toThrow(/idle position/);
-    const idle = deriveDepositAddress({
-      ...mainnet,
-      position: positionId(token, "idle"),
-    });
+  it.each([1n, 8453n, chainId, 998877n])("requires idle on chain %s", (id) => {
+    expect(() => deriveDepositAddress({ ...legacy, chainId: id })).toThrow(
+      /idle position/,
+    );
+    const idle = deriveDepositAddress({ ...options, chainId: id });
     expect(idle.token).toBe(token);
     expect(idle.terms.position).toBe(positionId(token, "idle"));
+    if (id !== chainId) {
+      expect(idle.nonce).not.toBe(deposit.nonce);
+      expect(idle.address).not.toBe(address);
+    }
+  });
+
+  it("refuses raw Aave terms when predicting a new address", () => {
+    const earning = { ...terms, position: legacy.position };
+    expect(() => validateDepositTerms(earning)).toThrow(/idle position/);
+    expect(() => depositAddressArgs(earning)).toThrow(/idle position/);
+    expect(() => depositAddressOf({ factory, terms: earning })).toThrow(
+      /idle position/,
+    );
   });
 
   it("quotes and sweeps the same 192-byte terms with the lower of both fee limits", () => {

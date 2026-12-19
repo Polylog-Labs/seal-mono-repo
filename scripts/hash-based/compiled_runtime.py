@@ -24,11 +24,24 @@ def candidate_artifact(name):
         source = "RootTransact16P100Data"
     else:
         source = contract
-    artifacts = [
-        read_json(path) for path in sorted((CONTRACTS / f"out/{source}.sol").glob(f"{contract}.*json"))
-    ]
+    # Forge can put another profile of the same source under e.g. out/settlement/.
+    # Select by source before ranking profiles, as the deployment script does.
+    artifacts = []
+    sources = set()
+    for path in sorted((CONTRACTS / "out").rglob(f"{source}.sol/{contract}.*json")):
+        artifact = read_json(path)
+        origin = artifact["ast"]["absolutePath"]
+        if source == "SepoliaAaveV3":
+            if origin != "test/mocks/SepoliaAaveV3.sol":
+                continue
+        elif not origin.startswith("src/contracts/seal/") or not origin.endswith(f"/{source}.sol"):
+            continue
+        sources.add(origin)
+        artifacts.append(artifact)
     if not artifacts:
         raise FileNotFoundError(f"build artifact for {contract}")
+    if len(sources) != 1:
+        raise ValueError(f"Multiple sources for {contract}")
 
     def rank(artifact):
         settings = artifact["metadata"]["settings"]

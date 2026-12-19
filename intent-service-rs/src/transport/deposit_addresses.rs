@@ -99,6 +99,14 @@ pub fn scope(api: &Api) -> Option<Scope> {
     )
 }
 
+/// Read and finish watches already registered before the factory changed.
+pub fn previous_scope(api: &Api) -> Option<Scope> {
+    Some(Scope {
+        factory: api.config.previous_deposit_address_factory?,
+        ..scope(api)?
+    })
+}
+
 pub(super) fn error(status: StatusCode, code: &str, message: &str) -> Response {
     (status, Json(json!({"error": code, "message": message}))).into_response()
 }
@@ -227,10 +235,7 @@ pub async fn register(
             Refusal::Invalid.message(),
         );
     };
-    let checked = match terms.checked().and_then(|checked| {
-        terms.token(&api.config)?;
-        Ok(checked)
-    }) {
+    let checked = match terms.for_registration(&api.config) {
         Ok(checked) => checked,
         Err(refusal) => {
             return error(
@@ -309,7 +314,13 @@ pub async fn status(State(api): State<Arc<Api>>, Path(address): Path<String>) ->
             "Invalid address.",
         );
     };
-    match store::get(&api.db, scope, address).await {
+    let mut result = store::get(&api.db, scope, address).await;
+    if let Ok(None) = result
+        && let Some(previous) = previous_scope(&api)
+    {
+        result = store::get(&api.db, previous, address).await;
+    }
+    match result {
         Ok(Some(watched)) => {
             let mut status = watched.status();
             if watched.expires_at <= now() && watched.state != da::State::Swept {

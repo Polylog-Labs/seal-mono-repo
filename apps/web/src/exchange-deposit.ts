@@ -29,6 +29,8 @@ import {
   deriveDepositAddress,
   encodeDepositQuote,
   encodeDepositSweep,
+  positionOf,
+  recoverDepositAddress,
   type DepositAddress,
   type DepositAddressFees,
 } from "@seal-pool/sdk";
@@ -57,7 +59,7 @@ export type ExchangeDepositGate =
   | { kind: "token"; token: string; takes: string[] };
 
 export function exchangeDepositGate(
-  config: Pick<Config, "chainName" | "chainId"> & {
+  config: Pick<Config, "chainName"> & {
     walletDeployment?: {
       depositAddresses?: string;
       positions: readonly ExchangePosition[];
@@ -67,15 +69,13 @@ export function exchangeDepositGate(
 ): ExchangeDepositGate {
   if (!config.walletDeployment?.depositAddresses)
     return { kind: "no-factory", network: config.chainName };
+  if (position.mode !== "idle") return { kind: "custody" };
   const fees = exchangeDepositFees(position);
-  const canIssue = (p: ExchangePosition) =>
-    config.chainId !== 1 || p.mode === "idle";
-  if (!canIssue(position)) return { kind: "custody" };
   if (fees) return { kind: "ready", fees };
   const takes = [
     ...new Set(
       config.walletDeployment.positions
-        .filter((p) => canIssue(p) && exchangeDepositFees(p))
+        .filter((p) => p.mode === "idle" && exchangeDepositFees(p))
         .map((p) => tokenName(p)),
     ),
   ];
@@ -88,7 +88,7 @@ export function exchangeDepositGateText(
 ) {
   if (gate.kind === "custody")
     return t(
-      "Ethereum deposit addresses require idle custody. To fund an Aave position, deposit directly from your wallet.",
+      "Deposit addresses require idle custody. To fund an Aave position, deposit directly from your wallet.",
     );
   if (gate.kind === "no-factory")
     return t(
@@ -144,6 +144,8 @@ export const takesEth = (position: Pick<PoolPosition, "symbol">) =>
 type Reader = Pick<Provider, "call" | "getCode">;
 
 export interface DepositAddressState {
+  /** The issuing factory is part of the address and must also handle its sweep. */
+  factory: string;
   address: DepositAddress;
   /** What a sweep would take now: the position’s token balance, or native ETH for an ETH position. */
   amount: bigint;
@@ -175,7 +177,7 @@ export async function readDepositAddress(
     throw new Error(
       "This deposit address doesn’t match the deployment. Don’t send to it.",
     );
-  return { address, amount, cap, deployed: code !== "0x" };
+  return { factory, address, amount, cap, deployed: code !== "0x" };
 }
 
 /**
@@ -317,15 +319,26 @@ export async function findExchangeDepositAddress(options: {
   };
 }
 
+/** Only the current factory can issue an address. Both can hold earlier deposits. */
+export function depositFactories(config: Config) {
+  const current = config.walletDeployment?.depositAddresses;
+  const previous = config.sealPool?.previousDepositAddressFactory;
+  return current ? (previous ? [current, previous] : [current]) : [];
+}
+
 /** Derives the account's addresses for one position under its fee schedule. */
 export async function exchangeDepositDeriver(
   config: Config,
   vault: Pick<AccountVault, "keys">,
   position: PoolPosition,
   fees: DepositAddressFees,
+  purpose: "issue" | { recover: string },
 ) {
-  const factory = config.walletDeployment?.depositAddresses;
-  if (!factory)
+  const factory =
+    purpose === "issue"
+      ? config.walletDeployment?.depositAddresses
+      : purpose.recover;
+  if (!factory || !depositFactories(config).includes(factory))
     throw new Error("Deposit addresses aren’t available on this network.");
   const entropy = (vault.keys as VaultKeys).root;
   if (!(entropy instanceof Uint8Array))
@@ -334,12 +347,14 @@ export async function exchangeDepositDeriver(
     );
   const words = phraseFromEntropy(entropy);
   const [root, helpers] = await Promise.all([rootKeysOf(vault), loadHelpers()]);
+  const derive =
+    purpose === "issue" ? deriveDepositAddress : recoverDepositAddress;
   // Each address is derived once: a poll reads the same few again and again.
   const derived = new Map<number, DepositAddress>();
   return async (index: number): Promise<DepositAddress> => {
     let address = derived.get(index);
     if (!address) {
-      address = deriveDepositAddress({
+      address = derive({
         helpers,
         words,
         depositKey: root.depositAddressKey,
@@ -361,10 +376,9 @@ export async function exchangeDepositDeriver(
 export async function sweepFromWallet(
   signer: Signer,
   config: Config,
-  address: DepositAddress,
+  { factory, address }: DepositAddressState,
 ) {
-  const factory = config.walletDeployment?.depositAddresses;
-  if (!factory)
+  if (!depositFactories(config).includes(factory))
     throw new Error("Deposit addresses aren’t available on this network.");
   await checkDepositAddresses(address.address, await signer.getAddress());
   const network = await signer.provider?.getNetwork();
@@ -561,6 +575,10 @@ export async function depositSweeper(
     const advertised = depositSweeperFromInfo(config, info);
     if (
       advertised ||
+      // After a replacement, the old endpoint may still answer for the same pool.
+      // A watch list alone no longer identifies which factory the relayer uses.
+      config.sealPool?.previousDepositAddressFactory ||
+      info?.depositAddresses !== undefined ||
       !config.sealPool?.depositAddressFactory ||
       info.stack !== "hash-based" ||
       info.mode === "simulate" ||
@@ -712,6 +730,8 @@ export function depositSweepRegistration(
   address: Pick<DepositAddress, "terms">,
 ) {
   const terms = address.terms;
+  if (positionOf(terms.position).mode !== "idle")
+    throw new DepositSweepRefused("unsupported_position");
   return {
     terms: {
       position: terms.position,

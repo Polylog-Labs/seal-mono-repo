@@ -14,9 +14,9 @@ import {
 import { validateConfig } from "../config";
 
 const config = validateConfig(mock);
-const position = (symbol: string) =>
+const position = (symbol: string, mode: "idle" | "aave" = "idle") =>
   config.walletDeployment!.positions.find(
-    (p) => p.symbol === symbol && p.mode === "aave",
+    (p) => p.symbol === symbol && p.mode === mode,
   )!;
 const render = (
   props: Partial<Parameters<typeof DepositFromExchange>[0]> = {},
@@ -196,12 +196,12 @@ describe("the relayer's sweep of the address", () => {
 const testnet = validateConfig(mock);
 const testPosition = testnet.walletDeployment!.positions[0];
 const address = "0x1234567890123456789012345678901234567890";
-const renderAddress = (config: Config, mode: "idle" | "aave" = "idle") =>
+const renderAddress = (config: Config) =>
   renderToStaticMarkup(
     <ExchangeDepositAddress
       address={address}
       config={config}
-      position={{ ...testPosition, mode }}
+      position={testPosition}
     />,
   )
     .replace(/<[^>]+>/g, " ")
@@ -211,9 +211,6 @@ const renderAddress = (config: Config, mode: "idle" | "aave" = "idle") =>
 it("says what to send and on which network", () => {
   expect(renderAddress(testnet)).toBe(
     `Send test USDC on Sepolia to this address Preparing the QR code… ${address} Copy address Copied`,
-  );
-  expect(renderAddress(testnet, "aave")).toContain(
-    "Your assets will earn variable Aave yield.",
   );
 });
 
@@ -273,21 +270,21 @@ it("identifies the local chain by ID in the sending instructions", () => {
   );
 });
 
-it.each([undefined, true] as const)(
-  "disables exchange deposits into Aave on Ethereum with exchange opt-in %s",
-  (enabled) => {
+it.each([1, 8453, testnet.chainId, 998877])(
+  "directs Aave deposits to a wallet on chain %i",
+  (chainId) => {
     const html = render({
       config: {
         ...testnet,
-        chainId: 1,
+        chainId,
         walletDeployment: {
           ...testnet.walletDeployment!,
-          mainnetExchangeDeposits: enabled,
+          mainnetExchangeDeposits: true,
         },
       },
-      position: position("USDC"),
+      position: position("USDC", "aave"),
     });
-    expect(html).toContain("Ethereum deposit addresses require idle custody.");
+    expect(html).toContain("Deposit addresses require idle custody.");
     expect(html).not.toContain("Copy address");
   },
 );

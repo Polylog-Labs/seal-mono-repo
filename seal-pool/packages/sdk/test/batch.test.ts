@@ -20,6 +20,7 @@ import {
   pool,
   note,
   relayOf,
+  SENT_TX,
   wallet,
 } from "./support/withdrawal.js";
 
@@ -108,7 +109,7 @@ describe("a withdrawal on the batch route", () => {
       publicOut: "40",
       inIndex: [61],
     });
-    expect(now.transactionHash).toBe("0xd1");
+    expect(now.transactionHash).toBe(SENT_TX);
     expect(now.batch).toBeUndefined();
     await expect(
       w.sendNow(queued.batch!.inFlightId, relayOf("batch", 5n)),
@@ -559,7 +560,7 @@ describe("two batch slots of one wallet", () => {
     await vi.waitFor(() => expect(finish.size).toBe(2));
     // An action runs beside both: slot A sent now on the direct route, over note 61.
     const now = await w.sendNow(a, relayOf("direct", 9n));
-    expect(now.transactionHash).toBe("0xd1");
+    expect(now.transactionHash).toBe(SENT_TX);
     expect(prove.mock.calls.at(-1)?.[1]).toMatchObject({
       inIndex: [61],
       fee: "9",
@@ -588,7 +589,7 @@ describe("two batch slots of one wallet", () => {
     internals.spendable = () => [note(63, 100n)];
     await expect(
       w.withdraw(undefined, USDC.id, 40n, RECIPIENT, 0n, relayOf("direct", 9n)),
-    ).resolves.toMatchObject({ transactionHash: "0xd1" });
+    ).resolves.toMatchObject({ transactionHash: SENT_TX });
   });
 });
 

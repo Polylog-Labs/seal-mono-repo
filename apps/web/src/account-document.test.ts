@@ -16,6 +16,7 @@ import {
 } from "./account-document";
 import { canonical } from "./account-codec";
 import { AccountFileError } from "./account-file";
+import { mergeAppRecords } from "./storage";
 import {
   CHAIN_ID,
   POOL,
@@ -240,6 +241,29 @@ describe("merging two copies", () => {
     );
   });
 
+  it("keeps a finished order without its proof, whichever copy still has it", () => {
+    const full = sampleState({ proofBytes: 79_000 });
+    const finished = structuredClone(full);
+    finished.intents[0].intent.proof = "0x";
+    expect(roundTrip(finished).intents).toEqual(finished.intents);
+    expect(
+      JSON.stringify(encodePoolState({ ...finished, inFlight: [] })).length,
+    ).toBeLessThan(8_000);
+    expect(mergePoolStates(full, finished).intents).toEqual(finished.intents);
+    expect(mergePoolStates(finished, full).intents).toEqual(finished.intents);
+    // A cancellation was started on the older device only. Its pending flag sorts
+    // before the proof, but must not bring that proof back into the account.
+    full.intents[0].cancelled = "pending";
+    for (const merged of [
+      mergePoolStates(full, finished),
+      mergePoolStates(finished, full),
+      rebasePoolState(finished, full, full),
+    ]) {
+      expect(merged.intents[0].cancelled).toBe("pending");
+      expect(merged.intents[0].intent.proof).toBe("0x");
+    }
+  });
+
   it("refuses copies of two pools", () => {
     expect(() =>
       mergePoolStates(
@@ -247,6 +271,36 @@ describe("merging two copies", () => {
         emptyPositionWalletState(CHAIN_ID, h32(1).slice(0, 42)),
       ),
     ).toThrow("different pools");
+  });
+
+  it("joins both copies' app records, and keeps one it doesn't know", () => {
+    const a = { contacts: [], recoverySavedAt: 5, later: "kept" };
+    const b = { recoverySavedAt: 9, announcedPayments: [h32(1)] };
+    const merged = mergeAppRecords(a, b);
+    expect(merged).toEqual({
+      contacts: [],
+      recoverySavedAt: 9,
+      later: "kept",
+      announcedPayments: [h32(1)],
+    });
+    expect(mergeAppRecords(merged, b)).toEqual(merged);
+    expect(mergeAppRecords(undefined, b)).toEqual(b);
+  });
+
+  it("keeps the earliest creation block of the same deployment in either order", () => {
+    const block = (number: number) => ({
+      creationBlock: {
+        chainId: 1,
+        deploymentId: "pool",
+        number,
+        hash: h32(number),
+      },
+    });
+    expect(mergeAppRecords(block(20), block(10))).toEqual(block(10));
+    expect(mergeAppRecords(block(10), block(20))).toEqual(block(10));
+    const other = block(5);
+    other.creationBlock.deploymentId = "other";
+    expect(mergeAppRecords(block(10), other)).toEqual(block(10));
   });
 
   it("joins documents pool by pool", () => {
@@ -262,6 +316,7 @@ describe("merging two copies", () => {
           { chainId: "1", pool: other.pool, state: other },
         ],
       },
+      mergeAppRecords,
     );
     expect(merged.pools.map((p) => p.chainId).sort()).toEqual(
       ["1", String(CHAIN_ID)].sort(),

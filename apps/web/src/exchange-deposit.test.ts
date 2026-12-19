@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { AbiCoder, getAddress, toBeHex } from "ethers";
-import type { DepositAddress } from "@seal-pool/sdk";
+import { AbiCoder, getAddress, toBeHex, type Signer } from "ethers";
+import { otherMode, type DepositAddress } from "@seal-pool/sdk";
 import {
   DepositSweepRefused,
   depositSweepRegistration,
   depositSweepStatus,
   depositSweepText,
+  depositSweeper,
   depositSweeperFromInfo,
   exchangeDepositFeeText,
   exchangeDepositFees,
@@ -18,13 +19,16 @@ import {
   registerDepositAddress,
   saveShownDepositAddress,
   shownDepositAddress,
+  sweepFromWallet,
   takesEth,
   watchDepositAddress,
   type DepositAddressState,
 } from "./exchange-deposit";
 import type { Config } from "./types";
 
-const usdc = { symbol: "USDC", decimals: 6, mode: "aave" } as const;
+const usdc = { symbol: "USDC", decimals: 6, mode: "idle" } as const;
+const earning = { ...usdc, mode: "aave" } as const;
+const wbtc = { symbol: "WBTC", decimals: 8, mode: "idle" } as const;
 const weth = { symbol: "ETH", decimals: 18, mode: "idle" } as const;
 const fake = (index: number) =>
   ({
@@ -42,11 +46,12 @@ const fake = (index: number) =>
 
 describe("whether an exchange deposit is offered", () => {
   const positions = [
+    earning,
     usdc,
-    usdc,
-    { symbol: "USDT", decimals: 6, mode: "aave" },
+    { symbol: "USDT", decimals: 6, mode: "idle" },
+    { symbol: "DAI", decimals: 18, mode: "aave" },
     weth,
-    { symbol: "WBTC", decimals: 8, mode: "idle" },
+    wbtc,
   ] as const;
   const deployment = (depositAddresses?: string) => ({
     chainName: "Sepolia",
@@ -59,21 +64,18 @@ describe("whether an exchange deposit is offered", () => {
     expect(gate).toEqual({ kind: "ready", fees: exchangeDepositFees(usdc) });
   });
 
-  it("only suggests issuable Ethereum positions", () => {
-    const mainnet = {
-      ...deployment(`0x${"16".repeat(20)}`),
-      chainId: 1,
-      chainName: "Ethereum",
+  it("only suggests assets with an idle position and a fee schedule", () => {
+    const config = deployment(`0x${"16".repeat(20)}`);
+    expect(exchangeDepositGate(config, earning)).toEqual({ kind: "custody" });
+    expect(exchangeDepositGate(config, weth).kind).toBe("ready");
+    const onlyEth = {
+      ...config,
+      walletDeployment: {
+        ...config.walletDeployment,
+        positions: [earning, weth],
+      },
     };
-    expect(exchangeDepositGate(mainnet, usdc)).toEqual({
-      kind: "custody",
-    });
-    expect(exchangeDepositGate(mainnet, weth).kind).toBe("ready");
-    const unavailable = exchangeDepositGate(mainnet, {
-      symbol: "WBTC",
-      decimals: 8,
-      mode: "idle",
-    });
+    const unavailable = exchangeDepositGate(onlyEth, wbtc);
     expect(unavailable).toEqual({
       kind: "token",
       token: "WBTC",
@@ -94,11 +96,7 @@ describe("whether an exchange deposit is offered", () => {
   });
 
   it("names the tokens it takes when the chosen one has no fee schedule", () => {
-    const gate = exchangeDepositGate(deployment(`0x${"16".repeat(20)}`), {
-      symbol: "WBTC",
-      decimals: 8,
-      mode: "idle",
-    });
+    const gate = exchangeDepositGate(deployment(`0x${"16".repeat(20)}`), wbtc);
     expect(gate).toEqual({
       kind: "token",
       token: "WBTC",
@@ -146,6 +144,7 @@ describe("deposit from an exchange", () => {
         address,
       ),
     ).resolves.toMatchObject({
+      factory: `0x${"99".repeat(20)}`,
       amount: 0n,
       deployed: false,
     });
@@ -175,6 +174,61 @@ describe("the relayer sweeps the address once funds arrive", () => {
     pool,
     depositAddresses: { factory, expireDays: 30, pollSeconds: 30 },
   };
+  const previous = getAddress(`0x${"98".repeat(20)}`);
+  const current = {
+    ...config,
+    sealPool: {
+      chainId: config.chainId,
+      deploymentBlock: 1,
+      positions: [],
+      pool,
+      depositAddressFactory: factory,
+      previousDepositAddressFactory: previous,
+    },
+  };
+
+  it("sends a manual sweep to the issuing factory and rejects unknown issuers", async () => {
+    const sendTransaction = vi.fn(async () => ({ wait: async () => true }));
+    const signer = {
+      getAddress: async () => `0x${"11".repeat(20)}`,
+      provider: {
+        getNetwork: async () => ({ chainId: BigInt(config.chainId) }),
+      },
+      sendTransaction,
+    } as unknown as Signer;
+    const state = { address, amount: 1n, cap: 0n, deployed: false };
+    for (const issuer of [previous, factory]) {
+      await sweepFromWallet(signer, current, { ...state, factory: issuer });
+      expect(sendTransaction).toHaveBeenLastCalledWith(
+        expect.objectContaining({ to: issuer }),
+      );
+    }
+    await expect(
+      sweepFromWallet(signer, current, { ...state, factory: pool }),
+    ).rejects.toThrow(/aren’t available/);
+    expect(sendTransaction).toHaveBeenCalledTimes(2);
+  });
+
+  it("requires the relayer to name the active factory after a replacement", async () => {
+    for (const offer of [
+      undefined,
+      { factory: previous },
+      info.depositAddresses,
+    ]) {
+      const request = vi.fn(async () =>
+        Response.json({
+          ...info,
+          stack: "hash-based",
+          depositAddresses: offer,
+        }),
+      );
+      const sweeper = await depositSweeper(current, request);
+      expect(sweeper?.factory).toBe(
+        offer?.factory === factory ? factory : undefined,
+      );
+      expect(request).toHaveBeenCalledTimes(1);
+    }
+  });
   const challenge = {
     admission: {
       token: `${Math.floor(Date.now() / 300_000)}.${"ab".repeat(32)}`,
@@ -219,6 +273,18 @@ describe("the relayer sweeps the address once funds arrive", () => {
     expect(
       depositSweeperFromInfo({ ...config, relayerUrl: undefined }, info),
     ).toBeUndefined();
+  });
+
+  it("keeps recovered Aave addresses out of new registrations", async () => {
+    const { request, sent } = relayer({});
+    const terms = {
+      ...address.terms,
+      position: otherMode(address.terms.position),
+    };
+    await expect(
+      registerDepositAddress(config, { ...address, terms }, request),
+    ).rejects.toMatchObject({ reason: "unsupported_position" });
+    expect(sent).toHaveLength(0);
   });
 
   it("registers the address by its terms alone, with admission work", async () => {
@@ -518,6 +584,7 @@ describe("which address is shown", () => {
       read: async (address: DepositAddress) => {
         reads.push(address.index);
         return {
+          factory: `0x${"99".repeat(20)}`,
           address,
           amount: 0n,
           cap: 0n,

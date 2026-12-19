@@ -1,4 +1,4 @@
-import { mergeVaultMaterial } from "./account-merge-material";
+import { mergeAppFields, mergeVaultMaterial } from "./account-merge-material";
 export { mergeVaultMaterial } from "./account-merge-material";
 import {
   AccountChangedError,
@@ -17,7 +17,7 @@ import {
   vaultKeysFromPhrase,
 } from "./account-root";
 import { validateTransferRecords } from "./transfer-records";
-import { validateAccountOrigin } from "./account-origin";
+import { earlierCreationBlock, validateAccountOrigin } from "./account-origin";
 import { readSavedValuation } from "./account-valuation";
 import type { Signer } from "ethers";
 import type { AccountVault, Config, Session } from "./types";
@@ -124,6 +124,27 @@ export function appRecords(vault: AccountVault): Json | undefined {
   for (const field of APP_FIELDS)
     if (vault[field] !== undefined) app[field] = vault[field];
   return Object.keys(app).length ? encode(app) : undefined;
+}
+
+/**
+ * Two copies' app records as the account document carries them, each record by its own rule
+ * (`mergeAppFields`). A record this version doesn't know is kept as it is, for a version that does.
+ */
+export function mergeAppRecords(
+  a: Json | undefined,
+  b: Json | undefined,
+): Json | undefined {
+  if (a === undefined || b === undefined) return a ?? b;
+  const x = decode<Partial<AccountVault>>(a);
+  const y = decode<Partial<AccountVault>>(b);
+  const known = {
+    ...mergeAppFields(x, y),
+    creationBlock: earlierCreationBlock(x.creationBlock, y.creationBlock),
+  };
+  const merged: Record<string, unknown> = { ...y, ...x };
+  for (const [field, value] of Object.entries(known))
+    if (field in merged) merged[field] = value;
+  return encode(merged);
 }
 
 /**
@@ -255,8 +276,11 @@ function persistedVault(vault: AccountVault) {
   return saved;
 }
 
-/** An open vault from what a vault saved: every key derived from its root again. */
-async function openedVault(saved: unknown): Promise<AccountVault> {
+/** Derive keys on unlock. A read-back during a save already has them. */
+async function openedVault(
+  saved: unknown,
+  currentKeys?: AccountVault["keys"],
+): Promise<AccountVault> {
   if (!saved || typeof saved !== "object" || Array.isArray(saved))
     throw new Error("Invalid account");
   const record = saved as Record<string, unknown>;
@@ -268,7 +292,9 @@ async function openedVault(saved: unknown): Promise<AccountVault> {
     record.root.length !== 32
   )
     throw new Error("Invalid account");
-  const { keys } = await vaultKeysFromPhrase(phraseFromEntropy(record.root));
+  const keys =
+    currentKeys ??
+    (await vaultKeysFromPhrase(phraseFromEntropy(record.root))).keys;
   const { stack: _stack, root: _root, pool, ...rest } = record;
   const vault = {
     ...rest,
@@ -686,6 +712,22 @@ function validateActivityRecipients(vault: AccountVault) {
         );
       }
 }
+/**
+ * What the vault saves, checked with the reader that opens it: a record the reader refuses fails
+ * this save and the last good copy stays, instead of replacing it with one that can't be opened.
+ */
+async function readableVault(vault: AccountVault) {
+  const plaintext = stringify(persistedVault(vault));
+  try {
+    checkVault(await openedVault(parse(plaintext), vault.keys));
+  } catch (cause) {
+    throw new Error(
+      "The account holds a record it couldn't read back, so nothing was saved. The last saved copy is unchanged.",
+      { cause },
+    );
+  }
+  return plaintext;
+}
 export async function encryptVault(source: AccountVault, key: CryptoKey) {
   // Later edits must not change what gets encrypted.
   const vault = structuredClone(source);
@@ -694,7 +736,7 @@ export async function encryptVault(source: AccountVault, key: CryptoKey) {
   const ciphertext = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv, additionalData: VAULT_AAD },
     key,
-    new TextEncoder().encode(stringify(persistedVault(vault))),
+    new TextEncoder().encode(await readableVault(vault)),
   );
   const encrypted = JSON.stringify({
     format: VAULT_FORMAT,

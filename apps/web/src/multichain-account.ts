@@ -21,7 +21,7 @@ import {
   type AccountDocument,
   type PoolEntry,
 } from "./account-document";
-import { mergeAccountVault, vaultOfEntry } from "./storage";
+import { mergeAccountVault, mergeAppRecords, vaultOfEntry } from "./storage";
 import { accountStorageKey } from "./device-unlock";
 import type { AccountVault, Config } from "./types";
 
@@ -101,7 +101,11 @@ export async function retainRegistryEntries(
     exportedAt: 0,
     pools: await registryEntries(address, key),
   };
-  const merged = mergeDocuments(held, { stack: STACK, exportedAt: 0, pools });
+  const merged = mergeDocuments(
+    held,
+    { stack: STACK, exportedAt: 0, pools },
+    mergeAppRecords,
+  );
   await writeEntries(address, key, merged.pools, guard);
 }
 

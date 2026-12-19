@@ -1635,12 +1635,12 @@ initcode = 0x61 ‖ uint16(len(args) + 45) ‖ 0x3d81600a3d39f3363d3d373d3d3d363
 address  = CREATE2(factory, salt = 0, keccak256(initcode))
 feeCap(amount) = min(maxFee, ⌊amount · maxFeeBps / 10000⌋)
 ```
-**Terms** (`argsOf`; checked for the address and for every deployment): the precommitment is
-nonzero and canonical (§1.4); `maxFeeBps ≤ 1000` (10%); `rescuer ≠ 0`; `position` is a valid,
-enabled SealPool position (`pool.positionId(token, mode) = position`) listed by the pool
-manager (`pool.registered`, §4.9; `PositionNotRegistered`; listing is add-only, so an address
-once valid stays valid); on chain id 1 the mode
-must be idle (as in seal-pool-mono, so a frozen or capped Aave reserve never holds a deposit).
+The factory validates the **terms** in `argsOf` before predicting or deploying an address.
+The precommitment must be nonzero and canonical (§1.4), `maxFeeBps ≤ 1000` (10%) and
+`rescuer ≠ 0`. The position must match `pool.positionId(token, mode)` and be registered by
+the pool manager (`pool.registered`, §4.9, `PositionNotRegistered`). The registry is add-only.
+On every chain the factory requires idle mode (`IdlePositionRequired`) so a freeze or supply
+cap at Aave cannot block a sweep after the sender has funded the address.
 
 **`sweep(terms, fee)`**, open to anyone: deploys the clone if it has no code (CREATE2 keeps what
 the address received before), then the address deposits its whole balance of the position's
@@ -1665,19 +1665,18 @@ It authorizes only moving tokens the address's position does not take; it never 
 notes, nullifiers or the pool, and a quantum attacker who forges it can redirect only mistaken
 transfers.
 
-Gas (`seal-pool/packages/contracts/test/seal/SealDepositAddress.t.sol`, mock Aave, warm pool and factory, each address new, mean
-of 8):
+The gas figures below average eight runs with a warm pool and factory in
+`seal-pool/packages/contracts/test/seal/SealDepositAddress.t.sol`.
 
 | Flow | Gas |
 |---|---|
-| First sweep, ERC-20 idle (deploys the address) | 235,704 |
-| Later sweep, ERC-20 idle | 164,107 |
-| First sweep, ERC-20 Aave | 279,799 |
-| First sweep, ETH idle | 213,311 |
-| First rescue, ERC-20 (deploys the address) | 129,249 |
+| First sweep, ERC-20 idle (deploys the address) | 235,399 |
+| Later sweep, ERC-20 idle | 157,795 |
+| First sweep, ETH idle | 209,566 |
+| First rescue, ERC-20 (deploys the address) | 135,042 |
 
-Mainnet fork: first USDC idle sweep 267k. A sweep includes a deposit, so it appends a leaf like
-any deposit (§4.7; `commitRoot` is separate).
+The first USDC idle sweep used 266,251 gas on the Ethereum fork at block 26,614,174.
+A sweep appends a leaf like any deposit (§4.7). `commitRoot` is separate.
 
 ### 4.13 Memos (off chain, bound by `memoHash`)
 

@@ -22,6 +22,61 @@ const byKey = <T>(
 const latest = (a: number | undefined, b: number | undefined) =>
   Math.max(a ?? 0, b ?? 0) || undefined;
 
+type AppField = (typeof import("./storage").APP_FIELDS)[number];
+type AppFields = Partial<Pick<AccountVault, AppField>>;
+
+/**
+ * Two copies' app records (`APP_FIELDS`), each by its own rule; where a rule keeps one value,
+ * `current`'s. The return type names every field, so a new one can't go without a rule.
+ * `creationBlock` is left to the callers: a vault refuses another deployment's.
+ */
+export function mergeAppFields(
+  current: AppFields,
+  restored: AppFields,
+): Record<Exclude<AppField, "creationBlock">, unknown> &
+  Omit<AppFields, "creationBlock" | "activity"> &
+  Pick<AccountVault, "activity"> {
+  return {
+    contacts: mergeContacts(restored.contacts, current.contacts),
+    rfqRefusals: mergeRfqRefusals(current.rfqRefusals, restored.rfqRefusals),
+    announcedPayments: mergeAnnouncedPayments(
+      current.announcedPayments,
+      restored.announcedPayments,
+    ),
+    transferRecords: mergeTransferRecords(
+      restored.transferRecords,
+      current.transferRecords,
+    ),
+    lastValuation: structuredClone(
+      mergeSavedValuations(current.lastValuation, restored.lastValuation),
+    ),
+    transactions: byKey(
+      restored.transactions,
+      current.transactions,
+      (t) => t.intentId || t.hash,
+    ),
+    withdrawDestinations: mergeWithdrawDestinations(
+      current.withdrawDestinations,
+      restored.withdrawDestinations,
+    ),
+    knownRecipients: byKey(
+      restored.knownRecipients,
+      current.knownRecipients,
+      (r) => `${r.kind}:${r.address}`,
+    ),
+    recoveryVerifiedAt: latest(
+      restored.recoveryVerifiedAt,
+      current.recoveryVerifiedAt,
+    ),
+    recoverySavedAt: latest(restored.recoverySavedAt, current.recoverySavedAt),
+    ethereumWallets: mergeEthereumWallets(
+      restored.ethereumWallets,
+      current.ethereumWallets,
+    ),
+    activity: byKey(restored.activity, current.activity, (a) => a.id),
+  };
+}
+
 /**
  * Two copies of one deployment's vault (docs/protocol/ACCOUNT_STATE.md#merging): a device's copy,
  * an account file's, a backup's. Never refuses and needs no history: the pool state merges by the
@@ -55,17 +110,8 @@ export function mergeVaultMaterial(
     ...restored,
     ...current,
     sealWallet,
-    contacts: mergeContacts(restored.contacts, current.contacts),
-    rfqRefusals: mergeRfqRefusals(current.rfqRefusals, restored.rfqRefusals),
-    announcedPayments: mergeAnnouncedPayments(
-      current.announcedPayments,
-      restored.announcedPayments,
-    ),
+    ...mergeAppFields(current, restored),
     ...mergeAccountOrigin(current, restored),
-    transferRecords: mergeTransferRecords(
-      restored.transferRecords,
-      current.transferRecords,
-    ),
     // A display estimate as of a block: the newest of the two. Spending never reads it.
     balanceCache: config
       ? structuredClone(
@@ -77,35 +123,8 @@ export function mergeVaultMaterial(
             .sort((a, b) => b.fetchedAt - a.fetchedAt)[0],
         )
       : undefined,
-    lastValuation: structuredClone(
-      mergeSavedValuations(current.lastValuation, restored.lastValuation),
-    ),
     stateChangedAt: latest(restored.stateChangedAt, current.stateChangedAt),
     backupAt: latest(restored.backupAt, current.backupAt),
-    transactions: byKey(
-      restored.transactions,
-      current.transactions,
-      (t) => t.intentId || t.hash,
-    ),
-    withdrawDestinations: mergeWithdrawDestinations(
-      current.withdrawDestinations,
-      restored.withdrawDestinations,
-    ),
-    knownRecipients: byKey(
-      restored.knownRecipients,
-      current.knownRecipients,
-      (r) => `${r.kind}:${r.address}`,
-    ),
-    recoveryVerifiedAt: latest(
-      restored.recoveryVerifiedAt,
-      current.recoveryVerifiedAt,
-    ),
-    recoverySavedAt: latest(restored.recoverySavedAt, current.recoverySavedAt),
-    ethereumWallets: mergeEthereumWallets(
-      restored.ethereumWallets,
-      current.ethereumWallets,
-    ),
-    activity: byKey(restored.activity, current.activity, (a) => a.id),
     notes: [],
   };
 }

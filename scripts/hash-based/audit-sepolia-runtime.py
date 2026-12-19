@@ -89,6 +89,10 @@ def registry(journal, app, relayer, profile):
     }
     for i, address in enumerate(profile["mockMarketPools"], start=1):
         extras[address.lower()] = f"Extra allowed target {i}"
+    if previous := journal.get("previousDepositAddresses"):
+        for role in ("factory", "implementation"):
+            item = previous[role]
+            extras[item["address"].lower()] = f"Previous {item['name']}"
     for config in (app, relayer):
         for address, pin in config["codeHashes"].items():
             key = address.lower()
@@ -199,6 +203,15 @@ def configuration_calls(journal, config, profile, immutables):
                      for getter in getters)
     calls.append(("deposit domain separator", addresses["DepositAdapter"], "domainSeparator()", [],
                   immutables["DepositAdapter"]["cachedDomainSeparator"]))
+    if "previousDepositAddresses" in journal:
+        factory = config["previousDepositAddressFactory"]
+        implementation = config["previousDepositAddressImplementation"]
+        calls.extend([
+            ("previous factory pool", factory, "pool()", [], pool),
+            ("previous factory implementation", factory, "implementation()", [], implementation),
+            ("previous implementation pool", implementation, "pool()", [], pool),
+            ("previous implementation factory", implementation, "factory()", [], factory),
+        ])
     for asset in profile["assets"]:
         if "aave" not in asset["modes"]:
             continue
@@ -215,6 +228,8 @@ def configuration_calls(journal, config, profile, immutables):
 def transaction_checks(journal, height):
     """Match the public deployment journal, including calls that did not create a contract."""
     entries = journal["transactions"]
+    if previous := journal.get("previousDepositAddresses"):
+        entries = [*entries, dict(previous["transaction"], step="Previous SealDepositAddressFactory")]
     hashes = {tx["hash"] for tx in entries}
     if len(entries) != len(hashes) or not entries:
         raise ValueError("empty journal or duplicate transaction")

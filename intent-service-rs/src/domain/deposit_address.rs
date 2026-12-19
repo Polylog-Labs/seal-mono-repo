@@ -98,10 +98,8 @@ impl Refusal {
 }
 
 impl Terms {
-    /// The terms as the factory takes them, after the checks of its `argsOf` that need no chain
-    /// read: a nonzero canonical precommitment (SPEC §1.4), a fee rate within `MAX_FEE_BPS`, a
-    /// rescuer and a position id (mode idle or Aave). `maxFee` must be a canonical decimal, so one
-    /// address has one stored form.
+    /// Check the stored terms, including Aave addresses watched under older factories.
+    /// `maxFee` must be a canonical decimal, so one address has one stored form.
     pub fn checked(&self) -> Result<DepositTerms, Refusal> {
         let max_fee = uint(&self.max_fee).map_err(|_| Refusal::Invalid)?;
         let position = U256::from_be_bytes(self.position.0);
@@ -126,18 +124,25 @@ impl Terms {
             rescuer: self.rescuer,
         })
     }
-    /// The token the address takes (zero for ETH): the position's, when it is one of the pool's
-    /// registered positions this relayer lists, this relayer can value what a sweep pays it, and
-    /// (on Ethereum, where the factory takes nothing else) it is an idle position.
+
+    /// Only idle positions can receive new deposit addresses. Existing watches still
+    /// need the original factory's quote before the relayer will sweep them.
+    pub fn for_registration(&self, config: &Config) -> Result<DepositTerms, Refusal> {
+        let terms = self.checked()?;
+        if terms.position.bit(160) {
+            return Err(Refusal::Unsupported);
+        }
+        self.token(config)?;
+        Ok(terms)
+    }
+
+    /// The token the address takes (zero for ETH), if listed and valued by this relayer.
     pub fn token(&self, config: &Config) -> Result<Address, Refusal> {
         let position = config
             .positions
             .iter()
             .find(|position| position.id == self.position)
             .ok_or(Refusal::Unsupported)?;
-        if config.chain_id == 1 && position.mode_number() != 0 {
-            return Err(Refusal::Unsupported);
-        }
         let asset = config
             .assets
             .get(&position.token)
@@ -172,13 +177,12 @@ pub fn address_of(factory: Address, terms: &DepositTerms) -> Address {
     factory.create2(B256::ZERO, keccak256(code))
 }
 
-/// Terms the startup check reads `addressOf` for: valid for the factory (a registered position of
-/// `config`, idle where Ethereum requires it), so the deployment answers with an address.
+/// Probe `addressOf` with a registered idle position, regardless of listing order.
 pub fn probe_terms(config: &Config) -> Option<DepositTerms> {
     let position = config
         .positions
         .iter()
-        .find(|position| config.chain_id != 1 || position.mode_number() == 0)?;
+        .find(|position| position.mode_number() == 0)?;
     Some(DepositTerms {
         position: position.id(),
         precommitment: B256::with_last_byte(1),

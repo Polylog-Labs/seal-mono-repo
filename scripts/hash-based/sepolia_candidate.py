@@ -104,6 +104,29 @@ def check_records(journal, app, relay, profile, pins):
         raise ValueError("Aave or wrapped asset differs from the deployment")
 
     expected = {entries[name]["address"].lower(): entries[name]["codeHash"] for name in wallet}
+    # A replacement factory issues new addresses. Retain the original pair's
+    # receipt and runtime pins for deposits sent to previously issued addresses.
+    previous = journal.get("previousDepositAddresses")
+    if previous is not None:
+        factory = previous["factory"]
+        implementation = previous["implementation"]
+        tx = previous["transaction"]
+        if (factory["name"] != "SealDepositAddressFactory"
+                or implementation["name"] != "SealDepositAddress"
+                or implementation["createdBy"] != factory["name"]
+                or tx["step"] != factory["name"] or tx["address"] != factory["address"]
+                or tx["block"] >= txs[factory["name"]]["block"]
+                or any(item["block"] != tx["block"] or item["hash"] != tx["hash"]
+                       for item in (factory, implementation))):
+            raise ValueError("previous deposit addresses differ from their creation receipt")
+        for field, item in (("previousDepositAddressFactory", factory),
+                            ("previousDepositAddressImplementation", implementation)):
+            address = item["address"].lower()
+            if address in expected or config.get(field, "").lower() != address:
+                raise ValueError(f"invalid {field}")
+            expected[address] = item["codeHash"]
+    elif any(key in config for key in ("previousDepositAddressFactory", "previousDepositAddressImplementation")):
+        raise ValueError("previous deposit addresses require a creation receipt")
     for doc in (app, config):
         if {k.lower(): v for k, v in doc["codeHashes"].items()} != expected:
             raise ValueError("wallet runtime inventory differs from the deployment")

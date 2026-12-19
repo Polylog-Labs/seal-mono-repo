@@ -111,6 +111,7 @@ import {
 } from "./position.js";
 import {
   isFinalBatchSlot,
+  transactionHashOf,
   MEMO_READS_AT_ONCE,
   readMemos,
   type MemoStore,
@@ -208,6 +209,7 @@ export interface SentPayment {
 export interface IntentRecord {
   id: string;
   adapter: string;
+  /** Its `proof` is `"0x"` once the order can no longer fill. */
   intent: Intent;
   nullifiers: string[];
   receivePre: string;
@@ -487,6 +489,27 @@ const sumShares = (notes: readonly { shares: bigint }[]) =>
   notes.reduce((s, n) => s + n.shares, 0n);
 const zeroBlind = () => [0, 0, 0, 0, 0, 0, 0];
 
+const KOALA_BEAR_P = 2_130_706_433;
+const HEX32 = /^0x[0-9a-f]{64}$/;
+
+/** A payment file's 32-byte value, in the lowercase form the account document holds. */
+function digestOf(value: unknown, what: string): string {
+  const text = typeof value === "string" ? lower(value) : "";
+  if (!HEX32.test(text)) throw new Error(`The payment's ${what} is damaged`);
+  return text;
+}
+
+/** A payment file's field elements, each canonical: the prover also takes a value past the modulus. */
+function elementsOf(value: unknown, length: number, what: string): number[] {
+  if (
+    !Array.isArray(value) ||
+    value.length !== length ||
+    !value.every((x) => Number.isInteger(x) && x >= 0 && x < KOALA_BEAR_P)
+  )
+    throw new Error(`The payment's ${what} is damaged`);
+  return [...value];
+}
+
 /** Role 3 only announced the precommitment. A newer memo must also
  * reproduce the opening that the payment file supplied. */
 function matchesPaymentMemo(memo: MemoNote, note: StoredNote, pre: string) {
@@ -691,6 +714,7 @@ export class PositionWallet {
       this.last = view;
       this.chainTime = BigInt(view.time);
       let changed = await this.scanMemos(view, previous);
+      changed = this.dropFinalOrderProofs(view) || changed;
       changed =
         reconcileInFlightRecords(this.state.inFlight, {
           chainTime: this.chainTime,
@@ -698,6 +722,7 @@ export class PositionWallet {
           inserted: (cm) => view.indexOf(cm) !== undefined,
           spentBy: (nf) => view.spentBy(nf),
         }) || changed;
+      changed = this.settleSent(view) || changed;
       if (changed || this.syncNeedsSave) {
         // A failed save leaves the in-memory cursor ahead of the saved one.
         this.syncNeedsSave = true;
@@ -709,6 +734,26 @@ export class PositionWallet {
     this.applying = update.catch(() => {});
     await update;
     return view;
+  }
+
+  /**
+   * Drops the proof of each order that can no longer fill: a note it spends is spent (it filled, or
+   * was cancelled), or it expired. A proof is about 160 KB in the saved account, so a few dozen
+   * finished orders would stop the account from saving. The terms stay, for the order's history.
+   */
+  private dropFinalOrderProofs(view: PoolView) {
+    let changed = false;
+    for (const record of this.state.intents) {
+      if (record.intent.proof === "0x") continue;
+      if (
+        record.expiresAt >= view.time &&
+        !record.nullifiers.some((nf) => view.isSpent(nf))
+      )
+        continue;
+      record.intent = { ...record.intent, proof: "0x" };
+      changed = true;
+    }
+    return changed;
   }
 
   private async view() {
@@ -1361,6 +1406,8 @@ export class PositionWallet {
     memo?: string;
     refund?: boolean;
     conversionPrecommitment?: string;
+    /** The sent payment this proof makes, saved before it is submitted. */
+    sent?: (r: TransactResult | BatchSlotResult) => SentPayment;
     /** An adapter call built from the proof; the pool's own call by default. */
     call?: (r: TransactResult) => { to: string; data: string };
     /** Prove only: record nothing and send nothing. */
@@ -1473,6 +1520,7 @@ export class PositionWallet {
           relay,
           call,
           conversionPrecommitment: options.conversionPrecommitment,
+          ...(options.sent ? { sent: options.sent(result) } : {}),
           ...(batch
             ? {
                 resend: {
@@ -1532,6 +1580,8 @@ export class PositionWallet {
     call: { to: string; data: string };
     /** A batch slot's witness fields, for `sendNow`. */
     resend?: InFlightRecord["resend"];
+    /** The payment it makes to another key, saved with the record. */
+    sent?: SentPayment;
   }): Promise<{ transactionHash?: string; batch?: BatchSlotQueued }> {
     const { paying } = options;
     let call: typeof options.call & { gasLimit?: bigint } = options.call;
@@ -1549,6 +1599,8 @@ export class PositionWallet {
       ...options.commitments,
     ].map(lower);
     const id = inFlightId(nullifiers, commitments);
+    const newPayment =
+      options.sent && !this.state.inFlight.some((r) => r.id === id);
     const now = Date.now();
     upsertInFlight(this.state.inFlight, {
       id,
@@ -1576,12 +1628,33 @@ export class PositionWallet {
           : {}),
       },
     });
-    await this.save();
+    // Saved before anything is submitted: the payment can land however this ends, and the words
+    // can't rebuild the opening that reclaims it.
+    if (options.sent) this.keepSent(options.sent);
+    try {
+      await this.save();
+      if (options.relay) this.progress("relay");
+      else {
+        if (!options.signer) throw new Error("Give a signer or a relayer");
+        // A holder can exit with the memo store offline. Only cover goes out for
+        // withdrawals and their consolidations. Recipient delivery must finish first.
+        const publish = async () => this.options.memos?.put(options.memo);
+        if (
+          options.operation === "withdraw" ||
+          options.operation === "consolidate"
+        )
+          void publish().catch(() => {});
+        else await publish();
+      }
+      await this.markInFlight(id, "submitted");
+    } catch (error) {
+      // Nothing has left for the signer or relay yet. Undo this attempt in memory
+      // even if the store is still unavailable. Preserve any earlier submission.
+      if (newPayment) await this.dropInFlight(id).catch(() => {});
+      throw error;
+    }
     let transactionHash: string | undefined;
     if (options.relay) {
-      // The relayer carries the memos to its store.
-      this.progress("relay");
-      await this.markInFlight(id, "submitted");
       let sent;
       try {
         sent = await options.relay.submit(
@@ -1593,10 +1666,18 @@ export class PositionWallet {
         );
       } catch (error) {
         // Refused before anything was signed: the wallet proves it again, or the error is final.
-        if (staleRoot(error)) await this.dropInFlight(id);
+        if (
+          staleRoot(error) ||
+          (newPayment &&
+            error instanceof RelayerError &&
+            error.httpStatus === 422 &&
+            (error.message === "invalid_intent" ||
+              error.message === "simulation_failed"))
+        )
+          await this.dropInFlight(id);
         throw error;
       }
-      transactionHash = sent?.transactionHash;
+      transactionHash = transactionHashOf(sent?.transactionHash);
       if (transactionHash)
         await this.markInFlight(id, "broadcast", { transactionHash });
       if (options.relay.route === "batch")
@@ -1614,20 +1695,12 @@ export class PositionWallet {
           },
         };
       this.progress("confirming");
-      await this.landed(id, commitments, options.deadline);
+      const view = await this.landed(id, commitments, options.deadline);
+      // The chain knows the final hash even if the relay omitted it or the transaction was repriced.
+      transactionHash =
+        transactionHashOf(view.spentBy(nullifiers[0])) ?? transactionHash;
     } else {
-      if (!options.signer) throw new Error("Give a signer or a relayer");
-      // A holder can exit even if a previously reachable memo store goes
-      // offline. Withdrawals and their input consolidations carry only cover.
-      // Still publish it, but keep recipient delivery on the awaited path.
-      const publish = async () => this.options.memos?.put(options.memo);
-      if (
-        options.operation === "withdraw" ||
-        options.operation === "consolidate"
-      )
-        void publish().catch(() => {});
-      else await publish();
-      transactionHash = await this.send(options.signer, call, id);
+      transactionHash = await this.send(options.signer!, call, id);
       this.progress("syncing");
       await this.sync();
     }
@@ -1663,7 +1736,6 @@ export class PositionWallet {
     call: { to: string; data: string; value?: bigint; gasLimit?: bigint },
     id?: string,
   ): Promise<string> {
-    if (id) await this.markInFlight(id, "submitted");
     this.progress("wallet");
     let tx;
     try {
@@ -1679,7 +1751,7 @@ export class PositionWallet {
         isError(error, "INSUFFICIENT_FUNDS") ||
         (isError(error, "CALL_EXCEPTION") && error.action === "estimateGas")
       )
-        await this.cancelInFlight(id);
+        await this.releaseInFlight(id, true);
       // An interrupted request may still reach the wallet. Keep the
       // submitted record and its bounded grace period until sync resolves it.
       throw error;
@@ -1695,7 +1767,7 @@ export class PositionWallet {
     } catch (error) {
       if (isError(error, "TRANSACTION_REPLACED")) {
         if (error.cancelled || error.reason !== "repriced") {
-          if (id && error.receipt) await this.cancelInFlight(id);
+          if (id && error.receipt) await this.releaseInFlight(id, true);
           throw error;
         }
         // A fee bump mined the same call under a different hash.
@@ -1706,7 +1778,7 @@ export class PositionWallet {
           isError(error, "CALL_EXCEPTION") &&
           error.receipt?.status === 0
         )
-          await this.cancelInFlight(id);
+          await this.releaseInFlight(id, true);
         throw error;
       }
     }
@@ -1715,7 +1787,7 @@ export class PositionWallet {
         transactionHash: receipt.hash,
       });
     if (receipt?.status === 0) {
-      if (id) await this.cancelInFlight(id);
+      if (id) await this.releaseInFlight(id, true);
       throw new Error(`Transaction ${receipt.hash} reverted`);
     }
     if (receipt?.status !== 1)
@@ -2153,26 +2225,26 @@ export class PositionWallet {
         relay,
         witness,
         memo,
-      });
-      const note = to === "link" ? out.result.linkNote : out.result.paymentNote;
-      if (!note?.recipientPk || !note.refundPk || !note.rho)
-        throw new Error("The prover returned no payment note");
-      const record: SentPayment = {
-        kind: to === "link" ? "link" : "pending",
-        position: id,
-        shares: shares.toString(),
-        cm: lower(out.result.cm[0]),
-        pending: {
-          recipientPk: note.recipientPk,
-          refundPk: note.refundPk,
-          rho: note.rho,
+        sent: (result) => {
+          const note = to === "link" ? result.linkNote : result.paymentNote;
+          if (!note?.recipientPk || !note.refundPk || !note.rho)
+            throw new Error("The prover returned no payment note");
+          return {
+            kind: to === "link" ? "link" : "pending",
+            position: id,
+            shares: shares.toString(),
+            cm: lower(result.cm[0]),
+            pending: {
+              recipientPk: note.recipientPk,
+              refundPk: note.refundPk,
+              rho: note.rho,
+            },
+            ...(to === "link" ? { linkSk: note.sk } : {}),
+            ...(memo ? { memo } : {}),
+          };
         },
-        ...(to === "link" ? { linkSk: note.sk } : {}),
-        ...(memo ? { memo } : {}),
-        tx: out.transactionHash,
-      };
-      this.state.sent.push(record);
-      await this.save();
+      });
+      const record = this.sentPayment(out.result);
       return {
         ...out,
         proof: out.result,
@@ -2239,20 +2311,18 @@ export class PositionWallet {
           hintOp: "direct",
         },
         memo,
+        sent: (result) => ({
+          kind: "direct",
+          position: id,
+          shares: shares.toString(),
+          cm: lower(result.cm[0]),
+          precommitment: pre,
+          recipientPk: lower(recipient.pk),
+          blind,
+          memo,
+        }),
       });
-      const record: SentPayment = {
-        kind: "direct",
-        position: id,
-        shares: shares.toString(),
-        cm: lower(out.result.cm[0]),
-        precommitment: pre,
-        recipientPk: lower(recipient.pk),
-        blind,
-        memo,
-        tx: out.transactionHash,
-      };
-      this.state.sent.push(record);
-      await this.save();
+      const record = this.sentPayment(out.result);
       return {
         ...out,
         proof: out.result,
@@ -2656,7 +2726,7 @@ export class PositionWallet {
           relay,
           witness: { hintOp: "split" },
         });
-        record.cancelled = out.transactionHash ?? "relayed";
+        record.cancelled = out.transactionHash ?? "pending";
         await this.save();
         return out;
       } catch (error) {
@@ -2950,12 +3020,19 @@ export class PositionWallet {
     let pre: string;
     if (file.kind === "direct") {
       pre = file.precommitment ?? "";
-      const direct = this.directNote(pre, position, shares, file.blind);
+      const blind =
+        file.blind == null ? undefined : elementsOf(file.blind, 7, "blind");
+      const direct = this.directNote(pre, position, shares, blind);
       if (!direct) throw new Error("This direct payment is to another account");
       note = direct;
     } else if (file.kind === "pending" || file.kind === "link") {
-      const p = file.pending;
-      if (!p) throw new Error("The payment's opening is missing");
+      if (!file.pending) throw new Error("The payment's opening is missing");
+      // The file is someone else's: keep only what the account document can hold and read back.
+      const p = {
+        recipientPk: digestOf(file.pending.recipientPk, "recipient key"),
+        refundPk: digestOf(file.pending.refundPk, "refund key"),
+        rho: elementsOf(file.pending.rho, 7, "rho"),
+      };
       if (file.kind === "pending" && lower(p.recipientPk) !== lower(this.pk))
         throw new Error("The payment is addressed to another account");
       if (file.kind === "link" && !file.linkSk)
@@ -2966,7 +3043,9 @@ export class PositionWallet {
         shares: shares.toString(),
         cm: lower(helpers.noteCommitment(position, shares.toString(), pre)),
         pending: p,
-        ...(file.kind === "link" ? { sk: file.linkSk } : {}),
+        ...(file.kind === "link"
+          ? { sk: elementsOf(file.linkSk, 8, "link key") }
+          : {}),
         source: file.kind === "link" ? "link" : "received",
       };
     } else throw new Error("Unknown payment kind");
@@ -3017,7 +3096,8 @@ export class PositionWallet {
     const record = this.state.inFlight.find((r) => r.id === id);
     if (!record || isFinalInFlight(record.state)) return;
     record.state = state;
-    if (patch.transactionHash) record.transactionHash = patch.transactionHash;
+    const transactionHash = transactionHashOf(patch.transactionHash);
+    if (transactionHash) record.transactionHash = transactionHash;
     if (patch.quoteId) record.quoteId = patch.quoteId;
     record.updatedAt = Date.now();
     await this.save();
@@ -3162,14 +3242,165 @@ export class PositionWallet {
 
   /** Forgets a record nothing was sent for: its proof was refused before it was signed. */
   private async dropInFlight(id: string) {
+    const record = this.state.inFlight.find((r) => r.id === id);
     this.state.inFlight = this.state.inFlight.filter((r) => r.id !== id);
+    if (record) this.forgetSent(record);
     await this.save();
+  }
+
+  /** Saves a payment before it is submitted; one proved again replaces its earlier record. */
+  private keepSent(sent: SentPayment) {
+    this.state.sent = [
+      ...this.state.sent.filter((s) => s.cm !== sent.cm),
+      sent,
+    ];
+  }
+
+  /** Dispatch saved the payment. Sync owns its mined hash, including after a reload. */
+  private sentPayment(result: TransactResult | BatchSlotResult) {
+    const cm = lower(result.cm[0]);
+    const record = this.state.sent.find((s) => s.cm === cm);
+    if (!record) throw new Error("The payment has no sender record");
+    return record;
+  }
+
+  /**
+   * Drops the payment `record` was to make, which can no longer land: unless it is in the pool, or
+   * another record still may carry the same payment (a slot and its `sendNow`).
+   */
+  private forgetSent(record: InFlightRecord) {
+    const kept = this.state.sent.filter(
+      ({ cm }) =>
+        !record.commitments.includes(cm) ||
+        this.last?.indexOf(cm) !== undefined ||
+        this.state.inFlight.some(
+          (other) =>
+            other.id !== record.id &&
+            other.commitments.includes(cm) &&
+            other.state !== "expired" &&
+            other.state !== "replaced",
+        ),
+    );
+    const changed = kept.length !== this.state.sent.length;
+    if (changed) this.state.sent = kept;
+    return changed;
+  }
+
+  /** Older wallets saved the reclaim opening in the request until its first mined sync.
+   * Only restore an opening for this sender that reproduces the output on chain. */
+  private recoverSent(record: InFlightRecord): SentPayment | undefined {
+    const request = record.request;
+    const proof = request?.proof;
+    if (
+      record.operation !== "transfer" ||
+      !proof ||
+      proof.method === "consolidate"
+    )
+      return;
+    const note = proof.linkNote ?? proof.paymentNote;
+    const cm = record.commitments[0];
+    const elements = (
+      xs: number[] | undefined,
+      length: number,
+    ): xs is number[] =>
+      Array.isArray(xs) &&
+      xs.length === length &&
+      xs.every((x) => Number.isInteger(x) && x >= 0 && x < 0x7f000001);
+    if (
+      !note ||
+      note.cm !== cm ||
+      !note.position ||
+      !note.shares ||
+      note.refundPk !== this.pk ||
+      !note.recipientPk ||
+      !/^0x[0-9a-f]{64}$/.test(note.recipientPk) ||
+      !elements(note.rho, 7) ||
+      (proof.linkNote && !elements(note.sk, 8))
+    )
+      return;
+    const { recipientPk, refundPk, rho } = note;
+    const { helpers } = this.options;
+    try {
+      const position = positionHex(note.position);
+      const shares = BigInt(note.shares).toString();
+      const pre = helpers.pendPre(recipientPk, refundPk, rho);
+      if (lower(helpers.noteCommitment(position, shares, pre)) !== cm) return;
+      const memo = request.memo;
+      return {
+        kind: proof.linkNote ? "link" : "pending",
+        position,
+        shares,
+        cm,
+        pending: { recipientPk, refundPk, rho },
+        ...(proof.linkNote
+          ? { linkSk: note.sk }
+          : typeof memo === "string" && /^0x(?:[0-9a-f]{2})+$/.test(memo)
+            ? { memo }
+            : {}),
+      };
+    } catch {
+      // An incomplete saved request must not prevent the rest of the account from syncing.
+      return;
+    }
+  }
+
+  /** Settle each payment once even if both a slot and its sendNow name it.
+   * A batch slot keeps its "not sent" row. */
+  private settleSent(view: PoolView) {
+    let changed = false;
+    const payments = new Map(this.state.sent.map((s) => [s.cm, s]));
+    const failed = new Set<string>();
+    const keep = new Set<string>();
+    for (const record of this.state.inFlight) {
+      if (record.operation !== "transfer" && record.operation !== "direct")
+        continue;
+      const cm = record.commitments[0];
+      if (!cm) continue;
+      if (
+        record.route !== "batch" &&
+        (record.state === "expired" || record.state === "replaced")
+      ) {
+        failed.add(cm);
+        continue;
+      }
+      keep.add(cm);
+      if (record.state !== "mined" || view.indexOf(cm) === undefined) continue;
+      let sent = payments.get(cm);
+      if (!sent) {
+        sent = this.recoverSent(record);
+        if (!sent) continue;
+        payments.set(cm, sent);
+        this.state.sent.push(sent);
+        changed = true;
+      }
+      if (record.transactionHash && sent.tx !== record.transactionHash) {
+        sent.tx = record.transactionHash;
+        changed = true;
+      }
+    }
+    if (failed.size) {
+      const kept = this.state.sent.filter(
+        ({ cm }) =>
+          !failed.has(cm) || keep.has(cm) || view.indexOf(cm) !== undefined,
+      );
+      if (kept.length !== this.state.sent.length) {
+        this.state.sent = kept;
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   /** Releases a record's notes. A proof that still lands is recognised by the next sync. */
   async cancelInFlight(id: string) {
+    return this.releaseInFlight(id, false);
+  }
+
+  /** `refused`: nothing was broadcast, or it reverted, so the payment it made is dropped too. */
+  private async releaseInFlight(id: string, refused: boolean) {
     const record = this.state.inFlight.find((r) => r.id === id);
     if (!record || isFinalInFlight(record.state)) return;
+    if (refused || record.state === "proved") this.forgetSent(record);
     if (record.state === "proved")
       this.state.inFlight = this.state.inFlight.filter((r) => r !== record);
     else {

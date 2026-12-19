@@ -179,7 +179,7 @@ describe("the root a proof names", () => {
       .mockRejectedValueOnce(
         new RelayerError(422, "simulation_failed", "UnknownRoot"),
       )
-      .mockResolvedValue({ transactionHash: "0xabc" });
+      .mockResolvedValue({ transactionHash: hex(0xabc) });
     const relay: PositionActionRelay = {
       executor: "0x00000000000000000000000000000000000000b2",
       deadline: 2000n,
@@ -189,7 +189,7 @@ describe("the root a proof names", () => {
       submit,
     };
     const out = await w.split(undefined, USDC.id, 50n, relay);
-    expect(out.transactionHash).toBe("0xabc");
+    expect(out.transactionHash).toBe(hex(0xabc));
     expect(prove).toHaveBeenCalledTimes(2);
     expect(submit).toHaveBeenCalledTimes(2);
     expect(out.root).toEqual({ root: currentOf(65), leaves: 65, fresh: true });
@@ -212,7 +212,7 @@ describe("the root a proof names", () => {
     const { w, internals } = wallet([view], prove);
     internals.spendable = () => [note(61, 100n)];
     internals.landed = async () => view;
-    const submit = vi.fn(async () => ({ transactionHash: "0x1" }));
+    const submit = vi.fn(async () => ({ transactionHash: hex(1) }));
     const priced: PositionActionRelay = {
       executor: "0x00000000000000000000000000000000000000b2",
       deadline: 2000n,

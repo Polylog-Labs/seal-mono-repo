@@ -7,6 +7,7 @@ import { DEPOSIT_ADDRESS_ABI,
   signDepositRescue } from "@seal-pool/sdk";
 import type { PoolPosition } from "../types";
 import {
+  depositFactories,
   exchangeDepositDeriver,
   exchangeDepositFees,
 } from "../exchange-deposit";
@@ -49,25 +50,31 @@ async function review(props: Props, fields: Fields, from: number) {
     const fees = exchangeDepositFees(position);
     return fees ? [{ position, fees }] : [];
   });
-  const factory = config.walletDeployment!.depositAddresses!;
+  const factories = depositFactories(config);
   const source = getAddress((fields.source ?? props.address ?? "").trim());
   const asset = fields.token.trim();
   const token = asset.toUpperCase() === "ETH" ? ZeroAddress : getAddress(asset);
   const to = getAddress(fields.destination.trim());
   if (
-    [ZeroAddress, source, factory, token].some(
+    [ZeroAddress, source, ...factories, token].some(
       (address) => address.toLowerCase() === to.toLowerCase(),
     )
   )
     throw new Error("Choose a wallet address that can receive this asset.");
   const derivers = await Promise.all(
-    positions.map(({ position, fees }) =>
-      exchangeDepositDeriver(config, vault, position, fees),
+    factories.flatMap((factory) =>
+      positions.map(async ({ position, fees }) => ({
+        factory,
+        derive: await exchangeDepositDeriver(config, vault, position, fees, {
+          recover: factory,
+        }),
+      })),
     ),
   );
   for (let i = 0; i < SEARCHED * derivers.length; i++) {
     const index = from + Math.floor(i / derivers.length);
-    const deposit = await derivers[i % derivers.length](index);
+    const { factory, derive } = derivers[i % derivers.length];
+    const deposit = await derive(index);
     if (getAddress(deposit.address) !== source) continue;
     const rpc = accountRpc(config);
     const contract = new Contract(factory, DEPOSIT_ADDRESS_FACTORY_ABI, rpc);

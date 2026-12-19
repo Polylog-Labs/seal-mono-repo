@@ -150,11 +150,31 @@ fn only_a_position_this_relayer_serves_and_can_value_is_taken() {
     config.mode = "profitable".into();
     config.assets.get_mut(&listed.token).unwrap().native_wrapped = false;
     assert_eq!(t.token(&config), Err(Refusal::Unsupported));
-    // On Ethereum an address takes idle positions only, as the factory does.
+}
+
+#[test]
+fn deposit_registration_and_the_factory_probe_only_take_idle_positions() {
     let mut config = support::config();
-    config.chain_id = 1;
-    config.positions[0].mode = "aave".into();
-    assert_eq!(t.token(&config), Err(Refusal::Unsupported));
+    let idle = config.positions[0].clone();
+    let mut earning = idle.clone();
+    earning.mode = "aave".into();
+    earning.id = (idle.id() | (U256::from(1) << 160usize)).into();
+    config.positions.insert(0, earning.clone());
+
+    let mut t = terms();
+    t.position = idle.id;
+    assert!(t.for_registration(&config).is_ok());
+    assert_eq!(probe_terms(&config).unwrap().position, idle.id());
+    t.position = earning.id;
+    assert_eq!(
+        t.for_registration(&config).unwrap_err(),
+        Refusal::Unsupported
+    );
+    // A previous factory's watch can still be read and priced.
+    assert!(t.checked().is_ok());
+    assert_eq!(t.token(&config), Ok(earning.token));
+    config.positions.pop();
+    assert!(probe_terms(&config).is_none());
 }
 
 #[test]
@@ -707,8 +727,8 @@ async fn answer(AxumState(chain): AxumState<Arc<Chain>>, Json(q): Json<Value>) -
     let ok = |result: Value| Json(json!({"jsonrpc":"2.0","id":id,"result":result}));
     let p = &q["params"];
     let hex_of = |bytes: Vec<u8>| json!(format!("0x{}", hex::encode(bytes)));
-    let quote_of = |terms: &DepositTerms| {
-        let account = address_of(FACTORY, terms);
+    let quote_of = |factory: Address, terms: &DepositTerms| {
+        let account = address_of(factory, terms);
         let (amount, _) = chain
             .balances
             .lock()
@@ -777,6 +797,7 @@ async fn answer(AxumState(chain): AxumState<Arc<Chain>>, Json(q): Json<Value>) -
             }
             if let Ok(call) = quoteCall::abi_decode(&data) {
                 return ok(hex_of(quoteCall::abi_encode_returns(&quote_of(
+                    to,
                     &call.terms,
                 ))));
             }
@@ -789,12 +810,14 @@ async fn answer(AxumState(chain): AxumState<Arc<Chain>>, Json(q): Json<Value>) -
                 .calls
                 .iter()
                 .map(|call| {
-                    if call.target == FACTORY {
-                        let quoted = quoteCall::abi_decode(&call.callData).unwrap();
+                    if let Ok(quoted) = quoteCall::abi_decode(&call.callData) {
                         Result3 {
                             success: true,
-                            returnData: quoteCall::abi_encode_returns(&quote_of(&quoted.terms))
-                                .into(),
+                            returnData: quoteCall::abi_encode_returns(&quote_of(
+                                call.target,
+                                &quoted.terms,
+                            ))
+                            .into(),
                         }
                     } else {
                         let deployed = chain
@@ -935,8 +958,19 @@ async fn the_derivation_is_checked_once_against_the_factory() {
 async fn the_relayer_computes_the_address_from_the_terms_and_serves_its_status() {
     let (database, pool) = database();
     migrate(&pool).await;
-    let (_chain, url, server) = chain().await;
-    let config = sweeping_config();
+    let (chain, url, server) = chain().await;
+    let mut config = sweeping_config();
+    let previous = Scope {
+        factory: Address::repeat_byte(0x16),
+        ..SCOPE
+    };
+    config.previous_deposit_address_factory = Some(previous.factory);
+    config
+        .code_hashes
+        .insert(FACTORY, format!("{:#x}", B256::repeat_byte(1)));
+    config
+        .code_hashes
+        .insert(previous.factory, format!("{:#x}", B256::repeat_byte(2)));
     let mut api = api::Api::new(
         config.clone(),
         Rpc::at(url.clone()).unwrap(),
@@ -956,7 +990,52 @@ async fn the_relayer_computes_the_address_from_the_terms_and_serves_its_status()
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(refused["error"], "deposit_sweeps_off");
     api.direct = Some(direct(&config, &url, &pool));
-    let app = api::router(Arc::new(api));
+    assert_eq!(
+        crate::transport::deposit_addresses::previous_scope(&api),
+        Some(previous)
+    );
+    let api = Arc::new(api);
+    let app = api::router(api.clone());
+
+    let (_, info) = send(&app, request("GET", "/relay/info", None, None)).await;
+    assert_eq!(info["depositAddresses"]["factory"], json!(FACTORY));
+    assert_eq!(
+        info["depositAddresses"]["expireDays"],
+        config.deposit_sweeps.expire_days
+    );
+    // A watch registered before the change remains readable under the original factory.
+    let prior_address = da::address_of(previous.factory, &terms().checked().unwrap());
+    store::register(
+        &pool,
+        previous,
+        prior_address,
+        &terms(),
+        || true,
+        &config.deposit_sweeps,
+        500,
+        crate::transport::rpc::now(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let (status, prior) = send(
+        &app,
+        request(
+            "GET",
+            &format!("/relay/deposit-addresses/{prior_address:#x}"),
+            None,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(prior["state"], "watching");
+    assert!(
+        store::get(&pool, SCOPE, prior_address)
+            .await
+            .unwrap()
+            .is_none()
+    );
 
     let (status, watched) = register_from(&app, &terms(), "first").await;
     assert_eq!(status, StatusCode::OK, "{watched}");
@@ -1026,6 +1105,39 @@ async fn the_relayer_computes_the_address_from_the_terms_and_serves_its_status()
             .unwrap(),
         1
     );
+    // The live loop must pick up funds at both addresses, even for identical terms.
+    let current = address_of(FACTORY, &terms().checked().unwrap());
+    let deposits = [
+        (SCOPE, current, U256::from(800_000_000)),
+        (previous, prior_address, U256::from(900_000_000)),
+    ];
+    for (_, address, amount) in deposits {
+        chain
+            .balances
+            .lock()
+            .unwrap()
+            .insert(address, (amount, false));
+    }
+    let worker = tokio::spawn(crate::runtime::deposit_sweeps::run(api));
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        for (scope, address, amount) in deposits {
+            loop {
+                let saved = store::get(&pool, scope, address).await.unwrap().unwrap();
+                // The worker publishes receipt before it checks whether signing is paused.
+                if saved.reason.is_some() {
+                    assert_eq!(saved.state, State::Received);
+                    assert_eq!(saved.amount, Some(amount));
+                    assert_eq!(saved.reason.as_deref(), Some("signing_paused"));
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+        }
+    })
+    .await
+    .expect("both factories must be watched");
+    worker.abort();
+    let _ = worker.await;
     server.abort();
     drop(database);
 }

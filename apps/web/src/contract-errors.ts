@@ -88,6 +88,7 @@ const CONTRACT_ERRORS = [
   "error ExtraWithdrawalSlot(uint256 slot)",
   "error InsufficientWithdrawal(uint256 received,uint256 required)",
   "error InvalidPrecommitment(uint256 precommitment)",
+  "error IdlePositionRequired(uint256 position)",
   "error InvalidWithdrawalAsset(uint256 raw)",
   "error InexactPull(uint256 received)",
   "error InvalidPermitLength(uint256 length)",
