@@ -86,6 +86,7 @@ export function AccountDock({
   setPanel,
   beforeMerge,
   onOpened,
+  unlockOnPage = false,
 }: {
   config: Config;
   access: AccountAccess;
@@ -94,6 +95,8 @@ export function AccountDock({
   /** Clears in-flight reviews before a restore merges into the open account. */
   beforeMerge: () => void;
   onOpened?: (session: Session) => void;
+  /** The locked Overview has the unlock form: "open" shows there, and the account picked stays. */
+  unlockOnPage?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState(false);
@@ -127,9 +130,17 @@ export function AccountDock({
       }
       setPinOnLaunch(undefined);
     }
-    if (panel !== "open") prefer(undefined);
-  }, [panel, prefer, pinOnLaunch, setPinOnLaunch, setPanel, state]);
-  if (!panel) return null;
+    if (panel !== "open" && !unlockOnPage) prefer(undefined);
+  }, [
+    panel,
+    prefer,
+    pinOnLaunch,
+    setPinOnLaunch,
+    setPanel,
+    state,
+    unlockOnPage,
+  ]);
+  if (!panel || (unlockOnPage && panel === "open")) return null;
   const session = access.session;
   const close = () => {
     if (busy) return;

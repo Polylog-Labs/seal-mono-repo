@@ -14,6 +14,7 @@ import {
   accountDock,
   accountSignup,
   lockAccount,
+  lockedAccount,
   shot,
   unlockAccount,
 } from "./fixtures/account-setup";
@@ -871,28 +872,25 @@ test(
     );
     if (info.project.name === "Safari") await lockAccount(page);
     await page.reload();
-    await expect(page.getByTestId("private-balance")).toHaveText(
-      "Balance locked",
-    );
+    await expect(lockedAccount(page)).toBeVisible();
     await expect(
       page.locator(".overview-assets, .activity-panel, .try-sandbox"),
     ).toHaveCount(0);
-    const unlock = page.getByRole("button", {
-      name: "Unlock account",
+    // The iPhone app opens its PIN screen; Safari unlocks on the page.
+    const app = info.project.name === "iPhone";
+    const unlock = lockedAccount(page).getByRole("button", {
+      name: app ? "Unlock account" : "Unlock",
       exact: true,
     });
     await expect(unlock).toBeInViewport({ ratio: 1 });
     await expect(page.locator(".quick-actions")).toHaveCount(0);
-    for (const card of [".balance-card", ".peace-card"]) {
-      const surface = page.locator(".overview-top > " + card);
-      await expect(surface).toHaveCSS("border-top-width", "0px");
-      await expect(surface).toHaveCSS("box-shadow", "none");
-    }
+    await expect(lockedAccount(page)).toHaveCSS("border-top-width", "0px");
+    await expect(lockedAccount(page)).toHaveCSS("box-shadow", "none");
     await shot(page, info.project.name + "-Locked");
-    await unlock.click();
-    await expect(accountDock(page)).toBeVisible();
+    if (app) await unlock.click();
+    const form = app ? accountDock(page) : lockedAccount(page);
     await expect(
-      accountDock(page).getByLabel("Device password", { exact: true }),
+      form.getByLabel("Device password", { exact: true }),
     ).toHaveAttribute("placeholder", "Your SEAL password");
   },
 );
@@ -977,8 +975,8 @@ test("macOS overview", { tag: "@mac" }, async ({ page }, info) => {
   }
   await page.setViewportSize({ width: 1280, height: 860 });
   await menu("lock");
-  await expect(page.getByText("Balance locked", { exact: true })).toBeVisible();
-  await expect(page.locator(".balance-card")).not.toContainText("$25");
+  await expect(lockedAccount(page)).toBeVisible();
+  await expect(page.locator(".balance-card")).toHaveCount(0);
   await expect(
     page.locator(".overview-assets, .activity-panel, .try-sandbox"),
   ).toHaveCount(0);
@@ -986,19 +984,15 @@ test("macOS overview", { tag: "@mac" }, async ({ page }, info) => {
 });
 
 test(
-  "macOS keeps one unlock action beside a stationary account card",
+  "macOS unlocks in one card that stays in place",
   { tag: "@mac" },
   async ({ page }, info) => {
     await fundedAccount(page);
     await page.evaluate(() => sessionStorage.setItem("wait-for-platform", "1"));
     await page.reload();
     const sidebar = page.locator(".mac-sidebar");
-    const card = page.locator(".overview-top > .balance-card");
-    const invitation = page.locator(".overview-top > .peace-card");
-    const unlock = page.getByRole("button", {
-      name: "Unlock account",
-      exact: true,
-    });
+    const card = lockedAccount(page);
+    const unlock = card.getByRole("button", { name: "Unlock", exact: true });
     const dock = accountDock(page);
     // A slow native bridge should never expose a desktop toolbar and then
     // push the whole page to the right as the sidebar appears.
@@ -1014,44 +1008,43 @@ test(
     await expect(card).toBeHidden();
     await page.evaluate(() => window.dispatchEvent(new Event("mock-platform")));
     await expect(unlock).toBeVisible();
+    await expect(sidebar).toBeVisible();
     await page.evaluate(() => document.fonts.ready.then(() => {}));
     for (const width of [1258, 1021, 1600, 1920]) {
       await page.setViewportSize({ width, height: 812 });
       await expect(unlock).toBeVisible();
-      await expect(
-        page.getByRole("button", { name: /^(Unlock|Balance locked)$/ }),
-      ).toHaveCount(0);
-      const layout = async () =>
-        Promise.all([
-          sidebar.boundingBox(),
-          card.boundingBox(),
-          page.getByTestId("private-balance").boundingBox(),
-          page.locator("main > footer").boundingBox(),
-        ]);
-      const before = await layout();
-      const slot = await invitation.boundingBox();
-      await unlock.click();
-      await expect(dock).toBeVisible();
-      await expect(invitation).toBeHidden();
-      expect(await layout()).toEqual(before);
-      const { x, y, width: panelWidth } = (await dock.boundingBox())!;
+      await expect(page.getByRole("button", { name: /^Unlock/ })).toHaveCount(
+        1,
+      );
+      const box = async () => (await card.boundingBox())!;
+      const before = await box();
+      const main = (await page.locator("main").boundingBox())!;
+      // Centred beside the sidebar, and above the middle of the page.
+      expect(
+        Math.abs(before.x + before.width / 2 - (main.x + main.width / 2)),
+      ).toBeLessThanOrEqual(1);
+      expect(before.width).toBe(440);
+      expect(before.y + before.height / 2).toBeLessThan(
+        main.y + main.height / 2,
+      );
       const footer = page.locator("main > footer");
       expect((await footer.boundingBox())!.y).toBeGreaterThanOrEqual(
-        y + (await dock.boundingBox())!.height,
+        before.y + before.height,
       );
       await expect(page.getByRole("link", { name: "Docs" })).toHaveCount(0);
-      await footer
-        .getByRole("link", { name: /SEAL on X/ })
-        .click({ trial: true });
-      expect({ x, y, width: panelWidth }).toEqual({
-        x: slot!.x,
-        y: slot!.y,
-        width: slot!.width,
-      });
+      // Recovery opens beside the card, which keeps its size and height.
+      await card.getByRole("button", { name: "Use recovery words" }).click();
+      await expect(dock).toBeVisible();
+      const beside = await box();
+      expect(beside.y).toBe(before.y);
+      expect(beside.height).toBe(before.height);
+      expect((await dock.boundingBox())!.x).toBeGreaterThanOrEqual(
+        beside.x + beside.width,
+      );
       if (width === 1258) await shot(page, info.project.name + "-Unlock");
       await dock.locator(".close-modal").click();
-      await expect(unlock).toBeVisible();
-      expect(await layout()).toEqual(before);
+      await expect(dock).toHaveCount(0);
+      expect(await box()).toEqual(before);
     }
   },
 );

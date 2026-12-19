@@ -5,6 +5,7 @@ import { installPool } from "./fixtures/seal-pool";
 import {
   accountDock,
   createAccount,
+  lockedAccount,
   privateAddress,
 } from "./fixtures/account-setup";
 
@@ -81,21 +82,16 @@ test("Open in this tab asks for the password once the delay has passed with nobo
   // browser's): the tab holding the account locks at its next check, and this tab's unlock is
   // over too.
   for (let step = 0; step < 5; step++) await page.clock.fastForward("05:00");
-  await expect(next.getByTestId("private-balance")).toHaveText(
-    "Balance locked",
-    { timeout: 45_000 },
-  );
+  await expect(lockedAccount(next)).toBeVisible({ timeout: 45_000 });
   await otherTab(page)
     .getByRole("button", { name: "Open in this tab" })
     .click();
   await expect(otherTab(page)).toHaveCount(0);
+  // This tab is on Transfers, where the form opens beside the page.
   const dock = accountDock(page);
-  await expect(
-    dock.getByRole("heading", { name: "Unlock your account" }),
-  ).toBeVisible();
   await dock.getByLabel("Device password", { exact: true }).fill(password);
   await dock.getByRole("button", { name: "Unlock", exact: true }).click();
-  await expect(accountDock(page)).toHaveCount(0, { timeout: 30_000 });
+  await expect(dock).toHaveCount(0, { timeout: 30_000 });
   expect(await addressOf(page)).toBe(address);
 });
 

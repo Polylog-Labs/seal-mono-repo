@@ -5470,5 +5470,8 @@
   "Deposits and withdrawals by asset": "자산별 입출금액",
   "Current TVL": "현재 TVL",
   "Amounts are in each asset’s own units. Withdrawals include fees. Moves between vaults are excluded. TVL always uses the displayed block.": "각 자산의 단위로 표시해요. 출금액에는 수수료가 포함돼요. 금고 간 이동은 제외해요. TVL은 항상 표시된 블록 기준이에요.",
-  "Test network · USD values are for reference only.": "테스트 네트워크 · USD 금액은 참고용이에요."
+  "Test network · USD values are for reference only.": "테스트 네트워크 · USD 금액은 참고용이에요.",
+  "Welcome back": "다시 오신 걸 환영해요",
+  "Your account is encrypted on this device.": "계정은 이 기기에 암호화되어 있어요.",
+  "Use recovery words": "복구 단어 사용하기"
 }

@@ -43,6 +43,9 @@ import type { Config, Session } from "../../types";
 import { dateLocale, en, plural, say, t } from "../../../../shared/i18n/core";
 import { Rich } from "../../../../shared/i18n/Rich";
 
+/** The password check's message, so the card's password button can show it while it runs. */
+const CHECKING_PASSWORD = en("Checking your device password…");
+
 /** First visit: the ways in. None needs an email or an account with us. */
 export function AccountWelcomeChoices({
   create,
@@ -90,6 +93,7 @@ export function AccountWelcomeChoices({
 }
 
 export function UnlockAccount({
+  card = false,
   phone,
   config,
   accounts,
@@ -101,6 +105,8 @@ export function UnlockAccount({
   create,
   restore,
 }: {
+  /** On the locked Overview (LockedAccount): the card around it names the account. */
+  card?: boolean;
   phone: boolean;
   config: Config;
   accounts: SavedAccount[];
@@ -162,7 +168,8 @@ export function UnlockAccount({
   // The SEAL app asks for Face ID or Touch ID as soon as this screen shows (once each time): a
   // native prompt needs no tap first, unlike a passkey in Safari. Cancelled, the buttons stay.
   // Launch verification on iPhone runs separately, before the overview is visible.
-  const prompted = useRef(skipPrompt);
+  // The locked Overview shows at launch and after every lock: there it waits for the button.
+  const prompted = useRef(skipPrompt || card);
   useEffect(() => {
     if (!appShell || prompted.current || !passkey || !account || working)
       return;
@@ -242,7 +249,7 @@ export function UnlockAccount({
   }
   async function unlock(method: AccountUnlock) {
     if (!account || working) return;
-    setWorking(en("Checking your device password…"));
+    setWorking(CHECKING_PASSWORD);
     setError("");
     setMismatch(undefined);
     onBusy(true);
@@ -289,10 +296,19 @@ export function UnlockAccount({
       onBusy(false);
     }
   }
+  const passwordField = useRef<HTMLInputElement>(null);
+  // The field is disabled while the password is checked: on the card, a wrong one is ready to
+  // be typed over.
+  useEffect(() => {
+    if (card && mismatch && !working) passwordField.current?.select();
+  }, [card, mismatch, working]);
   const characters = mismatch
     ? plural(mismatch.characters, "# characters", "# characters")
     : "";
   const strong = { strong: (text: string) => <strong>{text}</strong> };
+  /** The card keeps its height while it works: the button pressed says what is happening. */
+  const checking = card && working === CHECKING_PASSWORD;
+  const opening = card && !!working && !checking;
   const passwordForm = (
     <form
       onSubmit={(event) => {
@@ -302,6 +318,7 @@ export function UnlockAccount({
     >
       <SecretField
         key={fallback ? "fallback" : known ? "known" : "pending"}
+        ref={passwordField}
         label={t("Device password")}
         show={t("Show device password")}
         hide={t("Hide device password")}
@@ -316,18 +333,18 @@ export function UnlockAccount({
         className={`button full-width ${!phone && passkey ? "secondary" : "primary"}`}
         disabled={!password || !!working}
       >
-        {phone && working ? (
+        {(phone && working) || checking ? (
           <span className="spinner" aria-hidden="true" />
         ) : (
           <KeyRound size={16} />
         )}{" "}
-        {t("Unlock")}
+        {checking ? say(working) : t("Unlock")}
       </button>
     </form>
   );
   return (
     <div className="account-flow">
-      {accounts.length > 1 && (
+      {!card && accounts.length > 1 && (
         <fieldset className="account-picker">
           <legend>{t("Account")}</legend>
           {accounts.map((entry) => (
@@ -356,7 +373,7 @@ export function UnlockAccount({
           ))}
         </fieldset>
       )}
-      {accounts.length === 1 && account && (
+      {!card && accounts.length === 1 && account && (
         <p className="account-picker-one">
           <AccountAvatar
             account={account}
@@ -409,12 +426,12 @@ export function UnlockAccount({
             disabled={!known || !!working}
             onClick={() => void unlockWithPasskey()}
           >
-            {phone && working ? (
+            {(phone || card) && working ? (
               <span className="spinner" aria-hidden="true" />
             ) : (
               <PasskeyIcon size={22} />
             )}{" "}
-            {unlockWithPasskeyLabel()}
+            {opening ? say(working) : unlockWithPasskeyLabel()}
           </button>
         ) : (
           <p role="alert">
@@ -448,7 +465,12 @@ export function UnlockAccount({
                 disabled={!!working}
                 onClick={() => void unlockWithPasskey()}
               >
-                <PasskeyIcon size={16} /> {unlockWithPasskeyLabel()}
+                {opening ? (
+                  <span className="spinner" aria-hidden="true" />
+                ) : (
+                  <PasskeyIcon size={16} />
+                )}{" "}
+                {opening ? say(working) : unlockWithPasskeyLabel()}
               </button>
               <p className="unlock-or">{t("or enter your device password")}</p>
             </>
@@ -456,7 +478,7 @@ export function UnlockAccount({
           {passwordForm}
         </>
       )}
-      {phone ? (
+      {phone || card ? (
         <span className="visually-hidden" role="status">
           {working && say(working)}
         </span>
@@ -469,7 +491,8 @@ export function UnlockAccount({
         </p>
       )}
       {mismatch && (
-        <details className="unlock-help" open>
+        // On the card it opens on request, so a typo doesn't move the page.
+        <details className="unlock-help" open={!card}>
           <summary>{t("Sure it’s the right password?")}</summary>
           <ul>
             <li>
@@ -525,6 +548,25 @@ export function UnlockAccount({
         >
           <Plus size={15} /> {t("Create a new account")}
         </button>
+      ) : card ? (
+        <div className="account-links">
+          <button
+            type="button"
+            className="text-button"
+            disabled={!!working}
+            onClick={() => restore()}
+          >
+            {t("Use recovery words")}
+          </button>
+          <button
+            type="button"
+            className="text-button"
+            disabled={!!working}
+            onClick={create}
+          >
+            {t("Create a new account")}
+          </button>
+        </div>
       ) : phone ? (
         <MobileUnlockOptions
           busy={!!working}

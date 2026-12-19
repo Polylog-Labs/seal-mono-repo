@@ -306,7 +306,6 @@ import {
   ArrowRight,
   ChevronDown,
   Clock3,
-  KeyRound,
   Link2,
   LockKeyhole,
   QrCode,
@@ -464,12 +463,13 @@ import {
 } from "./components/account/AccountDock";
 import { AccountSecuritySettings } from "./components/account/AccountSecuritySettings";
 import { AccountSwitcher } from "./components/account/AccountSwitcher";
+import { LockedAccount } from "./components/account/LockedAccount";
 import { NotificationsMenu } from "./components/account/NotificationsMenu";
 import { RecoveryNotice } from "./components/account/RecoveryNotice";
 import { BackupReminder } from "./components/BackupReminder";
 import { PaymentFileButton } from "./components/PaymentFileButton";
 import { PaymentDocument } from "./components/PaymentDocument";
-import { appShell } from "./platform/shell";
+import { appShell, iPhoneApp } from "./platform/shell";
 import { useMacApp } from "./platform/use-mac-app";
 import { usePhoneLayout, usePhonePage } from "../../shared/use-phone-layout";
 import { useAutoBackup } from "./account-auto-backup";
@@ -7908,6 +7908,17 @@ export function PositionApp({
     !access.session &&
     !accountOpening &&
     (access.accounts.length > 0 || (appShell && !!appCopies));
+  /** The Overview is the locked account's card (LockedAccount). */
+  const lockedOverview = page === "overview" && savedLocked;
+  /** Its form unlocks in place. The iPhone app opens its PIN screen instead. */
+  const unlockOnPage = lockedOverview && !iPhoneApp();
+  useEffect(() => {
+    // "open" shows in that card, which has no close button: it ends once the account opens or
+    // the person leaves the Overview.
+    if (unlockOnPage)
+      return () =>
+        setAccountPanel((panel) => (panel === "open" ? undefined : panel));
+  }, [unlockOnPage]);
   const firstVisit = !access.session && !accountOpening && !savedLocked;
   // A narrowed Mac still has the desktop signup action, even at phone width.
   const mac = useMacApp();
@@ -8001,11 +8012,8 @@ export function PositionApp({
           ? syncing
             ? t("Syncing balances…")
             : t("Balance unavailable")
-          : savedLocked
-            ? t("Balance locked")
-            : t("Open an account")
+          : t("Open an account")
       }
-      onLockedClick={accountBusy || desktop ? undefined : unlock}
       welcome={
         firstVisit
           ? {
@@ -8047,13 +8055,7 @@ export function PositionApp({
               })
           : access.session
             ? t("Private account open on this device")
-            : savedLocked
-              ? signedOutOverview
-                ? t("{network} · Private balance", {
-                    network: say(networkName(config)),
-                  })
-                : t("Saved on this device · Unlock to see your balance")
-              : t("Restore with recovery words")
+            : t("Restore with recovery words")
       }
       interactiveHighlight={!!access.session}
       account={
@@ -8121,25 +8123,6 @@ export function PositionApp({
           disabled={accountBusy}
         />
       )
-    ) : status.kind === "locked" ? (
-      <AccountWelcome
-        badge={signedOutOverview ? undefined : t("LOCKED")}
-        title={t("Unlock your account.")}
-        description={t(
-          "Your account is saved on this device. Unlock it to see your balance and activity.",
-        )}
-        illustration={welcomeArt(illustrations.privacy)}
-        action={
-          <button
-            className="button primary"
-            disabled={accountBusy}
-            onClick={unlock}
-          >
-            <KeyRound size={17} />
-            {t("Unlock account")}
-          </button>
-        }
-      />
     ) : status.kind === "syncing" ? (
       <AccountWelcome
         illustration={welcomeArt(illustrations.overview)}
@@ -8154,7 +8137,8 @@ export function PositionApp({
           </span>
         }
       />
-    ) : status.kind === "retry" ? null : status.kind === "collect" ? (
+    ) : status.kind === "retry" ||
+      status.kind === "locked" ? null : status.kind === "collect" ? (
       <AccountWelcome
         badge={t("PAYMENT RECEIVED")}
         title={
@@ -9672,7 +9656,7 @@ export function PositionApp({
       }
       onDeposit={
         busy ||
-        (desktop && page === "overview" && !access.session) ||
+        ((desktop || unlockOnPage) && page === "overview" && !access.session) ||
         (desktopSetup && (page === "overview" || page === "settings"))
           ? undefined
           : () => {
@@ -9800,7 +9784,16 @@ export function PositionApp({
             }}
           />
         )}
-        {!signup && page === "overview" && !detailToken && (
+        {!signup && lockedOverview && (
+          <LockedAccount
+            config={config}
+            access={access}
+            disabled={accountBusy}
+            open={unlock}
+            openPanel={setAccountPanel}
+          />
+        )}
+        {!signup && page === "overview" && !detailToken && !lockedOverview && (
           <>
             <AccountOverview
               balance={accountBalance}
@@ -9887,9 +9880,7 @@ export function PositionApp({
                     unavailableLabel={
                       access.session
                         ? t("Your balances haven’t loaded.")
-                        : savedLocked
-                          ? undefined
-                          : t("Assets you deposit will appear here.")
+                        : t("Assets you deposit will appear here.")
                     }
                     loading={balancesLoading}
                     onSelect={(symbol) => {
@@ -9918,11 +9909,9 @@ export function PositionApp({
                 ) : accountOpening || signedOutOverview ? null : (
                   <ActivityPanel title={t("Recent activity")}>
                     <p className="empty-assets">
-                      {savedLocked
-                        ? t("Unlock your account to see your activity.")
-                        : t(
-                            "Your deposits, swaps and transfers will appear here.",
-                          )}
+                      {t(
+                        "Your deposits, swaps and transfers will appear here.",
+                      )}
                     </p>
                   </ActivityPanel>
                 )
@@ -10841,6 +10830,7 @@ export function PositionApp({
       <AccountDock
         config={config}
         access={access}
+        unlockOnPage={!signup && unlockOnPage}
         panel={accountPanel}
         setPanel={(panel) => {
           if (!panel) setSignupStarted(false);

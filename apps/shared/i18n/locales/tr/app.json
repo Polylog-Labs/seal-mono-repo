@@ -5577,5 +5577,8 @@
   "Deposits and withdrawals by asset": "Varlık bazında yatırma ve çekim tutarları",
   "Current TVL": "Güncel TVL",
   "Amounts are in each asset’s own units. Withdrawals include fees. Moves between vaults are excluded. TVL always uses the displayed block.": "Tutarlar her varlığın kendi birimindedir. Çekimlere ücretler dahildir. Kasalar arasındaki aktarımlar hariç tutulur. TVL her zaman gösterilen bloktaki değerdir.",
-  "Test network · USD values are for reference only.": "Test ağı · USD değerleri yalnızca referans amaçlıdır."
+  "Test network · USD values are for reference only.": "Test ağı · USD değerleri yalnızca referans amaçlıdır.",
+  "Welcome back": "Tekrar hoş geldiniz",
+  "Your account is encrypted on this device.": "Hesabınız bu cihazda şifrelenmiştir.",
+  "Use recovery words": "Kurtarma kelimelerini kullan"
 }

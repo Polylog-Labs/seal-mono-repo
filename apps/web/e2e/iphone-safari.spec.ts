@@ -185,8 +185,8 @@ test("iPhone: a wrong password says what was checked and offers the recovery fil
   await expect(help).toContainText("You entered 20 characters");
   await expect(help).toContainText("Settings › Passwords");
   await expect(
-    dock.getByLabel("Restore from recovery file", { exact: true }),
-  ).toBeAttached();
+    dock.getByRole("button", { name: "Use recovery words" }),
+  ).toBeVisible();
   await expectPhoneFit(page, "unlock after a wrong password");
 });
 
@@ -211,14 +211,11 @@ test("iPhone: restore from the unlock screen with the file picker, no dragging",
   await lockAccount(page);
   await page.reload();
   const dock = await openAccountDock(page);
-  await expect(
-    dock.getByRole("heading", { name: "Unlock your account" }),
-  ).toBeVisible();
-  // One tap opens the picker; choosing the file goes straight to the restore steps.
-  const chooser = page.waitForEvent("filechooser");
-  await dock.getByLabel("Restore from recovery file", { exact: true }).click();
-  await (await chooser).setFiles(file);
+  await dock.getByRole("button", { name: "Use recovery words" }).click();
   const panel = accountDock(page);
+  const chooser = page.waitForEvent("filechooser");
+  await panel.getByLabel("Your recovery file", { exact: true }).click();
+  await (await chooser).setFiles(file);
   await expect(
     panel.getByRole("heading", { name: "Restore your account" }),
   ).toBeVisible();
@@ -364,7 +361,7 @@ for (const width of [375, 390])
     await page.reload();
     const unlock = await openAccountDock(page);
     await expect(
-      unlock.getByRole("heading", { name: "Unlock your account" }),
+      unlock.getByRole("heading", { name: "Welcome back" }),
     ).toBeVisible();
     await expectPhoneFit(page, "unlock");
     if (width === 390)

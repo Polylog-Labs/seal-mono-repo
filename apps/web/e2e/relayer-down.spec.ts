@@ -76,11 +76,7 @@ async function fundedAccount(page: Page) {
   );
   await fundedSealPool(page, deployment, BigInt(commitment));
   await page.reload();
-  const unlock = page
-    .getByRole("banner")
-    .getByRole("button", { name: "Unlock", exact: true });
-  await expect(unlock).toBeVisible({ timeout: 60_000 });
-  await unlockAccount(page, FIXTURE_PASSWORD, unlock);
+  await unlockAccount(page, FIXTURE_PASSWORD);
   await expect(page.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
   await navigateMobile(page, "Shielded transfers");
   return state;

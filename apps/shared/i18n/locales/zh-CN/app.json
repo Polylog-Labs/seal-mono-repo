@@ -5470,5 +5470,8 @@
   "Deposits and withdrawals by asset": "各资产的存入量和提取量",
   "Current TVL": "当前 TVL",
   "Amounts are in each asset’s own units. Withdrawals include fees. Moves between vaults are excluded. TVL always uses the displayed block.": "金额以各资产自身的单位表示。提取量包含手续费。不同金库间的转移不计入统计。TVL 始终以所示区块为准。",
-  "Test network · USD values are for reference only.": "测试网络 · 美元金额仅供参考。"
+  "Test network · USD values are for reference only.": "测试网络 · 美元金额仅供参考。",
+  "Welcome back": "欢迎回来",
+  "Your account is encrypted on this device.": "账户已加密保存在这台设备上。",
+  "Use recovery words": "使用助记词"
 }

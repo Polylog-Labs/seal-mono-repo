@@ -5,7 +5,11 @@ import {
   fundedAccount,
   reviewWaits,
 } from "./fixtures/phone-reviews";
-import { openPage, unlockAccount } from "./fixtures/account-setup";
+import {
+  lockedAccount,
+  openPage,
+  unlockAccount,
+} from "./fixtures/account-setup";
 import { FIXTURE_PASSWORD } from "./fixtures/account-access";
 import { layerPoolRpc } from "./fixtures/seal-pool";
 
@@ -92,7 +96,7 @@ async function account(page: Page) {
   // A reload keeps the account open, unless it locked meanwhile.
   await page.reload();
   const balance = page.getByTestId("private-balance");
-  const unlock = page.getByRole("button", { name: "Unlock account" }).first();
+  const unlock = lockedAccount(page);
   await expect(balance.or(unlock).first()).toBeVisible({ timeout: 60_000 });
   if (!(await balance.isVisible())) await unlockAccount(page, FIXTURE_PASSWORD);
   await expect(balance).toHaveText(/^\$25\.00/);
