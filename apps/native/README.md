@@ -199,7 +199,7 @@ that the process is still alive and then stops it. The report remains in the sim
 npm run build:ios:sim
 npm run smoke:ios -- "$SIMULATOR_UDID"
 # Optional detailed timings
-data=$(xcrun simctl get_app_container "$SIMULATOR_UDID" app.sealpool.wallet data)
+data=$(xcrun simctl get_app_container "$SIMULATOR_UDID" com.polyloglabs.seal data)
 cat "$data/tmp/seal-smoke.json"
 ```
 

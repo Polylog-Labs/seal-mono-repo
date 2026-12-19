@@ -82,8 +82,8 @@ npm run check:apple -- --release target/universal-apple-darwin/release/bundle/ma
 Use the approved team and distribution signing setup in a clean checkout of the release
 commit. In [App Store Connect](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/),
 select the organization, open Apps and create or select the iOS record for
-`app.sealpool.wallet`. Use the same bundle ID and team in Xcode. The development
-installation with a `.dev` suffix has separate account storage.
+`com.polyloglabs.seal`. Use the same bundle ID and team in Xcode. Development
+installations use their own bundle ID ending in `.dev` and keep separate account storage.
 
 The following Sepolia command builds and checks the unsigned production device bundle
 first, then runs [Tauri’s iOS build](https://v2.tauri.app/distribute/app-store/) with the

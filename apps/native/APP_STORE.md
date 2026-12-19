@@ -11,7 +11,7 @@ Use the [release checklist and reviewer walkthrough](APP_REVIEW.md) before submi
 | Name | SEAL – Sepolia Wallet |
 | Subtitle | Ethereum testnet transfers |
 | Primary category | Finance |
-| Bundle ID | `app.sealpool.wallet` |
+| Bundle ID | `com.polyloglabs.seal` |
 | Keywords | self-custody,developer,shielded,payments,qr,backup,privacy,assets,activity,swap |
 | Privacy policy | https://sealpool.app/privacy |
 | Support URL | https://sealpool.app/support |
