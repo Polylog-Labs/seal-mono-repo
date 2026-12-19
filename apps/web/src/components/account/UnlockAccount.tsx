@@ -98,7 +98,7 @@ export function UnlockAccount({
   config,
   accounts,
   preferred,
-  skipPrompt = false,
+  lockScreen = false,
   onBusy,
   claim,
   onUnlocked,
@@ -111,7 +111,7 @@ export function UnlockAccount({
   config: Config;
   accounts: SavedAccount[];
   preferred?: string;
-  skipPrompt?: boolean;
+  lockScreen?: boolean;
   onBusy: (busy: boolean) => void;
   /** Asks another tab holding the account to release it. */
   claim: (address: string) => Promise<boolean>;
@@ -165,11 +165,11 @@ export function UnlockAccount({
       return attempt();
     }
   }
-  // The SEAL app asks for Face ID or Touch ID as soon as this screen shows (once each time): a
-  // native prompt needs no tap first, unlike a passkey in Safari. Cancelled, the buttons stay.
-  // Launch verification on iPhone runs separately, before the overview is visible.
-  // The locked Overview shows at launch and after every lock: there it waits for the button.
-  const prompted = useRef(skipPrompt || card);
+  // The iPhone lock screen already tried Face ID on launch. An explicit Lock
+  // or Back from recovery must not start a second prompt. The locked Overview
+  // shows at launch and after every lock, so it waits for its button. Switching
+  // accounts can still ask on opening the panel.
+  const prompted = useRef(lockScreen || card);
   useEffect(() => {
     if (!appShell || prompted.current || !passkey || !account || working)
       return;
@@ -373,7 +373,7 @@ export function UnlockAccount({
           ))}
         </fieldset>
       )}
-      {!card && accounts.length === 1 && account && (
+      {!lockScreen && !card && accounts.length === 1 && account && (
         <p className="account-picker-one">
           <AccountAvatar
             account={account}
@@ -409,14 +409,16 @@ export function UnlockAccount({
               ) : undefined
             }
           />
-          <button
-            type="button"
-            className="text-button"
-            disabled={!!working}
-            onClick={() => restore()}
-          >
-            {t("Forgot PIN? Restore account")}
-          </button>
+          {!lockScreen && (
+            <button
+              type="button"
+              className="text-button"
+              disabled={!!working}
+              onClick={() => restore()}
+            >
+              {t("Restore account")}
+            </button>
+          )}
         </div>
       ) : passkeyOnly ? (
         !known || passkey ? (
@@ -539,16 +541,7 @@ export function UnlockAccount({
           </ul>
         </details>
       )}
-      {account?.hasPin ? (
-        <button
-          type="button"
-          className="text-button"
-          disabled={!!working}
-          onClick={create}
-        >
-          <Plus size={15} /> {t("Create a new account")}
-        </button>
-      ) : card ? (
+      {lockScreen ? null : card ? (
         <div className="account-links">
           <button
             type="button"
@@ -567,7 +560,7 @@ export function UnlockAccount({
             {t("Create a new account")}
           </button>
         </div>
-      ) : phone ? (
+      ) : account?.hasPin ? null : phone ? (
         <MobileUnlockOptions
           busy={!!working}
           restore={restore}

@@ -43,13 +43,13 @@ export const accountRestore = (page: Page) =>
     .locator(".account-signup, .balance-card")
     .getByRole("button", { name: "Restore account", exact: true });
 
-export const accountDock = (page: Page) => page.locator(".modal.account-dock");
+export const accountDock = (page: Page) => page.locator(".account-dock");
 
-/** The locked Overview's card. It has the unlock form, except in the iPhone app (a PIN screen). */
+/** Where a locked account opens: the Overview's card, or the iPhone app's lock screen. */
 export const lockedAccount = (page: Page) =>
-  page.locator(".locked-account-card");
+  page.locator(".locked-account-card, .account-lock");
 
-/** The iPhone app's button to its PIN screen. First visits go straight to the requested flow. */
+/** Opens an account from the Overview. First visits go straight to the requested flow. */
 export const accountOpener = (page: Page, firstVisit = accountSignup(page)) =>
   page
     .getByRole("button", {
@@ -64,9 +64,9 @@ export const accountOpener = (page: Page, firstVisit = accountSignup(page)) =>
  */
 export async function openAccountDock(page: Page, opener?: Locator) {
   if (!opener) {
-    const form = lockedAccount(page).locator(".account-flow");
-    await expect(form.or(accountOpener(page)).first()).toBeVisible();
-    if (await form.isVisible()) return lockedAccount(page);
+    const locked = lockedAccount(page);
+    await expect(locked.or(accountOpener(page)).first()).toBeVisible();
+    if (await locked.isVisible()) return locked;
   }
   await (opener ?? accountOpener(page)).click();
   await expect(accountDock(page)).toBeVisible();

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from "./fixtures/test";
-import { enterPin, confirmPin } from "./fixtures/iphone-pin";
+import { enterPin, confirmPin, TEST_PIN } from "./fixtures/iphone-pin";
 import { fundedAccount } from "./fixtures/phone-reviews";
 import { navigateMobile } from "./mobile-navigation";
 import mock from "../test-support/fork-deployment.ts";
@@ -10,7 +10,6 @@ import {
   accountDock,
   accountSignup,
   DEVICE_PASSWORD,
-  lockAccount,
   lockedAccount,
   shot,
   unlockAccount,
@@ -241,7 +240,9 @@ test("recovery stays available when the first network sync fails", async ({
     release();
   }
   await expect(page.getByTestId("private-balance")).toHaveText(
-    "Balance unavailable",
+    info.project.name === "iPhone"
+      ? "Check your internet connection"
+      : "Balance unavailable",
     { timeout: 30000 },
   );
   await expect(
@@ -261,11 +262,35 @@ test("recovery stays available when the first network sync fails", async ({
   await expect(reminder).toHaveCount(0);
 });
 
-// Measure the first visible frame too. A screenshot after the dialog settles
-// misses both the initial slide and the second jump as Face ID becomes ready.
+test(
+  "an offline phone suggests checking the connection without blaming it for an RPC outage",
+  { tag: "@ios" },
+  async ({ page }) => {
+    await installPool(page, mock);
+    await page.route(rpcUrl, (route) =>
+      route.fulfill({ status: 503, body: "Unavailable" }),
+    );
+    const dock = await createAccount(page);
+    await dock.getByRole("button", { name: "Do this later" }).click();
+    const balance = page.getByTestId("private-balance");
+    await expect(balance).toHaveText("Balance unavailable", { timeout: 30000 });
+    await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+    await expect(balance).toHaveText("Check your internet connection");
+    await page.setViewportSize({ width: 320, height: 568 });
+    await expect(balance).toBeInViewport({ ratio: 1 });
+    expect(
+      await balance.evaluate((el) => el.scrollWidth - el.clientWidth),
+    ).toBeLessThanOrEqual(1);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await expect(balance).toHaveText("Balance unavailable");
+  },
+);
+
+// Check every frame. A screenshot after launch misses a flash of the locked
+// dashboard or a jump when Face ID becomes available.
 for (const method of ["Face ID", "PIN"]) {
   test(
-    `the unlock panel and overview actions stay put during ${method} unlock`,
+    `the lock screen and overview actions stay put during ${method} unlock`,
     { tag: "@ios" },
     async ({ page }) => {
       const biometric = method === "Face ID";
@@ -298,9 +323,10 @@ for (const method of ["Face ID", "PIN"]) {
           document.documentElement.dataset[name] = String(values.size);
         };
         function frame() {
-          measure("lockedCard", ".locked-account-card");
-          measure("unlockPanel", ".mobile-unlock");
-          measure("unlockTitle", ".mobile-unlock h2");
+          if (document.querySelector(".locked-account-card"))
+            document.documentElement.dataset.lockedCard = "visible";
+          measure("unlockPanel", ".account-lock");
+          measure("unlockTitle", ".account-lock h3");
           measure("unlockOptions", ".mobile-unlock .pin-keys");
           measure(
             "openActions",
@@ -324,35 +350,35 @@ for (const method of ["Face ID", "PIN"]) {
       await page.reload();
       const html = page.locator("html");
       await expect(html).toHaveAttribute("data-unlock-options", "1");
+      const restore = dock.getByRole("button", {
+        name: "Restore account",
+        exact: true,
+      });
+      await expectReachable(restore);
+      await expect(page.locator(".signup-wave")).toBeVisible();
       await expect(
-        dock.getByRole("button", { name: "Forgot PIN? Restore account" }),
-      ).toBeVisible();
+        page.locator(".account-picker-one, .topbar, .mobile-nav, .app-body"),
+      ).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: /^(Back|Create|Unlock account)/ }),
+      ).toHaveCount(0);
+      await page.keyboard.press("Escape");
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-      await expect(lockedAccount(page)).toBeAttached();
+      await expect(page.getByTestId("private-balance")).toHaveCount(0);
+      await expect(restore).toBeVisible();
       if (biometric) {
         await expect(html).toHaveAttribute("data-prompts", "1");
         await expect(
           dock.getByRole("button", { name: "Unlock with Face ID" }),
         ).toBeEnabled();
       }
-      // Automatic unlock can open before Overview paints its first frame.
-      // Visit the locked card explicitly to measure its visible layout.
-      await dock.getByRole("button", { name: "Back", exact: true }).click();
-      await expect(html).toHaveAttribute("data-locked-card", "1");
-      await page
-        .getByRole("button", { name: "Unlock account", exact: true })
-        .click();
-      if (biometric) await expect(html).toHaveAttribute("data-prompts", "2");
+      await shot(page, "iPhone-Lock-" + method);
       await enterPin(dock);
       await expect(dock).toBeHidden();
       await expect(page.getByTestId("private-balance")).toContainText("$0");
       await expect(html).toHaveAttribute("data-open-actions", "1");
-      for (const key of [
-        "locked-card",
-        "unlock-panel",
-        "unlock-title",
-        "unlock-options",
-      ])
+      await expect(html).not.toHaveAttribute("data-locked-card");
+      for (const key of ["unlock-panel", "unlock-title", "unlock-options"])
         expect(await html.getAttribute("data-" + key), key).toBe("1");
     },
   );
@@ -612,7 +638,7 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await expect(key).toHaveCount(0);
   });
 
-  test("late relayer discovery never replaces the locked card", async ({
+  test("late relayer discovery never replaces the unlock screen", async ({
     page,
   }) => {
     await installPool(page, mock);
@@ -673,7 +699,9 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await expect(locked).toBeAttached();
     await expect(unlock).toBeVisible();
     await unlock.evaluate((control) => {
-      const card = document.querySelector(".locked-account-card")!;
+      const card = document.querySelector(
+        ".locked-account-card, .account-lock",
+      )!;
       const observer = new MutationObserver(() => {
         if (
           !control.isConnected ||
@@ -724,16 +752,23 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
       await page.reload();
       const html = page.locator("html");
       await expect(
-        page.getByRole("button", { name: "Unlock account", exact: true }),
+        dock.getByRole("button", { name: "0", exact: true }),
       ).toBeEnabled();
       await expect(html).toHaveAttribute("data-first-frame", "1");
+      await enterPin(dock, TEST_PIN.slice(0, 2));
       await page.evaluate(() => {
         delete document.documentElement.dataset.waitForBiometry;
         window.dispatchEvent(new Event("mock-ready"));
         window.dispatchEvent(new Event("focus"));
       });
-      await expect(lockedAccount(page)).toBeVisible();
+      await expect(
+        dock.getByRole("button", { name: "Unlock with Face ID" }),
+      ).toBeEnabled();
+      await expect(page.getByTestId("private-balance")).toHaveCount(0);
       await expect(html).not.toHaveAttribute("data-prompts");
+      await expect(dock.locator(".pin-dots [data-filled]")).toHaveCount(2);
+      await enterPin(dock, TEST_PIN.slice(2));
+      await expect(page.getByTestId("private-balance")).toContainText("$0");
     },
   );
 
@@ -798,7 +833,9 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
       await expect(page.getByTestId("private-balance")).toContainText("$0");
       await expect(html).toHaveAttribute("data-first-frame", "1");
       // An explicit lock or focus change never reopens it.
-      await lockAccount(page);
+      await openSettings(page, info.project.name);
+      await page.getByRole("button", { name: "Lock", exact: true }).click();
+      await expect(page.locator(".account-lock")).toBeVisible();
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await expect(html).toHaveAttribute("data-prompts", "1");
     } else await expect(html).not.toHaveAttribute("data-prompts");
@@ -811,14 +848,9 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
         "data-prompts",
         String(manual + Number(ios)),
       );
-    const form = ios ? dock : lockedAccount(page);
+    const form = lockedAccount(page);
     const retry = form.getByRole("button", { name: "Unlock with " + method });
-    // The Mac's card waits for its button. The iPhone's opens the PIN screen, which asks at once.
-    if (ios)
-      await page
-        .getByRole("button", { name: "Unlock account", exact: true })
-        .click();
-    else await retry.click();
+    await retry.click();
     await prompts(1);
     await expect(retry).toBeEnabled();
     if (ios)
@@ -826,13 +858,14 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
         dock.getByRole("heading", { name: "Enter your PIN" }),
       ).toBeVisible();
     else await expect(form.getByRole("alert")).toHaveCount(0);
-    await expect(lockedAccount(page)).toBeAttached();
+    await expect(form).toBeVisible();
     await page.evaluate(() => {
       delete document.documentElement.dataset.cancelBiometry;
     });
     await retry.click();
     await expect(dock).toBeHidden();
     await prompts(2);
+    if (ios) await navigateMobile(page, "Overview");
     await expect(page.getByTestId("private-balance")).toContainText("$0");
 
     // A freshly unlocked app still needs the user's confirmation and a
@@ -865,22 +898,26 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
       await confirm.getByRole("button", { name: method, exact: true }).click();
     await clear.click();
     await prompts(4);
-    await expect(confirm.locator(".clear-account-error")).toBeVisible();
+    if (ios) {
+      // Cleanup locks first. Failure must stay visible outside Settings.
+      await expect(dock.getByRole("alert")).toHaveText(
+        "The account data could not be removed.",
+      );
+      await expect(confirm).toHaveCount(0);
+    } else await expect(confirm.locator(".clear-account-error")).toBeVisible();
     expect(await hasCredential()).toBe(true);
     await page.evaluate(() => {
       delete document.documentElement.dataset.failRemoval;
     });
-    if (ios)
-      await confirm.getByRole("button", { name: method, exact: true }).click();
+    if (ios) {
+      await enterPin(dock);
+      await clear.click();
+      await confirm.getByRole("checkbox").check();
+    }
     await Promise.all([page.waitForEvent("load"), clear.click()]);
     await expect.poll(hasCredential).toBe(false);
-    if (info.project.name === "macOS")
-      await page
-        .locator(".mac-sidebar")
-        .getByRole("button", { name: "Overview" })
-        .click();
-    else await navigateMobile(page, "Overview");
     await expect(accountSignup(page)).toBeVisible();
+    await expect(page.locator(".mac-sidebar")).toHaveCount(0);
     await expect(lockedAccount(page)).toHaveCount(0);
   });
 });

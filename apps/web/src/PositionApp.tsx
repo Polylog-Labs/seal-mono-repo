@@ -486,6 +486,7 @@ import { ClearAccountData } from "./components/account/ClearAccountData";
 import { downloadAccountFile } from "./components/account/account-actions";
 import { isWalletNotice } from "./wallet-errors";
 import {
+  balanceConnectionFailed,
   errorText,
   RELAYER_UNREACHABLE,
   RelayerUnreachableError,
@@ -493,6 +494,7 @@ import {
 } from "./errors";
 import { saveVault } from "./storage";
 import { useAccountAccess } from "./use-account-access";
+import { useOnlineStatus } from "./use-online-status";
 import { startWork, whileWorking, workRunning } from "./account-session";
 import {
   discoverWallets,
@@ -1101,13 +1103,18 @@ export function PositionApp({
   // successful balance check resolves only the warning from the read.
   const error =
     typeof requestError === "string" ? requestError : requestError.sync;
+  const online = useOnlineStatus();
+  const [connectionFailed, setConnectionFailed] = useState(false);
   function showSyncError(failure: unknown) {
+    // WebKit can report online on a Wi-Fi network without internet access.
+    setConnectionFailed(balanceConnectionFailed(failure));
     const sync = errorText(failure);
     setError((previous) =>
       typeof previous === "string" && previous ? previous : { sync },
     );
   }
   function clearSyncError() {
+    setConnectionFailed(false);
     setError((previous) => (typeof previous === "string" ? previous : ""));
   }
   /** The running job only opens or syncs the account: the pages stay open to navigation meanwhile. */
@@ -2078,6 +2085,10 @@ export function PositionApp({
     if (syncAttempt.current !== next) clearSyncError();
     if (!next) {
       syncAttempt.current = null;
+      if (iPhoneApp()) {
+        setAccountPanel(undefined);
+        setSignupStarted(false);
+      }
       setActiveAccount(undefined);
       setCompleted(undefined);
       setReview(undefined);
@@ -7908,10 +7919,8 @@ export function PositionApp({
     !access.session &&
     !accountOpening &&
     (access.accounts.length > 0 || (appShell && !!appCopies));
-  /** The Overview is the locked account's card (LockedAccount). */
-  const lockedOverview = page === "overview" && savedLocked;
-  /** Its form unlocks in place. The iPhone app opens its PIN screen instead. */
-  const unlockOnPage = lockedOverview && !iPhoneApp();
+  /** The Overview is the locked account's card (LockedAccount), which unlocks in place. */
+  const unlockOnPage = page === "overview" && savedLocked;
   useEffect(() => {
     // "open" shows in that card, which has no close button: it ends once the account opens or
     // the person leaves the Overview.
@@ -8011,7 +8020,9 @@ export function PositionApp({
         access.session
           ? syncing
             ? t("Syncing balances…")
-            : t("Balance unavailable")
+            : iPhoneApp() && (!online || connectionFailed)
+              ? t("Check your internet connection")
+              : t("Balance unavailable")
           : t("Open an account")
       }
       welcome={
@@ -9630,9 +9641,16 @@ export function PositionApp({
     !claim &&
     (firstVisit || (signupStarted && !!accountPanel));
 
+  // Keep a saved wallet covered even if the native bridge is slow. A
+  // restore can open a session before the user dismisses the final step.
+  const ios = appShell && mac !== true;
+  const phoneLocked =
+    ios &&
+    (savedLocked ||
+      (!!access.session && signupStarted && accountPanel === "restore"));
   return (
     <AppShell
-      signup={signup}
+      accountScreen={phoneLocked ? "locked" : signup ? "signup" : undefined}
       config={config}
       page={page}
       held={bootHeld}
@@ -9685,6 +9703,26 @@ export function PositionApp({
         />
       }
       celebration={celebration}
+      accountDock={
+        <AccountDock
+          config={config}
+          access={access}
+          lockScreen={phoneLocked}
+          unlockOnPage={!signup && !phoneLocked && unlockOnPage}
+          panel={
+            phoneLocked && accountPanel !== "restore" ? "open" : accountPanel
+          }
+          setPanel={(panel) => {
+            if (!panel) setSignupStarted(false);
+            else if (phoneLocked && panel === "restore") setSignupStarted(true);
+            setAccountPanel(panel);
+          }}
+          beforeMerge={() => setReview(undefined)}
+          onOpened={(next) => {
+            if (next === session) rebuildMerged(next);
+          }}
+        />
+      }
     >
       <>
         <PaymentDocument
@@ -9784,7 +9822,7 @@ export function PositionApp({
             }}
           />
         )}
-        {!signup && lockedOverview && (
+        {!signup && unlockOnPage && (
           <LockedAccount
             config={config}
             access={access}
@@ -9793,7 +9831,7 @@ export function PositionApp({
             openPanel={setAccountPanel}
           />
         )}
-        {!signup && page === "overview" && !detailToken && !lockedOverview && (
+        {!signup && page === "overview" && !detailToken && !unlockOnPage && (
           <>
             <AccountOverview
               balance={accountBalance}
@@ -10234,7 +10272,17 @@ export function PositionApp({
             locked={
               session || accountOpening
                 ? undefined
-                : { label: t("Open account to send"), onClick: unlock }
+                : {
+                    // Local unlock can finish before the transfer wallet is ready.
+                    label:
+                      ios && access.session
+                        ? syncing
+                          ? t("Syncing balances…")
+                          : t("Refresh balances")
+                        : t("Open account to send"),
+                    balanceLabel: ios ? undefined : t("Private balance locked"),
+                    onClick: unlock,
+                  }
             }
             disabled={busy || accountBusy}
             transfers={transferRows}
@@ -10541,7 +10589,7 @@ export function PositionApp({
                   ? () => downloadAccountFile(access.session!)
                   : undefined
               }
-              lock={() => access.lock()}
+              clear={access.clear}
             />
             {pendingActions}
             {mockMarkets && config.chainId === 11155111 && !config.local && (
@@ -10827,20 +10875,6 @@ export function PositionApp({
           />
         </Suspense>
       )}
-      <AccountDock
-        config={config}
-        access={access}
-        unlockOnPage={!signup && unlockOnPage}
-        panel={accountPanel}
-        setPanel={(panel) => {
-          if (!panel) setSignupStarted(false);
-          setAccountPanel(panel);
-        }}
-        beforeMerge={() => setReview(undefined)}
-        onOpened={(next) => {
-          if (next === session) rebuildMerged(next);
-        }}
-      />
       {cancelling &&
         (() => {
           const row = intentRows.find((item) => item.id === cancelling);

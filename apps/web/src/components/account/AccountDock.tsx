@@ -1,11 +1,12 @@
 import { Suspense, lazy, useEffect, useState } from "react";
 import { usePhoneLayout } from "../../../../shared/use-phone-layout";
 import { Modal } from "../Modal";
+import { RestoreAccountButton } from "../AccountSurfaces";
 import { selectedAccount } from "../../account-access";
 import type { AccountAccess } from "../../use-account-access";
 import type { Config, Session } from "../../types";
 import { nextAccountName } from "../../account-names";
-import { touchDevice } from "./AccountFlowParts";
+import { touchDevice, Working } from "./AccountFlowParts";
 import { ChangePin } from "./ChangePin";
 import { appShell, iPhoneApp } from "../../platform/shell";
 import { CreateAccountFlow, RecoveryFileSteps } from "./CreateAccountFlow";
@@ -75,14 +76,12 @@ const titles: Record<AccountPanel, [string, string?]> = {
   share: [en("Share to another device"), en("By QR codes, with no network.")],
 };
 
-/**
- * Every account step lives in the side dock, beside the page, never over it.
- * The page stays usable; nothing here blocks other actions.
- */
+/** Account steps share the dock, except the iPhone lock screen, which owns the page. */
 export function AccountDock({
   config,
   access,
   panel,
+  lockScreen = false,
   setPanel,
   beforeMerge,
   onOpened,
@@ -91,6 +90,7 @@ export function AccountDock({
   config: Config;
   access: AccountAccess;
   panel: AccountPanel | undefined;
+  lockScreen?: boolean;
   setPanel: (panel: AccountPanel | undefined) => void;
   /** Clears in-flight reviews before a restore merges into the open account. */
   beforeMerge: () => void;
@@ -120,26 +120,10 @@ export function AccountDock({
     }
   }, [panel]);
   // An account picked in the switcher is for this unlock only.
-  const { prefer, pinOnLaunch, setPinOnLaunch, state } = access;
+  const { prefer } = access;
   useEffect(() => {
-    if (pinOnLaunch && state === "locked") {
-      if (!panel) {
-        prefer(pinOnLaunch);
-        setPanel("open");
-        return;
-      }
-      setPinOnLaunch(undefined);
-    }
     if (panel !== "open" && !unlockOnPage) prefer(undefined);
-  }, [
-    panel,
-    prefer,
-    pinOnLaunch,
-    setPinOnLaunch,
-    setPanel,
-    state,
-    unlockOnPage,
-  ]);
+  }, [panel, prefer, unlockOnPage]);
   if (!panel || (unlockOnPage && panel === "open")) return null;
   const session = access.session;
   const close = () => {
@@ -236,6 +220,50 @@ export function AccountDock({
   const saved = selectedAccount(config);
   const preferred =
     access.preferred ?? (saved?.kind === "private" ? saved.address : undefined);
+  const unlock = (
+    <UnlockAccount
+      key={preferred}
+      phone={lockScreen || phone}
+      config={config}
+      accounts={unlockable}
+      preferred={preferred}
+      lockScreen={lockScreen}
+      onBusy={setBusy}
+      claim={access.claim}
+      onUnlocked={async (next, key, unlockedWith) => {
+        await opened(next, key, unlockedWith);
+        setPanel(undefined);
+      }}
+      create={() => setPanel("create")}
+      restore={(file) => {
+        setRestoreFile(file);
+        setPanel("restore");
+      }}
+      restoreBackup={() => setPanel("restore-backup")}
+    />
+  );
+  if (lockScreen && panel === "open") {
+    return (
+      <section
+        className="account-lock account-dock mobile-unlock"
+        data-theme="blue"
+        aria-label={t("Unlock your account")}
+      >
+        {access.removing ? (
+          <Working label={en("Removing…")} />
+        ) : (
+          <>
+            {access.error && <p role="alert">{say(access.error)}</p>}
+            {unlockable.length > 0 && unlock}
+            <RestoreAccountButton
+              disabled={busy}
+              onClick={() => setPanel("restore")}
+            />
+          </>
+        )}
+      </section>
+    );
+  }
   return (
     <Modal
       key={panel}
@@ -260,26 +288,7 @@ export function AccountDock({
     >
       {panel === "open" &&
         (unlockable.length ? (
-          <UnlockAccount
-            key={preferred}
-            phone={phone}
-            config={config}
-            accounts={unlockable}
-            preferred={preferred}
-            skipPrompt={!!pinOnLaunch}
-            onBusy={setBusy}
-            claim={access.claim}
-            onUnlocked={async (next, key, unlockedWith) => {
-              await opened(next, key, unlockedWith);
-              setPanel(undefined);
-            }}
-            create={() => setPanel("create")}
-            restore={(file) => {
-              setRestoreFile(file);
-              setPanel("restore");
-            }}
-            restoreBackup={() => setPanel("restore-backup")}
-          />
+          unlock
         ) : (
           <AccountWelcomeChoices
             create={() => setPanel("create")}

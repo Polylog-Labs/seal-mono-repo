@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 action=build
 mode=${1:-}
 case "$mode" in
-  simulator|test|test-pin)
+  simulator|test|test-pin|screenshots)
     target=aarch64-apple-ios-sim
     sdk=iphonesimulator
     # Xcode embeds a simulator-only app identifier for the real Keychain.
@@ -30,7 +30,7 @@ case "$mode" in
     set -- --release
     ;;
   *)
-    echo "Usage: sh scripts/build-ios.sh simulator|device|test|test-pin SIMULATOR_UDID" >&2
+    echo "Usage: sh scripts/build-ios.sh simulator|device|test|test-pin|screenshots SIMULATOR_UDID" >&2
     exit 2
     ;;
 esac
@@ -42,6 +42,9 @@ set --
 if [ "$mode" = test-pin ]; then
   set -- 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) SEAL_PIN_TEST' \
     -only-testing:SEALUITests/SEALUITests/testPinRoundTrip
+elif [ "$mode" = screenshots ]; then
+  set -- 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) SEAL_STORE_SCREENSHOTS' \
+    -only-testing:SEALUITests/SEALUITests/testStoreScreenshots
 fi
 xcodebuild -project src-tauri/gen/apple/seal-app.xcodeproj \
   -scheme seal-app_iOS -configuration "$configuration" -sdk "$sdk" \

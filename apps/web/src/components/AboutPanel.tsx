@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { DocumentationLink } from "./DocumentationLink";
 import { REPOSITORY } from "./GitHubLink";
 import { LegalLinks } from "./LegalLinks";
-import { appShell } from "../platform/shell";
+import { appShell, iPhoneApp } from "../platform/shell";
 import type { NativeInfo } from "../platform/native";
 import { t } from "../../../shared/i18n/core";
 
@@ -93,7 +93,7 @@ export function AboutPanel() {
           </div>
         </div>
       )}
-      <LegalLinks />
+      <LegalLinks support={iPhoneApp()} />
       <p className="fine-print">
         {appShell
           ? t(

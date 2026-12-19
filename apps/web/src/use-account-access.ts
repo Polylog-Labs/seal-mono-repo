@@ -39,7 +39,8 @@ import {
   saveAccountProfile,
   type SavedAccount,
 } from "./account-profile";
-import { removeAccountFromDevice } from "./account-clear";
+import { clearAccountData, removeAccountFromDevice } from "./account-clear";
+import { iPhoneApp } from "./platform/shell";
 import type { RemovalVerification } from "./account-removal";
 import {
   accountLabel,
@@ -66,7 +67,7 @@ import { untilAborted } from "./until-aborted";
 
 /** Identify a single saved Face ID account before revealing the interface.
  * Merely checking availability must never start a biometric prompt. */
-async function launchAccount(config: Config, accounts: SavedAccount[]) {
+async function launchFaceId(config: Config, accounts: SavedAccount[]) {
   if (import.meta.env.VITE_SHELL !== "app") return;
   const selected = selectedAccount(config);
   const account =
@@ -78,16 +79,12 @@ async function launchAccount(config: Config, accounts: SavedAccount[]) {
         );
   if (!account) return;
   const record = await readAccessRecord(account.id);
-  if (!record?.passkey && !record?.pin) return;
+  if (!record?.passkey) return;
   const native = await import("./platform/native");
   if ((await native.nativeInfo()).os !== "ios") return;
-  const status = record.passkey
-    ? await native.biometricStatus().catch(() => null)
-    : null;
-  const passkey =
-    status?.ready && status.method === "Face ID" ? record.passkey : undefined;
-  if (passkey || record.pin)
-    return { id: account.id, passkey, hasPin: !!record.pin };
+  const status = await native.biometricStatus().catch(() => null);
+  if (status?.ready && status.method === "Face ID")
+    return { id: account.id, passkey: record.passkey };
 }
 
 /** How often an open account checks that its unlock still counts (the auto-lock delay, a Lock elsewhere). */
@@ -120,8 +117,8 @@ export function useAccountAccess(
   const generation = useRef(0);
   const opening = useRef(false);
   const launch = useRef(!location.hash && !location.search);
-  const [pinOnLaunch, setPinOnLaunch] = useState<string>();
   const [faceIdPending, setFaceIdPending] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const paused = useRef(false);
   const handoffChannel = useRef<BroadcastChannel | null>(null);
   const canYieldRef = useRef(canYield);
@@ -316,12 +313,11 @@ export function useAccountAccess(
       ) {
         // Bound device discovery, never the person's time to answer Face ID.
         const account = await untilAborted(
-          launchAccount(config, list),
+          launchFaceId(config, list),
           AbortSignal.timeout(1500),
         ).catch(() => undefined);
         if (attempt !== generation.current) return;
-        if (account?.hasPin && !account.passkey) setPinOnLaunch(account.id);
-        if (account?.passkey && awaitingFirstFrame() && !document.hidden) {
+        if (account && awaitingFirstFrame() && !document.hidden) {
           setFaceIdPending(true);
           try {
             const result = await openWithPasskey(
@@ -337,9 +333,7 @@ export function useAccountAccess(
             await opened(result.session, result.vaultKey);
             return;
           } catch {
-            // Never put up a second Face ID sheet when the PIN page appears.
-            if (account.hasPin && attempt === generation.current)
-              setPinOnLaunch(account.id);
+            // The lock screen offers the PIN and a manual biometric retry.
           } finally {
             setFaceIdPending(false);
           }
@@ -592,6 +586,34 @@ export function useAccountAccess(
     },
     [refreshAccounts, announce],
   );
+  // On iPhone, locking unmounts the confirmation in Settings or the switcher.
+  // Wait for storage and Keychain cleanup before offering another unlock.
+  async function duringRemoval(
+    scope: "one" | "all",
+    action: () => Promise<void>,
+  ) {
+    const phone = iPhoneApp();
+    if (phone) setRemoving(true);
+    try {
+      await action();
+      // After clearing the device, keep the old account list covered until
+      // the new document has read the empty store.
+      if (scope === "all") return location.reload();
+    } catch (failure) {
+      if (phone && !current.current)
+        setError(en("The account data could not be removed."));
+      if (phone) setRemoving(false);
+      throw failure;
+    }
+    if (phone) setRemoving(false);
+  }
+  async function clear(verification: RemovalVerification) {
+    await verification.requireCurrent("all");
+    await duringRemoval("all", async () => {
+      await lock();
+      await clearAccountData(verification);
+    });
+  }
   /**
    * Removes a saved account from this browser. The open one locks in this tab first; one open in
    * another tab is refused. Its recovery words bring it back.
@@ -655,8 +677,6 @@ export function useAccountAccess(
   return {
     session,
     faceIdPending,
-    pinOnLaunch,
-    setPinOnLaunch,
     setSession,
     opened,
     switchTo,
@@ -673,7 +693,10 @@ export function useAccountAccess(
     preferred,
     prefer: setPreferred,
     rename,
-    remove,
+    removing,
+    clear,
+    remove: (id: string, verification: RemovalVerification) =>
+      duringRemoval("one", () => remove(id, verification)),
   };
 }
 export type AccountAccess = ReturnType<typeof useAccountAccess>;

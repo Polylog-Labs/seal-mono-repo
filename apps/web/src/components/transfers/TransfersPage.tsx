@@ -175,8 +175,8 @@ export function TransfersPage({
   demo?: boolean;
   /** Mask the private balance, as the eye toggle does elsewhere. */
   hideBalance?: boolean;
-  /** No account is open: the card still shows the form, and its button opens one. */
-  locked?: { label: string; onClick: () => void };
+  /** The form stays available while its button opens or refreshes the wallet. */
+  locked?: { label: string; balanceLabel?: string; onClick: () => void };
   /** More controls under the transfer list, such as collecting payments. */
   children?: ReactNode;
   /** Send to an address, or as a payment link. Without it, addresses only. */
@@ -547,12 +547,13 @@ export function TransfersPage({
                     disabled={disabled || !symbol}
                     onChange={setAmount}
                     balance={
-                      locked ? (
+                      locked?.balanceLabel ? (
                         <span className="shield-max transfer-locked">
                           <Lock size={12} aria-hidden="true" />{" "}
-                          {t("Private balance locked")}
+                          {say(locked.balanceLabel)}
                         </span>
                       ) : (
+                        !locked &&
                         symbol && (
                           <button
                             type="button"

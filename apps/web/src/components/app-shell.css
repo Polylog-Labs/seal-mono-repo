@@ -151,6 +151,24 @@
   .topnav .topnav-links {
     order: 2;
     flex: 1 0 44px;
+    justify-content: flex-end;
+  }
+  .topnav-links > .notifications {
+    display: block;
+  }
+  /* Match the Network and More page bars, including the 44pt Back target. */
+  .app-shell .topnav[data-section="settings"] .brand.asset-back {
+    width: 44px;
+    border: none;
+    padding: 0;
+    background: none;
+    color: var(--blue);
+    justify-content: center;
+    margin-inline-start: -8px;
+  }
+  :root .topnav[data-section="settings"] .topnav-title {
+    margin-inline-start: -4px;
+    font: 650 19px/1.2 var(--sans);
   }
   .topnav .topbar-actions {
     order: 3;
@@ -265,7 +283,8 @@
     > .app-body > .side-dock > .dock-panel[data-page]:not([hidden])
   )
   > .topbar.topnav {
-  display: none;
+  /* Keep the toolbar's space so Back doesn't shift the page under a tap. */
+  visibility: hidden;
 }
 :root .app-body > .side-dock:has(> .dock-panel[data-page]:not([hidden])),
 body > .dock-panel[data-page] {

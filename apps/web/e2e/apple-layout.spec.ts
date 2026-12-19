@@ -233,7 +233,7 @@ test("network picker only offers usable destinations and can return from the dem
   await shot(page, info.project.name + "-Demo");
   await expect(network("Sandbox")).not.toHaveAttribute("aria-controls");
   await network("Sandbox").click();
-  await expect(network("Sandbox")).toHaveAttribute(
+  await expect(page.locator(".network-tag")).toHaveAttribute(
     "aria-controls",
     "network-menu",
   );
@@ -241,11 +241,119 @@ test("network picker only offers usable destinations and can return from the dem
   await expect(options).toHaveCount(2);
   await expect(options.first()).toContainText("Sandbox");
   await expect(options.last()).toContainText("Sepolia");
+  await expect(options.first()).toHaveAttribute("aria-checked", "true");
+  await expect(options.last()).toHaveAttribute("aria-checked", "false");
   await shot(page, info.project.name + "-Networks");
+  if (info.project.name !== "macOS") {
+    const picker = page.getByRole("dialog", { name: "Network", exact: true });
+    await expect(picker).toBeVisible();
+    await expect(network("Sandbox")).toBeHidden();
+    await picker.getByRole("button", { name: "Back" }).click();
+    await expect(balance).toBeVisible();
+    await network("Sandbox").click();
+    await expect(options.first()).toHaveAttribute("aria-checked", "true");
+  }
   await options.last().click();
   await expect(network("Sepolia")).toHaveCount(0);
   await expect(accountSignup(page)).toBeVisible();
   await expect(page.getByText(/\$31,415/)).toHaveCount(0);
+});
+
+test("the phone gear and network open pages with Back to Overview @phone", async ({
+  page,
+}, info) => {
+  await installPool(page, mock);
+  await page.getByRole("button", { name: "Try sandbox mode" }).click();
+  const banner = page.getByRole("banner");
+  const gear = banner.getByRole("button", { name: "Settings", exact: true });
+  const network = banner.getByRole("button", { name: "Network: Sandbox" });
+  const back = page.getByRole("button", { name: "Back", exact: true });
+  const balance = page.getByTestId("private-balance");
+  const language = page.getByRole("combobox", { name: "Language" });
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(balance).toBeVisible();
+    await expect(network).toBeInViewport({ ratio: 1 });
+    if (width >= 360)
+      await expect(network.locator(".network-name")).toBeVisible();
+    await gear.click();
+    await expect(page.locator(".nav-menu-panel")).toBeHidden();
+    await expect(language).toBeInViewport({ ratio: 1 });
+    await expect(language).toHaveValue(
+      info.project.name === "iPhone" ? "system" : "en",
+    );
+    await shot(page, info.project.name + "-PhoneSettings-" + width);
+    await banner.getByRole("button", { name: /^Notifications/ }).click();
+    const notifications = page.getByRole("dialog", { name: "Notifications" });
+    await expect(notifications).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
+    await back.click();
+    await expect(balance).toBeVisible();
+    await navigateMobile(page, "Activity");
+    await expect(page.locator(".topnav-title")).toHaveText("Activity");
+    await network.click();
+    await expect(
+      page.getByRole("menuitemradio", { checked: true }),
+    ).toContainText("Demo funds");
+    await expect(back).toBeInViewport({ ratio: 1 });
+    await back.click();
+    await expect(balance).toBeVisible();
+    await expect(network).toBeVisible();
+  }
+});
+
+test("Automatic follows the iPhone language until a manual choice, including across launches @ios", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.__SEAL_IOS_LANGUAGE__ =
+      sessionStorage.getItem("test-locale") ?? "es";
+  });
+  await installPool(page, mock);
+  const html = page.locator("html");
+  const picker = page.locator(".settings-language select");
+  const saved = () =>
+    page.evaluate(() => localStorage.getItem("seal:language"));
+  await expect(html).toHaveAttribute("lang", "es");
+  await page.getByRole("button", { name: "Probar el modo sandbox" }).click();
+  await page
+    .getByRole("banner")
+    .getByRole("button", { name: "Ajustes", exact: true })
+    .click();
+  await expect(picker).toHaveValue("system");
+  await expect(picker.locator("option:checked")).toHaveText(
+    "Automático (Español)",
+  );
+  expect(await saved()).toBeNull();
+  // Explicitly selecting the same language must still change the preference.
+  await picker.selectOption("es");
+  await expect(picker).toHaveValue("es");
+  expect(await saved()).toBe("es");
+  await page.evaluate(() => sessionStorage.setItem("test-locale", "zh-Hans"));
+  await page.reload();
+  await expect(html).toHaveAttribute("lang", "es");
+  await expect(picker).toHaveValue("es");
+  await picker.selectOption("system");
+  await expect(html).toHaveAttribute("lang", "zh-CN");
+  expect(await saved()).toBeNull();
+  await page.evaluate(() => sessionStorage.setItem("test-locale", "pt-BR"));
+  await page.reload();
+  await expect(html).toHaveAttribute("lang", "pt-BR");
+  await expect(picker).toHaveValue("system");
+  await page.evaluate(() =>
+    sessionStorage.setItem("test-locale", "unsupported"),
+  );
+  await page.reload();
+  await expect(picker).toHaveValue("system");
+  await expect(html).toHaveAttribute("lang", "en");
+  // A failed download must leave both the displayed language and saved choice intact.
+  await page.route("**/i18n/locales/tr/**", (route) => route.abort());
+  await picker.selectOption("tr");
+  await expect(
+    page.getByText("Couldn’t load that language. Try again."),
+  ).toBeVisible();
+  await expect(picker).toHaveValue("system");
+  expect(await saved()).toBeNull();
 });
 
 function pullGesture(card: Locator) {
@@ -719,6 +827,23 @@ test("Settings switches between a funded account and the separate sandbox", asyn
   expect(live).toEqual(
     mac ? [] : ["Deposit", "Swap", "Send", "Receive", "Withdraw"],
   );
+  if (!mac) {
+    const banner = page.getByRole("banner");
+    const network = banner.getByRole("button", { name: "Network: Sepolia" });
+    await expect(network.locator(".network-name")).toBeVisible();
+    await network.click();
+    await expect(
+      page.getByRole("menuitemradio", { checked: true }),
+    ).toContainText("Sepolia");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(amount).toContainText("$25.00");
+    await banner.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(
+      page.getByRole("combobox", { name: "Language" }),
+    ).toBeVisible();
+    await banner.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(amount).toContainText("$25.00");
+  }
   await go("Settings");
   const start = page.getByRole("button", { name: "Try sandbox", exact: true });
   await expect(start).toHaveAccessibleDescription(/demo funds/);
@@ -872,25 +997,30 @@ test(
     );
     if (info.project.name === "Safari") await lockAccount(page);
     await page.reload();
-    await expect(lockedAccount(page)).toBeVisible();
+    const locked = lockedAccount(page);
+    await expect(locked).toBeVisible();
+    if (info.project.name === "iPhone") {
+      await expect(
+        page.locator(".locked-account-card, .mobile-nav, .account-signup"),
+      ).toHaveCount(0);
+      await expect(
+        page.getByRole("button", { name: "Restore account", exact: true }),
+      ).toBeVisible();
+      await shot(page, "iPhone-LegacyPassword");
+    } else {
+      await expect(
+        page.locator(".overview-assets, .activity-panel, .try-sandbox"),
+      ).toHaveCount(0);
+      await expect(
+        locked.getByRole("button", { name: "Unlock", exact: true }),
+      ).toBeInViewport({ ratio: 1 });
+      await expect(page.locator(".quick-actions")).toHaveCount(0);
+      await expect(locked).toHaveCSS("border-top-width", "0px");
+      await expect(locked).toHaveCSS("box-shadow", "none");
+      await shot(page, info.project.name + "-Locked");
+    }
     await expect(
-      page.locator(".overview-assets, .activity-panel, .try-sandbox"),
-    ).toHaveCount(0);
-    // The iPhone app opens its PIN screen; Safari unlocks on the page.
-    const app = info.project.name === "iPhone";
-    const unlock = lockedAccount(page).getByRole("button", {
-      name: app ? "Unlock account" : "Unlock",
-      exact: true,
-    });
-    await expect(unlock).toBeInViewport({ ratio: 1 });
-    await expect(page.locator(".quick-actions")).toHaveCount(0);
-    await expect(lockedAccount(page)).toHaveCSS("border-top-width", "0px");
-    await expect(lockedAccount(page)).toHaveCSS("box-shadow", "none");
-    await shot(page, info.project.name + "-Locked");
-    if (app) await unlock.click();
-    const form = app ? accountDock(page) : lockedAccount(page);
-    await expect(
-      form.getByLabel("Device password", { exact: true }),
+      locked.getByLabel("Device password", { exact: true }),
     ).toHaveAttribute("placeholder", "Your SEAL password");
   },
 );
@@ -914,6 +1044,41 @@ async function checkCollectionHelp(page: Page, native: boolean) {
   await expect(page.locator("html")).toHaveAttribute("data-external", url);
   await expect(toggle).toBeChecked();
 }
+
+test(
+  "iPad toolbar and sidebar respect the system insets",
+  { tag: "@ios" },
+  async ({ page }) => {
+    await page.setViewportSize({ width: 1032, height: 1376 });
+    await fundedAccount(page);
+    await page.addStyleTag({
+      content:
+        ":root { --safe-top: 32px !important; --safe-bottom: 21px !important; }",
+    });
+    for (const [width, height] of [
+      [1032, 1376],
+      [1376, 1032],
+    ]) {
+      await page.setViewportSize({ width, height });
+      for (const selector of [
+        ".mac-sidebar .brand",
+        ".topnav-title",
+        ".topnav .topbar-actions",
+      ]) {
+        const control = page.locator(selector);
+        await expect(control).toBeVisible();
+        expect(
+          (await control.boundingBox())!.y,
+          selector,
+        ).toBeGreaterThanOrEqual(32);
+      }
+      const settings = await page
+        .locator(".mac-sidebar > .mac-settings")
+        .boundingBox();
+      expect(settings!.y + settings!.height).toBeLessThanOrEqual(height - 21);
+    }
+  },
+);
 
 test("macOS overview", { tag: "@mac" }, async ({ page }, info) => {
   await fundedAccount(page);
@@ -1170,10 +1335,19 @@ for (const [width, height, scheme] of [
             page.getByRole("group", { name: "Appearance" }),
           ).toBeVisible();
           await checkCollectionHelp(page, info.project.name === "iPhone");
-          if (info.project.name === "iPhone")
+          if (info.project.name === "iPhone") {
             await expect(
               page.getByText("App version", { exact: true }),
             ).toBeAttached();
+            const support = page.getByRole("link", { name: "App support" });
+            const url = "https://sealpool.app/support";
+            await expect(support).toHaveAttribute("href", url);
+            await support.click();
+            await expect(page.locator("html")).toHaveAttribute(
+              "data-external",
+              url,
+            );
+          }
         }
       }
     },
@@ -1587,7 +1761,7 @@ test(
   { tag: "@phone" },
   async ({ page }, info) => {
     await page.setViewportSize({ width: 375, height: 667 });
-    await installPool(page, mock);
+    await fundedAccount(page);
     await page.addStyleTag({
       content: `
     :root { --safe-top: 20px !important; }
@@ -1602,6 +1776,15 @@ test(
     await more.click();
     const list = page.getByRole("navigation", { name: "More pages" });
     await expect(list.getByRole("button")).toHaveCount(8);
+    const groups = list.getByRole("group");
+    if (info.project.name === "iPhone") {
+      await expect(groups).toHaveCount(2);
+      const top = await groups.first().boundingBox();
+      const bottom = await groups.last().boundingBox();
+      expect(bottom!.y).toBeGreaterThan(top!.y + top!.height);
+    } else {
+      await expect(groups).toHaveCount(1);
+    }
     await expect(more).toHaveAttribute("aria-expanded", "true");
     await expect(page.locator(".mobile-tabs .active")).toHaveAccessibleName(
       "More",
@@ -1627,10 +1810,7 @@ test(
     await expect(page.locator(".mobile-tabs")).toBeHidden();
     const card = page.locator(".overview-top .balance-card");
     await expect(card).toBeVisible();
-    await expect(card.locator(".balance-welcome-art")).toBeVisible();
-    await expect(
-      page.getByRole("region", { name: "Before you start" }),
-    ).toBeVisible();
+    await expect(card.getByTestId("private-balance")).toContainText("$25.00");
     if (info.project.name === "Safari")
       await expect(page.locator(".storage-reminder")).toHaveCSS(
         "position",

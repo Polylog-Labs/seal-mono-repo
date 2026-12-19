@@ -4,7 +4,6 @@ import { illustrations } from "../../../../shared/illustrations";
 import { usePhoneLayout } from "../../../../shared/use-phone-layout";
 import { t } from "../../../../shared/i18n/core";
 import { selectedAccount } from "../../account-access";
-import { iPhoneApp } from "../../platform/shell";
 import { headerAccount } from "../../saved-accounts";
 import type { Config } from "../../types";
 import type { AccountAccess } from "../../use-account-access";
@@ -17,8 +16,7 @@ import "./locked-account.css";
 
 /**
  * The Overview while a saved account is locked: one card that unlocks it in place. The SEAL
- * address stays hidden until then. The iPhone app keeps its own PIN screen, so there the card
- * has one button that opens it.
+ * address stays hidden until then. The iPhone app has a lock screen of its own (AccountDock).
  */
 export function LockedAccount({
   config,
@@ -67,7 +65,7 @@ export function LockedAccount({
             />
           </div>
         )}
-        {account && !elsewhere && !unreadable && !iPhoneApp() ? (
+        {account && !elsewhere && !unreadable ? (
           <UnlockAccount
             key={account.id}
             card
@@ -93,9 +91,7 @@ export function LockedAccount({
               ? t("Open in this tab")
               : unreadable
                 ? t("Try again")
-                : account
-                  ? t("Unlock account")
-                  : t("Restore account")}
+                : t("Restore account")}
           </button>
         )}
         <p className="locked-account-note">

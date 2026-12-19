@@ -26,7 +26,9 @@ import { Modal } from "./Modal";
 import { IntentTimeoutSetting } from "./IntentTimeoutSetting";
 import { PaymentSoundSetting } from "./PaymentSoundSetting";
 import { AutoCollectSetting } from "./AutoCollectSetting";
-import { SettingsSections } from "./SettingsPage";
+import { LanguageSetting, SettingsSections } from "./SettingsPage";
+import { usePhonePage } from "../../../shared/use-phone-layout";
+import { iPhoneApp } from "../platform/shell";
 import { TokenBadge, TokenPair } from "./TokenBadge";
 import { currentLocale, say, t } from "../../../shared/i18n/core";
 import { Rich } from "../../../shared/i18n/Rich";
@@ -115,6 +117,25 @@ export function AccountWelcome({
   );
 }
 
+export function RestoreAccountButton({
+  disabled,
+  onClick,
+}: {
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="signup-restore"
+      disabled={disabled}
+      onClick={onClick}
+    >
+      <RotateCcw size={17} aria-hidden="true" /> {t("Restore account")}
+    </button>
+  );
+}
+
 export function AccountSignup({
   disabled,
   open,
@@ -145,14 +166,10 @@ export function AccountSignup({
         >
           {t("Create account")} <ArrowRight size={18} aria-hidden="true" />
         </button>
-        <button
-          type="button"
-          className="signup-restore"
+        <RestoreAccountButton
           disabled={disabled}
           onClick={() => open("restore")}
-        >
-          <RotateCcw size={17} aria-hidden="true" /> {t("Restore account")}
-        </button>
+        />
       </div>
       <SandboxSwitch placement="signup" disabled={disabled} />
       <LegalLinks />
@@ -455,6 +472,7 @@ export function AccountPreferences({
   celebration: number;
   setCelebration: (value: number) => void;
 }) {
+  const phone = usePhonePage();
   return (
     <section className="panel settings-panel" aria-label={t("Your experience")}>
       <div className="panel-heading">
@@ -468,6 +486,7 @@ export function AccountPreferences({
         </div>
         <AppearanceControl value={theme} onChange={setTheme} />
       </div>
+      {(phone || iPhoneApp()) && <LanguageSetting />}
       <SandboxSwitch
         placement={sandbox ? "sandbox" : "account"}
         disabled={switchDisabled}

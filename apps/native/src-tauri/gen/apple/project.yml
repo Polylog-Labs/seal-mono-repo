@@ -1,6 +1,6 @@
 name: seal-app
 options:
-  bundleIdPrefix: app.sealpool.wallet
+  bundleIdPrefix: com.polyloglabs.seal
   deploymentTarget:
     iOS: 17.0
 fileGroups: [../../src]
@@ -11,7 +11,7 @@ settingGroups:
   app:
     base:
       PRODUCT_NAME: SEAL
-      PRODUCT_BUNDLE_IDENTIFIER: app.sealpool.wallet
+      PRODUCT_BUNDLE_IDENTIFIER: com.polyloglabs.seal
 targetTemplates:
   app:
     type: application
@@ -128,6 +128,6 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: true
-        PRODUCT_BUNDLE_IDENTIFIER: app.sealpool.wallet.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: com.polyloglabs.seal.uitests
         TEST_TARGET_NAME: seal-app_iOS
         SWIFT_VERSION: "5.0"

@@ -1,11 +1,24 @@
 import { afterEach, beforeEach, it, expect, vi } from "vitest";
 import { syncBalances } from "./balance-sync";
+import { balanceConnectionFailed } from "./errors";
 
 beforeEach(() => {
   vi.useFakeTimers();
 });
 afterEach(() => {
   vi.useRealTimers();
+});
+
+it("distinguishes a broken connection from a response from the RPC", () => {
+  expect(balanceConnectionFailed(new TypeError("Load failed"))).toBe(true);
+  expect(
+    balanceConnectionFailed({ cause: new TypeError("Failed to fetch") }),
+  ).toBe(true);
+  expect(balanceConnectionFailed({ status: 429 })).toBe(false);
+  expect(balanceConnectionFailed({ status: 503 })).toBe(false);
+  expect(balanceConnectionFailed(new Error("pruned history unavailable"))).toBe(
+    false,
+  );
 });
 
 it.each([

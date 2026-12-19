@@ -16,6 +16,7 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const { values } = parseArgs({
   options: {
     target: { type: "string" },
+    "app-distribution": { type: "boolean" },
     rehearsal: { type: "string" },
     "fork-evidence": { type: "boolean" },
     binary: { type: "string", multiple: true },
@@ -37,11 +38,19 @@ assert.ok(
   ["preview", "testnet", "mainnet"].includes(target),
   "Select preview, testnet or mainnet.",
 );
-const releaseApp = shell === "app" && target === "mainnet" && !values.rehearsal;
-if (releaseApp) {
-  const missing = walletInputs("mainnet").filter(
-    (file) => !existsSync(resolve(root, file)),
+if (values["app-distribution"])
+  assert.ok(
+    shell === "app" && target !== "preview" && !values.rehearsal,
+    "Distribution requires a network app build without a fork rehearsal",
   );
+const releaseApp =
+  shell === "app" &&
+  !values.rehearsal &&
+  (target === "mainnet" || values["app-distribution"]);
+if (releaseApp) {
+  const missing = walletInputs(
+    target === "testnet" ? "testnet" : "mainnet",
+  ).filter((file) => !existsSync(resolve(root, file)));
   assert.ok(
     !missing.length,
     "Missing reviewed release inputs: " + missing.join(", "),
@@ -252,6 +261,8 @@ if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
     ...(shell === "app"
       ? { shell, entry: createHash("sha256").update(html).digest("hex") }
       : {}),
+    // Keep a clean development build distinct from an explicit distribution build.
+    ...(values["app-distribution"] ? { appDistribution: true } : {}),
     target,
     configUrl,
     commit: git("rev-parse", "HEAD"),
