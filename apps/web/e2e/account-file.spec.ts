@@ -8,6 +8,7 @@ import {
   accountSignup,
   clearSiteData,
   createAccount,
+  lockedAccount,
   openAccountDock,
   openPage,
   privateAddress,
@@ -128,33 +129,18 @@ for (const width of widths)
       await page.goto(appUrl(page));
       // A saved, locked account says so; it never looks like a new user.
       await expect(
-        page
-          .locator(".peace-card")
-          .getByRole("heading", { name: "Unlock your account." }),
+        lockedAccount(page).getByRole("heading", { name: "Welcome back" }),
       ).toBeVisible();
-      await expect(page.getByTestId("private-balance")).toHaveText(
-        "Balance locked",
-      );
+      // The address shows only once the account is open.
+      await expect(lockedAccount(page)).not.toContainText("SEAL_");
+      await expect(lockedAccount(page)).toBeVisible();
       await expect(
         page.getByRole("button", {
           name: "Create account",
           exact: true,
         }),
       ).toHaveCount(0);
-      const locked = await openAccountDock(
-        page,
-        page.getByRole("button", { name: "Unlock account", exact: true }),
-      );
-      await expect(
-        locked.getByRole("heading", { name: "Unlock your account" }),
-      ).toBeVisible();
       await shot(page, "9-unlock");
-      await locked
-        .getByRole("button", {
-          name: width <= 760 ? "Back" : "Close dialog",
-          exact: true,
-        })
-        .click();
       await unlockAccount(page, password);
       expect(await privateAddress(page)).toBe(address);
 

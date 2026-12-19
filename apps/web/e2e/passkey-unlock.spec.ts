@@ -7,6 +7,7 @@ import {
   createAccount,
   DEVICE_PASSWORD,
   lockAccount,
+  lockedAccount,
   openAccountDock,
   shot,
   unlockAccount,
@@ -94,12 +95,12 @@ async function savedPasskey(page: Page) {
 }
 
 async function passwordUnlock(page: Page) {
-  const dock = accountDock(page);
+  const dock = lockedAccount(page);
   await dock
     .getByLabel("Device password", { exact: true })
     .fill(DEVICE_PASSWORD);
   await dock.getByRole("button", { name: "Unlock", exact: true }).click();
-  await expect(accountDock(page)).toHaveCount(0, { timeout: 30_000 });
+  await expect(dock).toHaveCount(0, { timeout: 30_000 });
 }
 
 /** Desktop Chrome's user agent is Windows'; the Pixel's names no platform method. */
@@ -171,7 +172,7 @@ for (const shape of ["desktop", "phone"] as const)
       await dock
         .getByRole("button", { name: label.unlock, exact: true })
         .click();
-      await expect(accountDock(page)).toHaveCount(0, { timeout: 30_000 });
+      await expect(lockedAccount(page)).toHaveCount(0, { timeout: 30_000 });
 
       // Set up again from Settings: the device password is asked, and checked.
       section = await settings(page);
@@ -290,7 +291,9 @@ for (const refuse of [false, true]) {
       const password = dock.getByLabel("Device password", { exact: true });
       await expect(faceId).toBeVisible();
       await expect(password).toHaveCount(0);
-      await expect(dock.getByLabel("Restore from recovery file")).toBeVisible();
+      await expect(
+        dock.getByRole("button", { name: "Use recovery words" }),
+      ).toBeVisible();
       const create = dock.getByRole("button", { name: "Create a new account" });
       const nav = page.getByRole("navigation", { name: "Mobile navigation" });
       await page.evaluate(() => document.fonts.ready);
@@ -308,7 +311,7 @@ for (const refuse of [false, true]) {
       await expectOptionsInReach();
       await shot(page, "phone-password");
       await faceId.tap();
-      await expect(accountDock(page)).toHaveCount(0, { timeout: 30_000 });
+      await expect(lockedAccount(page)).toHaveCount(0, { timeout: 30_000 });
 
       // Even an account just opened with Face ID requires a new, successful prompt.
       await settings(page);
@@ -367,7 +370,7 @@ test("a locked account survives a cancelled removal and can be removed on a fres
   await offer.getByRole("button", { name: /^Turn on / }).click();
   await offer.getByRole("button", { name: "Done", exact: true }).click();
   await lockAccount(page);
-  await page.locator(".balance-card .account-switcher-trigger").click();
+  await page.locator(".locked-account .account-switcher-trigger").click();
   const accounts = page.getByRole("dialog", {
     name: "Accounts on this device",
   });
@@ -436,7 +439,7 @@ test("an account unlocked with a passkey moves to another tab without the passwo
   await (await openAccountDock(page))
     .getByRole("button", { name: /^Unlock with / })
     .click();
-  await expect(accountDock(page)).toHaveCount(0, { timeout: 30_000 });
+  await expect(lockedAccount(page)).toHaveCount(0, { timeout: 30_000 });
   const otherTab = (tab: Page) =>
     tab.getByRole("dialog", { name: "Account open in another tab" });
   const next = await context.newPage();
@@ -534,28 +537,28 @@ for (const mobile of [true, false])
       ).toHaveCount(0);
       await lockAccount(page);
       await page.reload();
-      await expect(
-        page.locator(".balance-card").getByText("Balance locked"),
-      ).toBeVisible();
+      await expect(lockedAccount(page)).toBeVisible();
       await expect(start).toHaveCount(0);
-      await openAccountDock(page);
-      const unlock = dock.getByRole("button", { name: "Unlock with Face ID" });
+      const locked = await openAccountDock(page);
+      const unlock = locked.getByRole("button", {
+        name: "Unlock with Face ID",
+      });
       await expect(unlock).toBeVisible();
       await expect(
-        dock.getByRole("button", { name: "Use device password" }),
+        locked.getByRole("button", { name: "Use device password" }),
       ).toHaveCount(0);
       await dismissNextAssertion(page);
       await unlock.tap();
-      await expect(dock.getByRole("alert")).toContainText(
+      await expect(locked.getByRole("alert")).toContainText(
         "Try your passkey again",
       );
-      await expect(password).toHaveCount(0);
+      await expect(locked.getByLabel("Device password")).toHaveCount(0);
       await expect(
-        dock.getByRole("button", { name: "Restore with recovery words" }),
+        locked.getByRole("button", { name: "Use recovery words" }),
       ).toBeVisible();
       expect((await platform.credentials()).length).toBe(1);
       await unlock.tap();
-      await expect(dock).toHaveCount(0);
+      await expect(locked).toHaveCount(0);
       await expect(
         page.getByRole("button", { name: "Refresh balances", exact: true }),
       ).toBeVisible({ timeout: 30000 });

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "./fixtures/test";
-import { lockAccount, shot } from "./fixtures/account-setup";
+import { lockAccount, lockedAccount, shot } from "./fixtures/account-setup";
 import { mockAppleBridge } from "./fixtures/apple-bridge";
 import { fundedAccount } from "./fixtures/phone-reviews";
 
@@ -44,7 +44,7 @@ test("the desktop footer follows long content and aligns with Settings when lock
   await expect(footer).toBeInViewport();
   await desktopFooter(page);
   await lockAccount(page);
-  await expect(page.getByText("Balance locked", { exact: true })).toBeVisible();
+  await expect(lockedAccount(page)).toBeVisible();
   await expect(footer).toBeInViewport();
   await desktopFooter(page);
   await shot(page, info.project.name + "-Footer");

@@ -5794,5 +5794,8 @@
   "Deposits and withdrawals by asset": "Депозиты и выводы по активам",
   "Current TVL": "Текущий TVL",
   "Amounts are in each asset’s own units. Withdrawals include fees. Moves between vaults are excluded. TVL always uses the displayed block.": "Суммы указаны в единицах каждого актива. Выводы включают комиссии. Перемещения между хранилищами не учитываются. TVL всегда соответствует указанному блоку.",
-  "Test network · USD values are for reference only.": "Тестовая сеть · Значения в USD указаны для справки."
+  "Test network · USD values are for reference only.": "Тестовая сеть · Значения в USD указаны для справки.",
+  "Welcome back": "С возвращением",
+  "Your account is encrypted on this device.": "Аккаунт зашифрован на этом устройстве.",
+  "Use recovery words": "Использовать слова восстановления"
 }

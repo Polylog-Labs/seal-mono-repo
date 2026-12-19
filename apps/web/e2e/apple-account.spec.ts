@@ -10,6 +10,7 @@ import {
   accountDock,
   accountSignup,
   DEVICE_PASSWORD,
+  lockedAccount,
   shot,
   unlockAccount,
 } from "./fixtures/account-setup";
@@ -322,7 +323,7 @@ for (const method of ["Face ID", "PIN"]) {
           document.documentElement.dataset[name] = String(values.size);
         };
         function frame() {
-          if (document.querySelector(".balance-locked"))
+          if (document.querySelector(".locked-account-card"))
             document.documentElement.dataset.lockedCard = "visible";
           measure("unlockPanel", ".account-lock");
           measure("unlockTitle", ".account-lock h3");
@@ -689,23 +690,22 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     );
     await page.reload();
     const html = page.locator("html");
-    const balance = page.getByTestId("private-balance");
-    const ios = test.info().project.name === "iPhone";
-    const unlock = ios
-      ? accountDock(page).getByRole("button", { name: "0", exact: true })
-      : page.getByRole("button", { name: "Unlock account", exact: true });
+    const locked = lockedAccount(page);
+    const unlock =
+      test.info().project.name === "iPhone"
+        ? accountDock(page).getByRole("button", { name: "0", exact: true })
+        : locked.getByLabel("Device password", { exact: true });
     await expect(html).toHaveAttribute("data-first-frame", "1");
-    if (ios) await expect(balance).toHaveCount(0);
-    else await expect(balance).toHaveText("Balance locked");
+    await expect(locked).toBeAttached();
     await expect(unlock).toBeVisible();
-    await unlock.evaluate((button) => {
-      const amount = document.querySelector('[data-testid="private-balance"]');
+    await unlock.evaluate((control) => {
+      const card = document.querySelector(
+        ".locked-account-card, .account-lock",
+      )!;
       const observer = new MutationObserver(() => {
         if (
-          !button.isConnected ||
-          (amount
-            ? !amount.isConnected || amount.textContent !== "Balance locked"
-            : document.querySelector('[data-testid="private-balance"]')) ||
+          !control.isConnected ||
+          !card.isConnected ||
           document.querySelector(".app-shell-held")
         ) {
           document.documentElement.dataset.flashed = "1";
@@ -722,8 +722,7 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
       window.dispatchEvent(new Event("release-discovery"));
     });
     await expect(html).toHaveAttribute("data-checked-key", "1");
-    if (ios) await expect(balance).toHaveCount(0);
-    else await expect(balance).toHaveText("Balance locked");
+    await expect(locked).toBeAttached();
     await expect(unlock).toBeEnabled();
     await expect(html).not.toHaveAttribute("data-flashed");
   });
@@ -840,11 +839,7 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await expect(html).toHaveAttribute("data-prompts", "1");
     } else await expect(html).not.toHaveAttribute("data-prompts");
-    if (ios) await expect(page.getByTestId("private-balance")).toHaveCount(0);
-    else
-      await expect(page.getByTestId("private-balance")).toHaveText(
-        "Balance locked",
-      );
+    await expect(lockedAccount(page)).toBeVisible();
     await page.evaluate(() => {
       document.documentElement.dataset.cancelBiometry = "1";
     });
@@ -853,24 +848,17 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
         "data-prompts",
         String(manual + Number(ios)),
       );
-    const retry = dock.getByRole("button", { name: "Unlock with " + method });
-    if (ios) await retry.click();
-    else
-      await page
-        .getByRole("button", { name: "Unlock account", exact: true })
-        .click();
+    const form = lockedAccount(page);
+    const retry = form.getByRole("button", { name: "Unlock with " + method });
+    await retry.click();
     await prompts(1);
     await expect(retry).toBeEnabled();
     if (ios)
       await expect(
         dock.getByRole("heading", { name: "Enter your PIN" }),
       ).toBeVisible();
-    else await expect(dock.getByRole("alert")).toHaveCount(0);
-    if (ios) await expect(page.getByTestId("private-balance")).toHaveCount(0);
-    else
-      await expect(page.getByTestId("private-balance")).toHaveText(
-        "Balance locked",
-      );
+    else await expect(form.getByRole("alert")).toHaveCount(0);
+    await expect(form).toBeVisible();
     await page.evaluate(() => {
       delete document.documentElement.dataset.cancelBiometry;
     });
@@ -929,10 +917,8 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     await Promise.all([page.waitForEvent("load"), clear.click()]);
     await expect.poll(hasCredential).toBe(false);
     await expect(accountSignup(page)).toBeVisible();
-    await expect(page.locator(".mac-sidebar, .account-lock")).toHaveCount(0);
-    await expect(
-      page.getByRole("button", { name: "Unlock account", exact: true }),
-    ).toHaveCount(0);
+    await expect(page.locator(".mac-sidebar")).toHaveCount(0);
+    await expect(lockedAccount(page)).toHaveCount(0);
   });
 });
 

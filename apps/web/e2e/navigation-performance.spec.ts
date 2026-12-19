@@ -57,7 +57,9 @@ for (const path of ["/", "/sandbox"]) {
         });
       }
     }
-    await expect(page.locator(".overview-top")).toBeVisible();
+    await expect(
+      page.locator(".overview-top, .locked-account-card"),
+    ).toBeVisible();
     await expect(page.locator("#main-content")).toHaveAttribute(
       "aria-busy",
       "false",

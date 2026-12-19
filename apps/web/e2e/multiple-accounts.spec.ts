@@ -8,6 +8,7 @@ import { navigateMobile } from "./mobile-navigation";
 import {
   accountDock,
   createAccount,
+  lockedAccount,
   privateAddress,
   shot,
   unlockAccount,
@@ -20,8 +21,7 @@ import {
 
 const DEVICE = "one cobalt harbor ledger";
 
-const header = (page: Page) =>
-  page.locator(".balance-card .account-switcher-trigger");
+const header = (page: Page) => page.locator("main .account-switcher-trigger");
 const headerAddress = (page: Page) =>
   page.locator(".balance-card .account-switcher-address span[title]");
 const switcher = (page: Page) =>
@@ -215,45 +215,31 @@ for (const width of [1440, 390])
     );
     await settings.locator(".account-identity").scrollIntoViewIfNeeded();
     await shot(page, "accounts-6-settings");
-    // The balance identifies the account. Desktop has one action in the unlock card.
+    // The locked card names the account and has the only unlock action.
     await settings.getByRole("button", { name: "Lock", exact: true }).click();
     await expect(settings).toContainText("Account locked");
     await go(page, "Overview");
     await expect(header(page)).toHaveText("Rainy day");
+    const unlock = lockedAccount(page);
+    await expect(page.locator(".topnav-deposit")).toHaveCount(0);
     await expect(
-      page.getByRole("button", { name: "Unlock account", exact: true }),
+      unlock.locator(".card-account-avatar svg.address-avatar"),
     ).toBeVisible();
-    if (width > 760) {
-      await expect(page.locator(".topnav-deposit")).toHaveCount(0);
-      await expect(
-        page.locator(".balance-card .card-account-avatar svg.address-avatar"),
-      ).toBeVisible();
-    } else {
-      await expect(page.locator(".topnav-deposit")).toHaveAttribute(
-        "title",
-        "Unlock Rainy day",
-      );
-      await expect(
-        page.locator(".topnav-deposit .account-avatar svg.address-avatar"),
-      ).toBeVisible();
-    }
-    // Locked, the switcher opens the unlock for the account picked.
+    await expect(unlock.locator(".account-switcher-address")).toHaveCount(0);
+    // Locked, the switcher names accounts without addresses, and picks the one to unlock.
     panel = await openSwitcher(page);
     await expect(rows(page).first()).not.toHaveAttribute("aria-current");
+    await expect(rows(page).locator("small")).toHaveCount(0);
+    await panel.getByRole("button", { name: /^Account 2/ }).click();
+    await expect(header(page)).toHaveText("Account 2");
+    panel = await openSwitcher(page);
     await panel.getByRole("button", { name: /^Rainy day/ }).click();
-    const unlock = accountDock(page);
-    await expect(
-      unlock.getByRole("heading", { name: "Unlock your account" }),
-    ).toBeVisible();
-    const picker = unlock.getByRole("group", { name: "Account" });
-    await expect(picker.locator("label")).toHaveCount(2);
-    await expect(picker.getByLabel(/Rainy day/)).toBeChecked();
-    await expect(picker.getByLabel(/Account 2/)).not.toBeChecked();
-    await expect(picker.locator(".address-avatar")).toHaveCount(2);
+    await expect(header(page)).toHaveText("Rainy day");
+    await expect(accountDock(page)).toHaveCount(0);
     await shot(page, "accounts-7-unlock");
     await unlock.getByLabel("Device password", { exact: true }).fill(DEVICE);
     await unlock.getByRole("button", { name: "Unlock", exact: true }).click();
-    await expect(accountDock(page)).toHaveCount(0, { timeout: 30_000 });
+    await expect(unlock).toHaveCount(0, { timeout: 30_000 });
     await expect(header(page)).toHaveText("Rainy day");
     // That one unlock opened both: switching asks nothing, either way.
     await switchTo(page, "Account 2");

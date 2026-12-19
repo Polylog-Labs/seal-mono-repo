@@ -81,11 +81,7 @@ async function fundedAccount(page: Page) {
     committed: true,
   });
   await page.reload();
-  const unlock = page
-    .getByRole("banner")
-    .getByRole("button", { name: "Unlock", exact: true });
-  await expect(unlock).toBeVisible({ timeout: 60_000 });
-  await unlockAccount(page, FIXTURE_PASSWORD, unlock);
+  await unlockAccount(page, FIXTURE_PASSWORD);
   await expect(page.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
   if ((page.viewportSize()?.width ?? 1440) < 760)
     await navigateMobile(page, "Shielded transfers");

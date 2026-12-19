@@ -5472,5 +5472,8 @@
   "Deposits and withdrawals by asset": "資産ごとの入出金額",
   "Current TVL": "現在の TVL",
   "Amounts are in each asset’s own units. Withdrawals include fees. Moves between vaults are excluded. TVL always uses the displayed block.": "金額は各資産の単位で表示されます。出金額には手数料が含まれます。保管庫間の移動は集計対象外です。TVL は常に表示中のブロック時点の値です。",
-  "Test network · USD values are for reference only.": "テストネット · USD 換算額は参考値です。"
+  "Test network · USD values are for reference only.": "テストネット · USD 換算額は参考値です。",
+  "Welcome back": "おかえりなさい",
+  "Your account is encrypted on this device.": "アカウントはこの端末で暗号化されています。",
+  "Use recovery words": "リカバリーフレーズを使う"
 }

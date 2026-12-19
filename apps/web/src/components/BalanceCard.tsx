@@ -79,8 +79,6 @@ export interface BalanceCardProps {
   unavailableLabel?: string;
   /** No account is open: the card keeps its layout, with a lock for figures. */
   locked?: boolean;
-  /** Opens or unlocks the account from the locked balance. */
-  onLockedClick?: () => void;
   /** First visit only. Open signup directly without asking for a deposit. */
   welcome?: {
     desktop: boolean;
@@ -131,7 +129,6 @@ export function BalanceCard(props: BalanceCardProps) {
     unavailable = false,
     unavailableLabel = en("Balance not synced"),
     locked = false,
-    onLockedClick,
     welcome,
     displayApr,
     paused = false,
@@ -207,16 +204,6 @@ export function BalanceCard(props: BalanceCardProps) {
           <ArrowRight size={17} aria-hidden="true" />
         </button>
       </div>
-    ) : locked && onLockedClick ? (
-      <button
-        type="button"
-        className="balance-locked"
-        data-testid={pool ? "pool-balance" : "private-balance"}
-        onClick={onLockedClick}
-      >
-        <Lock aria-hidden="true" />
-        {say(unavailableLabel)}
-      </button>
     ) : locked ? (
       <p
         className="balance-locked"

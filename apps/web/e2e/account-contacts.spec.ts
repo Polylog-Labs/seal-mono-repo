@@ -66,14 +66,7 @@ test("Transfers lets an account copy, name and reuse a recent recipient on mobil
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.route("https://**/*", (route) => route.abort());
   await installPool(page, config);
-  const unlock = () =>
-    unlockAccount(
-      page,
-      FIXTURE_PASSWORD,
-      page
-        .getByRole("banner")
-        .getByRole("button", { name: "Unlock", exact: true }),
-    );
+  const unlock = () => unlockAccount(page, FIXTURE_PASSWORD);
   const address = await page.evaluate(
     async (deployment) => {
       const path = "/e2e/fixtures/activity-account.ts";
