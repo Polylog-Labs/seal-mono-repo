@@ -36,13 +36,20 @@ import {
   saveDemoAccount,
 } from "./account-cache";
 import { playPaymentSound, usePaymentSounds } from "../payment-sounds";
-import { DEMO_SYMBOLS, demoPairs, demoUnits, demoValue } from "./markets";
+import {
+  DEMO_SYMBOLS,
+  demoPairs,
+  demoUnits,
+  demoValue,
+  withDemoEth,
+} from "./markets";
 import {
   lazy,
   Suspense,
   use,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ComponentProps,
@@ -183,13 +190,14 @@ function pageFromHash(): Page {
     : "overview";
 }
 export default function PreviewApp({
-  config,
+  config: listed,
   onConnected,
 }: {
   config: Config;
   onConnected: (wallet: WalletLink) => void;
 }) {
   usePaymentSounds();
+  const config = useMemo(() => withDemoEth(listed), [listed]);
   const demoTokens = config.tokens.filter(
     (token): token is TokenConfig & { symbol: TokenSymbol } =>
       DEMO_SYMBOLS.includes(token.symbol as TokenSymbol),

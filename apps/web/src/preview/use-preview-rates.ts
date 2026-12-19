@@ -107,8 +107,12 @@ export function usePreviewRates(config: Config) {
   );
   const stale = rates.some((rate) => now - rate.fetchedAt >= RATE_FRESH_AGE);
   return {
-    // SEAL takes no fee on yield: each rate is Aave's own.
-    rates,
+    // SEAL takes no fee on yield: each rate is Aave's own. ETH earns in the WETH reserve.
+    rates: rates.flatMap((rate) =>
+      rate.symbol === "WETH" && !rates.some(({ symbol }) => symbol === "ETH")
+        ? [{ ...rate, symbol: "ETH" as const }, rate]
+        : [rate],
+    ),
     loading,
     stale,
     now,

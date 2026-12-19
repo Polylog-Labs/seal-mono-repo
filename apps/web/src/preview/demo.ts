@@ -9,6 +9,7 @@ import { sandboxAddress, sandboxContacts } from "./demo-addresses";
 import { LINK_DEFAULT_MINUTES, linkExpiryError } from "../payment-links";
 import {
   DEMO_SYMBOLS,
+  DEMO_USD_PRICES,
   demoUnit,
   demoSwapFees,
   type DemoTokenSymbol,
@@ -71,12 +72,16 @@ export interface DemoState {
   clockOffset: number;
 }
 const dollar = 1000000n;
-// The opening stablecoin holdings spell pi to the displayed six decimals.
-const startingStableUnits = 31_415_926_535n;
+// The opening holdings' value spells pi to the displayed six decimals.
+const startingUsdUnits = 31_415_926_535n;
+/** 3.12 ETH. */
+const startingEth = (312n * demoUnit("ETH")) / 100n;
+const startingEthUsdUnits =
+  (startingEth * DEMO_USD_PRICES.ETH * dollar) / demoUnit("ETH");
 /** A payment someone sent the demo account, already in its USDC: its history shows both ways in. */
 const examplePayment = 500n * dollar;
 /** The first of two USDC deposits: with the payment, three notes, enough to show combining. */
-const firstUsdcDeposit = 25_000n * dollar;
+const firstUsdcDeposit = 20_000n * dollar;
 export const DEMO_DELAY = 7 * 24 * 60 * 60 * 1000;
 /** How long a sandbox payment link works when the sender picks nothing: as on the live app. */
 const DEMO_LINK_DEFAULT = LINK_DEFAULT_MINUTES * 60_000;
@@ -85,18 +90,16 @@ export function initialDemo(
   now = Date.now(),
   symbols: readonly TokenSymbol[] = ["USDC", "USDT"],
 ): DemoState {
-  const secondUsdcDeposit =
-    startingStableUnits -
-    firstUsdcDeposit -
-    examplePayment -
-    (symbols.includes("USDT") ? 2500n * dollar : 0n);
+  const startingUsdc =
+    startingUsdUnits -
+    (symbols.includes("USDT") ? 2500n * dollar : 0n) -
+    (symbols.includes("ETH") ? startingEthUsdUnits : 0n);
+  const secondUsdcDeposit = startingUsdc - firstUsdcDeposit - examplePayment;
   const state: DemoState = {
     balances: {
-      USDC: empty
-        ? 0n
-        : startingStableUnits -
-          (symbols.includes("USDT") ? 2500n * dollar : 0n),
+      USDC: empty ? 0n : startingUsdc,
       USDT: empty ? 0n : 2500n * dollar,
+      ETH: empty ? 0n : startingEth,
       WETH: 0n,
       WBTC: 0n,
       wstETH: 0n,
@@ -104,11 +107,11 @@ export function initialDemo(
       EURC: 0n,
       PYUSD: 0n,
       XAUT: 0n,
-      // The sandbox lists `DEMO_SYMBOLS`: never ETH, the hash-based pool's own asset.
-    } as DemoState["balances"],
+    },
     wallet: {
       USDC: 25000n * dollar,
       USDT: 25000n * dollar,
+      ETH: 10n * demoUnit("ETH"),
       WETH: 10n * demoUnit("WETH"),
       WBTC: demoUnit("WBTC"),
       wstETH: 5n * demoUnit("wstETH"),
@@ -116,10 +119,11 @@ export function initialDemo(
       EURC: 25000n * demoUnit("EURC"),
       PYUSD: 25000n * demoUnit("PYUSD"),
       XAUT: 10n * demoUnit("XAUT"),
-    } as DemoState["wallet"],
+    },
     pool: {
       USDC: 3200000n * dollar,
       USDT: 800000n * dollar,
+      ETH: 1000n * demoUnit("ETH"),
       WETH: 1000n * demoUnit("WETH"),
       WBTC: 100n * demoUnit("WBTC"),
       wstETH: 100n * demoUnit("wstETH"),
@@ -127,7 +131,7 @@ export function initialDemo(
       EURC: 800000n * demoUnit("EURC"),
       PYUSD: 800000n * demoUnit("PYUSD"),
       XAUT: 1000n * demoUnit("XAUT"),
-    } as DemoState["pool"],
+    },
     clockOffset: 0,
     contacts: sandboxContacts(),
     transfers: empty
@@ -164,6 +168,13 @@ export function initialDemo(
               token: "USDT",
               amount: 2750n * dollar,
               time: now - 86400000,
+            },
+            {
+              id: "example-deposit-eth",
+              kind: "deposit",
+              token: "ETH",
+              amount: startingEth,
+              time: now - 30 * 3600000,
             },
             {
               id: "example-send",
@@ -205,6 +216,7 @@ export function initialDemo(
       : {
           "USDC:aave": [firstUsdcDeposit, secondUsdcDeposit, examplePayment],
           "USDT:aave": [2500n * dollar],
+          "ETH:aave": [startingEth],
         },
   };
   for (const symbol of DEMO_SYMBOLS) {

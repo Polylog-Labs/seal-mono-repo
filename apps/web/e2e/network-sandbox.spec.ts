@@ -347,7 +347,7 @@ for (const width of [1440, 390]) {
     const rows = page
       .getByRole("region", { name: "Asset balances" })
       .locator("tbody tr");
-    await expect(rows).toHaveCount(2);
+    await expect(rows).toHaveCount(3);
     await expect(page.getByTestId("asset-WBTC")).toHaveCount(0);
     await page.screenshot({
       path: info.outputPath(`overview-loading-${width}.png`),

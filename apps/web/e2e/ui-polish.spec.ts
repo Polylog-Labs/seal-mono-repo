@@ -77,7 +77,7 @@ test("saved rate status ages, expires offline, and recovers when connectivity re
   await page.clock.fastForward(61 * 60_000);
   // The column shows the bare example rate.
   await expect(apy).toHaveText("3.14%");
-  await expect(page.getByTestId("asset-USDC")).toContainText("$28,915.92");
+  await expect(page.getByTestId("asset-USDC")).toContainText("$23,861.52");
   failed = false;
   await context.setOffline(false);
   await expect(page.locator(".connection-notice")).toHaveCount(0);

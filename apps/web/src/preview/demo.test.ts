@@ -12,6 +12,12 @@ import {
   readDemoTransfer,
   readDemoRequest,
 } from "./demo";
+import {
+  DEMO_SYMBOLS,
+  DEMO_USD_PRICES,
+  demoUnit,
+  type DemoTokenSymbol,
+} from "./markets";
 import { sandboxAddress } from "./demo-addresses";
 import { isSandboxAddress, sandboxAddressProblem } from "../sandbox-addresses";
 import { contactAddressProblem } from "../contacts";
@@ -36,6 +42,32 @@ function marketQuote(amountIn: bigint): SandboxSwapQuote {
     expiresAt: 600n,
   };
 }
+it("opens with 3.12 ETH, and holdings worth pi with or without it", () => {
+  const worth = (symbols?: readonly DemoTokenSymbol[]) => {
+    const { balances, notes, activity } = initialDemo(false, 0, symbols);
+    for (const symbol of symbols ?? []) {
+      const held = (notes[`${symbol}:aave`] ?? []).reduce((a, b) => a + b, 0n);
+      expect(held).toBe(balances[symbol]);
+    }
+    expect(activity.every(({ amount }) => amount > 0n)).toBe(true);
+    return DEMO_SYMBOLS.reduce(
+      (sum, symbol) =>
+        sum +
+        (balances[symbol] * DEMO_USD_PRICES[symbol] * unit) / demoUnit(symbol),
+      0n,
+    );
+  };
+  const all = initialDemo(false, 0, DEMO_SYMBOLS);
+  expect(all.balances.ETH).toBe(3_120_000_000_000_000_000n);
+  expect(all.balances.USDC).toBe(23_861_526_535n);
+  expect(initialDemo(true, 0, DEMO_SYMBOLS).balances.ETH).toBe(0n);
+  for (const symbols of [
+    DEMO_SYMBOLS,
+    ["USDC", "USDT"],
+    ["USDC", "ETH", "WETH", "wstETH"],
+  ] as const)
+    expect(worth(symbols)).toBe(31_415_926_535n);
+});
 describe("isolated preview account", () => {
   it("conserves wallet, private and pool balances through the complete flow", () => {
     const start = initialDemo(false, 0);
@@ -211,7 +243,7 @@ describe("isolated preview account", () => {
       { ...request, version: undefined },
       { ...request, version: 2 },
       { ...request, amount: "-1" },
-      { ...request, token: "ETH" },
+      { ...request, token: "DOGE" },
       { ...request, recipient: "attacker" },
       { ...request, format: "seal-request" },
     ])
