@@ -18,7 +18,8 @@ import type { Config } from "./types";
 import { useDeployments } from "./deployment-context";
 import { mockSepoliaDeployment } from "./config";
 import { appShell } from "./platform/shell";
-import { useMobileLayout } from "../../shared/use-phone-layout";
+import { Modal } from "./components/Modal";
+import { useMobileLayout, usePhonePage } from "../../shared/use-phone-layout";
 import { en, say, t } from "../../shared/i18n/core";
 
 function NetworkLogo({ chainId }: { chainId: number }) {
@@ -42,17 +43,25 @@ function NetworkLogo({ chainId }: { chainId: number }) {
   return <Globe className="network-logo" aria-hidden="true" />;
 }
 
-export function NetworkMenu({ config }: { config: Config | null }) {
+export function NetworkMenu({
+  config,
+  onBack,
+}: {
+  config: Config | null;
+  onBack: () => void;
+}) {
+  const phone = usePhonePage();
   const deployments = useDeployments();
   const [open, setOpen] = useState(false);
   const [switching, setSwitching] = useState(false);
   const [failure, setFailure] = useState("");
   const root = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const selected = useRef<HTMLButtonElement>(null);
   function moveFocus(event: ReactKeyboardEvent<HTMLButtonElement>) {
     const options = Array.from(
-      root.current?.querySelectorAll<HTMLButtonElement>(
+      menu.current?.querySelectorAll<HTMLButtonElement>(
         '[role="menuitemradio"]:not(:disabled)',
       ) ?? [],
     );
@@ -67,7 +76,7 @@ export function NetworkMenu({ config }: { config: Config | null }) {
     options[(index + options.length) % options.length].focus();
   }
   useEffect(() => {
-    if (!open) return;
+    if (!open || phone) return;
     selected.current?.focus();
     const outside = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
@@ -85,7 +94,7 @@ export function NetworkMenu({ config }: { config: Config | null }) {
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("keydown", key);
     };
-  }, [open]);
+  }, [open, phone]);
   const available =
     deployments?.catalog.deployments ?? (config ? [config] : []);
   const sepolia = mockSepoliaDeployment(available);
@@ -120,6 +129,7 @@ export function NetworkMenu({ config }: { config: Config | null }) {
     ...configured.map((entry) => ({
       id: entry.fork?.chainId ?? entry.chainId,
       deploymentId: entry.deploymentId,
+      sandbox: entry.preview,
       name:
         entry.local && entry.fork ? t("Devnet fork") : say(networkName(entry)),
       testnet: Boolean(
@@ -127,7 +137,9 @@ export function NetworkMenu({ config }: { config: Config | null }) {
       ),
       href: undefined as string | undefined,
       description: entry.preview
-        ? t("Sandbox · Demo funds")
+        ? phone
+          ? t("Demo funds only.")
+          : t("Sandbox · Demo funds")
         : entry.fork
           ? t("{network} fork · Real Aave · Local funds", {
               network: entry.fork.chainId === 8453 ? "Base" : "Ethereum",
@@ -182,6 +194,95 @@ export function NetworkMenu({ config }: { config: Config | null }) {
             : 2;
     return rank(a) - rank(b);
   });
+  function back() {
+    setOpen(false);
+    if (phone) onBack();
+    else trigger.current?.focus();
+  }
+  const options = open && (
+    <div
+      ref={menu}
+      id="network-menu"
+      className={phone ? "network-page-options" : "network-menu"}
+      role="menu"
+      aria-label={t("Networks")}
+    >
+      {!phone && <div className="network-menu-heading">{t("Networks")}</div>}
+      {networks.map((network, index) => {
+        const current = Boolean(
+          network.deploymentId && network.deploymentId === config?.deploymentId,
+        );
+        return (
+          <Fragment key={network.deploymentId ?? network.id}>
+            {!phone && network.testnet && !networks[index - 1]?.testnet && (
+              <div
+                className="network-menu-heading network-testnet-heading"
+                role="separator"
+                aria-label={t("Testnet")}
+              >
+                {t("Testnet")}
+              </div>
+            )}
+            <button
+              ref={current ? selected : undefined}
+              role="menuitemradio"
+              aria-checked={current}
+              disabled={
+                switching ||
+                (!network.href &&
+                  !current &&
+                  (!network.deploymentId || !deployments))
+              }
+              className={`network-option ${current ? "selected" : ""}`}
+              onClick={() => {
+                if (current) return back();
+                if (!phone) setOpen(false);
+                if (network.href) {
+                  location.assign(network.href);
+                  return;
+                }
+                if (network.deploymentId && deployments) {
+                  setSwitching(true);
+                  setFailure("");
+                  void deployments
+                    .select(network.deploymentId)
+                    .then(() => setOpen(false))
+                    .catch(() =>
+                      setFailure(en("Couldn’t switch networks. Try again.")),
+                    )
+                    .finally(() => setSwitching(false));
+                }
+                if (!phone) trigger.current?.focus();
+              }}
+              onKeyDown={moveFocus}
+            >
+              {phone && "sandbox" in network && network.sandbox ? (
+                <FlaskConical
+                  className="network-logo network-page-sandbox"
+                  aria-hidden="true"
+                />
+              ) : (
+                <NetworkLogo chainId={network.id} />
+              )}
+              <span className="network-option-name">
+                <strong>{network.name}</strong>
+                <small>{network.description}</small>
+              </span>
+              {network.href ? (
+                <ArrowRight size={17} aria-hidden="true" />
+              ) : current ? (
+                <Check size={17} />
+              ) : (
+                !network.deploymentId && (
+                  <span className="network-planned">{t("Unavailable")}</span>
+                )
+              )}
+            </button>
+          </Fragment>
+        );
+      })}
+    </div>
+  );
   return (
     <div
       className="network-picker"
@@ -191,6 +292,7 @@ export function NetworkMenu({ config }: { config: Config | null }) {
         // be null before that button's click. Outside pointerdown still closes
         // the menu; close here only for a known keyboard focus destination.
         if (
+          !phone &&
           event.relatedTarget &&
           !event.currentTarget.contains(event.relatedTarget as Node)
         )
@@ -209,11 +311,15 @@ export function NetworkMenu({ config }: { config: Config | null }) {
               })
             : t("Network: {network}", { network: say(networkName(config)) })
         }
-        aria-haspopup={popupType("menu")}
+        aria-haspopup={popupType(phone ? "dialog" : "menu")}
         aria-expanded={open}
         aria-controls={open ? "network-menu" : undefined}
         disabled={!config || switching}
-        onClick={() => setOpen(!open)}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          setFailure("");
+          setOpen(!open);
+        }}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
@@ -243,85 +349,15 @@ export function NetworkMenu({ config }: { config: Config | null }) {
           className={open ? "network-chevron open" : "network-chevron"}
         />
       </button>
-      {open && (
-        <div
-          id="network-menu"
-          className="network-menu"
-          role="menu"
-          aria-label={t("Networks")}
-        >
-          <div className="network-menu-heading">{t("Networks")}</div>
-          {networks.map((network, index) => {
-            const current = Boolean(
-              network.deploymentId &&
-                network.deploymentId === config?.deploymentId,
-            );
-            return (
-              <Fragment key={network.deploymentId ?? network.id}>
-                {network.testnet && !networks[index - 1]?.testnet && (
-                  <div
-                    className="network-menu-heading network-testnet-heading"
-                    role="separator"
-                    aria-label={t("Testnet")}
-                  >
-                    {t("Testnet")}
-                  </div>
-                )}
-                <button
-                  ref={current ? selected : undefined}
-                  role="menuitemradio"
-                  aria-checked={current}
-                  disabled={
-                    !network.href &&
-                    !current &&
-                    (!network.deploymentId || !deployments)
-                  }
-                  className={`network-option ${current ? "selected" : ""}`}
-                  onClick={() => {
-                    setOpen(false);
-                    if (network.href) {
-                      location.assign(network.href);
-                      return;
-                    }
-                    if (network.deploymentId && deployments) {
-                      setSwitching(true);
-                      setFailure("");
-                      void deployments
-                        .select(network.deploymentId)
-                        .catch(() =>
-                          setFailure(
-                            en("Couldn’t switch networks. Try again."),
-                          ),
-                        )
-                        .finally(() => setSwitching(false));
-                    }
-                    trigger.current?.focus();
-                  }}
-                  onKeyDown={moveFocus}
-                >
-                  <NetworkLogo chainId={network.id} />
-                  <span className="network-option-name">
-                    <strong>{network.name}</strong>
-                    <small>{network.description}</small>
-                  </span>
-                  {network.href ? (
-                    <ArrowRight size={17} aria-hidden="true" />
-                  ) : current ? (
-                    <Check size={17} />
-                  ) : (
-                    !network.deploymentId && (
-                      <span className="network-planned">
-                        {t("Unavailable")}
-                      </span>
-                    )
-                  )}
-                </button>
-              </Fragment>
-            );
-          })}
-        </div>
+      {open && phone ? (
+        <Modal title={t("Network")} compact locked={switching} close={back}>
+          {options}
+          {failure && <p role="alert">{say(failure)}</p>}
+        </Modal>
+      ) : (
+        options
       )}
-      {failure && <span role="alert">{say(failure)}</span>}
+      {!phone && failure && <span role="alert">{say(failure)}</span>}
     </div>
   );
 }

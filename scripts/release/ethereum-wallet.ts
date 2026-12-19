@@ -26,12 +26,12 @@ export function singleEthereumDeployment(
   );
 }
 
-/** Compare the published build record with tracked bytes, including the
+/** Match an Ethereum or Sepolia wallet to the selected commit, including
  * deployment records that are intentionally absent from the public site. */
-export async function checkEthereumWallet(
+export function checkWalletSource(
   repository: string,
-  site: string,
-  files: Record<string, string>,
+  target: "mainnet" | "testnet",
+  record: Buffer,
   commit: string | null,
   toolchain: { node: string | null; nodeUsed: string },
 ) {
@@ -54,17 +54,14 @@ export async function checkEthereumWallet(
     0,
     "Use a clean release checkout",
   );
-  assert.ok(files[walletBuildRecord], "Missing Ethereum wallet build record");
-  const bytes = await readFile(join(site, walletBuildRecord));
-  assert.equal(
-    sha256Hex(bytes),
-    files[walletBuildRecord],
-    "Wallet build record changed",
-  );
-  const build = JSON.parse(bytes.toString());
+  const build = JSON.parse(record.toString());
   assert.equal(build.version, 1, "Unknown wallet build version");
-  assert.equal(build.target, "mainnet", "Wrong wallet target");
-  assert.equal(build.configUrl, "/" + config, "Wrong Ethereum wallet URL");
+  assert.equal(build.target, target, "Wrong wallet target");
+  assert.equal(
+    build.configUrl,
+    "/" + target + "-config.json",
+    "Wrong wallet URL",
+  );
   assert.equal(build.commit, commit, "Wrong wallet commit");
   assert.equal(
     build.sourceTree,
@@ -79,7 +76,7 @@ export async function checkEthereumWallet(
   );
 
   const inputs = new Map(
-    walletInputs("mainnet").map((path) => [
+    walletInputs(target).map((path) => [
       path,
       git("cat-file", "blob", commit + ":" + path),
     ]),
@@ -95,7 +92,30 @@ export async function checkEthereumWallet(
     ),
     "Wallet inputs differ from the release commit",
   );
+  return inputs;
+}
 
+export async function checkEthereumWallet(
+  repository: string,
+  site: string,
+  files: Record<string, string>,
+  commit: string | null,
+  toolchain: { node: string | null; nodeUsed: string },
+) {
+  assert.ok(files[walletBuildRecord], "Missing Ethereum wallet build record");
+  const bytes = await readFile(join(site, walletBuildRecord));
+  assert.equal(
+    sha256Hex(bytes),
+    files[walletBuildRecord],
+    "Wallet build record changed",
+  );
+  const inputs = checkWalletSource(
+    repository,
+    "mainnet",
+    bytes,
+    commit,
+    toolchain,
+  );
   // The mirror packager removes the fixed relayer key for onion routing.
   // Reconstruct its precise representation using only the committed catalog.
   const catalog = inputs.get(source)!;

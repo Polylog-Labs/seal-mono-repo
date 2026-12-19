@@ -1,9 +1,14 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ArrowUpRight, ChevronDown, List } from "lucide-react";
-import { t } from "../../../shared/i18n/core";
-import { useLocale } from "../language";
+import { ArrowUpRight, ChevronDown, ChevronsUpDown, List } from "lucide-react";
+import { LOCALES, isLocale, t } from "../../../shared/i18n/core";
+import {
+  chooseLanguage,
+  systemLanguage,
+  useLanguagePreference,
+  useLocale,
+} from "../language";
 import { hostedWalletOrigin } from "../network";
-import { appShell } from "../platform/shell";
+import { appShell, iPhoneApp } from "../platform/shell";
 import "./settings-page.css";
 
 /**
@@ -12,6 +17,52 @@ import "./settings-page.css";
  */
 export function SettingsPage({ children }: { children: ReactNode }) {
   return <div className="settings-page">{children}</div>;
+}
+
+/** The whole row opens the platform picker. Language names stay in their own language. */
+export function LanguageSetting() {
+  const locale = useLocale();
+  const preference = useLanguagePreference();
+  const [failed, setFailed] = useState(false);
+  const ios = iPhoneApp();
+  const value = ios ? preference : locale;
+  const system = systemLanguage();
+  const automatic = t("Automatic ({language})", {
+    language: LOCALES.find((entry) => entry.locale === system)!.name,
+  });
+  return (
+    <>
+      <label className="setting-row settings-language">
+        <strong>{t("Language")}</strong>
+        <span aria-hidden="true">
+          {value === "system"
+            ? automatic
+            : LOCALES.find((entry) => entry.locale === value)!.name}
+          <ChevronsUpDown size={16} />
+        </span>
+        <select
+          aria-label={t("Language")}
+          value={value}
+          onChange={(event) => {
+            const next = event.currentTarget.value;
+            if (next !== "system" && !isLocale(next)) return;
+            setFailed(false);
+            void chooseLanguage(next).catch(() => setFailed(true));
+          }}
+        >
+          {ios && <option value="system">{automatic}</option>}
+          {LOCALES.map((entry) => (
+            <option key={entry.locale} value={entry.locale} lang={entry.locale}>
+              {entry.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      {failed && (
+        <p role="alert">{t("Couldn’t load that language. Try again.")}</p>
+      )}
+    </>
+  );
 }
 
 /** Keep the wallet open. Installed apps open the dashboards in the system browser. */

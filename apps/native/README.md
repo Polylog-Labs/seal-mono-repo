@@ -22,7 +22,7 @@ made natively instead of in WebAssembly.
   values using PBKDF2-HMAC-SHA256 (600,000 rounds) and labeled HMACs. It records each attempt
   before checking it. Three misses start a 30-second delay, doubling to an hour. This is local
   throttling using the device clock. The PIN cannot restore the account on another phone.
-  **Forgot PIN? Restore account** takes the recovery PDF or 24 words. An encrypted account
+  **Restore account** below the PIN pad accepts the recovery PDF or 24 words. An encrypted account
   copy alone is insufficient. Removing the iPhone passcode can invalidate local unlock credentials.
 - **Face ID and Touch ID.** A separate, device-only Keychain item is protected by the current
   biometric enrollment. Its HMAC on the account salt wraps the same vault key as the PIN.
@@ -65,8 +65,10 @@ made natively instead of in WebAssembly.
   doesn't open. The receiver then restores as from the words and an account file. An account too
   large for 255 codes (about 70 kB compressed) is moved with its account file instead.
 - **Opening a saved account.** On iPhone, a saved Face ID account asks once on launch while the
-  seal stays visible. Cancelling opens the PIN pad for PIN accounts. Earlier accounts keep
-  their existing unlock options until the user sets up a PIN.
+  seal stays visible. Cancelling goes straight to the PIN pad with a biometric retry
+  and **Restore account**. The lock screen replaces the wallet, open panels and tab bar
+  on every page. Back from recovery returns to the lock screen. Accounts created before
+  PINs keep their existing unlock methods until the user sets up a PIN.
   Locking the account or returning to the app does not prompt again. On Mac, Touch ID waits
   until you choose Unlock or an action that requires the account. Both apps wait for WebKit
   to lay out the first screen, with a seven-second fallback if the bridge doesn't answer.
@@ -162,7 +164,8 @@ network outage. Use a real phone and signed Mac for hardware checks.
 
 Run `sh scripts/build-ios.sh test-pin "$SIMULATOR_UDID"` after building the UI on a separate,
 disposable simulator without accounts or enrolled biometrics. This opt-in check creates an
-account, relaunches the installed app and checks wrong and correct PINs against the iOS Keychain.
+account and relaunches the installed app. It checks the lock screen, returning from recovery,
+wrong and correct PINs against the iOS Keychain and locking again from Settings.
 It leaves the synthetic account on that simulator.
 
 Repeat the iPhone tests at the largest text size to check label scaling, recovery controls
@@ -196,7 +199,7 @@ that the process is still alive and then stops it. The report remains in the sim
 npm run build:ios:sim
 npm run smoke:ios -- "$SIMULATOR_UDID"
 # Optional detailed timings
-data=$(xcrun simctl get_app_container "$SIMULATOR_UDID" app.sealpool.wallet data)
+data=$(xcrun simctl get_app_container "$SIMULATOR_UDID" com.polyloglabs.seal data)
 cat "$data/tmp/seal-smoke.json"
 ```
 

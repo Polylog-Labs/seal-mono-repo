@@ -57,6 +57,57 @@ final class SEALUITests: XCTestCase {
     return (app, page, start)
   }
 
+  // Capture only the built-in sandbox, with no account or recovery data.
+  #if SEAL_STORE_SCREENSHOTS && targetEnvironment(simulator)
+    @MainActor
+    func testStoreScreenshots() {
+      let (app, page, _) = launchAtWelcome()
+      defer { app.terminate() }
+      let tabs = app.tabBars.firstMatch
+      let controls = page.descendants(matching: .any)
+      func snapshot(_ name: String, after element: XCUIElement) {
+        XCTAssertTrue(element.waitForExistence(timeout: 40), name)
+        // Allow the balance animation and page transition to settle.
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 1))
+        capture(name)
+      }
+      func navigate(_ name: String, sidebar: String? = nil) {
+        let button = tabs.exists ? tabs.buttons[name] : page.buttons[sidebar ?? name]
+        XCTAssertTrue(button.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        button.firstMatch.tap()
+      }
+      page.buttons["Try sandbox mode"].firstMatch.tap()
+      let balance = controls.matching(
+        NSPredicate(format: "label BEGINSWITH 'Your example balance $31,'")
+      ).firstMatch
+      XCTAssertTrue(balance.waitForExistence(timeout: 20))
+      let syncing = controls.matching(
+        NSPredicate(format: "label IN %@", ["Syncing balance", "Syncing"])
+      ).firstMatch
+      XCTAssertTrue(syncing.waitForNonExistence(timeout: 20))
+      snapshot("01-Overview", after: balance)
+      navigate("Transfers", sidebar: "Shielded transfers")
+      snapshot("03-Transfers", after: page.buttons["Review transfer"].firstMatch)
+      navigate("Activity")
+      snapshot(
+        "04-Activity", after: controls.matching(NSPredicate(format: "label == 'Swaps'")).firstMatch)
+
+      // Type last so keyboard focus indicators don't carry over to other pages.
+      navigate("Overview")
+      let swap = page.buttons["Swap"].firstMatch
+      XCTAssertTrue(swap.wait(for: \.isHittable, toEqual: true, timeout: 10))
+      swap.tap()
+      let amount = page.textFields["Swap amount"].firstMatch
+      XCTAssertTrue(amount.wait(for: \.isHittable, toEqual: true, timeout: 10))
+      amount.tap()
+      amount.typeText("100")
+      page.staticTexts["Sell"].firstMatch.tap()
+      XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+      let rate = controls.matching(NSPredicate(format: "label BEGINSWITH '1 USDT ='")).firstMatch
+      snapshot("02-Swap", after: rate)
+    }
+  #endif
+
   // Opt in on a disposable simulator. This flow saves a throwaway account.
   #if SEAL_PIN_TEST && targetEnvironment(simulator)
     @MainActor
@@ -80,15 +131,60 @@ final class SEALUITests: XCTestCase {
       XCTAssertTrue(later.waitForNonExistence(timeout: 8))
       app.terminate()
       app.launch()
-      let forgot = page.buttons["Forgot PIN? Restore account"].firstMatch
-      XCTAssertTrue(forgot.waitForExistence(timeout: 30))
+      let restore = page.buttons["Restore account"].firstMatch
+      let back = page.buttons["Back"].firstMatch
+      let tabs = app.tabBars.firstMatch
+      func checkLock() {
+        XCTAssertTrue(page.staticTexts["Enter your PIN"].firstMatch.waitForExistence(timeout: 30))
+        checkTarget(page.buttons["0"].firstMatch, "0")
+        checkTarget(restore, "Restore account")
+        XCTAssertFalse(start.exists)
+        XCTAssertFalse(page.buttons["Create a new account"].firstMatch.exists)
+        XCTAssertFalse(page.staticTexts["Balance locked"].firstMatch.exists)
+        XCTAssertFalse(back.exists)
+        XCTAssertTrue(tabs.waitForNonExistence(timeout: 5))
+      }
+      checkLock()
+      capture("Locked")
+      restore.tap()
+      checkTarget(back, "Back")
+      back.tap()
+      checkLock()
       enter("987654")
       XCTAssertTrue(
         page.staticTexts["Incorrect PIN. Try again."].firstMatch.waitForExistence(timeout: 15))
       enter(pin)
-      XCTAssertTrue(forgot.waitForNonExistence(timeout: 20))
+      XCTAssertTrue(tabs.waitForExistence(timeout: 20))
+      tabs.buttons["More"].firstMatch.tap()
+      let settings = page.buttons["Settings"].firstMatch
+      checkTarget(settings, "Settings")
+      settings.tap()
+      let lock = page.buttons["Lock"].firstMatch
+      reveal(lock, in: page)
+      lock.tap()
+      checkLock()
+      enter(pin)
+      XCTAssertTrue(tabs.waitForExistence(timeout: 20))
     }
   #endif
+
+  @MainActor
+  func testAutomaticLanguage() throws {
+    #if targetEnvironment(simulator)
+      continueAfterFailure = false
+      let app = XCUIApplication()
+      defer { app.terminate() }
+      app.launchArguments = ["-AppleLanguages", "(es)", "-AppleLocale", "es_ES"]
+      app.launch()
+      let page = app.webViews.firstMatch
+      let create = page.buttons["Crear cuenta"].firstMatch
+      XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 25))
+      XCTAssertFalse(page.buttons["Create account"].firstMatch.exists)
+      capture("Spanish welcome")
+    #else
+      throw XCTSkip("Use an empty iPhone simulator.")
+    #endif
+  }
 
   @MainActor
   func testPinSetupAndMismatch() throws {
@@ -138,6 +234,7 @@ final class SEALUITests: XCTestCase {
       let tabs = app.tabBars.firstMatch
       XCTAssertFalse(tabs.exists)
       XCTAssertFalse(page.buttons["Quick settings"].firstMatch.exists)
+      XCTAssertFalse(page.buttons["Settings"].firstMatch.exists)
       XCTAssertFalse(page.buttons["More"].firstMatch.exists)
       capture("Welcome")
       restore.tap()
@@ -154,7 +251,8 @@ final class SEALUITests: XCTestCase {
       let controls = page.descendants(matching: .any)
       let demo = page.buttons["Network: Sandbox"].firstMatch
       XCTAssertTrue(demo.waitForExistence(timeout: 10))
-      XCTAssertTrue(page.buttons["Quick settings"].firstMatch.isHittable)
+      let gear = page.buttons["Settings"].firstMatch
+      checkTarget(gear, "Settings")
       checkTarget(page.links["SEAL home"].firstMatch, "SEAL home")
       XCTAssertTrue(tabs.waitForExistence(timeout: 10))
       XCTAssertEqual(tabs.buttons.count, 4)
@@ -163,6 +261,20 @@ final class SEALUITests: XCTestCase {
         checkTarget(tab, name)
         XCTAssertEqual(tab.isSelected, name == "Overview", name)
       }
+
+      gear.tap()
+      checkTarget(goBack, "Settings back")
+      XCTAssertTrue(controls["Language"].firstMatch.waitForExistence(timeout: 5))
+      capture("Settings picker")
+      goBack.tap()
+      XCTAssertTrue(gear.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertTrue(tabs.buttons["Overview"].firstMatch.isSelected)
+      demo.tap()
+      checkTarget(goBack, "Network back")
+      capture("Network")
+      goBack.tap()
+      XCTAssertTrue(demo.wait(for: \.isHittable, toEqual: true, timeout: 5))
+      XCTAssertTrue(tabs.buttons["Overview"].firstMatch.isSelected)
 
       // WKWebView must expose dialog openers as buttons to assistive technology.
       let swap = page.buttons["Swap"].firstMatch

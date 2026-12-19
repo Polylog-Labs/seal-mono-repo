@@ -70,8 +70,13 @@ async function firstFrames(page: Page, label: string) {
             button.textContent?.trim() === name,
         ),
       );
-      // Deliberately skip hover: this is the first click, with no preloaded module.
-      (named.find((button) => button.checkVisibility()) ?? named[0])!.click();
+      // More covers the Settings gear while preserving the toolbar's space.
+      // Click the visible row without preloading its module on hover.
+      const button = named.find((candidate) =>
+        candidate.checkVisibility({ checkVisibilityCSS: true }),
+      );
+      if (!button) throw new Error(`No visible navigation for ${label}`);
+      button.click();
       await new Promise<void>((resolve) => {
         const sample = () => {
           const elapsed = performance.now() - started;

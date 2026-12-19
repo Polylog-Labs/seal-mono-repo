@@ -43,7 +43,7 @@ export const accountRestore = (page: Page) =>
     .locator(".account-signup, .balance-card")
     .getByRole("button", { name: "Restore account", exact: true });
 
-export const accountDock = (page: Page) => page.locator(".modal.account-dock");
+export const accountDock = (page: Page) => page.locator(".account-dock");
 
 /** A saved account opens its unlock panel. First visits go straight to the requested flow. */
 export const accountOpener = (page: Page, firstVisit = accountSignup(page)) =>
@@ -343,7 +343,12 @@ export async function unlockAccount(
   password = DEVICE_PASSWORD,
   opener?: Locator,
 ) {
-  const dock = await openAccountDock(page, opener);
+  const lock = page.locator(".account-lock");
+  const button = opener ?? accountOpener(page);
+  await expect(lock.or(button)).toBeVisible();
+  const dock = (await lock.isVisible())
+    ? lock
+    : await openAccountDock(page, button);
   await dock.getByLabel("Device password", { exact: true }).fill(password);
   await dock.getByRole("button", { name: "Unlock", exact: true }).click();
   await expect(accountDock(page)).toHaveCount(0, { timeout: 30_000 });

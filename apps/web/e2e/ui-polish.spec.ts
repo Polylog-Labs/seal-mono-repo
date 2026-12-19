@@ -309,14 +309,8 @@ for (const theme of ["light", "blue"]) {
     await expect(
       header.getByRole("button", { name: "Help", exact: true }),
     ).toHaveCount(0);
-    await header
-      .getByRole("button", { name: "Quick settings", exact: true })
-      .click();
-    const tools = page.locator(".nav-menu-panel");
-    await expect(
-      tools.getByRole("button", { name: "How SEAL works" }),
-    ).toHaveCount(0);
-    await tools.getByRole("button", { name: "Settings", exact: true }).click();
+    await header.getByRole("button", { name: "Settings", exact: true }).click();
+    await expect(page.locator(".nav-menu-panel")).toHaveCount(0);
     const help = page.getByRole("button", { name: "How SEAL works" });
     await help.click();
     const dialog = page.getByRole("dialog", { name: "How SEAL works" });
@@ -710,22 +704,28 @@ test("a tap on the phone's bar closes the open panel, on the same page too", asy
   await expect(more).toHaveCount(0);
 });
 
-test("the language menu stays on a phone's screen", async ({ page }) => {
+test("the language picker fits the phone and preserves the current page", async ({
+  page,
+}) => {
   await page.goto("/sandbox");
   for (const width of [320, 390, 430]) {
     await page.setViewportSize({ width, height: 844 });
     await page
       .getByRole("banner")
-      .getByRole("button", { name: "Quick settings" })
+      .getByRole("button", { name: "Settings", exact: true })
       .click();
-    await page.getByRole("button", { name: "Language", exact: true }).click();
-    const box = (await page
-      .getByRole("menu", { name: "Language", exact: true })
-      .boundingBox())!;
+    const picker = page.getByRole("combobox", { name: "Language" });
+    await expect(picker).toBeInViewport({ ratio: 1 });
+    const box = (await picker.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.height).toBeGreaterThanOrEqual(44);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
-    await page.keyboard.press("Escape");
-    await page.keyboard.press("Escape");
+    await picker.selectOption("es");
+    await expect(page.locator(".topnav-title")).toHaveText("Ajustes");
+    await page.getByRole("combobox", { name: "Idioma" }).selectOption("en");
+    await expect(page.locator(".topnav-title")).toHaveText("Settings");
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.getByTestId("private-balance")).toBeVisible();
   }
 });
 

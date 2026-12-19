@@ -40,6 +40,7 @@ import { DEMO_SYMBOLS, demoPairs, demoUnits, demoValue } from "./markets";
 import {
   lazy,
   Suspense,
+  use,
   useCallback,
   useEffect,
   useRef,
@@ -52,7 +53,7 @@ import { AppShell } from "../components/AppShell";
 import { BalanceCard } from "../components/BalanceCard";
 import { portfolioYield as valueTotalPortfolio } from "../portfolio-yield";
 import { blendedAssetApy } from "../asset-yield";
-import { appShell } from "../platform/shell";
+import { appShell, iPhoneApp } from "../platform/shell";
 import { AccountAvatar } from "../components/account/AccountAvatar";
 import { AssetList, RefreshBalances } from "../components/AssetList";
 import { DemoAssetYieldConversion } from "./DemoAssetYieldConversion";
@@ -136,6 +137,19 @@ const PreviewDialog = deferred<
 const SandboxServices = deferred<
   ComponentProps<typeof import("./SandboxServices").default>
 >(() => import("./SandboxServices"), en("Loading…"));
+function morePane(page: Page) {
+  switch (page) {
+    case "swap":
+      return SwapPage;
+    case "settings":
+      return PreviewSettingsPage;
+    case "gas":
+    case "aml":
+    case "status":
+    case "relayers":
+      return SandboxServices;
+  }
+}
 const sandboxPages = navigation.map(({ page }) => page);
 const PreviewTransfers = deferred<
   ComponentProps<typeof import("./PreviewTransfers").PreviewTransfers>
@@ -181,6 +195,10 @@ export default function PreviewApp({
       DEMO_SYMBOLS.includes(token.symbol as TokenSymbol),
   );
   const [page, setPage] = useState<Page>(pageFromHash);
+  // Keep More in the previous frame until its destination can paint. A
+  // deferred pane on its own would commit an empty fallback on first use.
+  const pane = iPhoneApp() && morePane(page);
+  if (pane) use<unknown>(pane.preload());
   const accrualScope = `${config.chainId}:${config.deploymentId}:${demoTokens.map((token) => token.symbol).join(",")}`;
   const symbols = demoTokens.map((token) => token.symbol);
   const detail = useAssetPage(page === "overview" ? accrualScope : undefined);
@@ -738,22 +756,13 @@ export default function PreviewApp({
         onNavigate={navigate}
         onRefresh={refreshDemo}
         onNavigateIntent={(next) => {
-          const pane =
-            next === "swap"
-              ? SwapPage
-              : next === "overview"
-                ? GrowthPanel
-                : next === "notes"
-                  ? PreviewTransfers
-                  : next === "settings"
-                    ? PreviewSettingsPage
-                    : next === "gas" ||
-                        next === "aml" ||
-                        next === "status" ||
-                        next === "relayers"
-                      ? SandboxServices
-                      : undefined;
-          if (pane) void pane.preload().catch(() => {});
+          const target =
+            next === "overview"
+              ? GrowthPanel
+              : next === "notes"
+                ? PreviewTransfers
+                : morePane(next);
+          if (target) void target.preload().catch(() => {});
         }}
         onDeposit={() =>
           showDeposit(() => {

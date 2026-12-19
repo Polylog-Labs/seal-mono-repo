@@ -17,6 +17,7 @@ export default defineConfig({
       input: {
         home: fileURLToPath(new URL("./index.html", import.meta.url)),
         privacy: fileURLToPath(new URL("./privacy.html", import.meta.url)),
+        support: fileURLToPath(new URL("./support.html", import.meta.url)),
         tos: fileURLToPath(new URL("./tos.html", import.meta.url)),
       },
     },

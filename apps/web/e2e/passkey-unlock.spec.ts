@@ -3,6 +3,7 @@ import mock from "../test-support/fork-deployment.ts";
 import { installPool } from "./fixtures/seal-pool";
 import {
   accountDock,
+  accountSignup,
   createAccount,
   DEVICE_PASSWORD,
   lockAccount,
@@ -345,10 +346,11 @@ for (const refuse of [false, true]) {
       const reloaded = page.waitForEvent("load");
       await clear.tap();
       await reloaded;
-      await expect(
-        page.getByRole("navigation", { name: "Mobile navigation" }),
-      ).toBeVisible();
-      await settings(page);
+      await expect(accountSignup(page)).toBeVisible();
+      await expect(nav).toHaveCount(0);
+      expect(await savedPasskey(page)).toBeUndefined();
+      // A fresh device has no tabs on the welcome screen.
+      await page.goto("/?page=settings");
       await expect(page.locator(".clear-account-start")).toBeDisabled();
     } finally {
       await context.close();

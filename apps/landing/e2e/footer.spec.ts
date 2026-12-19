@@ -1,5 +1,29 @@
 import { expect, test } from "@playwright/test";
 
+test("app support links recovery, contact and privacy on a small phone", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.goto("/privacy");
+  await page.getByRole("link", { name: "App support" }).click();
+  await expect(
+    page.getByRole("heading", { name: "SEAL app support" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "recovery guide" }),
+  ).toHaveAttribute("href", "https://docs.sealpool.app/backup-recovery/");
+  await expect(
+    page.getByRole("link", { name: "@sealpoolapp" }),
+  ).toHaveAttribute("href", "https://x.com/sealpoolapp");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    320,
+  );
+  await page.getByRole("link", { name: "Privacy policy" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Privacy policy" }),
+  ).toBeVisible();
+});
+
 test("X and GitHub stay side by side at phone and desktop widths", async ({
   page,
 }) => {
