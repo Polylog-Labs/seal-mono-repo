@@ -5686,5 +5686,8 @@
   "Deposits and withdrawals by asset": "Depósitos e saques por ativo",
   "Current TVL": "TVL atual",
   "Amounts are in each asset’s own units. Withdrawals include fees. Moves between vaults are excluded. TVL always uses the displayed block.": "Os valores são expressos nas unidades de cada ativo. Os saques incluem taxas. Os movimentos entre cofres são excluídos. O TVL sempre corresponde ao bloco exibido.",
-  "Test network · USD values are for reference only.": "Rede de teste · Os valores em USD são apenas para referência."
+  "Test network · USD values are for reference only.": "Rede de teste · Os valores em USD são apenas para referência.",
+  "Welcome back": "Que bom ter você de volta",
+  "Your account is encrypted on this device.": "Sua conta está criptografada neste dispositivo.",
+  "Use recovery words": "Usar palavras de recuperação"
 }

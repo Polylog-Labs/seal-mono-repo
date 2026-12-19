@@ -3,7 +3,12 @@ import { id, ZeroHash } from "ethers";
 import positionMocks from "../test-support/fork-deployment.ts";
 import { emptySealPool, installPool, rpcUrl } from "./fixtures/seal-pool";
 import { SEAL_POOL } from "@seal-pool/sdk/stark";
-import { openPage, shot, unlockAccount } from "./fixtures/account-setup";
+import {
+  lockedAccount,
+  openPage,
+  shot,
+  unlockAccount,
+} from "./fixtures/account-setup";
 import { FIXTURE_PASSWORD } from "./fixtures/account-access";
 
 /**
@@ -245,7 +250,7 @@ for (const theme of ["light", "blue"] as const)
     await shot(page, "privacy-4-overview-phone");
   });
 
-test("a locked account's side card shows the locked seal", async ({ page }) => {
+test("a locked account's card shows the locked seal", async ({ page }) => {
   await installPool(page, positionMocks);
   await page.evaluate(
     async ({ config, holdings }) => {
@@ -261,16 +266,16 @@ test("a locked account's side card shows the locked seal", async ({ page }) => {
     },
   );
   await page.reload();
-  const side = page.locator(".overview-top .peace-card");
-  await expect(side.getByRole("heading")).toHaveText("Unlock your account.");
-  await expect(side.locator("img.privacy-mascot")).toHaveAttribute(
-    "src",
-    /seal-privacy/,
-  );
-  await expect(side.locator("img.privacy-mascot")).toBeVisible();
+  const card = lockedAccount(page);
+  await expect(
+    card.getByRole("heading", { name: "Welcome back" }),
+  ).toBeVisible();
+  const seal = card.locator("img.locked-account-seal");
+  await expect(seal).toHaveAttribute("src", /seal-privacy/);
+  await expect(seal).toBeVisible();
   await shot(page, "privacy-5-overview-locked");
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(side).toBeVisible();
+  await expect(card).toBeVisible();
   await shot(page, "privacy-6-overview-locked-phone");
 });
 

@@ -6,6 +6,7 @@ import { installPool, layerPoolRpc, rpcUrl } from "./fixtures/seal-pool";
 import { fundedSealPool } from "./fixtures/funded-pool";
 import {
   clearSiteData,
+  lockedAccount,
   restoreAccount,
   shot,
   unlockAccount,
@@ -351,7 +352,7 @@ test("a reload long after the last valuation shows the last known balance, synci
   await page.clock.fastForward(2 * 60 * 60_000);
   await page.reload();
   // Locked by now (the auto-lock delay passed): open it again.
-  await expect(balance).toHaveText("Balance locked");
+  await expect(lockedAccount(page)).toBeVisible();
   await unlockAccount(page, FIXTURE_PASSWORD);
   // The last known balance at its last known prices, from the account file, syncing.
   await expect(balance).toHaveText(/^\$2,000\.00/);

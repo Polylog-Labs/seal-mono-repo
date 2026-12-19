@@ -13,13 +13,6 @@
   }
 }
 
-/* The locked screen has no decorative edges. Keep keyboard focus on the controls. */
-.overview-top:has(.balance-locked) > :is(.balance-card, .peace-card) {
-  --card-edge-gradient: none;
-  border: 0;
-  box-shadow: none;
-}
-
 /* On desktop the two cards share a grid row. The syncing message takes the
    same space as the Activity link that replaces it. */
 @media (min-width: 761px) {
@@ -239,77 +232,6 @@
   .overview-top > .peace-card .peace-dismiss {
     top: 8px;
     right: 8px;
-  }
-
-  /* The locked balance itself is a second way to open the account. */
-  .overview-top > .balance-card .balance-locked {
-    min-height: 44px;
-    margin-block: 6px 3px;
-  }
-  /* Keep unlock as one action, directly on the page below the account. */
-  .overview-top:has(.balance-locked) > .peace-card {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: clamp(4px, 4svh, 40px) 0 0;
-    overflow: visible;
-    border-radius: 0;
-    background: none;
-    text-align: center;
-  }
-  .overview-top:has(.balance-locked) > .peace-card .balance-flow {
-    display: none;
-  }
-  .overview-top:has(.balance-locked) > .peace-card .privacy-mascot {
-    order: -1;
-    width: clamp(72px, 12svh, 108px);
-    height: auto;
-    aspect-ratio: 1;
-  }
-  .overview-top:has(.balance-locked) > .peace-card .peace-text {
-    width: min(100%, 348px);
-  }
-  .overview-top:has(.balance-locked) > .peace-card .peace-text h2 {
-    font-size: 22px;
-    color: var(--text);
-    letter-spacing: -0.025em;
-  }
-  .overview-top:has(.balance-locked) > .peace-card .peace-text p {
-    margin: 0 auto 18px;
-    text-wrap: balance;
-    max-width: 34ch;
-  }
-  .overview-top:has(.balance-locked)
-    > .peace-card
-    .peace-text
-    > .button.primary {
-    min-height: 50px;
-    width: 100%;
-    margin: 0;
-    font-size: 17px;
-    border: 0;
-    box-shadow: none;
-  }
-
-  /* Preserve room for the button above the tab bar on short screens. */
-  @media (max-height: 740px) {
-    .overview-top:has(.balance-locked) {
-      gap: 12px;
-    }
-    .overview-top > .balance-card:has(.balance-locked) .card-top {
-      margin-bottom: 6px;
-    }
-    .overview-top > .balance-card .balance-locked {
-      margin-block: 0;
-    }
-    .overview-top:has(.balance-locked) > .peace-card {
-      padding: 12px 0 0;
-    }
-  }
-  @media (max-height: 640px) {
-    .overview-top:has(.balance-locked) > .peace-card .privacy-mascot {
-      display: none;
-    }
   }
 
   /* Assets: a flat list of tokens. A row opens the asset; the tiles above do the rest, so a row

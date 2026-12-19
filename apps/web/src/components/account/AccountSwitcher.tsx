@@ -48,6 +48,7 @@ type Notice = { text: string; alert?: boolean };
  * this device. Each account has its own words and file; one device password
  * unlocks them all, so picking another one opens it at once and the one open
  * here locks in this tab. A dropdown anchored to the name, never a modal.
+ * While every account is locked it names them without their SEAL addresses.
  */
 export function AccountSwitcher({
   config,
@@ -259,7 +260,7 @@ export function AccountSwitcher({
             <ChevronDown size={17} aria-hidden="true" />
           </button>
         </h2>
-        {headerAddress ? (
+        {!openId ? null : headerAddress ? (
           <CopyButton
             key={headerAddress}
             className="account-switcher-address account-switcher-copy"
@@ -272,7 +273,7 @@ export function AccountSwitcher({
           />
         ) : (
           <span className="account-switcher-address">
-            {openId ? t("Private account") : t("Locked")}
+            {t("Private account")}
           </span>
         )}
       </div>
@@ -369,7 +370,7 @@ export function AccountSwitcher({
                           <AccountAvatar account={row} size={32} />
                           <span className="account-switcher-text">
                             <strong>{row.label}</strong>
-                            <small>{short}</small>
+                            {openId && <small>{short}</small>}
                           </span>
                           {row.open && (
                             <Check
@@ -415,7 +416,7 @@ export function AccountSwitcher({
                         >
                           <Pencil size={15} aria-hidden="true" /> {t("Rename")}
                         </button>
-                        {row.address && (
+                        {openId && row.address && (
                           <button
                             type="button"
                             className="account-switcher-action"
