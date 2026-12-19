@@ -1,0 +1,211 @@
+[
+  {
+    "check": "arbitrary-send-erc20-permit",
+    "reason": "Pulls only from the controller who authorized the action, for the signed margin and relayer fee.",
+    "findings": {
+      "0b1a9a044caea3c1": "SealPublicMarginAdapter._pull(IERC20,MarginTypes.Action,uint256,bytes)"
+    }
+  },
+  {
+    "check": "arbitrary-send-eth",
+    "reason": "Pays the adapter, the caller or a route step chosen by the caller. The solver returns its whole balance to the caller after each fill.",
+    "findings": {
+      "8eda9512e1564c93": "SealRouteSolver._executeStep(uint256,RouteCall)",
+      "7b30c93fb9e96cdb": "SealRouteSolver._sendEth(address,uint256)"
+    }
+  },
+  {
+    "check": "arbitrary-send-eth",
+    "reason": "Pays the order filler, or sends accrued fees to the pool manager.",
+    "findings": {
+      "894884aeb85b082e": "IntentAdapter._pay(address,address,uint256)"
+    }
+  },
+  {
+    "check": "arbitrary-send-eth",
+    "reason": "Pays the recipient and relayer bound by the proof. A rejected payment becomes a claimable credit.",
+    "findings": {
+      "b3589af576124390": "SealPool._payEth(address,uint256)"
+    }
+  },
+  {
+    "check": "arbitrary-send-eth",
+    "reason": "Sends only to the immutable wstETH address.",
+    "findings": {
+      "02651f4927d0aec3": "MarginLidoStaking.stake(uint256)"
+    }
+  },
+  {
+    "check": "reentrancy-balance",
+    "reason": "Balance change measured on purpose, to reject inexact transfers. The entry points hold a reentrancy lock.",
+    "findings": {
+      "627b7d0ec6df5d5c": "ConvertAdapter.convert(bytes,uint256[76],address,uint256,uint256,bytes32,bytes32,bytes32,uint256)",
+      "69b1d757656f95de": "ConvertAdapter.convert(bytes,uint256[76],address,uint256,uint256,bytes32,bytes32,bytes32,uint256)",
+      "d2d2d242be83eabf": "DepositAdapter._payExecutor(address,uint256)",
+      "1b09bf67eea54959": "DepositAdapter._pullDeposit(address,address,uint256)",
+      "0c0a5b1428b72f27": "DepositAdapter.deposit(DepositRequest,uint256,bytes,bytes)",
+      "44a44f5c7a6f1487": "DepositAdapter.deposit(DepositRequest,uint256,bytes,bytes)",
+      "589603cd96795eb8": "DepositAdapter.deposit(DepositRequest,uint256,bytes,bytes)",
+      "b1ec339caec2c8bf": "DepositAdapter.deposit(DepositRequest,uint256,bytes,bytes)",
+      "5220d93068d1815c": "IntentAdapter._collectBuyTokens(address,uint256)",
+      "9c8cfd0cecc6f41f": "IntentAdapter._openFill(Intent)",
+      "45216e0fe1a6e424": "MarginTypes.payProceeds(IERC20,address,uint256,uint256)",
+      "0198aa2ad61a7517": "SealDepositAddress.rescue(Rescue,bytes,address)",
+      "52731554bc2d6cec": "SealDepositAddress.rescue(Rescue,bytes,address)",
+      "31323d996fa62f7f": "SealPool._depositAave(uint256,address,uint256)",
+      "47c2b403063bc7e6": "SealPool._depositAave(uint256,address,uint256)",
+      "658449ed3e325883": "SealPool._depositAave(uint256,address,uint256)",
+      "8ca81860403497ac": "SealPool._depositAave(uint256,address,uint256)",
+      "9b572381aa419359": "SealPool._depositAave(uint256,address,uint256)",
+      "c41ca1312bd1311d": "SealPool._pullExact(address,uint256)",
+      "57f0e91178eb30c3": "SealPool._withdrawExact(address,address,uint256)",
+      "49a02e44294057ef": "SealPoolMarginAdapter._fundAccount(MarginTypes.Action,IERC20,uint256)",
+      "4759e05b63293b6c": "SealPoolMarginAdapter.fund(MarginTypes.Action,bytes,SealPoolMarginAdapter.Spend)",
+      "891c21a37f5a6887": "SealPoolMarginAdapter.fund(MarginTypes.Action,bytes,SealPoolMarginAdapter.Spend)",
+      "8b256d8cc7fa8d98": "SealPoolMarginAdapter.fund(MarginTypes.Action,bytes,SealPoolMarginAdapter.Spend)",
+      "a9577d9fb26b7e9a": "SealPoolMarginAdapter.fund(MarginTypes.Action,bytes,SealPoolMarginAdapter.Spend)",
+      "3de27981f02aed1c": "SealPoolMarginAdapter.settle(MarginTypes.Action,bytes)",
+      "4b29ade051453450": "SealPoolMarginAdapter.settle(MarginTypes.Action,bytes)",
+      "7f987cb4cf084401": "SealPoolMarginAdapter.settle(MarginTypes.Action,bytes)",
+      "5d723d7823a3c0de": "SealPublicMarginAdapter._executeExit(MarginTypes.Action)",
+      "7434eb261522b54a": "SealPublicMarginAdapter._executeExit(MarginTypes.Action)",
+      "992f50b342a66465": "SealPublicMarginAdapter._executeExit(MarginTypes.Action)",
+      "27685c6afea33d5c": "SealPublicMarginAdapter._executeFunded(MarginTypes.Action,bytes)",
+      "3d303a6b5370d5c5": "SealPublicMarginAdapter._executeFunded(MarginTypes.Action,bytes)",
+      "4a13600ac0e53554": "SealPublicMarginAdapter._executeFunded(MarginTypes.Action,bytes)",
+      "6d81ee7672ddca94": "SealPublicMarginAdapter._executeFunded(MarginTypes.Action,bytes)",
+      "7ba1a11120dff994": "SealPublicMarginAdapter._executeFunded(MarginTypes.Action,bytes)",
+      "919bdbb32a393629": "SealPublicMarginAdapter._executeFunded(MarginTypes.Action,bytes)",
+      "aafdaece40ea4adb": "SealPublicMarginAdapter._executeFunded(MarginTypes.Action,bytes)",
+      "daf47f529551a3c7": "SealPublicMarginAdapter._executeFunded(MarginTypes.Action,bytes)",
+      "b88abcb05c40c765": "SealPublicMarginAdapter._fund(MarginTypes.Action,IERC20,bytes)",
+      "8357dd3365a7c137": "SealPublicMarginAdapter._pull(IERC20,MarginTypes.Action,uint256,bytes)",
+      "54bd866e29cc4d82": "SealRouteSolver._payCaller(address)"
+    }
+  },
+  {
+    "check": "reentrancy-balance",
+    "reason": "Balance change measured on purpose. Each executor is new, serves one nullifier and accepts calls only from the factory.",
+    "findings": {
+      "357d028ad2801239": "CallAdapter._depositOutput(CallAdapter.Action,address,uint256)",
+      "7f1427592a9d094c": "CallAdapter._depositOutput(CallAdapter.Action,address,uint256)",
+      "f6a783bf7fc877e5": "CallAdapter._depositOutput(CallAdapter.Action,address,uint256)",
+      "17c1e52ac19dbe89": "CallAdapter.run(CallAdapter.Action,bytes,address)",
+      "2947faba60e24c0c": "CallAdapter.run(CallAdapter.Action,bytes,address)"
+    }
+  },
+  {
+    "check": "reentrancy-balance",
+    "reason": "Balance change measured on purpose. Only the adapter can call execute, and the executing flag blocks reentry.",
+    "findings": {
+      "96cc5c0035252c61": "SealMarginAccount._swap(IERC20,IERC20,uint256,uint256,uint160,bytes)"
+    }
+  },
+  {
+    "check": "reentrancy-balance",
+    "reason": "Balance change measured on purpose. The function has no lock, but it calls only the immutable WETH and wstETH contracts.",
+    "findings": {
+      "55355a9665129807": "MarginLidoStaking.stake(uint256)"
+    }
+  },
+  {
+    "check": "reentrancy-eth",
+    "reason": "Only the adapter can call execute, and the executing flag blocks reentry until settlement ends.",
+    "findings": {
+      "31106e12b7057e42": "SealMarginAccount.execute(MarginTypes.Action,uint256)",
+      "533202e7022a3929": "SealMarginAccount.execute(MarginTypes.Action,uint256)"
+    }
+  },
+  {
+    "check": "reentrancy-eth",
+    "reason": "The entry points hold a reentrancy lock.",
+    "findings": {
+      "76f8219363982143": "SealPool._payout(uint256,uint256,address,address,uint256)",
+      "9470c37c77a200c2": "SealPool.deposit(address,uint256,bytes32,uint256,bytes32)",
+      "468430e6c0ea38b8": "SealPublicMarginAdapter.executeBatch(MarginTypes.Action[],bytes)",
+      "0df83de679797ac3": "SealRouteSolver.fill(Intent[],RouteCall[])"
+    }
+  },
+  {
+    "check": "divide-before-multiply",
+    "reason": "Splits the quotient and remainder to avoid overflow. The remainder is multiplied before it is divided.",
+    "findings": {
+      "fd51177205599378": "MarginTypes.closingFee(uint256,uint256)"
+    }
+  },
+  {
+    "check": "incorrect-equality",
+    "reason": "Checks for zero or an unset value. None requires a balance to equal an exact nonzero amount.",
+    "findings": {
+      "db0c794a546c46e7": "CallAdapter._approve(address,address,uint256)",
+      "044b44281cce9b22": "CallAdapter.run(CallAdapter.Action,bytes,address)",
+      "c1d5fa71f4edcf6d": "ConvertAdapter.convert(bytes,uint256[76],address,uint256,uint256,bytes32,bytes32,bytes32,uint256)",
+      "5a0b2fcf8108b23f": "IntentAdapter._openFill(Intent)",
+      "530053657a877d47": "MarginFees.activateFees()",
+      "ff14955ae16837ea": "MarginLidoStaking.stake(uint256)",
+      "1a8d330bb33b84eb": "SealDepositAddress.rescue(Rescue,bytes,address)",
+      "ea908a42c189a8ec": "SealDepositAddress.sweep(uint256,address)",
+      "387dbaee36a7417d": "SealMarginAccount._checkFlashLoan(address)",
+      "22537f05d2245b47": "SealMarginAccount._executeClose(MarginTypes.Action,SealMarginAccount.Balances)",
+      "0fee479d81e4699e": "SealMarginAccount._release(MarginTypes.Action,uint256,uint256)",
+      "5493661d7c34f934": "SealMarginAccount._swap(IERC20,IERC20,uint256,uint256,uint160,bytes)",
+      "eaa7eb8738942af0": "SealMarginAccount._swap(IERC20,IERC20,uint256,uint256,uint160,bytes)",
+      "2f4f0549f74d8009": "SealMarginAccount._withdrawPending(MarginTypes.Action)",
+      "18a1b5ef7baad363": "SealMarginAccount._withdrawResidualCollateral(uint256)",
+      "82115430debb95ee": "SealMarginAccount.executeOperation(address[],uint256[],uint256[],address,bytes)",
+      "626c7326016701eb": "SealPool._batchSkipReason(uint256[76],uint256,SealPool.Spend)",
+      "c631470b452dae76": "SealPool._payFromReserve(address,address,uint256)",
+      "72e5aeb1259ba12e": "SealPool._redeemAave(address,uint256,uint256,address,address,uint256)",
+      "9903e60d6123a41f": "SealPool._requireKnownOrCurrentRoot(bytes32)",
+      "1d79215e46024743": "SealPool._splitAssets(address,uint256,uint256)",
+      "8b268749e1bd1528": "SealPool.deposit(address,uint256,bytes32,uint256,bytes32)",
+      "8d3d835260122ccf": "SealPoolMarginAdapter._credit(MarginTypes.Action,IERC20,uint256,uint256,uint256)"
+    }
+  },
+  {
+    "check": "reentrancy-no-eth",
+    "reason": "Only the adapter can call execute, and the executing flag blocks reentry until settlement ends.",
+    "findings": {
+      "8454447b60edb214": "SealMarginAccount._swap(IERC20,IERC20,uint256,uint256,uint160,bytes)"
+    }
+  },
+  {
+    "check": "reentrancy-no-eth",
+    "reason": "The entry points hold a reentrancy lock.",
+    "findings": {
+      "d32438a0ef45d2bf": "SealPool._batchRedeem(uint256,uint256,SealPool.BatchSlot)",
+      "cd35fb18fbd4e4cf": "SealPool._payout(uint256,uint256,address,address,uint256)",
+      "5a23cb679089bcde": "SealPool._settleBatchSlot(uint256[76],SealPool.BatchSlot,SealPool.Spend,SealPool.BatchState)",
+      "b4d5e0e269acc1a9": "SealPool.settleVerified(bytes32,uint256[76][],SealPool.BatchSlot[])"
+    }
+  },
+  {
+    "check": "uninitialized-local",
+    "reason": "Starts at zero on purpose.",
+    "findings": {
+      "16f9d65eb7980dfc": "ConsolidatePV._digest(uint256[93],uint256).word",
+      "10a368ade65903ca": "SealPool._payout(uint256,uint256,address,address,uint256).assets",
+      "d913c96f52c4d516": "SealPool._settleBatchSlot(uint256[76],SealPool.BatchSlot,SealPool.Spend,SealPool.BatchState).assets",
+      "2132ec16161de1fb": "SealPool.settleVerified(bytes32,uint256[76][],SealPool.BatchSlot[]).batch",
+      "f9e242f2ee77e1c1": "SealPublicMarginAdapter._executeFunded(MarginTypes.Action,bytes).collateralBefore",
+      "9ac2c54e1be2be7b": "SealRouteSolver._fundBuys(IntentFill[]).ethDue",
+      "e63d12b1d8f66146": "TransactPV._digest(uint256[76],uint256).word",
+      "531df83a8ac590cb": "TransactPV.shareDigest(uint256).word"
+    }
+  },
+  {
+    "check": "unused-return",
+    "reason": "The ignored values are unused tuple fields, or amounts that the caller checks another way.",
+    "findings": {
+      "b59007845c712ffe": "SealMarginAccount._stake(uint256)",
+      "e854f01af2d6be1b": "SealMarginAccount._swap(IERC20,IERC20,uint256,uint256,uint160,bytes)",
+      "f3860a99dfe9c6d4": "SealMarginAccount._updateStatus()",
+      "c589835f210807d5": "SealMarginAccount.healthFactor()",
+      "5f541801b288656e": "SealPoolMarginAdapter._credit(MarginTypes.Action,IERC20,uint256,uint256,uint256)",
+      "8736380b6b6b166d": "SealPoolMarginAdapter._credit(MarginTypes.Action,IERC20,uint256,uint256,uint256)",
+      "17df5d6285823674": "SealPoolMarginAdapter._settleFees(MarginTypes.Action,IERC20,uint256,uint256)",
+      "a41930fcd8ca4a40": "SealPoolMarginAdapter.fund(MarginTypes.Action,bytes,SealPoolMarginAdapter.Spend)",
+      "6718e2a4cda0d336": "SealPublicMarginAdapter._validSignature(address,bytes32,bytes)"
+    }
+  }
+]
