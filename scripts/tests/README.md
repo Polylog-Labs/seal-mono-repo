@@ -16,6 +16,12 @@ Use `just install` once for the JavaScript workspace. For a manual wallet walkth
 | Prover and aggregation                                              | [Crates](../../crates/)                                                               | `(cd crates && cargo test --release --locked -p seal-core client_bounds)` with the pinned nightly                                |
 | Pool, adapters and verifiers                                        | [Forge](../../seal-pool/packages/contracts/test/seal/)                                | `just test-contracts-unit --threads 1` with Forge 1.5.1                                                                          |
 
+Run `just audit-contracts` to analyze the contracts with Slither, using Forge 1.5.1 and
+[uv](https://docs.astral.sh/uv/). It fails on a high or medium finding that is missing from
+[the reviewed list](../../config/slither-reviewed.json). Fix the finding, or add its key and
+the reason it is safe. `slither.config.json` in the contracts package leaves out library code
+and the generated verifiers.
+
 Put each new local script test in a `*.test.ts` file directly under `unit/` or `deploy/`.
 Both commands discover files automatically. Use [fixtures](fixtures/) for shared data,
 [support](support/) for helpers and [checks](checks/) for standalone tool checks.
