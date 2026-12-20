@@ -61,7 +61,7 @@ try {
     const link = "https://app.sealpool.app/#claim=" + code;
     await field.fill(link);
     await page.getByText("10 test USDC").waitFor();
-    const consent = page.getByRole("checkbox");
+    const consent = page.getByRole("checkbox", { name: /^I agree/ });
     await consent.check();
     await field.fill("invalid");
     await field.fill(link);

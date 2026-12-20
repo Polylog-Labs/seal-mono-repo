@@ -27,6 +27,25 @@ Test tokens have no real value.
   15 minutes to remain when assigning it. Availability ends at the earlier of
   the link expiry and the seven-day refund window.
 
+### Links for the iPhone app
+
+The iPhone app offers **Get test tokens** on an empty Overview and in Settings.
+It uses the same puzzle and relayer, and takes links kept for the app before
+public ones. The public page never counts or gives out a kept link.
+To keep a link for the app, tick **Keep this link for the iPhone app** under
+**Donate**. To give many at once, put one link per line in a private file, or
+use a campaign's `inventory.sqlite`:
+
+```sh
+node --experimental-strip-types apps/testnet-links/server/donate.ts LINKS_FILE --iphone
+```
+
+The command waits for finalized transfers and is safe to repeat. Don't also
+serve the same inventory to testers. The app identifies itself with a request
+field, not a credential, so a modified client could still ask for a kept link.
+A donated link can't move between the two lists. Links last at most
+seven days, so fund them when testers are ready.
+
 To exercise the public flow locally, install the workspace dependencies, Playwright
 Chromium and PostgreSQL. Set `SEAL_TEST_PG_BIN` to the PostgreSQL binary directory.
 The browser test starts a temporary database and uses simulated Sepolia events.
@@ -112,7 +131,7 @@ Neither test submits a public transaction.
 
 ```sh
 node_modules/.bin/tsc -p apps/testnet-links/tsconfig.json
-node --experimental-strip-types --test apps/testnet-links/tests/inventory.test.ts
+node --experimental-strip-types --test apps/testnet-links/tests/*.test.ts
 node --experimental-strip-types apps/testnet-links/tests/campaign.ts
 just build-contracts
 node --experimental-strip-types apps/testnet-links/tests/fork.ts

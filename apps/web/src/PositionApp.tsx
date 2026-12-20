@@ -110,6 +110,13 @@ const AppWalletPanel =
     ? lazy(() => import("./components/AppWalletPanel"))
     : undefined;
 
+/** Sepolia test tokens, in the iPhone app only. The website's are on its public page. */
+const TestTokens =
+  import.meta.env.VITE_SHELL === "app" &&
+  import.meta.env.VITE_CONFIG_URL !== "/mainnet-config.json"
+    ? lazy(() => import("./testnet/TestTokens"))
+    : undefined;
+
 /** The wallet this network's account had connected last (wallet-connection.ts), if any. */
 function rememberedWalletId(config: Config): string | undefined {
   try {
@@ -8125,6 +8132,18 @@ export function PositionApp({
   /** The status card's seal: the party seal for a minute after a deposit, then the card's own. */
   const welcomeArt = (art: string) =>
     celebratedAt ? illustrations.party : art;
+  const testTokens = (compact: boolean) =>
+    TestTokens &&
+    iPhoneApp() &&
+    config.chainId === 11155111 &&
+    !config.local && (
+      <Suspense fallback={null}>
+        <TestTokens
+          compact={compact}
+          claim={(code) => openPaymentLink(`#claim=${code}`)}
+        />
+      </Suspense>
+    );
   const statusCard =
     status.kind === "welcome" ? (
       accountOpening ? null : (
@@ -9855,6 +9874,12 @@ export function PositionApp({
                   {phoneOverview && protectFunds && recoveryNotice}
                   {/* The balance already shows sync progress. Keep the asset list
                       and the Mac's full-width balance in place while it loads. */}
+                  {/* Nothing to try the wallet with yet: test tokens come before a deposit. */}
+                  {balancesShown &&
+                    Object.values(overviewBalances).every(
+                      (own) => !own?.assets,
+                    ) &&
+                    testTokens(true)}
                   {!((phoneOverview || desktop) && status.kind === "syncing") &&
                     statusCard}
                 </>
@@ -10592,6 +10617,7 @@ export function PositionApp({
               clear={access.clear}
             />
             {pendingActions}
+            {testTokens(false)}
             {mockMarkets && config.chainId === 11155111 && !config.local && (
               <PositionTestTokens
                 key={connection?.address}
