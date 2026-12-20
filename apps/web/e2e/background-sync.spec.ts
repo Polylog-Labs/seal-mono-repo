@@ -144,13 +144,14 @@ async function installFundedAccount(page: Page) {
   return fundedSealPool(page, mock, BigInt(commitment));
 }
 
-test("while an account syncs, a pulsing dot under the balance says so, and a steady one once it has", async ({
+test("while an account syncs, turning arrows by the balance say so, and a steady dot once it has", async ({
   page,
 }) => {
   const chain = await installFundedAccount(page);
   const badge = page.getByTestId("balance-sync");
-  const dot = badge.locator(".sync-dot");
-  const pulse = () => dot.evaluate((el) => getComputedStyle(el).animationName);
+  const arrows = badge.locator(".rate-refreshing");
+  const turning = () =>
+    arrows.evaluate((el) => getComputedStyle(el).animationName);
   // The first sync, with nothing saved to show yet: the badge sits under the loading balance.
   chain.hold();
   await page.reload();
@@ -158,26 +159,26 @@ test("while an account syncs, a pulsing dot under the balance says so, and a ste
   await expect(page.getByTestId("private-balance-skeleton")).toBeVisible();
   await expect(badge).toHaveText("Syncing");
   await expect(badge).toHaveAttribute("role", "status");
-  expect(await pulse()).toBe("sync-pulse");
-  // The status card says it too, in readable type, with the same dot.
+  expect(await turning()).toBe("spin");
+  // The status card says it too, in readable type, with the same arrows.
   const welcome = page.locator(".welcome-syncing");
   await expect(welcome).toHaveText("Syncing balances…");
-  await expect(welcome.locator(".sync-dot")).toBeVisible();
+  await expect(welcome.locator(".rate-refreshing")).toBeVisible();
   chain.release();
   await expect(page.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
   await expect(badge).toHaveCount(0);
 
   // Next visit: a reload keeps the account open, the saved balance shows at once, and the badge
-  // under it pulses until the sync ends.
+  // on it turns until the sync ends.
   chain.hold();
   await page.reload();
   await expect(lockedAccount(page)).toHaveCount(0);
   const balance = page.getByTestId("private-balance");
   await expect(balance).toHaveText(/^\$25\.00/);
   await expect(badge).toHaveText("Syncing");
-  expect(await pulse()).toBe("sync-pulse");
+  expect(await turning()).toBe("spin");
   expect(
-    await dot.evaluate((el) => getComputedStyle(el).animationPlayState),
+    await arrows.evaluate((el) => getComputedStyle(el).animationPlayState),
   ).toBe("running");
   // Readable: no smaller than the card's other text, on the balance's own row.
   expect(
@@ -197,12 +198,12 @@ test("while an account syncs, a pulsing dot under the balance says so, and a ste
   const status = page.locator(".balance-card .earning-status");
   await expect(status.locator(".status-dot")).toHaveCount(0);
   await expect(status).toContainText("Saved balance");
-  // Without motion the dot stays, steady.
+  // Without motion the arrows stay, still.
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect(dot).toBeVisible();
-  expect(await pulse()).toBe("none");
+  await expect(arrows).toBeVisible();
+  expect(await turning()).toBe("none");
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  expect(await pulse()).toBe("sync-pulse");
+  expect(await turning()).toBe("spin");
 
   chain.release();
   // Synced: no badge, and a steady, coloured dot in the status line.

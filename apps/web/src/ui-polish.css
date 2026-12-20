@@ -66,6 +66,11 @@
 .rate-refreshing {
   animation: spin 1.2s linear infinite;
 }
+@media (prefers-reduced-motion: reduce) {
+  .rate-refreshing {
+    animation: none;
+  }
+}
 .overview-rates .public-rate-status {
   margin: 16px 0 0;
 }

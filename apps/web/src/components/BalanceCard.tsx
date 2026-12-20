@@ -27,7 +27,7 @@ import type { BalanceSync } from "../overview-status";
 import { en, say, t } from "../../../shared/i18n/core";
 import "./balance-card.css";
 
-function SyncBadge({ pool = false }: { pool?: boolean }) {
+function SyncBadge() {
   return (
     <span
       className="balance-sync"
@@ -35,11 +35,7 @@ function SyncBadge({ pool = false }: { pool?: boolean }) {
       data-testid="balance-sync"
       aria-label={t("Syncing balance")}
     >
-      {pool ? (
-        <RefreshCw size={14} className="rate-refreshing" aria-hidden="true" />
-      ) : (
-        <span className="sync-dot" aria-hidden="true" />
-      )}
+      <RefreshCw size={14} className="rate-refreshing" aria-hidden="true" />
       {t("Syncing")}
     </span>
   );
@@ -290,7 +286,7 @@ export function BalanceCard(props: BalanceCardProps) {
             </>
           ))
         )}
-        {pool && syncing && <SyncBadge pool />}
+        {pool && syncing && <SyncBadge />}
         {onToggle && (
           <button
             className="icon-button balance-visibility"
