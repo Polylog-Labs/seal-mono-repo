@@ -64,6 +64,8 @@ contract ConsolidateVerifierP100T is IConsolidateVerifier, ConsolidateP100TConst
     uint256 internal constant M_AW = 0xa420; // wide forms of α_pcs
     // Memory in use ends at 0xa560.
 
+    // Only the pinned table code hash is accepted, which also excludes the zero address.
+    // forge-lint: disable-next-line
     constructor(address data) {
         if (uint256(data.codehash) != DATA_CODEHASH) revert VerifyFailed(11);
         DATA = data;
@@ -86,6 +88,8 @@ contract ConsolidateVerifierP100T is IConsolidateVerifier, ConsolidateP100TConst
             function fail(code) {
                 mstore(0, shl(224, ERR_SELECTOR))
                 mstore(4, code)
+                // A failed check in any round invalidates the entire proof.
+                // forge-lint: disable-next-line
                 revert(0, 36)
             }
 

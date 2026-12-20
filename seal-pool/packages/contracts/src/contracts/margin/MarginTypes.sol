@@ -157,6 +157,8 @@ library MarginTypes {
         uint256 denominator = MarginConstants.FEE_DENOMINATOR;
         uint256 quotient = withdrawn / denominator;
         uint256 remainder = withdrawn % denominator;
+        // The remainder term recovers the fractional contribution before rounding down.
+        // forge-lint: disable-next-line(divide-before-multiply)
         return quotient * feeBps + (remainder * feeBps) / denominator;
     }
 
@@ -177,11 +179,15 @@ library MarginTypes {
     error PayoutBelowMinimum(uint256 received, uint256 minimum);
 
     /// @dev Snapshot after paying the relayer, even when the relayer is also the recipient.
+    // Each exit in a bounded batch must deliver its own signed minimum or unwind all exits.
     function payProceeds(IERC20 token, address recipient, uint256 amount, uint256 minimum) internal {
         if (amount == 0) return; // coversExitMinimum already checked the net amount.
+        // forge-lint: disable-next-line
         uint256 balanceBefore = token.balanceOf(recipient);
         SafeERC20.safeTransfer(token, recipient, amount);
+        // forge-lint: disable-next-line
         uint256 received = token.balanceOf(recipient) - balanceBefore;
+        // forge-lint: disable-next-line
         if (received < minimum) revert PayoutBelowMinimum(received, minimum);
     }
 

@@ -103,10 +103,12 @@ contract MarginFees {
 
         bool hasIncrease = privateBps > privateFeeBps || publicBps > publicFeeBps;
         bool hasDecrease = privateBps < privateFeeBps || publicBps < publicFeeBps;
-        if (privateBps <= privateFeeBps) privateFeeBps = privateBps;
-        if (publicBps <= publicFeeBps) publicFeeBps = publicBps;
-        // An unchanged pair also emits FeesActivated.
-        if (hasDecrease || !hasIncrease) emit FeesActivated(privateFeeBps, publicFeeBps);
+        // An unchanged pair also emits FeesActivated, without rewriting either rate.
+        if (hasDecrease || !hasIncrease) {
+            if (privateBps < privateFeeBps) privateFeeBps = privateBps;
+            if (publicBps < publicFeeBps) publicFeeBps = publicBps;
+            emit FeesActivated(privateFeeBps, publicFeeBps);
+        }
         if (!hasIncrease) return;
 
         pendingPrivateFeeBps = privateBps;
@@ -124,6 +126,8 @@ contract MarginFees {
     /// @notice Anyone may activate the exact scheduled rates after notice.
     function activateFees() external {
         if (readyAt == 0) revert NoPendingFees();
+        // Compare with the notice period scheduled on this same chain.
+        // forge-lint: disable-next-line
         if (block.timestamp < readyAt) revert FeesNotReady(readyAt);
         privateFeeBps = pendingPrivateFeeBps;
         publicFeeBps = pendingPublicFeeBps;

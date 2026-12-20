@@ -31,6 +31,7 @@ library ConsolidatePV {
     /// Reverts unless every value is < P.
     function checkCanonical(uint256[N] calldata pv) internal pure {
         for (uint256 i = 0; i < N; ++i) {
+            // forge-lint: disable-next-line
             if (pv[i] >= P) revert NonCanonicalValue(i);
         }
     }
@@ -84,7 +85,7 @@ library ConsolidatePV {
     }
 
     function _digest(uint256[N] calldata pv, uint256 offset) private pure returns (bytes32 digest) {
-        uint256 word;
+        uint256 word = 0;
         for (uint256 i = 0; i < DIGEST; ++i) {
             word = (word << 32) | pv[offset + i];
         }

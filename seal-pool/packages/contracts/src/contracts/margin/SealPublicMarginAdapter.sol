@@ -166,6 +166,8 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
     /// @param weth WETH for LOOP, or zero together with wstETH to disable staking.
     /// @param wstETH Lido's wstETH, or zero together with `weth`.
     constructor(
+        // POOL identifies the deployment only. It receives no calls, assets or allowances.
+        // forge-lint: disable-next-line
         address pool,
         IMarginAave aave,
         IUniswapV3Factory factory,
@@ -220,7 +222,10 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
         (bytes32 market, bytes32 pair) = _marketKeys(collateral, debt, poolFee);
         markets[account][market] = true;
         pairs[account][pair] = true;
+        // The creation lock spans initialization and recording the new account and market.
+        // forge-lint: disable-next-line
         emit PositionOpened(account, msg.sender, salt);
+        // forge-lint: disable-next-line
         emit MarketAdded(account, collateral, debt, poolFee);
         _advanceController(msg.sender);
     }
@@ -245,6 +250,8 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
             if (permitSignature.length != 0) revert UnexpectedPermit();
             proceeds = _executeExit(action);
         }
+        // Report realized proceeds before releasing the execution lock.
+        // forge-lint: disable-next-line
         emit MarginExecuted(action.account, uint8(action.operation), action.nonce, proceeds);
         _advanceController(action.controller);
     }
@@ -267,18 +274,27 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
         address controller = actions[0].controller;
         _authorizeBatch(actions, controller, signature);
         if (!isAccount[account]) revert UnknownAccount(account);
+        // Initialization fixes the controller for the life of the account.
+        address owner = SealMarginAccount(account).controller();
         proceeds = new uint256[](count);
         for (uint256 i; i < count; ++i) {
             MarginTypes.Action calldata action = actions[i];
             _validateBatchAction(action, account, controller);
-            _prepareMarket(action);
+            // Check ownership after the action terms, in the same order as a single exit.
+            // forge-lint: disable-next-line
+            if (action.controller != owner) revert WrongController();
+            _requirePair(account, _pairKey(action.collateral, action.debt));
             proceeds[i] = _executeExit(action);
+            // Report each completed exit in signed order under the batch lock.
+            // forge-lint: disable-next-line
             emit MarginExecuted(account, uint8(action.operation), action.nonce, proceeds[i]);
         }
         _advanceController(controller);
     }
 
     function _advanceController(address controller) private {
+        // All callers advance the revision under the same adapter lock after success.
+        // forge-lint: disable-next-line
         emit ControllerRevisionAdvanced(controller, ++controllerRevision[controller]);
     }
 
@@ -295,17 +311,22 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
         IERC20 collateral = IERC20(action.collateral);
         uint256 inputBefore = input.balanceOf(address(this));
         bool separateCollateral = address(input) != action.collateral;
-        uint256 collateralBefore;
+        uint256 collateralBefore = 0;
         if (separateCollateral) collateralBefore = collateral.balanceOf(address(this));
 
         _fund(action, input, permitSignature);
         uint256 fee;
+        // The execution lock stays set until refunds and balance checks finish.
+        // forge-lint: disable-next-line
         (proceeds, fee) = SealMarginAccount(action.account).execute(action, 0);
         if (fee != 0) revert UnexpectedProtocolFee();
         _pay(input, action.relayer, action.relayerFee);
         _pay(input, action.controller, input.balanceOf(address(this)) - inputBefore);
 
+        // Funding must leave both pre-existing balances exactly intact.
+        // forge-lint: disable-next-line
         if (input.balanceOf(address(this)) != inputBefore) revert BalanceMismatch();
+        // forge-lint: disable-next-line
         if (separateCollateral && collateral.balanceOf(address(this)) != collateralBefore) revert BalanceMismatch();
     }
 
@@ -316,25 +337,33 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
         _pull(input, action, action.margin + action.relayerFee, permitSignature);
         uint256 accountBefore = input.balanceOf(action.account);
         input.safeTransfer(action.account, action.margin);
+        // The authorized margin must arrive in full.
+        // forge-lint: disable-next-line
         if (input.balanceOf(action.account) - accountBefore != action.margin) revert InexactMarginTransfer();
     }
 
     /// @dev REDUCE, CLOSE and UNLOOP settle entirely in collateral. Only the accrued protocol fee
     /// may remain above the adapter's starting balance, including after each step of a batch.
+    // The batch lock spans each exit. Verify the exact fee delta and minimum proceeds before the next action.
     function _executeExit(MarginTypes.Action calldata action) private returns (uint256 proceeds) {
         IERC20 collateral = IERC20(action.collateral);
+        // forge-lint: disable-next-line
         uint256 balanceBefore = collateral.balanceOf(address(this));
         uint256 fee;
+        // forge-lint: disable-next-line
         (proceeds, fee) = SealMarginAccount(action.account).execute(action, FEES.publicFeeBps());
         if (fee != 0) {
             protocolFees[collateral] += fee;
+            // forge-lint: disable-next-line
             emit ProtocolFeeAccrued(address(collateral), fee);
         }
         _checkRelayerFee(action.relayerFee, proceeds);
         (bool covered, uint256 required) = MarginTypes.coversExitMinimum(action, proceeds, fee);
+        // forge-lint: disable-next-line
         if (!covered) revert InsufficientProceeds(proceeds, required);
         _pay(collateral, action.relayer, action.relayerFee);
         MarginTypes.payProceeds(collateral, action.controller, proceeds - action.relayerFee - fee, action.minAssetsOut);
+        // forge-lint: disable-next-line
         if (collateral.balanceOf(address(this)) != balanceBefore + fee) revert BalanceMismatch();
     }
 
@@ -353,12 +382,16 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
             bytes32 r = bytes32(permitSignature[:32]);
             bytes32 s = bytes32(permitSignature[32:64]);
             uint8 v = uint8(permitSignature[64]);
+            // The adapter lock spans permit and collection of the signed amount.
+            // forge-lint: disable-next-item
             try IERC20Permit(address(token))
                 .permit(action.controller, address(this), amount, action.deadline, v, r, s) {}
                 catch {}
         }
         if (token.allowance(action.controller, address(this)) < amount) revert InsufficientAllowance();
         uint256 balanceBefore = token.balanceOf(address(this));
+        // The controller either called execute directly or signed the action including both margin and fee.
+        // forge-lint: disable-next-line
         token.safeTransferFrom(action.controller, address(this), amount);
         uint256 received = token.balanceOf(address(this)) - balanceBefore;
         if (received != amount) revert InexactPull(received);
@@ -370,50 +403,66 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
 
     function _checkRelayerFee(uint256 fee, uint256 gross) private pure {
         uint256 maximum = gross / MarginConstants.RELAYER_FEE_DIVISOR;
+        // An excessive fee invalidates the signed batch.
+        // forge-lint: disable-next-line
         if (fee > maximum) revert RelayerFeeTooHigh(fee, maximum);
     }
 
     // --- Validation and authorization ---
 
+    // All exits belong to one account and must execute atomically in signed order.
     function _validateBatchAction(
         MarginTypes.Action calldata action,
         address account,
         address controller
     ) private view {
         if (action.account != account || action.controller != controller) {
+            // forge-lint: disable-next-line
             revert BatchAccountMismatch();
         }
         if (action.operation != MarginTypes.Operation.REDUCE && action.operation != MarginTypes.Operation.CLOSE) {
+            // forge-lint: disable-next-line
             revert BatchOperationNotAllowed(action.operation);
         }
+        // forge-lint: disable-next-line
         if (action.margin != 0) revert UnexpectedMargin();
         _validateAction(action);
     }
 
     /// @dev Single actions check funding after authorization. Batch exits reject margin first.
+    // Every action must satisfy its own signed deadline and terms, including in an atomic batch.
     function _validateAction(MarginTypes.Action calldata action) private view {
+        // forge-lint: disable-next-line
         if (block.timestamp > action.deadline) revert ActionExpired();
+        // forge-lint: disable-next-line
         if (action.controller == address(0)) revert ZeroController();
+        // forge-lint: disable-next-line
         if (action.collateral == action.debt) revert SameAsset();
         if (
             action.operation == MarginTypes.Operation.SHIELD
                 || action.operation == MarginTypes.Operation.WITHDRAW_PENDING
         ) {
+            // forge-lint: disable-next-line
             revert UnsupportedOperation(action.operation);
         }
+        // forge-lint: disable-next-item
         if (
             action.pendingShield || action.payoutRecipient != address(0) || action.outputPrecommitment != 0
                 || action.refundPrecommitment != 0 || action.minSharesOut != 0 || action.minRefundShares != 0
                 || action.recoveryHash != bytes32(0) || action.settlementPosition != address(0)
         ) revert PrivateFieldSet();
         if (action.relayerFee != 0 && (action.relayer == address(0) || msg.sender != action.relayer)) {
+            // forge-lint: disable-next-line
             revert UnauthorizedRelayer();
         }
         _checkReserves(action.collateral, action.debt);
     }
 
+    // Validate both reserves for each market in the bounded batch. An unlisted market fails the batch.
     function _checkReserves(address collateral, address debt) private view {
+        // forge-lint: disable-next-line
         if (AAVE.getReserveData(collateral).aTokenAddress == address(0)) revert UnlistedReserve(collateral);
+        // forge-lint: disable-next-line
         if (AAVE.getReserveData(debt).variableDebtTokenAddress == address(0)) revert UnlistedReserve(debt);
     }
 
@@ -462,6 +511,8 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
     ) private returns (address account) {
         account = Clones.cloneDeterministic(IMPLEMENTATION, MarginTypes.accountSalt(controller, salt));
         isAccount[account] = true;
+        // The adapter lock spans clone creation and initialization.
+        // forge-lint: disable-next-line
         SealMarginAccount(account).initialize(controller, IERC20(collateral), IERC20(debt), poolFee);
     }
 
@@ -474,6 +525,8 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
             if (action.account != accountFor(action.controller, action.salt)) revert AccountAddressMismatch();
             address account =
                 _createAccount(action.controller, action.salt, action.collateral, action.debt, action.poolFee);
+            // Announce the initialized account before its first market, under the execution lock.
+            // forge-lint: disable-next-line
             emit PositionOpened(account, action.controller, action.salt);
         } else if (SealMarginAccount(action.account).controller() != action.controller) {
             revert WrongController();
@@ -483,10 +536,18 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
         if (MarginTypes.opens(action.operation) && !markets[action.account][market]) {
             markets[action.account][market] = true;
             pairs[action.account][pair] = true;
+            // The lock is held until the new market and its first action both succeed.
+            // forge-lint: disable-next-line
             emit MarketAdded(action.account, action.collateral, action.debt, action.poolFee);
-        } else if (!pairs[action.account][pair]) {
-            revert UnknownMarket();
+        } else {
+            _requirePair(action.account, pair);
         }
+    }
+
+    function _requirePair(address account, bytes32 pair) private view {
+        // An unregistered pair invalidates the entire signed batch.
+        // forge-lint: disable-next-line
+        if (!pairs[account][pair]) revert UnknownMarket();
     }
 
     /// @dev The market includes the swap fee tier. The pair also authorizes exits through another tier.
@@ -497,8 +558,12 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
     ) private pure returns (bytes32 market, bytes32 pair) {
         // forge-lint: disable-next-line(asm-keccak256)
         market = keccak256(abi.encode(collateral, debt, poolFee));
+        pair = _pairKey(collateral, debt);
+    }
+
+    function _pairKey(address collateral, address debt) private pure returns (bytes32) {
         // forge-lint: disable-next-line(asm-keccak256)
-        pair = keccak256(abi.encode(collateral, debt));
+        return keccak256(abi.encode(collateral, debt));
     }
 
     function _requireCode(address target) private view {

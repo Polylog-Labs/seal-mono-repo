@@ -135,23 +135,29 @@ contract SealDepositAddressFactory {
     }
 
     /// @notice Deploy if needed, deposit the bound balance and pay the caller a capped fee.
+    // The factory lock covers the proxy call and the event reporting its returned commitment.
     function sweep(
         DepositTerms calldata terms,
         uint256 fee
     ) external nonReentrant returns (address account, uint256 amount, bytes32 cm, uint256 shares) {
         account = _deploy(terms);
+        // forge-lint: disable-next-line
         (amount, cm, shares) = SealDepositAddress(payable(account)).sweep(fee, msg.sender);
+        // forge-lint: disable-next-line
         emit Swept(account, msg.sender, amount, fee, cm);
     }
 
     /// @notice Deploy if needed and execute a signed rescue of an unbound asset.
+    // The factory lock covers the proxy call and the event reporting the recovered amount.
     function rescue(
         DepositTerms calldata terms,
         Rescue calldata request,
         bytes calldata signature
     ) external nonReentrant returns (address account, uint256 amount) {
         account = _deploy(terms);
+        // forge-lint: disable-next-line
         amount = SealDepositAddress(payable(account)).rescue(request, signature, msg.sender);
+        // forge-lint: disable-next-line
         emit Rescued(account, request.token, request.to, amount, request.fee, msg.sender);
     }
 

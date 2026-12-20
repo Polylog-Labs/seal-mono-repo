@@ -57,7 +57,7 @@ contract DepositAdapterTest is SealPoolBase {
         request.executor = relayer;
         request.maxFee = MAX_FEE;
         request.nonce = adapter.nonces(owner);
-        request.deadline = block.timestamp + 600;
+        request.deadline = vm.getBlockTimestamp() + 600;
     }
 
     function sign(uint256 key, bytes32 messageDigest) internal pure returns (bytes memory) {

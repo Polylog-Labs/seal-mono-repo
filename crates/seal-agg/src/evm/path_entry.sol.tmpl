@@ -4,6 +4,8 @@
 
     function verify(bytes calldata proof, uint256[16] calldata statement) external view returns (bool) {
         if (proof.length != CD_SIBLINGS) {
+            // Stage zero verifies the full proof or reverts. Only the split path needs claims.
+            // forge-lint: disable-next-line
             this.evaluate(0, proof, statement);
             return true;
         }
@@ -13,6 +15,8 @@
 
     function authenticate(bool fri, bytes calldata opening) external {
         uint256[16] memory unused;
+        // Both authentication stages return their single claim in the first word.
+        // forge-lint: disable-next-line
         (bytes32 claim,) = this.evaluate(fri ? 8 : 7, opening, unused);
         authenticated[fri][claim] = true;
     }

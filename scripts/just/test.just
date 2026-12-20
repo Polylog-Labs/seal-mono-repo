@@ -159,6 +159,11 @@ test-batch-payouts: setup-contracts formally-verify
 test-contracts-warnings *args: setup-contracts
     {{node}} scripts/tests/checks/check-solc-warnings.ts "$@"
 
+# Check statement-level exceptions with Forge 1.11.0. Pass its executable if 1.5.1 is on PATH.
+[group('contracts')]
+test-contracts-lints forge='forge': setup-contracts
+    {{node}} scripts/tests/checks/check-forge-lints.ts "$1"
+
 # Run the adapter suite on a mainnet fork (ETH_RPC_URL).
 [group('contracts')]
 test-intents-fork *args:

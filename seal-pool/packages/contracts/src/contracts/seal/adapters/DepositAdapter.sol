@@ -196,12 +196,18 @@ contract DepositAdapter {
 
         uint256 net = request.amount - fee;
         if (!TokenCalls.approve(token, address(pool), net)) revert TokenCallFailed();
+        // The deposit lock is held and the owner nonce has already been consumed.
+        // forge-lint: disable-next-line
         (cm, shares) = pool.deposit(token, net, request.precommitment, mode, request.hint);
         if (!TokenCalls.approve(token, address(pool), 0)) revert TokenCallFailed();
         if (shares < request.minShares) revert TooFewShares(shares);
 
         if (fee != 0) _payExecutor(token, fee);
+        // Even one residual or missing unit violates the signed deposit.
+        // forge-lint: disable-next-line
         if (IERC20Dep(token).balanceOf(address(this)) != balanceBefore) revert ResidualBalance();
+        // Report the actual shares after all transfers, still under the deposit lock.
+        // forge-lint: disable-next-item
         emit SponsoredDeposit(
             request.owner, request.position, msg.sender, request.amount, fee, shares, cm, request.memoHash
         );
@@ -221,6 +227,8 @@ contract DepositAdapter {
         if (msg.sender != request.executor) revert Unauthorized();
         if (fee > request.maxFee) revert FeeAboveCap();
         if (request.maxFee >= request.amount) revert FeeNotBelowAmount();
+        // The signed deadline is inclusive and uses the same clock as the permit.
+        // forge-lint: disable-next-line
         if (block.timestamp > request.deadline) revert DepositExpired();
         if (request.nonce != nonces[request.owner]) revert InvalidNonce();
 
@@ -271,6 +279,8 @@ contract DepositAdapter {
     function _permit(address token, DepositRequest calldata request, bytes calldata signature) private {
         if (signature.length == 0) return;
         if (signature.length != 65) revert InvalidPermitLength(signature.length);
+        // The deposit lock is held and the signed nonce was consumed before permit.
+        // forge-lint: disable-next-item
         try IERC2612(token)
             .permit(
                 request.owner,

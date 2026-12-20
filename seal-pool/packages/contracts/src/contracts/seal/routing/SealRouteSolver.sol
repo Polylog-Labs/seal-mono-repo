@@ -78,6 +78,8 @@ contract SealRouteSolver is IIntentSolver {
     // ERC-20 and its common extensions.
     bytes4 private constant TRANSFER_FROM = IERC20.transferFrom.selector;
     bytes4 private constant APPROVE = IERC20.approve.selector;
+    // ABI selectors are the first four bytes of the signature hash.
+    // forge-lint: disable-start(unsafe-typecast)
     bytes4 private constant INCREASE_ALLOWANCE = bytes4(keccak256("increaseAllowance(address,uint256)"));
     bytes4 private constant PERMIT = bytes4(keccak256("permit(address,address,uint256,uint256,uint8,bytes32,bytes32)"));
     bytes4 private constant DAI_PERMIT =
@@ -122,6 +124,7 @@ contract SealRouteSolver is IIntentSolver {
     bytes4 private constant TRY_BLOCK_AND_AGGREGATE = bytes4(keccak256("tryBlockAndAggregate(bool,(address,bytes)[])"));
     bytes4 private constant AGGREGATE3 = bytes4(keccak256("aggregate3((address,bool,bytes)[])"));
     bytes4 private constant AGGREGATE3_VALUE = bytes4(keccak256("aggregate3Value((address,bool,uint256,bytes)[])"));
+    // forge-lint: disable-end(unsafe-typecast)
 
     /// The intent adapter this solver fills through.
     IntentAdapter public immutable adapter;
@@ -158,6 +161,8 @@ contract SealRouteSolver is IIntentSolver {
         if (locked) revert Reentrancy();
         locked = true;
         // ABI encoding ensures a nonempty callback payload even for an empty route.
+        // The lock stays set through the adapter callback and the final refunds.
+        // forge-lint: disable-next-line
         fills = adapter.fill(intents, abi.encode(route));
         for (uint256 i = 0; i < fills.length; ++i) {
             address buyToken = fills[i].buyToken;
@@ -181,12 +186,14 @@ contract SealRouteSolver is IIntentSolver {
 
     function _fundBuys(IntentFill[] calldata fills) private {
         // Accumulate repeated buy tokens in the adapter allowance. The outer fill clears it.
-        uint256 ethDue;
+        uint256 ethDue = 0;
         for (uint256 i = 0; i < fills.length; ++i) {
             address token = fills[i].buyToken;
             if (token == address(0)) {
                 ethDue += fills[i].buyAmount;
             } else {
+                // Each buy leg adds to the allowance already granted for this token.
+                // forge-lint: disable-next-line
                 uint256 allowance = IERC20Allowance(token).allowance(address(this), address(adapter));
                 _approve(token, address(adapter), allowance + fills[i].buyAmount);
             }
@@ -209,15 +216,22 @@ contract SealRouteSolver is IIntentSolver {
     }
 
     /// Grant an exact allowance only for the duration of the validated call.
+    // The caller supplies and funds the route. A rejected or failed step must unwind the entire fill.
     function _executeStep(uint256 index, RouteCall memory step) private {
         if (step.data.length >= 4) {
+            // Only the selector is relevant here. The length check covers all four bytes.
+            // forge-lint: disable-next-line(unsafe-typecast)
             bytes4 selector = bytes4(step.data);
+            // forge-lint: disable-next-line
             if (refuses(selector)) revert RefusedSelector(index, selector);
         }
         bool usesAllowance = step.token != address(0);
+        // forge-lint: disable-next-line
         if (usesAllowance != (step.allowance != 0)) revert InvalidAllowance(index);
         if (usesAllowance) _approve(step.token, step.target, step.allowance);
+        // forge-lint: disable-next-line
         (bool success, bytes memory reason) = step.target.call{value: step.value}(step.data);
+        // forge-lint: disable-next-line
         if (!success) revert RouteFailed(index, reason);
         if (usesAllowance) _approve(step.token, step.target, 0);
     }
@@ -228,17 +242,25 @@ contract SealRouteSolver is IIntentSolver {
             uint256 ethBalance = address(this).balance;
             if (ethBalance != 0) _sendEth(msg.sender, ethBalance);
         } else {
+            // Refund every residual token to the caller or revert the route.
+            // forge-lint: disable-next-line
             uint256 amount = IERC20Allowance(token).balanceOf(address(this));
+            // forge-lint: disable-next-line
             if (amount != 0 && !TokenCalls.transfer(token, msg.sender, amount)) revert TokenCallFailed();
         }
     }
 
+    // During a locked fill ETH goes only to the adapter or back to the caller. Both payments must succeed.
     function _sendEth(address to, uint256 amount) private {
+        // forge-lint: disable-next-line
         (bool success,) = to.call{value: amount}("");
+        // forge-lint: disable-next-line
         if (!success) revert EthTransferFailed();
     }
 
     function _approve(address token, address spender, uint256 amount) private {
+        // A failed allowance change invalidates the route, including earlier steps.
+        // forge-lint: disable-next-line
         if (!TokenCalls.approve(token, spender, amount)) revert TokenCallFailed();
     }
 }

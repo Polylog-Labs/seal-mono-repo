@@ -103,7 +103,7 @@ contract SepoliaAaveV3Test is Test {
     function test_accruesItsAprAndPaysInterestFromTheFaucet() public {
         _supply(usdc, 1_000_000e6);
         assertEq(aUsdc.balanceOf(user), 1_000_000e6);
-        vm.warp(block.timestamp + 365 days);
+        skip(365 days);
         assertEq(aUsdc.balanceOf(user), 1_050_000e6, "5% a year");
         vm.prank(user);
         uint256 got = aave.withdraw(address(usdc), type(uint256).max, user);
@@ -114,9 +114,9 @@ contract SepoliaAaveV3Test is Test {
 
     function test_aRateChangeKeepsAccruedInterest() public {
         _supply(usdc, 1000e6);
-        vm.warp(block.timestamp + 365 days);
+        skip(365 days);
         aave.setRate(address(usdc), 0);
-        vm.warp(block.timestamp + 365 days);
+        skip(365 days);
         assertEq(aUsdc.balanceOf(user), 1050e6);
         vm.prank(user);
         vm.expectRevert("admin only");
@@ -125,7 +125,7 @@ contract SepoliaAaveV3Test is Test {
 
     function test_aReserveTheFaucetRefusesPaysFromItsBuffer() public {
         _supply(weth, 10 ether);
-        vm.warp(block.timestamp + 365 days);
+        skip(365 days);
         // 0.2 WETH of interest, unbacked.
         vm.prank(user);
         vm.expectRevert("insufficient liquidity");
@@ -137,14 +137,14 @@ contract SepoliaAaveV3Test is Test {
 
     function test_twoHoldersEachGetTheirShare() public {
         _supply(usdc, 1000e6);
-        vm.warp(block.timestamp + 182.5 days);
+        skip(182.5 days);
         address bob = address(0xB0B);
         usdc.mint(bob, 1000e6);
         vm.startPrank(bob);
         usdc.approve(address(aave), 1000e6);
         aave.supply(address(usdc), 1000e6, bob, 0);
         vm.stopPrank();
-        vm.warp(block.timestamp + 182.5 days);
+        skip(182.5 days);
         vm.prank(bob);
         uint256 bobs = aave.withdraw(address(usdc), type(uint256).max, bob);
         vm.prank(user);
@@ -157,7 +157,7 @@ contract SepoliaAaveV3Test is Test {
 
     function test_backInterestFundsEveryHolderAhead() public {
         _supply(usdc, 100_000e6);
-        vm.warp(block.timestamp + 365 days);
+        skip(365 days);
         aave.backInterest(address(usdc));
         assertGe(usdc.balanceOf(address(aUsdc)), aUsdc.totalSupply());
     }

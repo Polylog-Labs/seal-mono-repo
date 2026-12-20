@@ -412,6 +412,8 @@ contract Poseidon1KB16 {
 
             // bytes32 of 8 limbs (< P) -> two words of 64-bit lanes.
             function spread(x) -> hi, lo {
+                // Every lane must be canonical before compression.
+                // forge-lint: disable-next-line
                 if or(or(or(iszero(lt(shr(224, x), P)), iszero(lt(and(shr(192, x), 0xffffffff), P))), or(iszero(lt(and(shr(160, x), 0xffffffff), P)), iszero(lt(and(shr(128, x), 0xffffffff), P)))), or(or(iszero(lt(and(shr(96, x), 0xffffffff), P)), iszero(lt(and(shr(64, x), 0xffffffff), P))), or(iszero(lt(and(shr(32, x), 0xffffffff), P)), iszero(lt(and(x, 0xffffffff), P))))) { revert(0, 0) }
                 hi := or(or(shl(192, shr(224, x)), shl(128, and(shr(192, x), 0xffffffff))), or(shl(64, and(shr(160, x), 0xffffffff)), and(shr(128, x), 0xffffffff)))
                 lo := or(or(shl(192, and(shr(96, x), 0xffffffff)), shl(128, and(shr(64, x), 0xffffffff))), or(shl(64, and(shr(32, x), 0xffffffff)), and(x, 0xffffffff)))
@@ -449,6 +451,8 @@ contract Poseidon1KB16 {
             }
             case 512 {
                 for { let i := 0 } lt(i, 16) { i := add(i, 1) } {
+                    // Reject the whole permutation if any of its sixteen inputs is noncanonical.
+                    // forge-lint: disable-next-line
                     if iszero(lt(calldataload(shl(5, i)), P)) { revert(0, 0) }
                 }
                 let w0 := or(or(shl(192, calldataload(0)), shl(128, calldataload(32))), or(shl(64, calldataload(64)), calldataload(96)))
