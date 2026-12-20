@@ -43,6 +43,28 @@ describe("a payout with a public relay fee", () => {
       }
     }
   });
+  it("bounds the debit and covers split rounding as the index grows", () => {
+    for (const index of [ray, (3n * ray) / 2n, 2n * ray, 4n * ray + 1n]) {
+      const upper = index / ray + 1n;
+      for (const fee of [1n, 2n, 13n, 1_000_003n]) {
+        const offer = { ...relay, publicFee: fee };
+        for (const net of [1n, 3n, 17n, 100_000000n]) {
+          const assets = grossForPayout(
+            net,
+            index,
+            recipient,
+            offer,
+            "settlement",
+          );
+          expect(assets).toBeLessThanOrEqual(net + fee + upper);
+          for (const at of [index, (index + upper * ray) / 2n, upper * ray]) {
+            const paid = payoutAssets({ assets, index: at }, recipient, offer);
+            expect(paid - fee).toBeGreaterThanOrEqual(net);
+          }
+        }
+      }
+    }
+  });
   it("reserves the fee first and never rounds a positive net to zero", () => {
     const quote = { assets: 3n, index: (3n * ray) / 2n };
     expect(payoutAssets(quote, recipient, relay)).toBe(2n);
@@ -94,7 +116,7 @@ describe("a withdrawal review uses public position values at one block", () => {
     market = addr("f6");
   const position = positionId(token, "aave");
   const shares = 3_000_000n;
-  function node(supply = 100_000_000n) {
+  function node(supply = 100_000_000n, index = (3n * ray) / 2n, assets = 100n) {
     const calls: { to: string; data: string; blockTag: number }[] = [];
     const abi = AbiCoder.defaultAbiCoder();
     const word = (value: bigint) => abi.encode(["uint256"], [value]);
@@ -111,11 +133,11 @@ describe("a withdrawal review uses public position values at one block", () => {
           case id("aTokenOf(address)").slice(0, 10):
             return address(receipt);
           case id("balanceOf(address)").slice(0, 10):
-            return word(100n);
+            return word(assets);
           case id("aavePool()").slice(0, 10):
             return address(market);
           case id("getReserveNormalizedIncome(address)").slice(0, 10):
-            return word((3n * ray) / 2n);
+            return word(index);
           default:
             throw new Error("Unexpected call");
         }
@@ -134,6 +156,39 @@ describe("a withdrawal review uses public position values at one block", () => {
         /Aave balance/,
       );
     expect(preview.quote(100_000_000_000n).assets).toBe(100n);
+  });
+  it("covers a typed payout when the income index advances before the split", async () => {
+    // USDC on a local fork. The same gross lost one unit between review and mining.
+    const index = 1_197_856_702_364_040_313_666_406_924n;
+    const mined = 1_197_856_712_446_581_109_471_602_773n;
+    const net = 100_000000n;
+    const offer = { ...relay, publicFee: 10_786403n };
+    const { rpc } = node(500_000000n * 1_000_000n, index, 500_000000n);
+    const preview = await readPayoutPreview(
+      { rpc, pool, chainId: 1n },
+      position,
+    );
+    const gross = grossForPayout(net, index, recipient, offer);
+    expect(
+      payoutAssets({ assets: gross, index: mined }, recipient, offer) -
+        offer.publicFee,
+    ).toBe(net - 1n);
+
+    const shares = preview.sharesForNet(net, recipient, offer);
+    const quote = preview.quote(shares);
+    expect(quote.assets).toBeLessThanOrEqual(net + offer.publicFee + 2n);
+    for (const rate of [index, mined, 2n * ray]) {
+      expect(
+        payoutAssets({ ...quote, index: rate }, recipient, offer) -
+          offer.publicFee,
+      ).toBeGreaterThanOrEqual(net);
+    }
+    expect(preview.sharesForNet(net, offer.executor, offer)).toBe(
+      (net + offer.publicFee) * 1_000_000n,
+    );
+    expect(
+      preview.sharesForNet(net, recipient, { ...relay, publicFee: 0n }),
+    ).toBe(net * 1_000_000n);
   });
   it("quotes direct and batch fees locally from a shared snapshot", async () => {
     const { rpc, calls } = node();

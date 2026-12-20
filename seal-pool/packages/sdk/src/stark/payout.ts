@@ -80,13 +80,14 @@ export function payoutAssets(
   return net + fee < assets ? net + fee : assets;
 }
 
-/** Smallest gross redemption whose payout covers both the recipient and the fee.
- * Aave may have to round up twice, once for each beneficiary's scaled debit. */
+/** The minimum gross at this index, or a budget for the split at settlement.
+ * Aave rounds the recipient and fee debits up separately. */
 export function grossForPayout(
   net: bigint,
   index: bigint | undefined,
   recipient: string,
   relay?: PayoutRelay,
+  timing: "snapshot" | "settlement" = "snapshot",
 ): bigint {
   const fee = relay?.publicFee ?? 0n;
   if (net <= 0n || fee < 0n) throw new RangeError("Invalid payout amount");
@@ -99,7 +100,17 @@ export function grossForPayout(
   )
     return gross;
   if (index < RAY) throw new Error("Invalid Aave income index");
-  const scaled = debit(net, index) + debit(fee, index);
+  const feeUnits = debit(fee, index);
+  if (timing === "settlement") {
+    // As income accrues the same gross can lose a scaled unit. Through
+    // the next whole index the fixed fee burns at most feeUnits, each
+    // worth at most unitBound in token base units. Rounding also costs
+    // less than one scaled unit. Use the tighter bound for the debit.
+    const unitBound = index / RAY + 1n;
+    const cost = feeUnits * unitBound;
+    return net + (cost < fee + unitBound ? cost : fee + unitBound);
+  }
+  const scaled = debit(net, index) + feeUnits;
   // Smallest x such that ceil(x * RAY / index) >= scaled.
   const required = ((scaled - 1n) * index) / RAY + 1n;
   return required > gross ? required : gross;
@@ -192,7 +203,7 @@ export async function readPayoutPreview(
     sharesForNet(net: bigint, recipient: string, relay?: PayoutRelay) {
       // A typed target spends a variable number of shares. MAX uses quote() directly.
       if (totals) checkAaveRate(totals);
-      const gross = grossForPayout(net, index, recipient, relay);
+      const gross = grossForPayout(net, index, recipient, relay, "settlement");
       return (gross * denominator + numerator - 1n) / numerator;
     },
   };
