@@ -26,6 +26,8 @@ mkdir -p "$out"
 ditto target/release/bundle/macos/SEAL.app "$app"
 cp "$MAC_PROVISION_PROFILE" "$app/Contents/embedded.provisionprofile"
 xattr -cr "$app"
+# Apple refuses a package with files that only their owner can read.
+chmod -R u+w,a+rX "$app"
 
 # The profile says which team and app identifier Apple allows. Everything else comes
 # from the source entitlements.
