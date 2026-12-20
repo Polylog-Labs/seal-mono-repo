@@ -23,7 +23,7 @@ export async function canSkipAccountSync(
   const { inFlight, intents, legs } = wallet.sdk.state;
   if (
     inFlight.some((record) => !isFinalInFlight(record.state)) ||
-    intents.some((order) => !order.cancelled && order.expiresAt >= view.time) ||
+    intents.some((order) => order.expiresAt >= view.time) ||
     legs.some((leg) => leg.deadline >= view.time)
   )
     return false;

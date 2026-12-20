@@ -158,7 +158,7 @@ export class SealAccountWallet {
     const now = this.view?.time ?? 0;
     return (
       this.sdk.state.intents.some(
-        (i) => !i.cancelled && i.expiresAt >= now && i.nullifiers.includes(nf),
+        (i) => i.expiresAt >= now && i.nullifiers.includes(nf),
       ) ||
       this.sdk.state.legs.some(
         (l) => l.deadline >= now && l.nullifiers.includes(nf),

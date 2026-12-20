@@ -215,7 +215,7 @@ export interface IntentRecord {
   nullifiers: string[];
   receivePre: string;
   expiresAt: number;
-  /** The transaction that cancelled it, or "pending" while its cancellation is on its way. */
+  /** The transaction that cancelled it. Older wallets saved "pending" before asking for it. */
   cancelled?: string;
 }
 export interface LegRecord {
@@ -1039,8 +1039,7 @@ export class PositionWallet {
     const now = view.time;
     const nfs = new Set<string>();
     for (const i of this.state.intents)
-      if (!i.cancelled && i.expiresAt >= now)
-        i.nullifiers.forEach((n) => nfs.add(n));
+      if (i.expiresAt >= now) i.nullifiers.forEach((n) => nfs.add(n));
     for (const l of this.state.legs)
       if (l.deadline >= now) l.nullifiers.forEach((n) => nfs.add(n));
     const inFlight = reservedByInFlight(this.state.inFlight, BigInt(now));
@@ -2678,15 +2677,24 @@ export class PositionWallet {
 
   /** Order status at the same pool view as notes and balances. No chain or memo reads. */
   intentsAt(view: PoolView) {
+    // An open order's notes are reserved, so only its cancellation spends them in a record of ours.
+    const own = new Set(
+      this.state.inFlight.flatMap((r) =>
+        r.state === "mined" ? r.nullifiers : [],
+      ),
+    );
     return this.state.intents.map((i) => {
-      const filled = i.nullifiers.some((n) => view.isSpent(n)) && !i.cancelled;
-      const status: "open" | "cancelled" | "filled" | "expired" = i.cancelled
-        ? "cancelled"
-        : filled
-          ? "filled"
-          : i.expiresAt < view.time
-            ? "expired"
-            : "open";
+      const spent = i.nullifiers.some((n) => view.isSpent(n));
+      const cancelled =
+        (i.cancelled !== undefined && i.cancelled !== "pending") ||
+        i.nullifiers.some((n) => own.has(n));
+      const status: "open" | "cancelled" | "filled" | "expired" = spent
+        ? cancelled
+          ? "cancelled"
+          : "filled"
+        : i.expiresAt < view.time
+          ? "expired"
+          : "open";
       return { ...i, status };
     });
   }
@@ -2708,25 +2716,19 @@ export class PositionWallet {
         throw new Error(
           "The intent's notes are spent: it was filled or cancelled",
         );
-      record.cancelled = "pending";
-      try {
-        relay = await this.relayFor(view, [note], relay);
-        const out = await this.spend({
-          view,
-          inputs: [note],
-          operation: "split",
-          signer,
-          relay,
-          witness: { hintOp: "split" },
-        });
-        record.cancelled = out.transactionHash ?? "pending";
-        await this.save();
-        return out;
-      } catch (error) {
-        record.cancelled = undefined;
-        await this.save();
-        throw error;
-      }
+      relay = await this.relayFor(view, [note], relay);
+      const out = await this.spend({
+        view,
+        inputs: [note],
+        operation: "split",
+        signer,
+        relay,
+        witness: { hintOp: "split" },
+      });
+      // Saved only now. An interrupted cancellation is read from its in-flight record instead.
+      record.cancelled = out.transactionHash;
+      await this.save();
+      return out;
     });
   }
 
