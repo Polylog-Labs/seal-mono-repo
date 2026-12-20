@@ -171,6 +171,20 @@ describe("the device vault", () => {
     expect(backup.length).toBeLessThanOrEqual(MAX_BACKUP_FILE);
   }, 30_000);
 
+  it("saves a list past 10,000 records: only the account's size is a limit", async () => {
+    const { vault, key } = await vaultOf();
+    vault.sealWallet = emptyPositionWalletState(CHAIN_ID, POOL);
+    vault.sealWallet.announced = Array.from({ length: 10_001 }, (_, i) => ({
+      cm: "0x" + i.toString(16).padStart(64, "0"),
+      position: h32(0x10),
+      shares: "1",
+      precommitment: h32(0x11),
+      memoHash: h32(0x12),
+    }));
+    const opened = await decryptVault(await encryptVault(vault, key), key);
+    expect(opened.sealWallet!.announced).toHaveLength(10_001);
+  }, 30_000);
+
   it("never holds the pool's history", () => {
     expect(APP_FIELDS as readonly string[]).not.toContain("poolHistory");
     for (const field of APP_FIELDS)

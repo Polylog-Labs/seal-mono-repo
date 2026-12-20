@@ -62,7 +62,8 @@ export interface AccountDocument {
 /** The order of KoalaBear, the field of note secrets and keys. */
 const KOALABEAR = 2_130_706_433;
 const MAX_UINT128 = (1n << 128n) - 1n;
-const MAX_RECORDS = 10_000;
+/** Above what MAX_ACCOUNT_BYTES can hold of any record, so a list never fills before the account. */
+const MAX_RECORDS = 100_000;
 
 const damaged = (what: string): never => {
   throw new AccountFileError(`This account file is damaged (${what}).`);
