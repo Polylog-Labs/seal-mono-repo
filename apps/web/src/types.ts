@@ -255,6 +255,8 @@ export interface AccountVault {
   knownRecipients?: import("./recipient-checks").KnownRecipient[];
   /** The account's Ethereum wallets (ethereum-wallets.ts), removed ones without their secret. */
   ethereumWallets?: import("./ethereum-wallets").EthereumWalletRecord[];
+  /** App records of a newer version, by field: kept as they came and exported again. */
+  newerRecords?: Record<string, unknown>;
   /** Relayer submissions of in-flight actions (in-flight.ts), joined to the wallet's records. */
   notes: OrdinaryNote[];
   activity: Activity[];

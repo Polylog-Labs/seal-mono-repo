@@ -185,6 +185,14 @@ describe("the device vault", () => {
     expect(opened.sealWallet!.announced).toHaveLength(10_001);
   }, 30_000);
 
+  it("reads a record kept for a newer version once this version knows it", async () => {
+    const { vault, key } = await vaultOf();
+    vault.newerRecords = { recoverySavedAt: 5, later: "kept" };
+    const opened = await decryptVault(await encryptVault(vault, key), key);
+    expect(opened.recoverySavedAt).toBe(5);
+    expect(opened.newerRecords).toEqual({ later: "kept" });
+  });
+
   it("never holds the pool's history", () => {
     expect(APP_FIELDS as readonly string[]).not.toContain("poolHistory");
     for (const field of APP_FIELDS)
