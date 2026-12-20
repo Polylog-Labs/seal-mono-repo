@@ -2,7 +2,8 @@
 
 Run `just formally-verify` from the repository root to build the [SealPool model](hash-based/README.md)
 with its pinned Lean toolchain. The model states its assumptions and maps its definitions to
-the protocol specification.
+the protocol specification. It also covers [three adapters](hash-based/README.md#adapters): private
+RFQ, Dutch-auction intents with their fill fee, and conversion between idle and Aave.
 
 Run `just formally-verify-stark-arklib` for the opening-batching, client opening simulator, conditional FRI polynomial distribution, concrete client and settlement-root FRI folding bounds, Keccak transcript sampling bounds, packed Yul multiplication and squaring, and KoalaBear share-conservation proofs with the locked ArkLib, Mathlib and CompPoly dependencies.
 
