@@ -123,22 +123,24 @@ def sumIn (token : Addr) (f : Order D → Nat) (orders : List (Order D)) : Nat :
 
 /-- The note an owner gets: their precommitment, the position they chose, and the
 shares the pool mints for exactly the credit. -/
-structure Bought (now : Nat) (o : Order D) (n : Note D) : Prop where
+structure Bought (s : State D) (now : Nat) (o : Order D) (n : Note D) : Prop where
   pre : n.pre = o.pre
   position : n.asset = o.buyPosition
   time : n.time = now
-  shares : ∃ s : State D, n.shares = depositShares s o.buyToken (o.credit now) (modeOf o.buyPosition)
+  shares : n.shares = depositShares s o.buyToken (o.credit now) (modeOf o.buyPosition)
 
 /-- An idle note is worth the whole credit, one share per unit. -/
-theorem Bought.idle {now : Nat} {o : Order D} {n : Note D} (b : Bought now o n)
+theorem Bought.idle {s : State D} {now : Nat} {o : Order D} {n : Note D} (b : Bought s now o n)
     (idle : modeOf o.buyPosition = 0) : n.shares = o.credit now := by
-  obtain ⟨s, h⟩ := b.shares
-  simpa [depositShares, idle] using h
+  simpa [depositShares, idle] using b.shares
 
-/-- One note per order, in order. -/
-inductive AllBought (now : Nat) : List (Order D) → List (Note D) → Prop
-  | nil : AllBought now [] []
-  | cons {o n os ns} : Bought now o n → AllBought now os ns → AllBought now (o :: os) (n :: ns)
+/-- One note per order. Each deposit uses the pool state left by the preceding deposit. -/
+inductive AllBought (dep : Deployment D) (env : Env) :
+    State D → List (Order D) → List (Note D) → State D → Prop
+  | nil {s} : AllBought dep env s [] [] s
+  | cons {s mid last o n os ns} : Bought s env.now o n →
+      Step dep env s (.deposit o.buyToken (o.credit env.now) o.pre (modeOf o.buyPosition) 0) mid →
+      AllBought dep env mid os ns last → AllBought dep env s (o :: os) (n :: ns) last
 
 variable {dep : Deployment D} {env : Env} {adapter : Addr} {hash : Order D → Nat}
   {bps value refund : Nat} {x y back : World D} {orders : List (Order D)} {s s' : State D}
@@ -191,7 +193,7 @@ private theorem settles (h : Settles dep env adapter bps x orders y) (solvent : 
       y.pool.nullifierSpent = x.pool.nullifierSpent ∧
       ∃ ns, y.pool.notes = x.pool.notes ++ ns ∧
         y.pool.leaves = x.pool.leaves ++ ns.map (fun n => cmOf dep.H n.pre n.asset n.shares) ∧
-        AllBought env.now orders ns := by
+        AllBought dep { env with sender := adapter } x.pool orders ns y.pool := by
   induction h with
   | nil => exact ⟨solvent, by simp [sumIn], by simp [sumIn], by simp [sumIn], rfl, [], by simp, by simp, .nil⟩
   | @cons x y pool o rest funds deposit _ ih =>
@@ -219,7 +221,7 @@ private theorem settles (h : Settles dep env adapter bps x orders y) (solvent : 
     obtain ⟨solvent', fees, held, eth, marks, ns, log, leaves, all⟩ := ih step
     refine ⟨solvent', ?_, ?_, ?_, marks.trans spent,
       ⟨o.pre, o.buyPosition, depositShares x.pool o.buyToken (o.credit env.now) (modeOf o.buyPosition),
-        env.now⟩ :: ns, ?_, ?_, .cons ?_ all⟩
+        env.now⟩ :: ns, ?_, ?_, .cons ?_ deposit all⟩
     · intro t
       rw [fees]
       by_cases same : t = o.buyToken
@@ -244,7 +246,7 @@ private theorem settles (h : Settles dep env adapter bps x orders y) (solvent : 
       simp only [World.bought]
       rw [tree, List.append_assoc]
       rfl
-    · exact ⟨rfl, rfl, rfl, _, rfl⟩
+    · exact ⟨rfl, rfl, rfl, rfl⟩
 
 structure Effects (dep : Deployment D) (env : Env) (adapter : Addr) (hash : Order D → Nat)
     (bps : Nat) (x : World D) (orders : List (Order D)) (back : World D) (refund : Nat)
@@ -256,7 +258,7 @@ structure Effects (dep : Deployment D) (env : Env) (adapter : Addr) (hash : Orde
   /-- Every owner gets one note for the credit, at the end of the log and in order. -/
   notes : ∃ ns, y.pool.notes = back.pool.notes ++ ns ∧
     y.pool.leaves = back.pool.leaves ++ ns.map (fun n => cmOf dep.H n.pre n.asset n.shares) ∧
-    AllBought env.now orders ns
+    AllBought dep { env with sender := adapter } back.pool orders ns y.pool
   /-- All inputs were fresh and distinct across the fill, and are spent afterwards. -/
   distinct : (orders.flatMap (·.st.nf)).Nodup
   fresh : ∀ n ∈ orders.flatMap (·.st.nf), x.pool.nullifierSpent n = false

@@ -484,23 +484,26 @@ A revert undoes the whole call, so it is not a step.
 
 * [RFQ](SealPool/RfqSettlement.lean) (§4.4). `Rfq.settled`: a settled trade spends four
   fresh, distinct nullifiers and appends both proofs' outputs, with each side's agreed
-  note at a fixed place. The pool pays the taker's relayer exactly the fee, from an idle
-  position, and pays nobody else. `Rfq.bound`: a leg proved for one set of terms settles
-  under no other, unless the trade hash or the context hash collides. `Rfq.final`:
-  neither leg can settle again.
+  note at a fixed place. The pool pays or credits only the taker's relayer, for exactly
+  the fee from an idle position. `Rfq.bound` rules out settling a leg under different
+  terms unless the trade hash or context hash collides. `Rfq.final` rules out reusing
+  either leg in the resulting state. `spent_monotone` preserves the spent nullifiers
+  through subsequent pool calls.
 * [Intent price and fee](SealPool/IntentPricing.lean) (§4.3, §4.9). The price stays between
   the floor and the start, never rises, and rounds up for the owner by less than one unit.
   The fee comes on top of the owner's credit and is at most 25 basis points. No sequence
   of calls exceeds that cap, and a rise takes effect at least 14 days after the manager's
-  latest `setFee`, which named that rate.
+  latest `setFee`, which named that rate. The model assumes the scheduled timestamp
+  fits the contract's `uint64` field.
 * [Intent fill](SealPool/IntentFill.lean) (§4.3, §4.9). `Intent.filled` covers any number of
-  orders in one call. Every owner gets one note in the position they chose, for exactly
-  their credit at that block. The adapter keeps exactly the fees. Fees accrued before the
-  call pay for nothing: the ETH beyond them covers every ETH credit, every ETH fee and the
-  solver's refund. Two orders that spend the same note cannot fill together.
+  orders in one call. Every owner gets one note in the position they chose. `AllBought`
+  tracks deposits from the end of the solver callback, so each note's shares use the
+  owner's credit and the pool state just before that deposit. The adapter keeps exactly
+  the fees. ETH above the previously accrued fees covers every ETH credit, every ETH fee
+  and the solver's refund. Two orders that spend the same note cannot fill together.
 * [Conversion](SealPool/ConvertSettlement.lean) (§4.11). `Convert.converted`: everything the
   shares redeem for is redeposited to the precommitment in the proof, in the same token's
-  other mode, except the relayer's fee. The adapter is left with no ETH credit.
+  other mode, except the relayer's fee. The adapter's pending ETH credit is unchanged.
 
 `AdapterExample.runs` has one run of each from a reachable state, with the free term hash
 and no hypotheses left. They are a trade with a relayer fee, a conversion from idle to
