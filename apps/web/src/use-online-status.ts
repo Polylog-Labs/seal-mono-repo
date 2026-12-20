@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { appShell } from "./platform/shell";
 
 /**
  * Connectivity is a hint; successful requests still determine data freshness.
@@ -10,11 +11,19 @@ import { useEffect, useState } from "react";
  * succeeds the images that failed are loaded again.
  */
 const RECHECK_MS = 10_000;
+const PROBE_MS = 5_000;
 let online = typeof navigator === "undefined" || navigator.onLine !== false;
 const listeners = new Set<(value: boolean) => void>();
 let started = false;
 let checking: Promise<void> | undefined;
 let recheck: ReturnType<typeof setInterval> | undefined;
+let hosts: string[] = [];
+
+/** The servers this deployment already uses. An installed app serves its own pages, so only
+ * these can show that its network works. */
+export function setConnectivityHosts(urls: string[]) {
+  hosts = urls;
+}
 
 function set(value: boolean) {
   if (value === online) return;
@@ -34,7 +43,18 @@ function check() {
     set(false);
     return Promise.resolve();
   }
-  checking ??= fetch(location.href, { method: "HEAD", cache: "no-store" })
+  const probe = (url: string, mode?: RequestMode) =>
+    fetch(url, {
+      method: "HEAD",
+      cache: "no-store",
+      mode,
+      signal: AbortSignal.timeout(PROBE_MS),
+    });
+  checking ??= (
+    appShell && hosts.length
+      ? Promise.any(hosts.map((url) => probe(url, "no-cors")))
+      : probe(location.href)
+  )
     // Any answer, even an error status, means the network is there.
     .then(() => set(true))
     .catch(() => set(false))
@@ -42,6 +62,13 @@ function check() {
       checking = undefined;
     });
   return checking;
+}
+
+/** Asked after every chain server failed: whether the internet is there at all. */
+export async function internetAvailable() {
+  start();
+  await check();
+  return online;
 }
 
 /** A failed image would show the browser's broken-image icon; hide it instead. */

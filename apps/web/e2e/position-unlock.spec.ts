@@ -373,7 +373,7 @@ test("Overview keeps the balance full width on a failed first sync and the seal 
   page,
 }) => {
   await installPool(page, mock);
-  let failed = true;
+  let failed = false;
   let release!: () => void;
   const pending = new Promise<void>((resolve) => (release = resolve));
   await page.route(rpcUrl, async (route) => {
@@ -382,6 +382,14 @@ test("Overview keeps the balance full width on a failed first sync and the seal 
     return route.abort("internetdisconnected");
   });
   await createAccount(page);
+  // Without saved figures, as on an account restored from its words: a new one opens at zero.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.startsWith("seal:account-rates:")) localStorage.removeItem(key);
+  });
+  failed = true;
+  // The unlock outlasts a reload.
+  await page.reload();
   const top = page.locator(".overview-top");
   const balance = top.locator(".balance-card");
   const assets = page.locator(".assets-panel");
@@ -398,7 +406,7 @@ test("Overview keeps the balance full width on a failed first sync and the seal 
     release();
   }
   await expect(page.getByTestId("private-balance")).toHaveText(
-    "Balance unavailable",
+    "RPCs are currently unavailable",
     { timeout: 30000 },
   );
   await expect(top.locator(".peace-card, .balance-retry")).toHaveCount(0);

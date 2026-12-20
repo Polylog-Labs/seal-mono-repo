@@ -59,12 +59,12 @@ it("reports RPC outages wrapped by ethers without claiming the contract rejected
       data: "0x",
       error: nested,
     });
-    expect(text).toContain("RPC connection");
+    expect(text).toContain("RPCs are currently unavailable");
     expect(text).not.toContain("contract rejected");
   }
 });
 
-it("explains unavailable fork history separately from a contract revert", () => {
+it("explains unavailable block state separately from a contract revert", () => {
   expect(
     errorText({
       code: "CALL_EXCEPTION",
@@ -80,7 +80,7 @@ it("explains unavailable fork history separately from a contract revert", () => 
         }),
       },
     }),
-  ).toContain("requested block state");
+  ).toContain("RPCs are currently unavailable");
 });
 
 it("keeps real reverts and failed receipts authoritative over RPC-looking text", () => {
