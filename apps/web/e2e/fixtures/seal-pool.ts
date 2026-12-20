@@ -247,6 +247,8 @@ export async function emptySealPool(
  * server started with the test-support VITE_CONFIG_URL.
  */
 export const accountCatalog = (url: URL) =>
+  // The committed deployment is a module the testnet dispenser imports, not a catalog.
+  !url.pathname.endsWith("/config/sepolia/testnet-config.json") &&
   /\/(test-support\/sepolia-config|local-config|testnet-config)\.json$/.test(
     url.pathname,
   );
