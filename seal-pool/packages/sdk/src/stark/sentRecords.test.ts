@@ -376,3 +376,18 @@ describe("a payment's sender record", () => {
     expect(again.state.sent).toHaveLength(1);
   });
 });
+
+it("a link whose key was altered doesn't shut out the genuine one", async () => {
+  const { wallet, relay, land } = account();
+  const { file } = await wallet.transfer(
+    undefined,
+    USDC.id,
+    40n,
+    "link",
+    relay(land),
+  );
+  const { wallet: holder } = account();
+  await holder.importPayment({ ...file, linkSk: [8, 7, 6, 5, 4, 3, 2, 1] });
+  await holder.importPayment(file);
+  expect(holder.state.notes.map((n) => n.sk)).toEqual([file.linkSk]);
+});

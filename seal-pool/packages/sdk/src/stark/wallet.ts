@@ -3056,7 +3056,9 @@ export class PositionWallet {
       if (!memo || !matchesPaymentMemo(memo, note, pre))
         throw new Error("The payment's memo does not open to this note");
     }
-    this.addNote(note);
+    // The commitment doesn't cover a link's key, so a wrong one must not shut out the right link.
+    if (!this.addNote(note) && note.sk)
+      this.state.notes = this.state.notes.map((n) => (n.cm === cm ? note : n));
     this.state.announced = this.state.announced.filter((a) => a.cm !== cm);
     await this.save();
     const view = await this.sync();
