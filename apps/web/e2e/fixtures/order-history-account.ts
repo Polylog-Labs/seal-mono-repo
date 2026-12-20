@@ -39,6 +39,7 @@ export async function orderHistoryAccountFixture(config: Config, now: number) {
     };
     const state = emptyPositionWalletState(BigInt(config.chainId), pool.pool);
     const cancelled = make(1, now + 600);
+    cancelled.nullifiers = [toBeHex(1, 32), toBeHex(2, 32)];
     cancelled.cancelled = toBeHex(501, 32);
     state.intents = [
       cancelled,
@@ -49,6 +50,10 @@ export async function orderHistoryAccountFixture(config: Config, now: number) {
     ];
     session.vault.sealWallet = state;
     await saveVault(session);
+    return {
+      nullifiers: cancelled.nullifiers,
+      transactionHash: cancelled.cancelled,
+    };
   } finally {
     account.close();
   }

@@ -1,22 +1,37 @@
+import { SEAL_POOL } from "@seal-pool/sdk/stark";
+import { toBeHex, ZeroHash } from "ethers";
 import { expect, type Page } from "./test";
 import deployment from "../../test-support/fork-deployment";
 import { FIXTURE_PASSWORD } from "./account-access";
 import { unlockAccount } from "./account-setup";
-import { installPool, rpcUrl } from "./seal-pool";
+import { emptySealPool, installPool, rpcUrl } from "./seal-pool";
 
 /** Exercise a short history and a long list through the actual wallet UI. */
 export async function checkOrderTabs(page: Page) {
   await installPool(page, deployment);
-  await page.evaluate(
+  const { nullifiers, transactionHash } = await page.evaluate(
     async (config) => {
       const path = "/e2e/fixtures/order-history-account.ts";
       const { orderHistoryAccountFixture } = await import(
         /* @vite-ignore */ path
       );
-      await orderHistoryAccountFixture(config, Math.floor(Date.now() / 1000));
+      return orderHistoryAccountFixture(config, Math.floor(Date.now() / 1000));
     },
     { ...deployment, rpcUrl },
   );
+  // The wallet only treats the cancellation as final once it sees the notes spent.
+  const spend = SEAL_POOL.encodeEventLog("Transact", [
+    ...nullifiers,
+    toBeHex(101, 32),
+    toBeHex(102, 32),
+    toBeHex(103, 32),
+    0,
+    ZeroHash,
+    ZeroHash,
+  ]);
+  await emptySealPool(page, deployment, undefined, [
+    { ...spend, transactionHash },
+  ]);
   await page.reload();
   await unlockAccount(page, FIXTURE_PASSWORD);
   const orders = page.locator(".overview-orders .orders-panel");
