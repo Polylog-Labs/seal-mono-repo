@@ -3,10 +3,11 @@
  * Each code is a frame of `address-qr.ts` (shown in turn, read in any order).
  *
  * 1. The receiving device makes a one-time X-Wing key (`TransferReceiver`) and shows its offer:
- *      offer = "SAO1" ‖ public key (1,216 bytes)                       (5 frames)
- *    and a check code: six digits of SHA-256("seal.transfer.check" ‖ public key).
- * 2. The sending device scans the offer, shows the same check code, and the person confirms the two
- *    match: a code shown by anything but the receiving device's screen gets a different one.
+ *      offer = "SAO2" ‖ public key (1,216 bytes)                       (5 frames)
+ *    and a check code: SHA-256("seal.transfer.check" ‖ public key) mod 10^20, as 20 digits.
+ * 2. The sending device scans the offer, shows the same check code, and the person confirms every
+ *    group matches. Anyone who sees the code can search for another key with the same one, so it is
+ *    long enough (about 66 bits) that none is found: six digits took minutes.
  * 3. The sender encrypts the account to that key and shows the package:
  *      package   = "SAP1" ‖ X-Wing ciphertext (1,120) ‖ nonce (12) ‖ AES-256-GCM ciphertext
  *      key       = HKDF-SHA256(shared, salt "seal.transfer", info "seal.transfer|v1", 32)
@@ -28,13 +29,14 @@ import {
 } from "@seal-pool/sdk/stark";
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { concatBytes, utf8ToBytes } from "@noble/hashes/utils.js";
+import { bytesToHex, concatBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 import { MAX_FRAME_BYTES, FRAME_HEADER_BYTES } from "./address-qr";
 import { MAX_ACCOUNT_BYTES, type Json } from "./account-codec";
 import { phraseFromEntropy } from "./account-root";
 import { en } from "../../shared/i18n/core";
 
-const OFFER = utf8ToBytes("SAO1");
+// SAO1 offers had a six-digit check code. The tag keeps two versions from showing different codes.
+const OFFER = utf8ToBytes("SAO2");
 const PACKAGE = utf8ToBytes("SAP1");
 const NONCE_BYTES = 12;
 const FORMAT = "seal-account-transfer";
@@ -59,16 +61,16 @@ const NOT_A_PACKAGE = en(
   "These QR codes aren’t an account from SEAL. On the other device, choose Share to another device.",
 );
 
-/** The six digits both screens show, as "123 456". */
+/** The 20 digits both screens show, as five groups of four. */
 export function checkCode(publicKey: Uint8Array): string {
   const digest = sha256(
     concatBytes(utf8ToBytes("seal.transfer.check"), publicKey),
   );
-  const number =
-    ((digest[0] << 24) | (digest[1] << 16) | (digest[2] << 8) | digest[3]) >>>
-    0;
-  const digits = String(number % 1_000_000).padStart(6, "0");
-  return `${digits.slice(0, 3)} ${digits.slice(3)}`;
+  // All 256 bits reduced, so the modulo bias is negligible.
+  const digits = (BigInt(`0x${bytesToHex(digest)}`) % 10n ** 20n)
+    .toString()
+    .padStart(20, "0");
+  return digits.match(/.{4}/g)!.join(" ");
 }
 
 /** The receiving side: a one-time key, its offer, and the opening of what is sent to it. */

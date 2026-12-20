@@ -30,15 +30,12 @@
 .account-transfer .transfer-check {
   margin: 4px 0;
   color: var(--text);
-  font: 700 34px/1.1 var(--mono);
-  letter-spacing: 0.06em;
+  font: 700 24px/1.3 var(--mono);
+  letter-spacing: 0.04em;
   text-align: center;
+  /* On a phone the code wraps between its groups. */
+  text-wrap: balance;
   font-variant-numeric: tabular-nums;
-}
-.transfer-check-inline {
-  color: var(--text);
-  font-family: var(--mono);
-  white-space: nowrap;
 }
 .account-transfer .frame-scanner {
   margin: 0;

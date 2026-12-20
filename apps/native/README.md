@@ -59,11 +59,12 @@ made natively instead of in WebAssembly.
 - **Share to another device, by QR codes.** Settings → Share to another device moves the account
   to SEAL on a phone or another computer through the screen and the camera, with no network
   (`apps/web/src/account-transfer.ts`). The receiving device (Restore → Receive from another
-  device) shows a one-time X-Wing key as QR codes; the sender scans it, both show the same six-digit
-  check code, and the sender shows the account (its words and account document, compressed and
-  encrypted to that key) as QR codes in turn. Filming the codes gets nothing the one-time key
-  doesn't open. The receiver then restores as from the words and an account file. An account too
-  large for 255 codes (about 70 kB compressed) is moved with its account file instead.
+  device) shows a one-time X-Wing key as QR codes; the sender scans it, both show the same 20-digit
+  check code to compare group by group, and the sender shows the account (its words and account
+  document, compressed and encrypted to that key) as QR codes in turn. Filming the codes gets
+  nothing the one-time key doesn't open. The receiver then restores as from the words and an
+  account file. An account too large for 255 codes (about 70 kB compressed) is moved with its
+  account file instead.
 - **Opening a saved account.** On iPhone, a saved Face ID account asks once on launch while the
   seal stays visible. Cancelling goes straight to the PIN pad with a biometric retry
   and **Restore account**. The lock screen replaces the wallet, open panels and tab bar

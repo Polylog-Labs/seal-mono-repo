@@ -63,7 +63,7 @@ describe("moving an account by QR codes", () => {
     const receiver = new TransferReceiver();
     const offer = readOffer(throughCamera(receiver.offer));
     expect(offer.check).toBe(receiver.check);
-    expect(offer.check).toMatch(/^\d{3} \d{3}$/);
+    expect(offer.check).toMatch(/^\d{4}( \d{4}){4}$/);
     expect(splitFrames(receiver.offer)).toHaveLength(5);
 
     const payload = await sealTransfer(offer.publicKey, ROOT, DOCUMENT);
@@ -93,6 +93,10 @@ describe("moving an account by QR codes", () => {
     const bad = offer.slice();
     bad.fill(0xff, 4 + 1184);
     expect(() => readOffer(bad)).toThrow("receive an account");
+    // An earlier version's offer, which had a six-digit check code.
+    const earlier = offer.slice();
+    earlier[3] = "1".charCodeAt(0);
+    expect(() => readOffer(earlier)).toThrow("receive an account");
     await expect(receiver.open(offer)).rejects.toThrow("aren’t an account");
   });
 
@@ -125,7 +129,7 @@ describe("moving an account by QR codes", () => {
   it("gives a key's check code from its bytes alone", () => {
     const key = new Uint8Array(1216).fill(3);
     expect(checkCode(key)).toBe(checkCode(key.slice()));
-    key[0] = 4;
-    expect(checkCode(key)).toMatch(/^\d{3} \d{3}$/);
+    // SHA-256("seal.transfer.check" ‖ key) mod 10^20, computed outside this code.
+    expect(checkCode(key.fill(7))).toBe("9127 5790 5616 1105 5288");
   });
 });
