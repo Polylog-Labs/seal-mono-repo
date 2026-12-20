@@ -37,6 +37,8 @@
   "Solving the puzzle…": "パズルを解いています…",
   "Someone can now receive your link. Don’t share it again.": "他の人がリンクを受け取れるようになりました。再度共有しないでください。",
   "Test payments": "テスト支払い",
+  "The relayer could still settle it until {0}. Sending it now can’t pay twice, but starting it again before then could.": "リレイヤーは{0}まで、これを決済する可能性があります。今すぐ送っても二重に支払われることはありませんが、それより前に最初からやり直すと二重に支払われる可能性があります。",
+  "The relayer refused this action, but could still settle it until it expires. Its funds stay held until then, so don’t send it again yet.": "リレイヤーはこの操作を拒否しましたが、期限が切れるまでは決済する可能性があります。それまで資金は確保されたままなので、まだ送り直さないでください。",
   "This payment has already been donated.": "この支払いはすでに寄付されています。",
   "The relayer couldn’t find this transfer in Sepolia’s finalized history. Check the link and try again.": "リレイヤーが Sepolia の確定済み履歴からこの送金を見つけられませんでした。リンクを確認してもう一度お試しください。",
   "Waiting for the relayer to see this transfer in Sepolia’s finalized history. Keep this tab open to retry every minute for up to 30 minutes.": "リレイヤーが Sepolia の確定済み履歴でこの送金を検出するのを待っています。このタブを開いたままにすると、最長30分間、1分ごとに再試行します。",

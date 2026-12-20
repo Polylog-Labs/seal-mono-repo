@@ -104,6 +104,18 @@ export class RelayerDownError extends Error {
     this.name = "RelayerDownError";
   }
 }
+/** The relayer holds the proof whatever it answered, so a refusal is not the end of the action. */
+export class RelayerRefusedError extends Error {
+  constructor(cause: unknown) {
+    super(
+      en(
+        "The relayer refused this action, but could still settle it until it expires. Its funds stay held until then, so don’t send it again yet.",
+      ),
+      { cause },
+    );
+    this.name = "RelayerRefusedError";
+  }
+}
 /**
  * An action the relayer would send, while it can't be reached and no wallet is connected to send
  * it instead: the request panel shows both ways on (RelayerDownNotice.tsx).
@@ -142,6 +154,7 @@ export function errorText(error: unknown): string {
   const declined = walletRejection(error);
   if (declined) return declined;
   if (error instanceof RelayerDownError) return error.message;
+  if (error instanceof RelayerRefusedError) return error.message;
   if (error instanceof RelayerUnreachableError) return error.message;
   if (error instanceof IntentServiceRequestError) return error.message;
   if (error instanceof WalletForkMismatchError) return error.message;

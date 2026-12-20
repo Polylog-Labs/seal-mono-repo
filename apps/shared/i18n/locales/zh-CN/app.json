@@ -37,6 +37,8 @@
   "Solving the puzzle…": "正在解题…",
   "Someone can now receive your link. Don’t share it again.": "现在其他人可以获得你的链接。请勿再次分享。",
   "Test payments": "测试付款",
+  "The relayer could still settle it until {0}. Sending it now can’t pay twice, but starting it again before then could.": "在 {0} 之前，中继器仍可能结算它。立即发送不会重复付款，但在此之前重新发起则可能重复付款。",
+  "The relayer refused this action, but could still settle it until it expires. Its funds stay held until then, so don’t send it again yet.": "中继器拒绝了此操作，但在其过期之前仍可能结算它。在此之前其资金会一直被占用，所以请先不要再次发送。",
   "This payment has already been donated.": "这笔付款已经捐赠过了。",
   "The relayer couldn’t find this transfer in Sepolia’s finalized history. Check the link and try again.": "中继者未在 Sepolia 最终确认的交易记录中找到这笔转账。请检查链接后重试。",
   "Waiting for the relayer to see this transfer in Sepolia’s finalized history. Keep this tab open to retry every minute for up to 30 minutes.": "正在等待中继者在 Sepolia 最终确认的交易记录中找到这笔转账。请保持此标签页打开，系统将每分钟重试一次，最多持续 30 分钟。",

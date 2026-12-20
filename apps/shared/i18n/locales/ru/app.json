@@ -40,6 +40,8 @@
   "Solving the puzzle…": "Решаем задачу…",
   "Someone can now receive your link. Don’t share it again.": "Теперь кто-то может получить вашу ссылку. Не делитесь ею повторно.",
   "Test payments": "Тестовые платежи",
+  "The relayer could still settle it until {0}. Sending it now can’t pay twice, but starting it again before then could.": "Релейер всё ещё может провести его до {0}. Если отправить его сейчас, дважды оно не оплатится, но если начать заново до этого времени, оплата может пройти дважды.",
+  "The relayer refused this action, but could still settle it until it expires. Its funds stay held until then, so don’t send it again yet.": "Релейер отклонил это действие, но всё ещё может провести его, пока не истечёт срок. До тех пор средства удерживаются, поэтому пока не отправляйте его снова.",
   "This payment has already been donated.": "Этот платёж уже передан в раздачу.",
   "The relayer couldn’t find this transfer in Sepolia’s finalized history. Check the link and try again.": "Релейер не нашёл этот перевод в истории окончательно подтверждённых транзакций Sepolia. Проверьте ссылку и попробуйте ещё раз.",
   "Waiting for the relayer to see this transfer in Sepolia’s finalized history. Keep this tab open to retry every minute for up to 30 minutes.": "Ждём, пока релейер увидит перевод в истории окончательно подтверждённых транзакций Sepolia. Оставьте вкладку открытой. Мы будем повторять попытку каждую минуту в течение 30 минут.",

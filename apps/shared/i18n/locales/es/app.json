@@ -39,6 +39,8 @@
   "Solving the puzzle…": "Resolviendo el acertijo…",
   "Someone can now receive your link. Don’t share it again.": "Alguien ya puede recibir tu enlace. No lo compartas de nuevo.",
   "Test payments": "Pagos de prueba",
+  "The relayer could still settle it until {0}. Sending it now can’t pay twice, but starting it again before then could.": "El relayer aún podría liquidarla hasta {0}. Enviarla ahora no puede pagar dos veces, pero iniciarla de nuevo antes de ese momento sí podría.",
+  "The relayer refused this action, but could still settle it until it expires. Its funds stay held until then, so don’t send it again yet.": "El relayer rechazó esta acción, pero aún podría liquidarla hasta que venza. Sus fondos siguen retenidos hasta entonces, así que no la envíes de nuevo todavía.",
   "This payment has already been donated.": "Este pago ya se donó.",
   "The relayer couldn’t find this transfer in Sepolia’s finalized history. Check the link and try again.": "El relayer no encontró esta transferencia en el historial finalizado de Sepolia. Revisa el enlace y vuelve a intentarlo.",
   "Waiting for the relayer to see this transfer in Sepolia’s finalized history. Keep this tab open to retry every minute for up to 30 minutes.": "Esperando a que el relayer detecte la transferencia en el historial finalizado de Sepolia. Mantén esta pestaña abierta para reintentar cada minuto durante un máximo de 30 minutos.",

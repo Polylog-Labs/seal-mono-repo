@@ -106,20 +106,20 @@ export interface InFlightChainView {
 /**
  * The next state of one record. A spent nullifier with every commitment on chain is `mined`; a
  * spent nullifier without them means another statement won (`replaced`); past the deadline with
- * nothing spent it can never land (`expired`). Otherwise the state is kept.
+ * nothing spent it can no longer land (`expired`). Otherwise the state is kept.
  */
 export function reconcileInFlight(
   record: InFlightRecord,
   chain: InFlightChainView,
 ): { state: InFlightState; transactionHash?: string; replacedBy?: string } {
-  if (isFinalInFlight(record.state)) return { state: record.state };
+  if (record.state === "mined") return { state: "mined" };
   const spent = record.nullifiers.find((n) => chain.spent(n));
-  if (spent !== undefined) {
-    const by = chain.spentBy?.(spent);
-    if (record.commitments.every((c) => chain.inserted(c)))
-      return { state: "mined", transactionHash: by ?? record.transactionHash };
-    return { state: "replaced", replacedBy: by };
-  }
+  const by = spent && chain.spentBy?.(spent);
+  // Even after `expired` or `replaced`: the RPC may have been missing the log that landed it.
+  if (spent !== undefined && record.commitments.every((c) => chain.inserted(c)))
+    return { state: "mined", transactionHash: by ?? record.transactionHash };
+  if (isFinalInFlight(record.state)) return { state: record.state };
+  if (spent !== undefined) return { state: "replaced", replacedBy: by };
   if (chain.chainTime > record.deadline) return { state: "expired" };
   return { state: record.state };
 }
@@ -142,6 +142,12 @@ export function reconcileInFlightRecords(
   }
   return changed;
 }
+
+/**
+ * How long past its deadline, in chain time, a payment that didn't land keeps its sender record. One
+ * RPC missing a log must not delete the only copy of an opening.
+ */
+export const SENT_GRACE_SECONDS = 86_400n;
 
 /**
  * How long a record that this device's funding wallet was to send, and that has no transaction
@@ -285,6 +291,8 @@ export function inFlightView(
   };
 }
 
+const later = (a: bigint, b: bigint) => (a > b ? a : b);
+
 /** Adds or replaces a record by id, keeping the more advanced state. */
 export function upsertInFlight(
   records: InFlightRecord[],
@@ -292,15 +300,16 @@ export function upsertInFlight(
 ) {
   const at = records.findIndex((r) => r.id === record.id);
   if (at < 0) records.push(record);
-  else if (
-    record.state === "proved" &&
-    records[at].released &&
-    !isFinalInFlight(records[at].state)
-  )
-    // A fresh attempt may prove the same statement. Start a new hold
-    // without carrying over the previous transaction hash or release.
-    records[at] = record;
-  else records[at] = mergeInFlight(records[at], record);
+  else if (record.state === "proved" && !isFinalInFlight(records[at].state)) {
+    // A fresh attempt may prove the same statement: send its proof. After a release, start a new
+    // hold without the previous transaction hash. An earlier proof can still land meanwhile.
+    const held = records[at];
+    records[at] = {
+      ...(held.released ? record : mergeInFlight(held, record)),
+      request: record.request,
+      deadline: later(held.deadline, record.deadline),
+    };
+  } else records[at] = mergeInFlight(records[at], record);
 }
 
 const ORDER: InFlightState[] = [
@@ -335,6 +344,7 @@ export function mergeInFlight(
     transactionHash: high.transactionHash ?? low.transactionHash,
     replacedBy: high.replacedBy ?? low.replacedBy,
     request: high.request ?? low.request,
+    deadline: later(a.deadline, b.deadline),
     quoteId: high.quoteId ?? low.quoteId,
     relayer: high.relayer ?? low.relayer,
     ...((high.route ?? low.route) ? { route: high.route ?? low.route } : {}),

@@ -325,6 +325,10 @@ const NOTHING_CHARGED = en(
   "Nothing was charged, and its funds are free again.",
 );
 
+/** The relayer says it ended, but holds a proof that stays valid until its deadline. */
+const couldStillSettle = (until: string) =>
+  en`The relayer could still settle it until ${until}. Sending it now can’t pay twice, but starting it again before then could.`;
+
 /** Why the pool skipped a slot in its batch, from the relayer's `reason`. */
 export function skipReasonText(reason?: string) {
   if (reason && /spent|nullifier/i.test(reason))
@@ -412,7 +416,11 @@ export function batchWaitView(
       return {
         label: en("Not settled"),
         tone: "ended",
-        text: [skipReasonText(reason), NOTHING_CHARGED],
+        text: [
+          skipReasonText(reason),
+          NOTHING_CHARGED,
+          couldStillSettle(until),
+        ],
         sendNow: true,
         dismiss: true,
       };
@@ -420,7 +428,11 @@ export function batchWaitView(
       return {
         label: en("Not settled"),
         tone: "ended",
-        text: [releaseReasonText(reason), NOTHING_CHARGED],
+        text: [
+          releaseReasonText(reason),
+          NOTHING_CHARGED,
+          couldStillSettle(until),
+        ],
         sendNow: true,
         dismiss: true,
       };

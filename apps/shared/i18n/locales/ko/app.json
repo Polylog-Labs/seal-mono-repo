@@ -37,6 +37,8 @@
   "Solving the puzzle…": "퍼즐을 푸는 중…",
   "Someone can now receive your link. Don’t share it again.": "이제 다른 사람이 회원님의 링크를 받을 수 있습니다. 다시 공유하지 마세요.",
   "Test payments": "테스트 결제",
+  "The relayer could still settle it until {0}. Sending it now can’t pay twice, but starting it again before then could.": "릴레이어가 {0}까지 여전히 정산할 수 있어요. 지금 보내면 두 번 지급될 수 없지만, 그 전에 새로 시작하면 두 번 지급될 수 있어요.",
+  "The relayer refused this action, but could still settle it until it expires. Its funds stay held until then, so don’t send it again yet.": "릴레이어가 이 작업을 거부했지만, 만료될 때까지는 여전히 정산할 수 있어요. 그때까지 자금이 묶여 있으니 아직 다시 보내지 마세요.",
   "This payment has already been donated.": "이미 기부한 결제입니다.",
   "The relayer couldn’t find this transfer in Sepolia’s finalized history. Check the link and try again.": "릴레이어가 Sepolia의 확정된 내역에서 이 전송을 찾지 못했어요. 링크를 확인하고 다시 시도해 주세요.",
   "Waiting for the relayer to see this transfer in Sepolia’s finalized history. Keep this tab open to retry every minute for up to 30 minutes.": "릴레이어가 Sepolia의 확정된 내역에서 이 전송을 찾을 때까지 기다리고 있어요. 이 탭을 열어 두면 최대 30분 동안 1분마다 다시 시도해요.",

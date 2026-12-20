@@ -68,6 +68,7 @@ import {
   inFlightView,
   isFinalInFlight,
   reconcileInFlightRecords,
+  SENT_GRACE_SECONDS,
   reservedByInFlight,
   holdsNotes,
   inFlightOwnNotes,
@@ -1136,12 +1137,17 @@ export class PositionWallet {
   inFlightFunds(view: PoolView): InFlightFunds[] {
     const chainTime = BigInt(view.time);
     const own = this.notes(view).filter((n) => this.ownNote(n));
+    // Two proofs over one note (a refused one and its retry) hold it once.
+    const counted = new Set<string>();
     const out: InFlightFunds[] = [];
     for (const record of this.state.inFlight) {
       if (!holdsNotes(record, chainTime)) continue;
       const nullifiers = new Set(record.nullifiers.map(lower));
-      const inputs = own.filter((n) => nullifiers.has(n.nf));
+      const inputs = own.filter(
+        (n) => nullifiers.has(n.nf) && !counted.has(n.nf),
+      );
       if (!inputs.length) continue;
+      inputs.forEach((n) => counted.add(n.nf));
       const change = inFlightOwnNotes(record).filter(
         (n) =>
           BigInt(n.position) === BigInt(inputs[0].position) &&
@@ -1655,28 +1661,15 @@ export class PositionWallet {
     }
     let transactionHash: string | undefined;
     if (options.relay) {
-      let sent;
-      try {
-        sent = await options.relay.submit(
-          relayOperation(options.operation),
-          options.proof,
-          options.memo,
-          paying,
-          options.conversionPrecommitment,
-        );
-      } catch (error) {
-        // Refused before anything was signed: the wallet proves it again, or the error is final.
-        if (
-          staleRoot(error) ||
-          (newPayment &&
-            error instanceof RelayerError &&
-            error.httpStatus === 422 &&
-            (error.message === "invalid_intent" ||
-              error.message === "simulation_failed"))
-        )
-          await this.dropInFlight(id);
-        throw error;
-      }
+      // Whatever it answers, the relayer now holds a proof that can land until its deadline. A
+      // refusal keeps the record, its payment and its notes, as a lost connection does.
+      const sent = await options.relay.submit(
+        relayOperation(options.operation),
+        options.proof,
+        options.memo,
+        paying,
+        options.conversionPrecommitment,
+      );
       transactionHash = transactionHashOf(sent?.transactionHash);
       if (transactionHash)
         await this.markInFlight(id, "broadcast", { transactionHash });
@@ -3358,7 +3351,8 @@ export class PositionWallet {
       if (!cm) continue;
       if (
         record.route !== "batch" &&
-        (record.state === "expired" || record.state === "replaced")
+        (record.state === "expired" || record.state === "replaced") &&
+        BigInt(view.time) > record.deadline + SENT_GRACE_SECONDS
       ) {
         failed.add(cm);
         continue;

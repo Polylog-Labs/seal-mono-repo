@@ -14,9 +14,11 @@
 import {
   PoolHistory,
   PositionWallet,
+  RelayerError,
   batchQuote,
   relayBatches,
   relayClient,
+  staleRoot,
   type MemoStore,
   type PoolPosition,
   type PositionActionRelay,
@@ -57,6 +59,7 @@ import {
 import {
   errorText,
   RelayerDownError,
+  RelayerRefusedError,
   relayerUnreachable,
   viaRelayer,
 } from "./errors";
@@ -226,6 +229,13 @@ export function followedRelay(
           ),
         );
         if (unreachable) throw new RelayerDownError();
+        // A stale root goes to the wallet as it is: it proves the action again.
+        if (
+          error instanceof RelayerError &&
+          error.httpStatus === 422 &&
+          !staleRoot(error)
+        )
+          throw new RelayerRefusedError(error);
         throw error;
       }
     },
