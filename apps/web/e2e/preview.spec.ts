@@ -1058,7 +1058,7 @@ test("failed and cancelled demo proofs keep funds unchanged and a retry applies 
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
     "demo balance is unchanged",
   );
-  await expect(page.getByTestId("asset-USDC")).toContainText("$23,861.52");
+  await expect(page.getByTestId("asset-USDC")).toContainText("$23,829.12");
   await page.unroute(proofHelpers);
   await page
     .getByRole("button", { name: "Confirm demo transfer", exact: true })
@@ -1068,7 +1068,7 @@ test("failed and cancelled demo proofs keep funds unchanged and a retry applies 
   await expect(
     page.getByRole("button", { name: "Confirm demo transfer", exact: true }),
   ).toBeVisible();
-  await expect(page.getByTestId("asset-USDC")).toContainText("$23,861.52");
+  await expect(page.getByTestId("asset-USDC")).toContainText("$23,829.12");
   await page
     .getByRole("button", { name: "Confirm demo transfer", exact: true })
     .click();
@@ -1076,7 +1076,7 @@ test("failed and cancelled demo proofs keep funds unchanged and a retry applies 
     "Proof ready · Not submitted",
     { timeout: 180_000 },
   );
-  await expect(page.getByTestId("asset-USDC")).toContainText("$23,861.52");
+  await expect(page.getByTestId("asset-USDC")).toContainText("$23,829.12");
   await page
     .getByRole("button", { name: "Simulate submission", exact: true })
     .click({ timeout: 180_000 });
@@ -1084,7 +1084,7 @@ test("failed and cancelled demo proofs keep funds unchanged and a retry applies 
     "Private proof ready",
   );
   await page.getByRole("button", { name: "Back to account" }).click();
-  await expect(page.getByTestId("asset-USDC")).toContainText("$28,875.92");
+  await expect(page.getByTestId("asset-USDC")).toContainText("$23,789.12");
   await nav(page, "Activity");
   await expect(
     page.locator(".activity-row").filter({ hasText: "−$40.00" }),
@@ -1128,7 +1128,7 @@ for (const destination of ["overview", "pool"]) {
     await expect(card.locator(".balance-skeleton-stat")).toHaveCount(0);
     // The pool also holds a zero-rate reserve, so its weighted yield is lower.
     await expect(card).toContainText(
-      destination === "pool" ? "4.52%" : "4.60%",
+      destination === "pool" ? "4.56%" : "4.60%",
     );
     const first = await page.getByTestId(id).innerText();
     await page.clock.fastForward(360_000);
@@ -1222,7 +1222,7 @@ test("sandbox swaps verify a real proof, debit the fee once, and keep outputs pr
   ).toContainText("Private proof verified");
   await page.getByRole("button", { name: "Back to account" }).click();
   await nav(page, "Overview");
-  await expect(page.getByTestId("asset-USDC")).toContainText("$25,415.92");
+  await expect(page.getByTestId("asset-USDC")).toContainText("$20,329.12");
   await expect(page.getByTestId("asset-WETH")).toContainText("0.997001 WETH");
   await nav(page, "Activity");
   await page.getByRole("button", { name: "Swaps", exact: true }).click();
@@ -1239,7 +1239,7 @@ test("swap cards reverse assets, retain fees, and fit both themes without overfl
   await page.getByRole("option", { name: /^WETH/ }).click();
   await page.getByRole("button", { name: "MAX", exact: true }).click();
   await expect(page.getByLabel("Swap amount", { exact: true })).toHaveValue(
-    "23861.526535",
+    "23829.126535",
   );
   await expect(
     ticket.getByRole("button", { name: "Review swap" }),
@@ -1425,7 +1425,7 @@ test("proof phases preserve elapsed time and hold at 97%; cancellation never com
   await expect(bar).toHaveAttribute("aria-valuenow", "97");
   await page.getByRole("button", { name: "Cancel proof", exact: true }).click();
   await expect(page.getByRole("progressbar")).toHaveCount(0);
-  await expect(page.getByTestId("asset-USDC")).toContainText("$23,861.52");
+  await expect(page.getByTestId("asset-USDC")).toContainText("$23,829.12");
 });
 
 test("sandbox earnings use a timestamp across reloads and account changes survive", async ({
@@ -1463,7 +1463,7 @@ test("sandbox earnings use a timestamp across reloads and account changes surviv
         : expected,
       2,
     );
-  await expect(page.getByTestId("asset-USDC")).toContainText("$29,015.92");
+  await expect(page.getByTestId("asset-USDC")).toContainText("$23,929.12");
   const anchoredAt = await page.evaluate(
     (key) => JSON.parse(localStorage.getItem(key)!).fetchedAt,
     saved.key,
@@ -1489,12 +1489,12 @@ test("sandbox balances synchronize across tabs and old Base links resolve to the
   await rates(other);
   await servePublicGas(other);
   await other.goto("/sandbox");
-  await expect(other.getByTestId("asset-USDC")).toContainText("$23,861.52");
+  await expect(other.getByTestId("asset-USDC")).toContainText("$23,829.12");
   await transaction(page, "deposit", "100");
-  await expect(other.getByTestId("asset-USDC")).toContainText("$29,015.92");
+  await expect(other.getByTestId("asset-USDC")).toContainText("$23,929.12");
   await other.goto("/sandbox?network=base");
-  await expect(other.getByTestId("asset-USDC")).toContainText("$29,015.92");
+  await expect(other.getByTestId("asset-USDC")).toContainText("$23,929.12");
   await other.goto("/sandbox?network=ethereum");
-  await expect(other.getByTestId("asset-USDC")).toContainText("$29,015.92");
+  await expect(other.getByTestId("asset-USDC")).toContainText("$23,929.12");
   await other.close();
 });

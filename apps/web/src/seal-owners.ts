@@ -12,6 +12,7 @@ import { arrivalKeys, type ArrivedPayment } from "./payment-arrivals";
 import type { OwnerBalances } from "./address-wallets";
 import type { SealAccountWallet } from "./seal-account";
 import { formatSwapAmount } from "./swap-amount";
+import { positionSharesText, type ShareRate } from "./token-amount";
 import type { Activity, Session } from "./types";
 import { saveVault } from "./storage";
 
@@ -60,6 +61,17 @@ export function recordArrivals(
   return added;
 }
 
+/** What a payment of `shares` is worth now, "10 USDC": an Aave position's at the account's rate. */
+export function arrivalAmount(
+  position: Pick<PoolPosition, "symbol" | "decimals" | "mode">,
+  shares: bigint,
+  rate?: ShareRate,
+) {
+  return position.mode === "aave" && rate?.shares
+    ? positionSharesText(position, shares, rate, "nearest")
+    : `${formatSwapAmount(shares, position.decimals + (position.mode === "aave" ? 6 : 0), position.symbol, "nearest")} ${position.symbol}`;
+}
+
 export interface OwnerView {
   index: number;
   label: string;
@@ -77,12 +89,15 @@ export function useSealOwners({
   session,
   wallet,
   positions,
+  rates,
   syncedAt,
   onPaymentsReceived,
 }: {
   session?: Session;
   wallet?: SealAccountWallet;
   positions: readonly PoolPosition[];
+  /** Each position's share rate, as the same sync read it. */
+  rates?: Readonly<Record<string, ShareRate>>;
   syncedAt: number;
   onPaymentsReceived?: (payments: ArrivedPayment[]) => void;
 }) {
@@ -124,8 +139,7 @@ export function useSealOwners({
       const key = keys[i];
       const position = positions.find((p) => BigInt(p.id) === n.note.asset);
       const amount =
-        position &&
-        `${formatSwapAmount(n.note.value, position.decimals + (position.mode === "aave" ? 6 : 0), position.symbol, "nearest")} ${position.symbol}`;
+        position && arrivalAmount(position, n.note.value, rates?.[position.id]);
       if (position && amount && n.kind !== 2)
         direct.push({ key, symbol: position.symbol as TokenSymbol, amount });
       if (known.has(key)) continue;

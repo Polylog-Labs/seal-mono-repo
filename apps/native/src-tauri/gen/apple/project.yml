@@ -75,7 +75,7 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         CFBundleShortVersionString: 0.1.0
-        CFBundleVersion: "1"
+        CFBundleVersion: "2"
     entitlements:
       path: seal-app_iOS/seal-app_iOS.entitlements
     scheme:

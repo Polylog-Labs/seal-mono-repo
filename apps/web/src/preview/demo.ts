@@ -74,8 +74,8 @@ export interface DemoState {
 const dollar = 1000000n;
 // The opening holdings' value spells pi to the displayed six decimals.
 const startingUsdUnits = 31_415_926_535n;
-/** 3.12 ETH. */
-const startingEth = (312n * demoUnit("ETH")) / 100n;
+/** 3.14 ETH. */
+const startingEth = (314n * demoUnit("ETH")) / 100n;
 const startingEthUsdUnits =
   (startingEth * DEMO_USD_PRICES.ETH * dollar) / demoUnit("ETH");
 /** A payment someone sent the demo account, already in its USDC: its history shows both ways in. */

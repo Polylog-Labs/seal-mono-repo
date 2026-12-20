@@ -57,6 +57,7 @@ import {
   sandboxAddressProblem,
 } from "./sandbox-addresses";
 import {
+  activityAmount,
   activityDetail,
   activitySwap,
   ownIndex,
@@ -2288,6 +2289,7 @@ export function PositionApp({
     session,
     wallet,
     positions,
+    rates: balances,
     syncedAt: accountSyncedAt,
     onPaymentsReceived: paymentAlerts.announce,
   });
@@ -4075,40 +4077,46 @@ export function PositionApp({
         const way: {
           slot?: () => { relay: PositionActionRelay; use: unknown } | undefined;
         } = {};
-        if (
-          operation === "send" &&
-          sendAs === "link" &&
-          shares + feeShares > available
-        )
-          throw new Error(
-            "Your balance cannot cover the payment link and its relay fee.",
-          );
-        // A reclaimable payment arrives whole: it carries its recipient's claim fee too, today's
-        // relayed claim quote plus a margin (send-fees.ts). The claim is a transfer in this
-        // position, so the send's own quote prices it; a wallet send asks for one. Unquoted, the
-        // claim takes its fee from the payment. A slow quote never holds up the review.
-        const reclaimable = operation === "send" && sendAs === "refundable";
-        const claimQuote = !reclaimable
+        // A payment its recipient claims (a reclaimable one, or a link) arrives whole: it carries
+        // their claim fee too, today's relayed claim quote plus a margin (send-fees.ts). The claim
+        // is a transfer in this position. Claimed soon after it is sent, it also commits the pool's
+        // current root inline, which costs more than the margin: so the quote has that priced in.
+        // Unquoted, the claim takes its fee from the payment. A slow quote never holds up the
+        // review: the send's own quote stands in.
+        const claimable = operation === "send" && sendAs !== "direct";
+        const claimQuote = !claimable
           ? undefined
-          : relay
+          : relay?.newRoot
             ? feeShares
-            : canRelaySend
+            : relay || canRelaySend
               ? await Promise.race([
-                  fundsRelay(config, "transfer", source, wallet.chainTime)
+                  (relay?.requote
+                    ? relay.requote(true)
+                    : fundsRelay(
+                        config,
+                        "transfer",
+                        source,
+                        wallet.chainTime,
+                        true,
+                      )
+                  )
                     .then((quoted) => quoted.fee?.shares ?? 0n)
-                    .catch(() => undefined),
-                  new Promise<undefined>((done) =>
-                    setTimeout(done, CLAIM_QUOTE_WAIT_MS),
+                    .catch(() => relay && feeShares),
+                  new Promise<bigint | undefined>((done) =>
+                    setTimeout(
+                      () => done(relay && feeShares),
+                      CLAIM_QUOTE_WAIT_MS,
+                    ),
                   ),
                 ])
               : undefined;
-        const claimFee = !reclaimable
+        const claimFee = !claimable
           ? undefined
           : claimQuote === undefined
             ? null
             : fundedClaimFee(claimQuote);
         const sendPlan =
-          operation === "send" && sendAs !== "link"
+          operation === "send"
             ? paymentPlan({
                 requested: shares,
                 available,
@@ -4124,6 +4132,18 @@ export function PositionApp({
                 : selectedShares(sendPlan.max, "down")
             }.`,
           );
+        // In the asset when the amount was entered in it, else in position shares.
+        const shown = async (value: bigint) =>
+          requestedTransfer ? previewRedeem(wallet, source, value) : value;
+        const unit = (value: bigint, rounding: AmountRounding) =>
+          requestedTransfer
+            ? `${reviewedAmount(value, selected.decimals, selected.symbol, rounding)} ${selected.symbol}`
+            : selectedShares(value, rounding);
+        type Plan = Exclude<NonNullable<typeof sendPlan>, { max: bigint }>;
+        const receiveOf = async (route: Plan) =>
+          requestedTransfer && !route.whole
+            ? parseUnits(amount, selected.decimals)
+            : await shown(route.shares);
         const relayTerm = relay
           ? {
               label: en("Relay fee"),
@@ -4287,8 +4307,19 @@ export function PositionApp({
             },
           });
         } else if (sendAs === "link") {
-          const assets: bigint = await previewRedeem(wallet, source, shares);
+          // A link's payment has its plan (above) too: whoever claims it gets the amount.
+          const plan = sendPlan!;
+          const assets = requestedTransfer
+            ? await receiveOf(plan)
+            : await previewRedeem(wallet, source, plan.shares);
           const display = `${reviewedAmount(assets, selected.decimals, selected.symbol, "nearest")} ${selected.symbol}`;
+          const fees = paymentTerms({
+            receive: await receiveOf(plan),
+            relayFee: relay ? await shown(feeShares) : undefined,
+            claimFee:
+              typeof claimFee === "bigint" ? await shown(claimFee) : claimFee,
+            format: unit,
+          });
           const cap = linkCapError(
             selected.symbol as TokenSymbol,
             formatUnits(assets, selected.decimals),
@@ -4315,12 +4346,18 @@ export function PositionApp({
               { label: en("To"), value: en("Whoever opens the link first") },
             ],
             note: LINK_NOTE,
+            caption: plan.whole
+              ? en("Your whole balance, less fees")
+              : undefined,
+            convertedAssets: plan.whole ? assets : undefined,
             terms: linkTerms(),
+            proofNote:
+              typeof claimFee === "bigint" ? CLAIM_FEE_NOTE : undefined,
             execute: async () => {
               const sent = await wallet.transfer(
                 await actionSigner(),
                 source,
-                shares,
+                plan.carried,
                 "link",
                 relay,
               );
@@ -4337,6 +4374,7 @@ export function PositionApp({
           });
           function linkTerms() {
             return [
+              ...fees,
               {
                 label: en("Link works until"),
                 value: (
@@ -4348,7 +4386,6 @@ export function PositionApp({
                 ),
               },
               { label: en("Proof"), value: en("Generated on this device") },
-              relayTerm,
             ];
           }
         } else {
@@ -4361,18 +4398,6 @@ export function PositionApp({
           const contact = contacts.find((entry) => entry.address === canonical);
           // A payment to an address always has its plan (above): the amount arrives whole.
           const plan = sendPlan!;
-          // In the asset when the amount was entered in it, else in position shares.
-          const shown = async (value: bigint) =>
-            requestedTransfer ? previewRedeem(wallet, source, value) : value;
-          const unit = (value: bigint, rounding: AmountRounding) =>
-            requestedTransfer
-              ? `${reviewedAmount(value, selected.decimals, selected.symbol, rounding)} ${selected.symbol}`
-              : selectedShares(value, rounding);
-          type Plan = Exclude<NonNullable<typeof sendPlan>, { max: bigint }>;
-          const receiveOf = async (route: Plan) =>
-            requestedTransfer && !route.whole
-              ? parseUnits(amount, selected.decimals)
-              : await shown(route.shares);
           const receive = await receiveOf(plan);
           /** The hero amount of a plan: what arrives. */
           const heroOf = (route: Plan, arrives: bigint) =>
@@ -8485,7 +8510,7 @@ export function PositionApp({
         date: item.timestamp,
         amount: hidden
           ? "••••"
-          : item.detail && say(capAmountText(item.detail, "nearest")),
+          : say(capAmountText(activityAmount(item), "nearest")),
         asset: item.token as string | undefined,
         status: t("Complete"),
         settled: true,

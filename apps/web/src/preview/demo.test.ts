@@ -42,7 +42,7 @@ function marketQuote(amountIn: bigint): SandboxSwapQuote {
     expiresAt: 600n,
   };
 }
-it("opens with 3.12 ETH, and holdings worth pi with or without it", () => {
+it("opens with 3.14 ETH, and holdings worth pi with or without it", () => {
   const worth = (symbols?: readonly DemoTokenSymbol[]) => {
     const { balances, notes, activity } = initialDemo(false, 0, symbols);
     for (const symbol of symbols ?? []) {
@@ -58,8 +58,8 @@ it("opens with 3.12 ETH, and holdings worth pi with or without it", () => {
     );
   };
   const all = initialDemo(false, 0, DEMO_SYMBOLS);
-  expect(all.balances.ETH).toBe(3_120_000_000_000_000_000n);
-  expect(all.balances.USDC).toBe(23_861_526_535n);
+  expect(all.balances.ETH).toBe(3_140_000_000_000_000_000n);
+  expect(all.balances.USDC).toBe(23_829_126_535n);
   expect(initialDemo(true, 0, DEMO_SYMBOLS).balances.ETH).toBe(0n);
   for (const symbols of [
     DEMO_SYMBOLS,
