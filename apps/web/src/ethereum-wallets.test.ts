@@ -178,6 +178,14 @@ describe("the account's records", () => {
     expect(readEthereumWallets([removed])).toEqual([removed]);
   });
 
+  it("keep a key added again after a removal dated by a clock that ran ahead", () => {
+    const removed = withoutWallet([importedKey(FIRST_KEY, 1)], FIRST, 100);
+    const again = withWallet(removed, importedKey(FIRST_KEY, 10));
+    expect(keptWallets(mergeEthereumWallets(again, removed))).toEqual([
+      { ...importedKey(FIRST_KEY, 10), addedAt: 101 },
+    ]);
+  });
+
   it("merge the same whichever copy is first, and a merge again changes nothing", () => {
     const a = withWallet(
       withWallet([], importedKey(FIRST_KEY, 1)),

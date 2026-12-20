@@ -258,7 +258,8 @@ function prefer(a: EthereumWalletRecord, b: EthereumWalletRecord) {
 }
 
 /** User-initiated creation and import share a limit. Re-importing an active address cannot
- * replace a derived record with an imported key and lose its HD index. */
+ * replace a derived record with an imported key and lose its HD index. An address added again is
+ * dated after its removal, which would win the next merge if the clock was set back since. */
 export function withWallet(
   records: EthereumWalletRecord[] | undefined,
   record: EthereumWalletRecord,
@@ -270,11 +271,12 @@ export function withWallet(
     throw new Error(en("This address is already saved."));
   if (!saved && walletLimitReached(records))
     throw new Error(walletLimitMessage());
+  const same = (held: EthereumWalletRecord) =>
+    held.address.toLowerCase() === record.address.toLowerCase();
+  const removedAt = records?.find(same)?.removedAt ?? 0;
   return [
-    ...(records ?? []).filter(
-      (held) => held.address.toLowerCase() !== record.address.toLowerCase(),
-    ),
-    record,
+    ...(records ?? []).filter((held) => !same(held)),
+    { ...record, addedAt: Math.max(record.addedAt, removedAt + 1) },
   ];
 }
 
