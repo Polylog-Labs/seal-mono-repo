@@ -71,7 +71,11 @@ payments and does not cover token code or reserve upgrades.
 | §2.3 relation R | `Input.Valid`, `RTransact` |
 | §4.1 `transact`, `transactForAction` | `TxStep`, `settleTx`, `payout`, `redeem`, `pay`, `relayerOr`, `Step.transact`, `Step.transactForAction` |
 | §4.2 ETH in Aave mode, `claim` | `pay` (a failed push is credited), `Step.claim`, `pendingOf` |
+| §4.3 intents and Dutch auctions | `Intent.Order.Admitted`, `Intent.Auction.amountAt`, `Intent.Opens`, `Intent.Settles`, `Intent.Fill`; `Intent.filled` |
+| §4.4 private RFQ | `Rfq.Checks`, `Rfq.Settle`; `Rfq.settled`, `Rfq.bound`, `Rfq.final` |
+| §4.9 fill fee | `Intent.owed`, `Intent.FeeStep`, `Intent.FeeHistory`; `Intent.fee_cap`, `Intent.fee_rise_delayed` |
 | §4.9 listing | `Step.registerPosition`, `Deployment.listable`; `registered_monotone` |
+| §4.11 mode conversion | `Convert.otherMode`, `Convert.Run`; `Convert.converted` |
 | §4.13 memos | `CtxArgs.memoHash` (only its hash is on chain) |
 | §6.2 consolidation public values | `ConsStmt` |
 | §6.3 consolidation relation | `RConsolidate` |
@@ -472,6 +476,53 @@ balance to 107. The holder redeems all shares for ⌊100 × 108 / 101⌋ = 106 u
 leaving one unit in the reserve. The first payment fails and the recipient
 claims all 106 units. Lean checks the entire sequence without extra hypotheses.
 
+## Adapters
+
+Three adapters have theorems of their own. Each models a successful call as the checks
+in the Solidity function and the pool steps it makes, with the adapter as `msg.sender`.
+A revert undoes the whole call, so it is not a step.
+
+* [RFQ](SealPool/RfqSettlement.lean) (§4.4). `Rfq.settled`: a settled trade spends four
+  fresh, distinct nullifiers and appends both proofs' outputs, with each side's agreed
+  note at a fixed place. The pool pays or credits only the taker's relayer, for exactly
+  the fee from an idle position. `Rfq.bound` rules out settling a leg under different
+  terms unless the trade hash or context hash collides. `Rfq.final` rules out reusing
+  either leg in the resulting state. `spent_monotone` preserves the spent nullifiers
+  through subsequent pool calls.
+* [Intent price and fee](SealPool/IntentPricing.lean) (§4.3, §4.9). The price stays between
+  the floor and the start, never rises, and rounds up for the owner by less than one unit.
+  The fee comes on top of the owner's credit and is at most 25 basis points. No sequence
+  of calls exceeds that cap, and a rise takes effect at least 14 days after the manager's
+  latest `setFee`, which named that rate. The model assumes the scheduled timestamp
+  fits the contract's `uint64` field.
+* [Intent fill](SealPool/IntentFill.lean) (§4.3, §4.9). `Intent.filled` covers any number of
+  orders in one call. Every owner gets one note in the position they chose. `AllBought`
+  tracks deposits from the end of the solver callback, so each note's shares use the
+  owner's credit and the pool state just before that deposit. The adapter keeps exactly
+  the fees. ETH above the previously accrued fees covers every ETH credit, every ETH fee
+  and the solver's refund. Two orders that spend the same note cannot fill together.
+* [Conversion](SealPool/ConvertSettlement.lean) (§4.11). `Convert.converted`: everything the
+  shares redeem for is redeposited to the precommitment in the proof, in the same token's
+  other mode, except the relayer's fee. The adapter's pending ETH credit is unchanged.
+
+`AdapterExample.runs` has one run of each from a reachable state, with the free term hash
+and no hypotheses left. They are a trade with a relayer fee, a conversion from idle to
+Aave, and an ETH purchase halfway through an auction. The spend relation holds for every
+proof in them. After building, run `lake env lean evidence/AdapterAxioms.lean`.
+
+These results are about the model. They assume:
+
+* the compiled adapters behave like the model, which the Foundry suites test and Lean
+  does not prove;
+* tokens move exactly the amount asked. The intent adapter checks this for buy tokens;
+* while a solver's callback runs, any pool calls may happen but the intent adapter's
+  balances do not fall. All of its state-changing functions are non-reentrant;
+* a conversion does not name the adapter as its own relayer. If it did, the fee would be
+  redeposited for the owner too.
+
+The call adapter, route solver, deposit addresses, sponsored deposits and margin
+contracts have no theorems here.
+
 ## Circuit integrity and witness hiding
 
 `SealPool.OpeningBinding.openingCollision` reduces two distinct serialized leaves
@@ -671,8 +722,8 @@ It pins ArkLib and its dependencies in its Lake manifest.
   [DirectEffects](SealPool/DirectEffects.lean) accounts for the fresh
   nullifiers, the shares burned at each position and each payee's
   receipts, including ETH still owed after a failed push. This covers
-  the pool step shared by `transact` and `transactForAction`. It leaves
-  subsequent adapter actions outside the theorem.
+  the pool step shared by `transact` and `transactForAction`. [Adapters](#adapters)
+  covers what three of the adapters do with it.
 
   The theorem assumes a successful modeled step, a log of notes,
   the public checks and hash functions, and satisfying
@@ -1092,6 +1143,24 @@ It pins ArkLib and its dependencies in its Lake manifest.
   `ef_sqr_correct` proves correctness of the optimized square.
   `SealVerifierMul` parses both Yul procedures into 256-bit word operations
   and checks their bodies and field constants across six generated Solidity sources.
+* [FieldLinear](arklib/SealStark/FieldLinear.lean),
+  [FieldFrobenius](arklib/SealStark/FieldFrobenius.lean) and
+  [FieldInverse](arklib/SealStark/FieldInverse.lean) cover six more routines on packed
+  quintics in the shared `field.yul`: `ef_add`, `ef_sub`, `ef_mulb`,
+  `ef_frob`, `finv` and `ef_inv`. Each theorem takes field elements in canonical packed
+  form and shows that the result is the canonical packed form of the sum, difference,
+  scalar multiple, p-th power or inverse.
+  `ef_frob_correct` checks the eight Frobenius words by computing X^p with the
+  verified multiplication. `ef_inv_correct` holds for every nonzero element.
+  `zero_rejected` shows that for zero, `finv` receives 0, which the Yul rejects.
+
+  Straight-line routines are parsed from the Yul source. `finv` has a loop, so
+  `FieldInverse.loop` models it by hand, and the build fails if its Yul text differs
+  from the modeled control flow. `SealVerifierMul` also compares every routine, the
+  Frobenius words and the lane constants with all five generated contracts. These
+  results cover the routines, not their call sites: the batched inversions that use
+  `ef_inv` and the values loaded from memory are not covered. From `arklib/`, run
+  `lake env lean ../evidence/FieldInverseAxioms.lean`.
 * `SealStark.PowerTables.stored` checks the 3,584 big-endian u32 entries in the
   two direct verifiers' generated root-power tables against CompPoly's KoalaBear
   generators. `literal_query` proves that the parsed table reader and exponentiation

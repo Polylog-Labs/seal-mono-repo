@@ -49,7 +49,7 @@ pragma solidity 0.8.36;
 import {TransactPV} from "../verifiers/TransactPV.sol";
 import {IRootVerifier} from "../verifiers/IRootVerifier.sol";
 import {SealPool} from "../pool/SealPool.sol";
-import {NUM_QUERIES as ROOT16_QUERIES} from "../verifiers/generated/RootTransact16P100Constants.sol";
+import {NUM_QUERIES} from "../verifiers/generated/RootTransact16P100Constants.sol";
 
 interface IPathVerifier {
     function authenticate(bool fri, bytes calldata opening) external;
@@ -81,7 +81,7 @@ contract BatchSettlement {
     function authenticateCompact(bool fri, bytes calldata packet) external {
         uint256 columns = fri ? 8 : 24;
         uint256 rootBytes = fri ? 256 : 96;
-        if (packet.length < 3 + rootBytes + 3 * ROOT16_QUERIES || packet.length > MAX_PACKET_BYTES) {
+        if (packet.length < 3 + rootBytes + 3 * NUM_QUERIES || packet.length > MAX_PACKET_BYTES) {
             revert InvalidBatch();
         }
         uint256 mask = uint24(bytes3(packet[:3]));
@@ -96,9 +96,9 @@ contract BatchSettlement {
         uint256 columns,
         uint256 mask
     ) private pure returns (bytes memory opening) {
-        uint256 columnBytes = 32 * ROOT16_QUERIES;
+        uint256 columnBytes = 32 * NUM_QUERIES;
         // Expand each 24-bit query index to one word and each marked digest to a full column.
-        uint256 extraBytes = (32 - 3) * ROOT16_QUERIES;
+        uint256 extraBytes = (32 - 3) * NUM_QUERIES;
         for (uint256 bits = mask; bits != 0; bits &= bits - 1) {
             extraBytes += columnBytes - 32;
         }
@@ -110,7 +110,7 @@ contract BatchSettlement {
             calldatacopy(destination, source, rootBytes)
             destination := add(destination, rootBytes)
             source := add(source, rootBytes)
-            for { let query := 0 } lt(query, ROOT16_QUERIES) { query := add(query, 1) } {
+            for { let query := 0 } lt(query, NUM_QUERIES) { query := add(query, 1) } {
                 mstore(destination, shr(232, calldataload(source)))
                 destination := add(destination, 32)
                 source := add(source, 3)

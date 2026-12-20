@@ -81,6 +81,9 @@ import SealStark.RootDuplicateRows
 import SealStark.RootFoldBytes
 import SealStark.RootRowWrite
 import SealStark.RootButterfly
+import SealStark.FieldLinear
+import SealStark.FieldFrobenius
+import SealStark.FieldInverse
 import SealStark.KAbsorb
 import SealStark.BatchSettlementSoundness
 import SealStark.SettlementTree

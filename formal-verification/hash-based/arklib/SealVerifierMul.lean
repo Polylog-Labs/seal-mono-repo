@@ -3,9 +3,11 @@ module
 meta import SealPool.SplitRoot
 
 public import SealStark.YulWord
+public import SealStark.FieldConstants
 public import SealStark.OpeningLayout
 public import SealStark.TransactLayout
 public import SealStark.ConsolidateLayout
+meta import SealStark.FieldConstants
 meta import SealStark.OpeningLayout
 meta import SealStark.TransactLayout
 meta import SealStark.ConsolidateLayout
@@ -353,6 +355,18 @@ private meta def checkContract (env : Lean.Environment) (dir : System.FilePath) 
   unless key.contains prime && key.contains inverse && (if root then sol else key).contains offset &&
       sol.contains (imports ++ "\"./generated/" ++ constants ++ ".sol\";") do
     throw (IO.userError s!"{name} differs from the verified field parameters")
+  let hex (n : Nat) := String.ofList (Nat.toDigits 16 n)
+  let decl := if root then "uint256 constant " else "uint256 internal constant "
+  for i in List.finRange 8 do
+    let word := hex (FieldConstants.frobenius i)
+    let padded := "".pushn '0' (64 - word.length) ++ word
+    let coeff := (if i.val % 2 == 0 then "FROB_A" else "FROB_B") ++ toString (i.val / 2 + 1)
+    unless key.contains s!"{decl}{coeff} = 0x{padded};" do
+      throw (IO.userError s!"{name} differs from the verified Frobenius constant {coeff}")
+  for (lane, value) in [("EF_L1", 1), ("EF_K32", 2^32 - 2130706433), ("EF_PL", 2130706433)] do
+    let word := hex ((List.range 5).foldl (fun acc i => acc + value * 2^(51*i)) 0)
+    unless (if root then sol else key).contains s!"uint256 internal constant {lane} = 0x{word};" do
+      throw (IO.userError s!"{name} differs from the verified lane constant {lane}")
 
 
 /-- Immutable preprocessed input root of the 16-slot key. -/
@@ -507,9 +521,16 @@ run_cmd
   let field : String := include_str "../../../crates/seal-core/src/evm/templates/field.yul"
   let .ok mulProc := procedure env template "ef_mul" | throwError "invalid ef_mul template"
   let mut templates := [("ef_mul", mulProc)]
-  for op in ["ef_sqr", "bswapw", "bswap32", "rd32", "rd_ef", "check_canon"] do
+  for op in ["ef_sqr", "bswapw", "bswap32", "rd32", "rd_ef", "check_canon", "ef_red", "ef_add",
+      "ef_sub", "ef_mulb", "ef_frob", "ef_inv", "wide_red", "finv"] do
     let .ok proc := procedure env field op | throwError "invalid {op} template"
     templates := (op, proc) :: templates
+  -- FieldInverse.loop models this control flow.
+  let .ok finv := parseProc env ("function finv(x) -> y { if iszero(x) { fail(10) } y := 1 " ++
+      "let e := sub(P, 2) for { } e { } { if and(e, 1) { y := mulmod(y, x, P) } " ++
+      "x := mulmod(x, x, P) e := shr(1, e) } }") | throwError "invalid finv model"
+  unless (procedure env field "finv").toOption == some finv do
+    throwError "finv differs from the modeled loop"
   let some parent := (System.FilePath.mk (← Lean.getFileName)).parent
     | throwError "missing source directory"
   let dir := parent / "../../../seal-pool/packages/contracts/src/contracts/seal/verifiers"
@@ -526,7 +547,7 @@ run_cmd
         (if role == "Verifier" then some profile else none)
   let rootSource : String := include_str "../../../seal-pool/packages/contracts/src/contracts/seal/verifiers/RootVerifierTransact16P100.sol"
   let mut rootOps := templates
-  for op in ["rev32", "revmax", "wide_red", "fold2_raw", "fold2", "wr_le", "to_monty"] do
+  for op in ["rev32", "revmax", "fold2_raw", "fold2", "wr_le", "to_monty"] do
     let .ok proc := procedure env rootSource op | throwError "invalid settlement verifier routine {op}"
     rootOps := (op, proc) :: rootOps
   checkContract env dir rootOps "RootVerifierTransact16P100" "RootTransact16P100Constants" true

@@ -23,10 +23,16 @@ import SealPool.BatchEffects
 import SealPool.BatchStates
 import SealPool.Credits
 import SealPool.DirectEffects
+import SealPool.AdapterDelivery
+import SealPool.RfqSettlement
+import SealPool.ConvertSettlement
+import SealPool.IntentPricing
+import SealPool.IntentFill
 import SealPool.ConsolidateEffects
 import SealPool.BatchExpiry
 import SealPool.LiveNullifiers
 import SealPool.Example
+import SealPool.AdapterExample
 import SealPool.ConsolidateExample
 import SealPool.ExitExample
 import SealPool.LiveExample

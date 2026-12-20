@@ -1,0 +1,6 @@
+{
+  "exclude_dependencies": true,
+  "exclude_informational": true,
+  "exclude_optimization": true,
+  "filter_paths": "verifiers/(generated/|Poseidon1KB16|RootVerifier|(Transact|Consolidate)(Verifier|Constraints)P100T)"
+}

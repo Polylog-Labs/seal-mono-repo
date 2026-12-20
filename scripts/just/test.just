@@ -164,10 +164,10 @@ test-contracts-warnings *args: setup-contracts
 test-intents-fork *args:
     forge test --root seal-pool/packages/contracts --match-contract '^AdaptersForkTest$' "$@"
 
-# Run Slither over the contracts.
+# Run Slither and fail on high or medium findings missing from config/slither-reviewed.json.
 [group('contracts')]
 audit-contracts *args: setup-contracts
-    cd seal-pool/packages/contracts && uvx --from slither-analyzer==0.11.6 slither . "$@"
+    {{node}} scripts/tests/checks/check-slither.ts "$@"
 
 # Hash-based stack (crates/). Its recipes run cargo from crates/ to use crates/rust-toolchain.toml.
 
