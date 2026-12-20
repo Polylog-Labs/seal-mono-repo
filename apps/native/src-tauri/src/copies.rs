@@ -4,6 +4,7 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
 
 const KEPT_COPIES: usize = 30;
 const MAX_COPY_BYTES: usize = 16 << 20;
@@ -53,8 +54,13 @@ pub fn read(dir: &Path, name: &str) -> Result<Option<String>, String> {
     }
 }
 
-/// Newest first. File names break ties on filesystems with coarse timestamps.
+/// Newest first.
 pub fn list(dir: &Path) -> Result<Vec<String>, String> {
+    Ok(dated(dir)?.into_iter().map(|(_, name)| name).collect())
+}
+
+/// Newest first. File names break ties on filesystems with coarse timestamps.
+fn dated(dir: &Path) -> Result<Vec<(SystemTime, String)>, String> {
     let mut found = Vec::new();
     for entry in fs::read_dir(dir).map_err(message)? {
         let entry = entry.map_err(message)?;
@@ -71,7 +77,7 @@ pub fn list(dir: &Path) -> Result<Vec<String>, String> {
         }
     }
     found.sort_unstable_by(|a, b| b.cmp(a));
-    Ok(found.into_iter().map(|(_, name)| name).collect())
+    Ok(found)
 }
 
 pub fn write(dir: &Path, name: &str, text: &str) -> Result<(), String> {
@@ -90,6 +96,14 @@ pub fn write(dir: &Path, name: &str, text: &str) -> Result<(), String> {
         .tempfile_in(dir)
         .map_err(message)?;
     file.write_all(text.as_bytes()).map_err(message)?;
+    // File times order the copies, so they only increase: after a clock correction, a new copy is
+    // dated just past the newest one instead of before it.
+    if let Some((newest, _)) = dated(dir)?.first() {
+        let after = *newest + Duration::from_millis(1);
+        file.as_file()
+            .set_modified(after.max(SystemTime::now()))
+            .map_err(message)?;
+    }
     file.as_file().sync_all().map_err(message)?;
     // Even if a second process wrote this name in the meantime, never overwrite it.
     if let Err(error) = file.persist_noclobber(dir.join(name)) {
@@ -100,7 +114,7 @@ pub fn write(dir: &Path, name: &str, text: &str) -> Result<(), String> {
             return Err("The backup generation already contains different data.".into());
         }
     }
-    // Always preserve the generation just acknowledged, even after a clock rollback.
+    // Always preserve the generation just acknowledged, even a retry of an older one.
     for old in list(dir)?
         .into_iter()
         .filter(|other| {
@@ -206,6 +220,26 @@ mod tests {
         );
         forget(dir, None, true).unwrap();
         assert!(list(dir).unwrap().is_empty());
+    }
+
+    #[test]
+    fn orders_copies_saved_after_a_clock_correction_as_newest() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path();
+        // A full set from a clock one day ahead, one copy under an original short name.
+        for n in 0..KEPT_COPIES {
+            let id = if n == 0 { &FIRST[..8] } else { FIRST };
+            let file = fs::File::create(dir.join(name(id, n))).unwrap();
+            let ahead = Duration::from_secs(86_400 + (KEPT_COPIES - n) as u64);
+            file.set_modified(SystemTime::now() + ahead).unwrap();
+        }
+        // Names that sort downwards: the order comes from the writes.
+        let saved: Vec<_> = (100..110).rev().map(|n| name(FIRST, n)).collect();
+        for copy in &saved {
+            write(dir, copy, "data").unwrap();
+        }
+        let newest: Vec<_> = saved.into_iter().rev().collect();
+        assert_eq!(list(dir).unwrap()[..10], newest);
     }
 
     #[test]
