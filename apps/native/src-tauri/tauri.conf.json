@@ -37,7 +37,7 @@
       "icons/icon.png"
     ],
     "macOS": {
-      "bundleVersion": "1",
+      "bundleVersion": "2",
       "minimumSystemVersion": "13.0",
       "hardenedRuntime": true,
       "entitlements": "Entitlements.plist",
@@ -55,7 +55,7 @@
       }
     },
     "iOS": {
-      "bundleVersion": "3",
+      "bundleVersion": "4",
       "minimumSystemVersion": "17.0"
     }
   }
