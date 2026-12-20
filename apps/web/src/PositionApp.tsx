@@ -8143,7 +8143,11 @@ export function PositionApp({
         action={
           // Loading is not an action: a status, no button.
           <span className="welcome-syncing" role="status">
-            <span className="sync-dot" aria-hidden="true" />
+            <RefreshCw
+              size={15}
+              className="rate-refreshing"
+              aria-hidden="true"
+            />
             {t("Syncing balances…")}
           </span>
         }

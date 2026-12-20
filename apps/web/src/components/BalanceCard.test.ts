@@ -65,14 +65,14 @@ describe("an open account's sync", () => {
     );
   const badge = 'data-testid="balance-sync"';
 
-  it("puts a pulsing Syncing badge beside the balance, also while it loads", () => {
+  it("puts a Syncing badge with turning arrows beside the balance, also while it loads", () => {
     for (const html of [
       card({ sync: "syncing" }),
       card({ sync: "syncing", loading: true }),
     ]) {
       expect(html).toContain(badge);
       expect(html).toContain('class="balance-figure"');
-      expect(html).toContain('class="sync-dot"');
+      expect(html).toContain("rate-refreshing");
       expect(html).toContain("Syncing</span>");
       // The status line has no dot of its own meanwhile.
       expect(html).not.toContain("status-dot");
