@@ -7,7 +7,7 @@
   "scripts": {
     "tauri": "tauri",
     "build:ui": "node --experimental-strip-types ../../scripts/build/build-web.ts --target testnet --shell app",
-    "build:mac": "npm run build:ui && tauri build --bundles app --features smoke",
+    "build:mac": "npm run build:ui && APPLE_SIGNING_IDENTITY=- tauri build --bundles app --features smoke -- --locked",
     "smoke:mac": "SEAL_APP_SMOKE=1 target/release/bundle/macos/SEAL.app/Contents/MacOS/seal-app",
     "smoke:ios": "node --experimental-strip-types ../../scripts/tests/integration/smoke-ios.ts",
     "build:ios": "npm run build:ui && tauri ios build",
@@ -21,6 +21,9 @@
     "build:app-store:ios": "npm run build:release:ios && tauri ios build --ci --export-method app-store-connect -- --locked",
     "build:app-store:ios:sepolia": "npm run build:release:ios:sepolia && tauri ios build --ci --export-method app-store-connect -- --locked",
     "build:release:mac": "npm run build:release:ui && tauri build --bundles app --no-sign -- --locked && npm run check:apple -- --release target/release/bundle/macos/SEAL.app",
+    "build:release:mac:sepolia": "node --experimental-strip-types ../../scripts/build/build-web.ts --target testnet --shell app --app-distribution && npm run check:apple -- --release --sepolia && tauri build --bundles app --no-sign -- --locked && npm run check:apple -- --release --sepolia target/release/bundle/macos/SEAL.app",
+    "build:app-store:mac": "npm run build:release:mac && sh scripts/sign-mac.sh mainnet",
+    "build:app-store:mac:sepolia": "npm run build:release:mac:sepolia && sh scripts/sign-mac.sh sepolia",
     "dev:ios": "npm run build:ui && tauri ios dev --no-dev-server-wait"
   },
   "devDependencies": {

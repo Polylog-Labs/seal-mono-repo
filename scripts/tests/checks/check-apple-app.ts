@@ -71,17 +71,23 @@ function checkSignature(path: string, mac: boolean) {
     !rights["get-task-allow"] && !rights["com.apple.security.get-task-allow"],
     "Debug entitlement in release",
   );
+  // App Sandbox is required on the Mac App Store. Each other right is one the app uses.
   if (mac)
-    assert.equal(
-      rights["com.apple.security.device.camera"],
-      true,
-      "Missing camera entitlement",
-    );
+    for (const right of [
+      "app-sandbox",
+      "network.client",
+      "files.user-selected.read-write",
+      "device.camera",
+    ])
+      assert.equal(
+        rights["com.apple.security." + right],
+        true,
+        "Missing entitlement " + right,
+      );
 }
 
 async function bundle(path: string) {
   const mac = existsSync(join(path, "Contents/Info.plist"));
-  assert.ok(!mac || !values.sepolia, "The Sepolia release is for iOS");
   const contents = mac ? join(path, "Contents") : path;
   const resources = mac ? join(contents, "Resources") : path;
   const info = plist(join(contents, "Info.plist"));
