@@ -1,11 +1,14 @@
 import { expect, test } from "@playwright/test";
 
-test("app support links recovery, contact and privacy on a small phone", async ({
+test("app support links recovery, contact and legal pages on a small phone", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 568 });
-  await page.goto("/privacy");
-  await page.getByRole("link", { name: "App support" }).click();
+  for (const path of ["/privacy", "/tos"]) {
+    await page.goto(path);
+    await page.getByRole("link", { name: "App support" }).click();
+    await expect(page).toHaveURL(/\/support$/);
+  }
   await expect(
     page.getByRole("heading", { name: "SEAL app support" }),
   ).toBeVisible();
@@ -15,6 +18,19 @@ test("app support links recovery, contact and privacy on a small phone", async (
   await expect(
     page.getByRole("link", { name: "@sealpoolapp" }),
   ).toHaveAttribute("href", "https://x.com/sealpoolapp");
+  await expect(page.getByText("GitHub issues are public.")).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Open an issue on GitHub" }),
+  ).toHaveAttribute(
+    "href",
+    "https://github.com/Polylog-Labs/seal-mono-repo/issues/new",
+  );
+  await expect(
+    page.getByRole("link", { name: "security@sealpool.app" }),
+  ).toHaveAttribute("href", "mailto:security@sealpool.app");
+  await expect(
+    page.getByRole("link", { name: "disclosure policy" }),
+  ).toHaveAttribute("href", "/security-policy.txt");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     320,
   );
