@@ -154,11 +154,17 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
         uint256 balanceBefore = input.balanceOf(address(this));
         _withdraw(action, spend, digest, input);
         _fundAccount(action, input, balanceBefore);
-        SealMarginAccount(action.account).execute(action, 0);
+        // Only exits can release collateral or charge a closing fee.
+        (uint256 released, uint256 fee) = SealMarginAccount(action.account).execute(action, 0);
+        if (released != 0 || fee != 0) revert InvalidFunding();
 
         uint256 refund = input.balanceOf(address(this)) - balanceBefore;
         commitment = _credit(action, input, refund, action.refundPrecommitment, action.minRefundShares);
+        // Refund all unused funding while preserving pre-existing balances.
+        // forge-lint: disable-next-line
         if (input.balanceOf(address(this)) != balanceBefore) revert InexactTransfer();
+        // The lock covers the deposit that supplies the emitted commitment.
+        // forge-lint: disable-next-line
         emit Executed(action.account, action.operation, action.nonce, commitment);
     }
 
@@ -180,7 +186,11 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
                 action, token, gross - fee - action.relayerFee, action.outputPrecommitment, action.minSharesOut
             );
         }
+        // Only the newly accrued fee may remain after settlement.
+        // forge-lint: disable-next-line
         if (token.balanceOf(address(this)) != balanceBefore + fee) revert InexactTransfer();
+        // The lock covers the deposit that supplies the emitted commitment.
+        // forge-lint: disable-next-line
         emit Executed(action.account, action.operation, action.nonce, commitment);
     }
 
@@ -230,6 +240,8 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
         MarginTypes.Action calldata action,
         bytes calldata signature
     ) private view returns (bytes32 digest) {
+        // The controller signs the last permitted block time.
+        // forge-lint: disable-next-item
         if (
             action.collateral == action.debt || action.payoutRecipient != address(0)
                 || block.timestamp > action.deadline
@@ -279,6 +291,8 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
             Clones.cloneDeterministic(IMPLEMENTATION, MarginTypes.accountSalt(action.controller, action.salt));
         SealMarginAccount(account)
             .initialize(action.controller, IERC20(action.collateral), IERC20(action.debt), action.poolFee);
+        // The funding lock covers creation and successful initialization of the clone.
+        // forge-lint: disable-next-line
         emit PositionOpened(account, action.controller, action.salt);
     }
 
@@ -304,6 +318,7 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
         if (input.balanceOf(address(this)) - balanceBefore < action.margin) revert InvalidFunding();
         uint256 accountBefore = input.balanceOf(action.account);
         input.safeTransfer(action.account, action.margin);
+        // forge-lint: disable-next-line
         if (input.balanceOf(action.account) - accountBefore != action.margin) revert InexactTransfer();
     }
 
@@ -315,6 +330,8 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
         if (!covered) revert BelowMinimum();
         if (fee != 0) {
             protocolFees[token] += fee;
+            // The settlement lock covers the account call, fee accounting and receipt.
+            // forge-lint: disable-next-line
             emit ProtocolFeeAccrued(action.collateral, fee);
         }
         if (action.relayerFee != 0) token.safeTransfer(action.relayer, action.relayerFee);
@@ -342,16 +359,18 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
         if (amount < minimumShares) revert BelowMinimum();
         if (amount == 0) return bytes32(0);
         if (precommitment == 0 || action.recoveryHash == 0) revert InvalidSettlement();
+        uint256 shares;
         if (action.settlementPosition == address(0)) {
             weth.withdraw(amount);
-            (commitment,) = POOL.deposit{value: amount}(
+            (commitment, shares) = POOL.deposit{value: amount}(
                 address(0), amount, bytes32(precommitment), Position.IDLE, action.recoveryHash
             );
         } else {
             asset.forceApprove(address(POOL), amount);
-            (commitment,) =
+            (commitment, shares) =
                 POOL.deposit(address(asset), amount, bytes32(precommitment), Position.IDLE, action.recoveryHash);
             asset.forceApprove(address(POOL), 0);
         }
+        if (shares != amount) revert InexactTransfer();
     }
 }

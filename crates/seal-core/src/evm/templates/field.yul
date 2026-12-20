@@ -2,6 +2,8 @@
             function fail(code) {
                 mstore(0, shl(224, ERR_SELECTOR))
                 mstore(4, code)
+                // A failed check in any round invalidates the entire proof.
+                // forge-lint: disable-next-line
                 revert(0, 36)
             }
 

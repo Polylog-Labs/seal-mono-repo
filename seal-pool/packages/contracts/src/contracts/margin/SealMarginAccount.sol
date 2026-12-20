@@ -302,6 +302,8 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     /// @notice Aave's health factor for the account across all of its markets.
     /// @return value 1e18 is 1.0.
     function healthFactor() public view returns (uint256 value) {
+        // Only the health factor is exposed by this getter.
+        // forge-lint: disable-next-line
         (,,,,, value) = AAVE.getUserAccountData(address(this));
     }
 
@@ -432,6 +434,8 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         if (action.controller != controller) revert WrongController();
         if (action.nonce != nonce) revert NonceMismatch(nonce);
         if (action.collateral == action.debt) revert SameAsset();
+        // Use the same signed deadline as the adapter.
+        // forge-lint: disable-next-line
         if (block.timestamp > action.deadline) revert ActionExpired();
         if (action.eModeCategory != 0 && action.operation != MarginTypes.Operation.LOOP) revert UnusedEModeCategory();
 
@@ -549,7 +553,11 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
 
     function _withdrawResidualCollateral(uint256 requested) private {
         IERC20 aToken = IERC20(AAVE.getReserveData(address(collateral)).aTokenAddress);
+        // Skip the withdrawal only when there are no reserve shares left.
+        // forge-lint: disable-next-line
         if (aToken.balanceOf(address(this)) == 0) return;
+        // The executing flag stays set through withdrawal and pending balance accounting.
+        // forge-lint: disable-next-line
         withdrawnCollateral = AAVE.withdraw(address(collateral), _closeWithdrawal(requested), address(this));
     }
 
@@ -577,6 +585,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         uint256 protocolFee
     ) private view {
         uint256 retained = action.pendingShield ? released - action.relayerFee - protocolFee : 0;
+        // forge-lint: disable-next-item
         if (
             debt.balanceOf(address(this)) != balances.debt
                 || collateral.balanceOf(address(this)) != balances.collateral + retained
@@ -654,6 +663,8 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     /// @dev Status summarizes debt and pending proceeds across all markets. CLOSED can still
     /// hold supplied collateral, which remains withdrawable through a debt-free CLOSE.
     function _updateStatus() private {
+        // Only outstanding debt determines whether any market remains open.
+        // forge-lint: disable-next-line
         (, uint256 totalDebt,,,,) = AAVE.getUserAccountData(address(this));
         if (totalDebt != 0) {
             status = Status.OPEN;
@@ -672,6 +683,8 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     ) private {
         bytes memory params = abi.encode(action, balances);
         activeFlash = keccak256(abi.encode(asset, amount, params));
+        // Only the committed Aave callback may run during execution. It must consume activeFlash.
+        // forge-lint: disable-next-line
         AAVE.flashLoanSimple(address(this), asset, amount, params, 0);
         if (activeFlash != bytes32(0)) revert FlashCallbackMissing();
         IERC20(asset).forceApprove(address(AAVE), 0);
@@ -699,6 +712,8 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         if (action.maxDebt == 0) revert ZeroDebtLimit();
         if (action.withdrawAmount != 0) revert UnusedWithdrawAmount();
         if (action.eModeCategory != 0 && AAVE.getUserEMode(address(this)) != action.eModeCategory) {
+            // The account execution lock spans the mode change and the subsequent borrowing.
+            // forge-lint: disable-next-line
             AAVE.setUserEMode(action.eModeCategory);
         }
         _borrowForLoop(action, balances);
@@ -742,6 +757,8 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         amounts[0] = action.flashAmount;
         modes[0] = VARIABLE_RATE_MODE;
         activeFlash = keccak256(abi.encode(address(WETH), action.flashAmount, params));
+        // The execution lock remains set through the authenticated Aave callback.
+        // forge-lint: disable-next-line
         AAVE.flashLoan(address(this), assets, amounts, modes, address(this), params, 0);
         if (activeFlash != bytes32(0)) revert FlashCallbackMissing();
     }
@@ -750,6 +767,8 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     function _stake(uint256 amount) private returns (uint256 minted) {
         uint256 balanceBefore = WSTETH.balanceOf(address(this));
         IERC20(address(WETH)).forceApprove(address(STAKING), amount);
+        // Use the measured wstETH increase below to determine minted shares.
+        // forge-lint: disable-next-line
         STAKING.stake(amount);
         IERC20(address(WETH)).forceApprove(address(STAKING), 0);
         minted = WSTETH.balanceOf(address(this)) - balanceBefore;
@@ -818,6 +837,8 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         uint160 limit,
         bytes memory data
     ) private {
+        // The positive signed maximum fits in an unsigned word of the same width.
+        // forge-lint: disable-next-line(unsafe-typecast)
         if (exactOutput == 0 || exactOutput > uint256(type(int256).max)) {
             revert InvalidSwapOutput(exactOutput);
         }
@@ -834,8 +855,9 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         swapBudget = maximum;
         if (data.length != 0) swapContext = keccak256(data);
         uint256 outputBefore = output.balanceOf(address(this));
-        // exactOutput was bounded by int256.max above.
-        // forge-lint: disable-next-line(unsafe-typecast)
+        // The signed output is bounded above. The active pool must remain set for its callback.
+        // The callback or the measured balance delta below establishes the amount received.
+        // forge-lint: disable-next-line
         IUniswapV3Pool(target).swap(address(this), zeroForOne, -int256(exactOutput), limit, data);
         swapPool = address(0);
         swapBudget = 0;

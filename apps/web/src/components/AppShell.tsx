@@ -17,6 +17,7 @@ import { PullToRefresh } from "./PullToRefresh";
 import { SignupWave } from "./SignupWave";
 import { ToolbarActions } from "./ToolbarActions";
 import type { Page } from "./navigation";
+import { useBottomBounce } from "./use-bottom-bounce";
 import { useMacMenu } from "./use-mac-menu";
 import {
   useShellNavigation,
@@ -102,6 +103,7 @@ export function AppShell({
     depositAction,
   });
   const { destination, navigating, items, navigate } = nav;
+  useBottomBounce(!accountScreen && !held);
   useMacMenu({
     mac,
     nav,

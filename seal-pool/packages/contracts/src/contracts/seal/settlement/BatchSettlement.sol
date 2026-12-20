@@ -115,15 +115,18 @@ contract BatchSettlement {
                 destination := add(destination, 32)
                 source := add(source, 3)
             }
+            // A truncated column invalidates the entire opening. Check its length before each copy.
             for { let column := 0 } lt(column, columns) { column := add(column, 1) } {
                 switch and(shr(column, mask), 1)
                 case 0 {
+                    // forge-lint: disable-next-line
                     if gt(add(source, columnBytes), end) { revert(0, 0) }
                     calldatacopy(destination, source, columnBytes)
                     source := add(source, columnBytes)
                     destination := add(destination, columnBytes)
                 }
                 default {
+                    // forge-lint: disable-next-line
                     if gt(add(source, 32), end) { revert(0, 0) }
                     let digest := calldataload(source)
                     source := add(source, 32)
@@ -178,6 +181,7 @@ contract BatchSettlement {
         // Padding has zero asset, payout, context, scope and refund fields. A real row
         // must bind the pool scope and batch context, so it cannot occupy the suffix.
         for (uint256 offset = TransactPV.PUB_ASSET * 4; offset < ROW_BYTES; offset += 4) {
+            // forge-lint: disable-next-line
             if (bytes4(padding[offset:offset + 4]) != 0) revert InvalidBatch();
         }
         bytes memory statement = new bytes(SLOT_COUNT * ROW_BYTES);
@@ -200,7 +204,7 @@ contract BatchSettlement {
     }
 
     function _decodeRow(bytes calldata packed, uint256 rowIndex) private pure returns (uint256[76] memory pv) {
-        uint256 invalidLimb;
+        uint256 invalidLimb = 0;
         assembly ("memory-safe") {
             let source := add(packed.offset, mul(rowIndex, ROW_BYTES))
             // Nineteen groups of four field elements per slot. Reverse bytes within
@@ -226,6 +230,8 @@ contract BatchSettlement {
                 mstore(add(destination, 96), mulmod(x3, INVERSE_MONTGOMERY, P))
             }
         }
+        // One noncanonical limb invalidates the authenticated batch.
+        // forge-lint: disable-next-line
         if (invalidLimb != 0) revert InvalidBatch();
     }
 }

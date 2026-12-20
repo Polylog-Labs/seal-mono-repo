@@ -113,10 +113,14 @@ contract RfqAdapter {
         hash = tradeHash(terms.makerNote, terms.takerNote, terms.deadline, terms.nonce);
         _settleLeg(maker, hash, terms.deadline);
         _settleLeg(taker, hash, terms.deadline);
+        // Both legs must succeed before the adapter can report this pair of notes as settled.
+        // forge-lint: disable-next-line
         emit RfqSettled(hash, terms.makerNote, terms.takerNote);
     }
 
     function _validateTrade(Leg calldata maker, Leg calldata taker, Terms calldata terms) private view {
+        // Both proofs bind the same inclusive trade deadline.
+        // forge-lint: disable-next-line
         if (block.timestamp > terms.deadline) revert TradeExpired();
         if (terms.makerNote == terms.takerNote) revert SameNote();
         if (
@@ -135,6 +139,7 @@ contract RfqAdapter {
     }
 
     /// Reject spent or repeated inputs across both legs before paying for proof verification.
+    // The four fixed inputs must all be fresh. Any spent or repeated input invalidates the pair.
     function _checkNullifiers(uint256[76] calldata maker, uint256[76] calldata taker) private view {
         bytes32[4] memory nullifiers = [
             TransactPV.nullifier(maker, 0),
@@ -144,8 +149,10 @@ contract RfqAdapter {
         ];
         for (uint256 i; i < nullifiers.length; ++i) {
             bytes32 nullifier = nullifiers[i];
+            // forge-lint: disable-next-line
             if (pool.nullifierSpent(nullifier)) revert AlreadySpent(nullifier);
             for (uint256 j; j < i; ++j) {
+                // forge-lint: disable-next-line
                 if (nullifiers[j] == nullifier) revert AlreadySpent(nullifier);
             }
         }

@@ -376,7 +376,7 @@ function pullGesture(card: Locator) {
     }, steps);
 }
 
-test("the Overview bottom edge yields slightly and respects Reduce Motion @phone", async ({
+test("every page stretches past its bottom edge and respects Reduce Motion @phone", async ({
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -393,15 +393,36 @@ test("the Overview bottom edge yields slightly and respects Reduce Motion @phone
     .poll(() => page.evaluate(() => window.scrollY))
     .toBeGreaterThan(0);
   const drag = pullGesture(main);
-  await drag("start", -100);
-  const shift = await main.evaluate((el) =>
-    parseFloat(el.style.translate.split(" ")[1]),
-  );
-  expect(shift).toBeLessThan(-3);
-  expect(shift).toBeGreaterThan(-15);
-  await drag("end");
-  await expect(main).toHaveCSS("translate", "none");
-  await expect(page.locator("html")).not.toHaveAttribute("data-pull");
+  const stretches = async () => {
+    await page.evaluate(() =>
+      window.scrollTo(0, document.documentElement.scrollHeight),
+    );
+    const state = () =>
+      main.evaluate((el) => ({
+        top: el.getBoundingClientRect().top,
+        scroll: window.scrollY,
+      }));
+    const before = await state();
+    await drag("start", -100);
+    const after = await state();
+    await drag(-200);
+    const further = await state();
+    // It follows at about half the finger's speed, then resists more. The scroll stays put.
+    expect(before.top - after.top).toBeGreaterThan(35);
+    expect(before.top - after.top).toBeLessThan(60);
+    expect(after.top - further.top).toBeGreaterThan(20);
+    expect(after.top - further.top).toBeLessThan(before.top - after.top);
+    expect(further.scroll).toBe(before.scroll);
+    await drag("end");
+    await expect(main).toHaveCSS("translate", "none");
+    await expect(page.locator("html")).not.toHaveAttribute("data-pull");
+  };
+  await stretches();
+  for (const name of ["Activity", "Transfers", "Settings"]) {
+    await navigateMobile(page, name);
+    await expect(main).toHaveAttribute("aria-busy", "false");
+    await stretches();
+  }
   await page.emulateMedia({ reducedMotion: "reduce" });
   await drag("start", -100);
   await expect(main).toHaveCSS("translate", "none");

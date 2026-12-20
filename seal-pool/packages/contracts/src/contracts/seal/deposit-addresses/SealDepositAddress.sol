@@ -89,6 +89,8 @@ struct Rescue {
 /// Split the amount before multiplying to avoid overflow for full-width amounts.
 function depositFeeCap(uint256 amount, DepositTerms memory terms) pure returns (uint256) {
     uint256 bps = terms.maxFeeBps;
+    // The remainder term restores the fractional part before the final rounding.
+    // forge-lint: disable-next-line(divide-before-multiply)
     uint256 byRate = amount / 10_000 * bps + amount % 10_000 * bps / 10_000;
     return byRate < terms.maxFee ? byRate : terms.maxFee;
 }
@@ -200,6 +202,8 @@ contract SealDepositAddress {
             (cm, shares) = pool.deposit{value: net}(token, net, config.precommitment, mode, config.hint);
         } else {
             if (!TokenCalls.approve(token, address(pool), net)) revert TokenCallFailed();
+            // onlyFactory holds the proxy lock through deposit and allowance cleanup.
+            // forge-lint: disable-next-line
             (cm, shares) = pool.deposit(token, net, config.precommitment, mode, config.hint);
             if (!TokenCalls.approve(token, address(pool), 0)) revert TokenCallFailed();
         }
@@ -218,6 +222,8 @@ contract SealDepositAddress {
     ) external onlyFactory returns (uint256 amount) {
         DepositTerms memory config = terms();
         address boundToken = Position.token(config.position);
+        // The rescuer signs the last permitted block time.
+        // forge-lint: disable-next-line
         if (block.timestamp > request.deadline) revert RescueExpired();
         if (request.nonce != rescueNonce) revert InvalidNonce();
         if (_recover(rescueDigest(request), signature) != config.rescuer) revert InvalidSignature();

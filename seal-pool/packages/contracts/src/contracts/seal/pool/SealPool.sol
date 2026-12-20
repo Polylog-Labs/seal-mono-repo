@@ -253,9 +253,13 @@ contract SealPool {
     /// @param poolManager_ Nonzero manager address (SPEC §4.9).
     constructor(
         ITransactVerifier verifier_,
+        // The empty-subtree self-test below rejects a missing or incorrect hasher.
+        // forge-lint: disable-next-line
         address hasher_,
         IAaveV3 aavePool_,
         IWETH weth_,
+        // Zero disables batches. A configured verifier must have code.
+        // forge-lint: disable-next-line
         address rootVerifier_,
         IConsolidateVerifier consolidateVerifier_,
         address poolManager_
@@ -306,12 +310,18 @@ contract SealPool {
         emit PositionRegistered(id, token, mode);
     }
 
-    /// Bound the cost of probing an untrusted token for its Aave pool.
+    /// Only a single ABI address is a valid POOL() response. Bound both the call and the copy.
     function _isAToken(address token) private view returns (bool) {
         if (address(aavePool) == address(0)) return false;
-        (bool success, bytes memory result) =
-            token.staticcall{gas: ATOKEN_PROBE_GAS}(abi.encodeCall(IAaveAToken.POOL, ()));
-        return success && result.length == 32 && abi.decode(result, (address)) == address(aavePool);
+        bytes4 selector = IAaveAToken.POOL.selector;
+        bytes memory result = new bytes(32);
+        bool valid;
+        assembly ("memory-safe") {
+            mstore(0, selector)
+            valid := staticcall(ATOKEN_PROBE_GAS, token, 0, 4, add(result, 32), 32)
+            valid := and(valid, eq(returndatasize(), 32))
+        }
+        return valid && abi.decode(result, (address)) == address(aavePool);
     }
 
     /// @notice Encode an enabled mode and token. Registration is checked separately.
@@ -357,6 +367,8 @@ contract SealPool {
         totalShares[id] += shares;
         cm = _noteCommitment(id, shares, pre);
         uint256 index = _insert(cm);
+        // The deposit lock covers minting and the event records the final leaf index.
+        // forge-lint: disable-next-line
         emit Deposit(id, cm, index, amount, shares, hint);
     }
 
@@ -386,7 +398,10 @@ contract SealPool {
         }
         // Limit Aave's allowance to this supply. Idle balances must remain intact.
         if (!TokenCalls.approve(reserve, address(aavePool), amount)) revert TokenCallFailed();
+        // The deposit lock spans supply, balance verification and share issuance.
+        // forge-lint: disable-next-line
         aavePool.supply(reserve, amount, address(this), 0);
+        // forge-lint: disable-next-line
         if (IERC20Min(reserve).balanceOf(address(this)) != idleBefore) revert InexactTransfer();
     }
 
@@ -405,6 +420,8 @@ contract SealPool {
     function _pullExact(address token, uint256 amount) private returns (uint256 balanceBefore) {
         balanceBefore = IERC20Min(token).balanceOf(address(this));
         if (!TokenCalls.transferFrom(token, msg.sender, address(this), amount)) revert TokenCallFailed();
+        // Issue shares only for the exact amount received.
+        // forge-lint: disable-next-line
         if (IERC20Min(token).balanceOf(address(this)) - balanceBefore != amount) revert InexactTransfer();
     }
 
@@ -418,6 +435,8 @@ contract SealPool {
     /// Merge completed subtrees and store the first unmatched left child in the frontier.
     function _insert(bytes32 leaf) private returns (uint256 index) {
         index = nextIndex;
+        // An insertion cannot be skipped once its spend has been recorded.
+        // forge-lint: disable-next-line
         if (index >= 2 ** TREE_DEPTH - 1) revert TreeFull();
         bytes32 node = leaf;
         uint256 size = index + 1;
@@ -513,6 +532,8 @@ contract SealPool {
     }
 
     function _validateTransactContext(uint256[76] calldata values, TransactPV.Ctx memory context) private {
+        // The proof binds the last permitted block time.
+        // forge-lint: disable-next-line
         if (block.timestamp > context.expiry) revert Expired();
         TransactPV.checkCanonical(values);
         if (!TransactPV.ctxMatches(values, address(this), context)) revert ContextMismatch();
@@ -520,6 +541,8 @@ contract SealPool {
 
         bytes32 root = TransactPV.root(values);
         _requireKnownOrCurrentRoot(root);
+        // The refund delay starts at the on-chain root timestamp.
+        // forge-lint: disable-next-line
         if (TransactPV.refund(values) && rootTime[root] + REFUND_DELAY > block.timestamp) revert RefundTooEarly();
     }
 
@@ -548,8 +571,11 @@ contract SealPool {
         return nullifierSpent[spend.firstNullifier] || nullifierSpent[spend.secondNullifier];
     }
 
+    // A private row carrying a public asset or fee invalidates the batch.
     function _validatePrivateOutput(uint256 id, uint256 fee) private pure {
+        // forge-lint: disable-next-line
         if (id != 0) revert PublicAssetWithoutOutput();
+        // forge-lint: disable-next-line
         if (fee != 0) revert FeeTooHigh();
     }
 
@@ -564,6 +590,8 @@ contract SealPool {
         _insert(change);
         bytes32 feeNote = TransactPV.commitment(values, 2);
         _insert(feeNote);
+        // The pool lock spans nullifier consumption, insertion and the resulting leaf indices.
+        // forge-lint: disable-next-line
         emit Transact(spend.firstNullifier, spend.secondNullifier, payment, change, feeNote, firstIndex, memoHash, hint);
     }
 
@@ -596,6 +624,8 @@ contract SealPool {
         bytes32 hint,
         uint256 expiry
     ) private {
+        // The consolidation proof binds this inclusive deadline.
+        // forge-lint: disable-next-line
         if (block.timestamp > expiry) revert Expired();
         ConsolidatePV.checkCanonical(values);
         if (!ConsolidatePV.ctxMatches(values, address(this), relayer, memoHash, hint, expiry)) {
@@ -611,6 +641,7 @@ contract SealPool {
         for (uint256 i; i < ConsolidatePV.N_IN; ++i) {
             bytes32 nullifier = ConsolidatePV.nullifier(values, i);
             nullifiers[i] = nullifier;
+            // forge-lint: disable-next-line
             if (nullifierSpent[nullifier]) revert AlreadySpent();
             nullifierSpent[nullifier] = true;
         }
@@ -636,13 +667,18 @@ contract SealPool {
             BatchSlot calldata slot = slots[index];
             Spend memory spend = _validateBatchSlot(row, slot, index, batch);
             uint256 reason = _settleBatchSlot(row, slot, spend, batch);
+            // Report each result in statement order under the settlement lock.
+            // forge-lint: disable-next-line
             if (reason != 0) emit BatchSlotSkipped(index, reason);
         }
         _batchPay(batch.feeToken, batch.feeRecipient, batch.feeDue);
+        // The settlement lock stays held through the last fee payment and this summary.
+        // forge-lint: disable-next-line
         emit BatchSubmitted(digest, batch.settled, count - batch.settled);
     }
 
     /// Validate the proof binding and payout terms before considering any skip reason.
+    // Malformed rows invalidate the statement. Only the state conflicts below are skippable.
     function _validateBatchSlot(
         uint256[76] calldata values,
         BatchSlot calldata slot,
@@ -654,30 +690,37 @@ contract SealPool {
         TransactPV.Ctx memory context =
             TransactPV.Ctx(slot.recipient, relayer, fee, BATCH_TAG, slot.memoHash, slot.hint, slot.expiry);
         if (!TransactPV.ctxMatches(values, address(this), context) || !TransactPV.scopeMatches(values, address(this))) {
+            // forge-lint: disable-next-line
             revert BatchContextMismatch(index);
         }
 
         (spend.firstNullifier, spend.secondNullifier) = _readNullifiers(values);
+        // forge-lint: disable-next-line
         if (spend.firstNullifier == spend.secondNullifier) revert BatchDuplicateNullifier(index);
         spend.shares = TransactPV.publicOut(values);
         spend.positionId = TransactPV.positionId(values);
 
         // Batches require a named relayer for fees. Only idle payouts can omit a recipient for a fee-only row.
+        // forge-lint: disable-next-line
         if (fee != 0 && relayer == address(0)) revert ZeroRecipient();
         if (spend.shares == 0) {
             _validatePrivateOutput(spend.positionId, fee);
         } else if (Position.mode(spend.positionId) == MODE_IDLE) {
             _validatePayout(spend.shares, fee, slot.recipient);
         } else if (Position.mode(spend.positionId) == MODE_AAVE && address(aavePool) != address(0)) {
+            // forge-lint: disable-next-line
             if (slot.recipient == address(0)) revert ZeroRecipient();
             // Count even skipped rows. The bound applies to the submitted statement.
+            // forge-lint: disable-next-line
             if (++batch.aavePayouts > BATCH_MAX_AAVE_PAYOUTS) revert TooManyAavePayouts();
         } else {
+            // forge-lint: disable-next-line
             revert BadMode();
         }
     }
 
     /// Batches never commit a root. The first matching reason determines the skip event.
+    // Use the same expiry and seven-day refund boundaries as an individual spend.
     function _batchSkipReason(
         uint256[76] calldata values,
         uint256 expiry,
@@ -685,8 +728,10 @@ contract SealPool {
     ) private view returns (uint256) {
         uint256 committedAt = rootTime[TransactPV.root(values)];
         if (committedAt == 0) return SKIP_UNKNOWN_ROOT;
+        // forge-lint: disable-next-line
         if (block.timestamp > expiry) return SKIP_EXPIRED;
         if (_alreadySpent(spend)) return SKIP_SPENT;
+        // forge-lint: disable-next-line
         if (TransactPV.refund(values) && committedAt + REFUND_DELAY > block.timestamp) return SKIP_REFUND_EARLY;
         return 0;
     }
@@ -701,7 +746,7 @@ contract SealPool {
         if (reason != 0) return reason;
 
         // Redeem before recording the spend so a failed Aave row leaves both inputs usable.
-        uint256 assets;
+        uint256 assets = 0;
         if (spend.shares != 0) {
             bool redeemed;
             (redeemed, assets) = _batchRedeem(spend.positionId, spend.shares, slot);
@@ -720,6 +765,8 @@ contract SealPool {
         BatchState memory batch
     ) private {
         address token = Position.token(spend.positionId);
+        // The amount depends on the completed redemption under the settlement lock.
+        // forge-lint: disable-next-line
         emit Payout(spend.positionId, spend.shares, assets, slot.recipient, slot.relayer, slot.fee);
         // ERC-20 reserve withdrawals already delivered both legs within the isolated call.
         if (token != address(0) && Position.mode(spend.positionId) == MODE_AAVE) return;
@@ -743,6 +790,8 @@ contract SealPool {
         uint256 supply = _checkedSupply(id, shares);
         uint256 assets = shares;
         if (Position.mode(id) == MODE_AAVE) {
+            // Only this locked pool may perform the bounded self-call. Burn shares only after both legs succeed.
+            // forge-lint: disable-next-line
             try this.redeemBatchAave(id, shares, slot) returns (uint256 paid) {
                 assets = paid;
             } catch {
@@ -779,6 +828,8 @@ contract SealPool {
             case 32 { success := and(success, eq(mload(0), 1)) }
             default { success := 0 }
         }
+        // A failed token payout must roll back the whole batch, including its spends.
+        // forge-lint: disable-next-line
         if (!success) revert TokenCallFailed();
     }
 
@@ -786,11 +837,16 @@ contract SealPool {
 
     function _checkedSupply(uint256 id, uint256 shares) private view returns (uint256 supply) {
         supply = totalShares[id];
+        // Burning more shares than exist must abort the settlement.
+        // forge-lint: disable-next-line
         if (shares > supply) revert SharesExceedSupply();
     }
 
+    // Invalid payout terms invalidate the row before any spend is recorded.
     function _validatePayout(uint256 assets, uint256 fee, address recipient) private pure {
+        // forge-lint: disable-next-line
         if (fee > assets) revert FeeTooHigh();
+        // forge-lint: disable-next-line
         if (assets > fee && recipient == address(0)) revert ZeroRecipient();
     }
 
@@ -809,6 +865,8 @@ contract SealPool {
             revert BadMode();
         }
         totalShares[id] = supply - shares;
+        // The lock remains held while recording the actual redemption and delivering the payout.
+        // forge-lint: disable-next-line
         emit Payout(id, shares, assets, recipient, relayer, fee);
         if (token == address(0)) {
             _payEth(recipient, assets - fee);
@@ -834,6 +892,8 @@ contract SealPool {
     /// Check the actual beneficiary of each leg, including the pool for the WETH unwrap.
     function _withdrawExact(address reserve, address payee, uint256 amount) private {
         uint256 balanceBefore = IERC20Min(reserve).balanceOf(payee);
+        // The pool lock covers the withdrawal and both beneficiary balance reads.
+        // forge-lint: disable-next-line
         uint256 withdrawn = aavePool.withdraw(reserve, amount, payee);
         uint256 balanceAfter = IERC20Min(reserve).balanceOf(payee);
         if (withdrawn != amount || balanceAfter < balanceBefore || balanceAfter - balanceBefore != amount) {
@@ -863,6 +923,8 @@ contract SealPool {
         _validatePayout(assets, fee, recipient);
         if (token == address(0)) {
             _withdrawExact(address(weth), address(this), assets);
+            // The locked pool accepts the unwrap only from its configured WETH.
+            // forge-lint: disable-next-line
             weth.withdraw(assets);
         } else if (recipient == relayer) {
             _payFromReserve(token, recipient, assets);
@@ -883,12 +945,16 @@ contract SealPool {
     /// Individual ETH payouts forward available gas. A rejection defers payment without undoing the spend.
     function _payEth(address payee, uint256 amount) private {
         if (amount == 0) return;
+        // The spend binds the payee and fee. Shares are burned and the lock remains held during delivery.
+        // forge-lint: disable-next-line
         (bool success,) = payee.call{value: amount}("");
         if (!success) _deferPayout(payee, amount);
     }
 
     function _deferPayout(address payee, uint256 amount) private {
         pending[payee] += amount;
+        // The pending credit exists only after a failed send, still under the pool lock.
+        // forge-lint: disable-next-line
         emit PayoutDeferred(payee, amount);
     }
 
@@ -907,8 +973,12 @@ contract SealPool {
         uint256 amount = pending[msg.sender];
         if (amount == 0) revert NothingToClaim();
         pending[msg.sender] = 0;
+        // The credit is cleared before the call and the lock stays held until the claim completes.
+        // forge-lint: disable-next-line
         (bool success,) = msg.sender.call{value: amount}("");
         if (!success) revert TransferFailed();
+        // Record only successful payments, before releasing the claim lock.
+        // forge-lint: disable-next-line
         emit Claimed(msg.sender, amount);
     }
 
@@ -1032,6 +1102,8 @@ contract SealPool {
             let success := staticcall(gas(), poseidon, input, 64, input, 32)
             if iszero(and(success, eq(returndatasize(), 32))) {
                 mstore(0, failure)
+                // A failed compression cannot yield a partial tree root.
+                // forge-lint: disable-next-line
                 revert(0, 4)
             }
             digest := mload(input)

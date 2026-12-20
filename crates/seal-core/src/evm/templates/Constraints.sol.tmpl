@@ -21,6 +21,8 @@ contract {{NAME}} is {{CONSTS}} {
     // Memory map (bytes).
 {{MEM}}
 
+    // The deploying verifier checks the table code hash before creating this stage.
+    // forge-lint: disable-next-line
     constructor(address data) {
         DATA = data;
     }

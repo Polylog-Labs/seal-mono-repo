@@ -138,6 +138,27 @@ contract MarginExtensionForkTest is Test {
         assertEq(adapter.controllerRevision(controller), 3);
     }
 
+    function test_batch_exit_requires_the_controller_and_an_opened_pair() public {
+        MarginTypes.Action[] memory exits = new MarginTypes.Action[](1);
+        exits[0] = _position(WETH, USDC, 500, MarginTypes.Operation.CLOSE);
+        vm.prank(controller);
+        address account = adapter.createAccount(exits[0].salt, WETH, USDC, 500);
+
+        exits[0].controller = makeAddr("anotherController");
+        vm.prank(exits[0].controller);
+        vm.expectRevert(SealPublicMarginAdapter.WrongController.selector);
+        adapter.executeBatch(exits, "");
+
+        exits[0].controller = controller;
+        exits[0].collateral = USDC;
+        exits[0].debt = WETH;
+        vm.prank(controller);
+        vm.expectRevert(SealPublicMarginAdapter.UnknownMarket.selector);
+        adapter.executeBatch(exits, "");
+        assertEq(SealMarginAccount(account).nonce(), 0);
+        assertEq(adapter.controllerRevision(controller), 1);
+    }
+
     function test_exit_margin_and_expiry_validation_order() public {
         MarginTypes.Action memory action = _position(WETH, USDC, 500, MarginTypes.Operation.CLOSE);
         vm.startPrank(controller);

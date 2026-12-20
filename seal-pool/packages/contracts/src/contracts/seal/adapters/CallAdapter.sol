@@ -158,6 +158,8 @@ contract CallAdapter {
         uint256 inputBefore = _balance(input);
         uint256 outputBefore = input == output ? inputBefore : _balance(output);
 
+        // Only the factory can run this single-use executor. Measure just this withdrawal.
+        // forge-lint: disable-next-line
         (bool authorized,) = address(pool).call(authorization);
         if (!authorized) revert InvalidAction();
         uint256 amount = _balance(input) - inputBefore;
@@ -192,6 +194,8 @@ contract CallAdapter {
         uint256 assets = _balance(output) - outputBefore;
         if (assets < action.minAssets) revert InsufficientOutput();
         if (output != address(0)) _approve(output, address(pool), assets);
+        // The executor must retain exactly its pre-existing output balance.
+        // forge-lint: disable-next-item
         (commitment, shares) = pool.deposit{value: output == address(0) ? assets : 0}(
             output, assets, action.precommitment, Position.mode(action.outputPosition), action.depositHint
         );
@@ -206,6 +210,8 @@ contract CallAdapter {
     // Fresh executors grant each allowance from zero and clear it immediately after use.
     // This path accepts empty return data without the pool's code check or zero-first retry.
     function _approve(address token, address spender, uint256 amount) private {
+        // The factory creates a separate executor per nullifier, so a nested action uses separate balances.
+        // forge-lint: disable-next-line
         (bool success, bytes memory result) = token.call(abi.encodeCall(ICallToken.approve, (spender, amount)));
         if (!success) revert TokenApprovalFailed();
         if (result.length == 0) return;

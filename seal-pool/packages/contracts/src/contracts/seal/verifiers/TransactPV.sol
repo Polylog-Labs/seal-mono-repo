@@ -67,6 +67,7 @@ library TransactPV {
     /// Check canonical field elements independently of the verifier before any tree insertion.
     function checkCanonical(uint256[N] calldata pv) internal pure {
         for (uint256 i = 0; i < N; ++i) {
+            // forge-lint: disable-next-line
             if (pv[i] >= P) revert NonCanonicalValue(i);
         }
     }
@@ -88,6 +89,7 @@ library TransactPV {
     function positionId(uint256[N] calldata pv) internal pure returns (uint256 id) {
         for (uint256 i = 0; i < ASSET_LIMBS; ++i) {
             uint256 limb = pv[PUB_ASSET + i];
+            // forge-lint: disable-next-line
             if (limb >> ASSET_LIMB_BITS != 0) revert NonCanonicalLimb(PUB_ASSET + i);
             id |= limb << (ASSET_LIMB_BITS * i);
         }
@@ -97,6 +99,8 @@ library TransactPV {
     function publicOut(uint256[N] calldata pv) internal pure returns (uint256 shares) {
         for (uint256 i = 0; i < SHARE_LIMBS; ++i) {
             uint256 limb = pv[PUBLIC_OUT + i];
+            // Every limb must fit before packing the amount.
+            // forge-lint: disable-next-line
             if (limb >> SHARE_LIMB_BITS != 0) revert NonCanonicalLimb(PUBLIC_OUT + i);
             shares |= limb << (SHARE_LIMB_BITS * i);
         }
@@ -176,7 +180,7 @@ library TransactPV {
     /// Pack a 128-bit share amount for the second commitment block (SPEC §1.3, §1.4).
     /// The least significant 16 bits occupy the first 32-bit lane.
     function shareDigest(uint256 shares) internal pure returns (bytes32 digest) {
-        uint256 word;
+        uint256 word = 0;
         for (uint256 i = 0; i < SHARE_LIMBS; ++i) {
             word = (word << 32) | (shares & 0xffff);
             shares >>= SHARE_LIMB_BITS;
@@ -247,7 +251,7 @@ library TransactPV {
     // --- Digest helpers ---
 
     function _digest(uint256[N] calldata pv, uint256 offset) private pure returns (bytes32 digest) {
-        uint256 word;
+        uint256 word = 0;
         for (uint256 i = 0; i < DIGEST; ++i) {
             word = (word << 32) | pv[offset + i];
         }

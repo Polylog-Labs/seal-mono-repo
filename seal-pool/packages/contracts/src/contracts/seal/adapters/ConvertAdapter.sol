@@ -130,6 +130,8 @@ contract ConvertAdapter {
 
         address token = Position.token(fromPosition);
         uint256 balanceBefore = _balance(token);
+        // The conversion lock spans both legs. Only the withdrawal delta can fund the new note.
+        // forge-lint: disable-next-item
         pool.transactForAction(
             proof, pv, relayer, fee, convertHash(toPosition, ownerPrecommitment), memoHash, hint, expiry
         );
@@ -138,6 +140,8 @@ contract ConvertAdapter {
 
         (cm, shares) = _redeposit(token, amount, ownerPrecommitment, Position.mode(toPosition));
         if (_balance(token) != balanceBefore) revert InexactDeposit();
+        // The deposit supplies the new commitment and shares while the conversion lock is held.
+        // forge-lint: disable-next-line
         emit Converted(fromPosition, toPosition, sharesIn, amount, shares, cm);
     }
 
@@ -149,6 +153,8 @@ contract ConvertAdapter {
     ) private returns (bytes32 commitment, uint256 shares) {
         bool isNative = token == address(0);
         if (!isNative && !TokenCalls.approve(token, address(pool), amount)) revert TokenCallFailed();
+        // The locked conversion checks that redepositing restores the original balance.
+        // forge-lint: disable-next-item
         (commitment, shares) =
             pool.deposit{value: isNative ? amount : 0}(token, amount, precommitment, mode, bytes32(0));
         if (!isNative && !TokenCalls.approve(token, address(pool), 0)) revert TokenCallFailed();

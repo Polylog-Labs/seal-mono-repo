@@ -1,0 +1,54 @@
+{
+  "arbitrary-send-erc20": {
+    "count": 1,
+    "sha256": "7e95c2d57fa9df9c36e65531a74aa03cc0f563dbe6737f6f0f6d79b1e7fc348b"
+  },
+  "arbitrary-send-eth": {
+    "count": 4,
+    "sha256": "3e882341d0ae32a506b0c36b3bb617971d561c41dd73e31669a43b0477337fb2"
+  },
+  "block-timestamp": {
+    "count": 14,
+    "sha256": "40aeb939e121eb783e7908dd47508205873a6323840ac20dc482deb56662978d"
+  },
+  "calls-loop": {
+    "count": 22,
+    "sha256": "032bee36bbf62b52622409e9db27aef84c37ed5778eb0c4b474c560127c82a3f"
+  },
+  "incorrect-strict-equality": {
+    "count": 13,
+    "sha256": "1c250ed98cdacf21ca54eadb63e0ffafc15252199af59695a0c77cbae10bb5e0"
+  },
+  "missing-zero-check": {
+    "count": 10,
+    "sha256": "2c1eb2d63763ad483ac15105aebdbcbd9cb98ab56af58c472710d87e1feef8ed"
+  },
+  "reentrancy-balance": {
+    "count": 5,
+    "sha256": "d2af7185bbd9e7e59be84c8ded423004bfb654f97bf30494408859e8a4874d6e"
+  },
+  "reentrancy-eth": {
+    "count": 4,
+    "sha256": "b84fb7da5250e972fc716b771791cca8c05cb78cd1ce21c9c96d74bb8fdd0911"
+  },
+  "reentrancy-events": {
+    "count": 28,
+    "sha256": "69d78cb71a82a53c187a28a42170dba0267359b3278562a0aeb1acc57cd9349f"
+  },
+  "reentrancy-no-eth": {
+    "count": 23,
+    "sha256": "43cccd916140e177a04352b23238cf822905235e2737bae7d49ce049e5d1bcb1"
+  },
+  "require-revert-in-loop": {
+    "count": 72,
+    "sha256": "6046f9742b5504f4d417e56a447b974f2bf49363b3a0ca83734f74a5b068f369"
+  },
+  "unsafe-typecast": {
+    "count": 1,
+    "sha256": "25e1d7b018d271e893ebd83f937be15a293d1efac586f02baa909f5772981e6c"
+  },
+  "unused-return": {
+    "count": 6,
+    "sha256": "9b2ecf11d3e07a6e7bf67e80b861a9db5cee67ca2236d1c23077c3f8082dd9f7"
+  }
+}

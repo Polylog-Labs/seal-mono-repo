@@ -38,7 +38,7 @@ abstract contract PoolMarginBase is SealPoolBase {
         action.debt = debt;
         action.salt = salt;
         action.poolFee = 500;
-        action.deadline = block.timestamp + 1 hours;
+        action.deadline = vm.getBlockTimestamp() + 1 hours;
         action.margin = 1 ether;
         action.flashAmount = 0.1 ether;
         action.maxDebt = 400e6;
@@ -96,6 +96,26 @@ contract PoolMarginTest is PoolMarginBase {
         assertEq(pool.totalShares(0), 1 ether);
         assertEq(address(pool).balance, 1 ether);
         assertEq(order.account.code.length, 0);
+    }
+
+    function test_funding_cannot_report_exit_proceeds_or_fees() public {
+        vm.mockCall(adapter.IMPLEMENTATION(), SealMarginAccount.execute.selector, abi.encode(1, 0));
+        rejectOrder(SealPoolMarginAdapter.InvalidFunding.selector);
+        vm.mockCall(adapter.IMPLEMENTATION(), SealMarginAccount.execute.selector, abi.encode(0, 1));
+        rejectOrder(SealPoolMarginAdapter.InvalidFunding.selector);
+        assertFalse(pool.nullifierSpent(order.salt));
+        assertEq(order.account.code.length, 0);
+    }
+
+    function test_idle_refund_must_mint_exact_shares() public {
+        order.margin = 0.9 ether;
+        order.refundPrecommitment = uint256(digest(11));
+        order.recoveryHash = digest(12);
+        vm.mockCall(adapter.IMPLEMENTATION(), SealMarginAccount.execute.selector, abi.encode(0, 0));
+        vm.mockCall(address(pool), SealPool.deposit.selector, abi.encode(digest(13), 0.1 ether - 1));
+        rejectOrder(SealPoolMarginAdapter.InexactTransfer.selector);
+        assertFalse(pool.nullifierSpent(order.salt));
+        assertEq(pool.totalShares(0), 1 ether);
     }
 
     function test_proof_and_controller_must_authorize_the_same_order() public {
@@ -215,7 +235,7 @@ contract PoolMarginForkTest is PoolMarginBase {
 
     function test_topup_repay_return_excess_and_defer_close() public {
         fees.scheduleFees(10, 0);
-        vm.warp(block.timestamp + fees.DELAY());
+        skip(fees.DELAY());
         fees.activateFees();
         depositEth(alice, 1 ether);
         TransactPV.Statement memory statement = newStatement(0, 1 ether);

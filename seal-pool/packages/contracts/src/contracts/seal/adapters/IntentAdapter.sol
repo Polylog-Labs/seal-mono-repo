@@ -236,6 +236,8 @@ contract IntentAdapter {
         for (uint256 i = 0; i < count; ++i) {
             fills[i] = _openFill(intents[i]);
         }
+        // The callback funds the buy legs while the fill and fee lock is held.
+        // forge-lint: disable-next-line
         if (data.length != 0) IIntentSolver(msg.sender).intentCallback(fills, data);
         for (uint256 i = 0; i < count; ++i) {
             _settleFill(intents[i].terms, fills[i]);
@@ -268,6 +270,8 @@ contract IntentAdapter {
     function activateFee() external nonReentrant {
         uint64 availableAt = feeAvailableAt;
         if (availableAt == 0) revert NoPendingFee();
+        // Fee increases use the same on-chain clock as the notice period.
+        // forge-lint: disable-next-line
         if (block.timestamp < availableAt) revert FeeNotReady(availableAt);
         feeAvailableAt = 0;
         uint16 bps = pendingFeeBps;
@@ -280,6 +284,8 @@ contract IntentAdapter {
         amount = accruedFees[token];
         accruedFees[token] = 0;
         _pay(token, POOL_MANAGER, amount);
+        // The balance was cleared before payment. The lock covers payment and its receipt.
+        // forge-lint: disable-next-line
         emit FeesClaimed(token, amount);
     }
 
@@ -287,21 +293,31 @@ contract IntentAdapter {
 
     /// Admission and execution apply the same sale checks. During a fill, the pool checks
     /// the remaining spend conditions in transactForAction.
+    // The fill is atomic. Any invalid order, including one past its signed deadline, cancels all legs.
     function _validateTermsAndSale(Intent calldata intent) private view returns (bytes32 id) {
         IntentTerms calldata terms = intent.terms;
         id = intentHash(terms);
+        // forge-lint: disable-next-line
         if (block.timestamp > terms.expiresAt) revert IntentExpired(id);
+        // forge-lint: disable-next-line
         if (terms.sellShares == 0) revert ZeroSellShares();
+        // forge-lint: disable-next-line
         if (terms.endAmount == 0) revert ZeroFloor();
+        // forge-lint: disable-next-line
         if (terms.startAmount < terms.endAmount) revert RisingAuction();
+        // forge-lint: disable-next-line
         if (terms.auctionStart > terms.auctionEnd) revert AuctionEndsBeforeStart();
+        // forge-lint: disable-next-line
         if (terms.auctionEnd > terms.expiresAt) revert AuctionOutlastsIntent();
+        // forge-lint: disable-next-line
         if (terms.sellPosition == terms.buyPosition) revert SamePosition();
+        // forge-lint: disable-next-line
         if (terms.receivePrecommitment == bytes32(0)) revert ZeroPrecommitment();
         if (
             TransactPV.positionId(intent.pv) != terms.sellPosition
                 || TransactPV.publicOut(intent.pv) != terms.sellShares
         ) {
+            // forge-lint: disable-next-line
             revert SellMismatch();
         }
     }
@@ -334,16 +350,19 @@ contract IntentAdapter {
 
     // --- Fills ---
 
+    // Each sale must withdraw a positive amount under the fill lock before the callback.
     function _openFill(Intent calldata intent) private returns (IntentFill memory fillInfo) {
         IntentTerms calldata terms = intent.terms;
         fillInfo.id = _validateTermsAndSale(intent);
         fillInfo.sellToken = Position.token(terms.sellPosition);
 
         uint256 balanceBefore = _balance(fillInfo.sellToken);
+        // forge-lint: disable-next-item
         pool.transactForAction(
             intent.proof, intent.pv, address(0), 0, fillInfo.id, intent.memoHash, intent.hint, terms.expiresAt
         );
         fillInfo.sellAmount = _balance(fillInfo.sellToken) - balanceBefore;
+        // forge-lint: disable-next-line
         if (fillInfo.sellAmount == 0) revert NothingWithdrawn();
         _pay(fillInfo.sellToken, msg.sender, fillInfo.sellAmount);
 
@@ -352,6 +371,7 @@ contract IntentAdapter {
         (fillInfo.buyAmount,) = owed(fillInfo.credit);
     }
 
+    // The locked fill must fund every buy leg. Each event includes the commitment returned by that deposit.
     function _settleFill(IntentTerms calldata terms, IntentFill memory fillInfo) private {
         uint256 mode = Position.mode(terms.buyPosition);
         uint256 fee = fillInfo.buyAmount - fillInfo.credit;
@@ -362,17 +382,22 @@ contract IntentAdapter {
         if (token == address(0)) {
             // Fees from this and previous fills cannot fund another order.
             uint256 available = address(this).balance - accruedFees[address(0)];
+            // forge-lint: disable-next-line
             if (available < fillInfo.buyAmount) revert Underpaid(available, fillInfo.buyAmount);
             accruedFees[address(0)] += fee;
+            // forge-lint: disable-next-item
             (commitment, shares) =
                 pool.deposit{value: credit}(address(0), credit, terms.receivePrecommitment, mode, bytes32(0));
         } else {
             _collectBuyTokens(token, fillInfo.buyAmount);
             accruedFees[token] += fee;
             // The pool consumes exactly the allowance for the owner's credit.
+            // forge-lint: disable-next-line
             if (!TokenCalls.approve(token, address(pool), credit)) revert TokenCallFailed();
+            // forge-lint: disable-next-line
             (commitment, shares) = pool.deposit(token, credit, terms.receivePrecommitment, mode, bytes32(0));
         }
+        // forge-lint: disable-next-item
         emit IntentFilled(
             fillInfo.id,
             msg.sender,
@@ -386,22 +411,33 @@ contract IntentAdapter {
         );
     }
 
+    // An inexact transfer must unwind the whole fill. Measure each leg separately.
     function _collectBuyTokens(address token, uint256 amount) private {
+        // forge-lint: disable-next-line
         uint256 balanceBefore = IERC20Bal(token).balanceOf(address(this));
+        // forge-lint: disable-next-line
         if (!TokenCalls.transferFrom(token, msg.sender, address(this), amount)) revert TokenCallFailed();
+        // forge-lint: disable-next-line
         uint256 received = IERC20Bal(token).balanceOf(address(this)) - balanceBefore;
+        // forge-lint: disable-next-line
         if (received != amount) revert Underpaid(received, amount);
     }
 
     function _balance(address token) private view returns (uint256) {
+        // Measure the sale token before and after each withdrawal.
+        // forge-lint: disable-next-line
         return token == address(0) ? address(this).balance : IERC20Bal(token).balanceOf(address(this));
     }
 
+    // The lock covers every payment. Only the solver receives sale proceeds and refunds. Fees go to the manager.
     function _pay(address token, address to, uint256 amount) private {
         if (token == address(0)) {
+            // forge-lint: disable-next-line
             (bool success,) = to.call{value: amount}("");
+            // forge-lint: disable-next-line
             if (!success) revert EthTransferFailed();
         } else if (!TokenCalls.transfer(token, to, amount)) {
+            // forge-lint: disable-next-line
             revert TokenCallFailed();
         }
     }

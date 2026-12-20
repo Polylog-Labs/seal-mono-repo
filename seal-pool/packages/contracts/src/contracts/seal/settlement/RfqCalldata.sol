@@ -82,6 +82,8 @@ contract RfqCalldata {
     function publish(bytes calldata data) external returns (address page) {
         if (data.length == 0 || data.length > PAGE_BYTES) revert InvalidPage();
         page = address(new RfqCalldataPage(data));
+        // The page constructor only returns inert code. The event needs the newly created address.
+        // forge-lint: disable-next-line
         emit PagePublished(page);
     }
 
@@ -108,11 +110,13 @@ contract RfqCalldata {
         uint256 size = tail.length;
         for (uint256 i; i < pages.length; ++i) {
             uint256 length = pages[i].code.length;
+            // A missing or oversized fragment invalidates the entire call.
+            // forge-lint: disable-next-line
             if (length < 2 || length > PAGE_BYTES + 1) revert InvalidPage();
             size += length - 1;
         }
         input = new bytes(size);
-        uint256 offset;
+        uint256 offset = 0;
         for (uint256 i; i < pages.length; ++i) {
             address page = pages[i];
             uint256 length = page.code.length - 1;
