@@ -17,10 +17,11 @@ Use `just install` once for the JavaScript workspace. For a manual wallet walkth
 | Pool, adapters and verifiers                                        | [Forge](../../seal-pool/packages/contracts/test/seal/)                                | `just test-contracts-unit --threads 1` with Forge 1.5.1                                                                          |
 
 Run `just audit-contracts` to analyze the contracts with Slither, using Forge 1.5.1 and
-[uv](https://docs.astral.sh/uv/). It fails on a high or medium finding that is missing from
-[the reviewed list](../../config/slither-reviewed.json). Fix the finding, or add its key and
-the reason it is safe. `slither.config.json` in the contracts package leaves out library code
-and the generated verifiers.
+[uv](https://docs.astral.sh/uv/). Each high or medium finding needs one entry under the
+matching check in [the reviewed list](../../config/slither-reviewed.json) and a reason for
+accepting it. Remove entries when the report no longer contains them. The contracts
+package's `slither.config.json` excludes dependencies and generated verifiers.
+To recheck a saved report, run `just audit-contracts .local/slither/report.json`.
 
 Put each new local script test in a `*.test.ts` file directly under `unit/` or `deploy/`.
 Both commands discover files automatically. Use [fixtures](fixtures/) for shared data,

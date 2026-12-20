@@ -17,6 +17,18 @@ const reviewed: {
   findings: Record<string, string>;
 }[] = JSON.parse(await readFile(reviewedFile, "utf8"));
 
+const known = new Map<string, string>();
+for (const { check, reason, findings } of reviewed) {
+  assert.ok(
+    reason?.trim(),
+    `Missing review reason for ${check} in ${reviewedFile}`,
+  );
+  for (const id of Object.keys(findings)) {
+    assert.ok(!known.has(id), `Duplicate review key ${id} in ${reviewedFile}`);
+    known.set(id, check);
+  }
+}
+
 // Slither's own IDs include line numbers and the order of the trace, which changes between runs.
 // This key drops those and the numbers of Slither's temporary variables.
 function key({ check, description }: Finding): string {
@@ -66,7 +78,6 @@ assert.ok(success, `Slither failed: ${error}`);
 const findings: Finding[] = results.detectors ?? [];
 assert.ok(findings.length > 0, "Expected a complete Slither report");
 
-const known = new Set(reviewed.flatMap((group) => Object.keys(group.findings)));
 const seen = new Set<string>();
 const unreviewed: string[] = [];
 let low = 0;
@@ -77,17 +88,24 @@ for (const finding of findings) {
   }
   const id = key(finding);
   seen.add(id);
-  if (!known.has(id))
+  if (known.has(id)) {
+    assert.equal(
+      known.get(id),
+      finding.check,
+      `Review key ${id} belongs under ${finding.check} in ${reviewedFile}`,
+    );
+  } else {
     unreviewed.push(
       `${id} ${finding.impact} ${finding.check}\n${finding.description}`,
     );
+  }
 }
 assert.equal(
   unreviewed.length,
   0,
   `Unreviewed Slither findings. Fix each one, or add its key and the reason it is safe to ${reviewedFile}:\n\n${unreviewed.join("\n")}`,
 );
-const stale = [...known].filter((id) => !seen.has(id));
+const stale = [...known.keys()].filter((id) => !seen.has(id));
 assert.deepEqual(
   stale,
   [],
