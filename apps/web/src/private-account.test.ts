@@ -438,6 +438,41 @@ it("restores on a fresh device from the words alone, merging every file and back
   expect(elsewhere.session.storageKey).toContain("another-pool");
 });
 
+it("restores or creates an account whose database the browser lost, which no unlock opens empty", async () => {
+  const { session, account, phrase } = await create();
+  const { text } = await exportAccountFile(session);
+  let open = session;
+  const loseDatabase = async () => {
+    await writeAccountStorage(accountBundleStorageKey(account.id), "lost too");
+    open.releaseLock?.();
+    await accountLockReleased(open.storageKey);
+    vi.stubGlobal("indexedDB", new IDBFactory());
+    await initializeAccountStorage();
+  };
+  for (const bringBack of [
+    () => restorePrivateAccount(config, phrase, password, { cost }),
+    () =>
+      restorePrivateAccount(config, phrase, password, {
+        chosenFile: text,
+        cost,
+      }),
+    () => create(phrase),
+  ]) {
+    await loseDatabase();
+    const removal = new RemovalVerification([account.id]);
+    for (const refused of [
+      () => unlockPrivateAccount(config, account.id, { password }),
+      () => removal.verify({ password }),
+    ])
+      await expect(refused()).rejects.toThrow(
+        "Restore it with your 24 recovery words",
+      );
+    open = track((await bringBack()).session);
+    await removal.verify({ password });
+    expect(removal.next).toBeUndefined();
+  }
+});
+
 it("merges a file into the copy on this device instead of replacing it", async () => {
   const { session, phrase } = await create();
   const { text } = await exportAccountFile(session);

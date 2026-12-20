@@ -33,7 +33,9 @@ import {
 import { backupLogKey, newBackupLog } from "./account-backup-relayer";
 import { deriveWrappingKey } from "./account-kdf";
 import {
+  ACCOUNT_MISSING,
   accountStorageKeys,
+  forgetLostStorage,
   readAccountStorage,
   writeAccountStorage,
 } from "./account-storage";
@@ -534,10 +536,7 @@ export async function openPrivateAccount(
       });
       break;
     }
-  if (!initial)
-    throw new Error(
-      "This account’s data is missing on this device. Restore it from your account file.",
-    );
+  if (!initial) throw new Error(ACCOUNT_MISSING);
   if (initial.access?.kind !== "private" || initial.access.id !== record.id)
     throw new Error("Saved account data doesn’t match its access record.");
   const session = await openIndependentAccount(config, initial, vaultKey);
@@ -951,6 +950,7 @@ async function saveNewVault(
     | { version: 3; passkey: PasskeyUnlock }
     | PinAccess,
 ): Promise<Session> {
+  await forgetLostStorage(account.id);
   const session = await openIndependentAccount(
     account.config,
     account.vault,
@@ -1047,6 +1047,7 @@ async function restoreAccount(
   try {
     const vaultKey = await importVaultKey(raw);
     const id = fresh.id;
+    await forgetLostStorage(id);
     const existing = await readAccessRecord(id).catch(() => null);
     const opened: AccountDocument[] = [];
     const skippedCopies = new Map<number, string>();
