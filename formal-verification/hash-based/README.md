@@ -1143,6 +1143,24 @@ It pins ArkLib and its dependencies in its Lake manifest.
   `ef_sqr_correct` proves correctness of the optimized square.
   `SealVerifierMul` parses both Yul procedures into 256-bit word operations
   and checks their bodies and field constants across six generated Solidity sources.
+* [FieldLinear](arklib/SealStark/FieldLinear.lean),
+  [FieldFrobenius](arklib/SealStark/FieldFrobenius.lean) and
+  [FieldInverse](arklib/SealStark/FieldInverse.lean) cover six more routines on packed
+  quintics in the shared `field.yul`: `ef_add`, `ef_sub`, `ef_mulb`,
+  `ef_frob`, `finv` and `ef_inv`. Each theorem takes field elements in canonical packed
+  form and shows that the result is the canonical packed form of the sum, difference,
+  scalar multiple, p-th power or inverse.
+  `ef_frob_correct` checks the eight Frobenius words by computing X^p with the
+  verified multiplication. `ef_inv_correct` holds for every nonzero element.
+  `zero_rejected` shows that for zero, `finv` receives 0, which the Yul rejects.
+
+  Straight-line routines are parsed from the Yul source. `finv` has a loop, so
+  `FieldInverse.loop` models it by hand, and the build fails if its Yul text differs
+  from the modeled control flow. `SealVerifierMul` also compares every routine, the
+  Frobenius words and the lane constants with all five generated contracts. These
+  results cover the routines, not their call sites: the batched inversions that use
+  `ef_inv` and the values loaded from memory are not covered. From `arklib/`, run
+  `lake env lean ../evidence/FieldInverseAxioms.lean`.
 * `SealStark.PowerTables.stored` checks the 3,584 big-endian u32 entries in the
   two direct verifiers' generated root-power tables against CompPoly's KoalaBear
   generators. `literal_query` proves that the parsed table reader and exponentiation
