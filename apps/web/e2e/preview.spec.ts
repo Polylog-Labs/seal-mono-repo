@@ -34,21 +34,10 @@ async function nav(page: Page, name: string) {
     .getByRole("navigation", { name: "Mobile navigation" })
     .isVisible();
   if (mobile) return navigateMobile(page, name);
-  const navigation =
-    name === "Settings"
-      ? page.getByRole("banner")
-      : page.getByRole("navigation", { name: "Main navigation" });
-  const target = navigation.getByRole("button", { name, exact: true });
-  if (await target.isVisible()) return target.click();
-  const more = page
-    .getByRole("banner")
-    .getByRole("button", { name: "More", exact: true });
-  await more.click();
-  const menuTarget = page
-    .locator(`#${await more.getAttribute("aria-controls")}`)
-    .getByRole("button", { name, exact: true });
-  // Resizing can move this destination into the main bar while More opens.
-  await target.or(menuTarget).filter({ visible: true }).first().click();
+  await page
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("button", { name, exact: true })
+    .click();
 }
 function assetAction(page: Page, name: string) {
   return page
@@ -954,23 +943,32 @@ test("sandbox uses the favicon logo, matching theme colors and continuously earn
   ).toBeVisible();
   const phone = page.viewportSize()!.width <= 760;
   // Wait until the opening sync finishes before sampling a live estimate.
-  if (phone) await expect(balance).toHaveText(/^\$31,415\.92\d{6}$/);
-  const first = await balance.innerText();
-  await page.clock.runFor(1200);
+  await expect(balance).toBeInViewport();
+  await expect(balance).toHaveText(/^\$31,415\.92\d{6}$/);
+  // Give the visibility observer and the live figure a frame after each clock jump.
+  const expectGrowth = async () => {
+    const first = await balance.innerText();
+    await expect
+      .poll(
+        async () => {
+          await page.clock.runFor(250);
+          return balance.innerText();
+        },
+        { timeout: 5000 },
+      )
+      .not.toBe(first);
+  };
+  await expectGrowth();
   if (phone) {
     // The starting amount is $31,415.926535. Growth is visible well before
     // six minutes at the fixture rate adds about $0.016.
-    await expect(balance).not.toHaveText(first);
     await expect(balance).toHaveText(/^\$31,415\.92\d{6}$/);
     await page.clock.fastForward(360_000);
     await page.clock.runFor(1200);
     await expect(balance).toHaveText(/^\$31,415\.94\d{6}$/);
   } else {
-    expect(await balance.innerText()).not.toBe(first);
     await page.clock.fastForward(60000);
-    const afterMinute = await balance.innerText();
-    await page.clock.runFor(1200);
-    expect(await balance.innerText()).not.toBe(afterMinute);
+    await expectGrowth();
   }
   for (const colorScheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme });

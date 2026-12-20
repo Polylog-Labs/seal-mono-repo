@@ -58,8 +58,8 @@ async function relayer(page: Page) {
   return asked;
 }
 
-/** An account holding 25 USDC, unlocked on the Transfers page. */
-async function fundedAccount(page: Page) {
+/** A funded USDC account, unlocked on the Transfers page. */
+async function fundedAccount(page: Page, balance = 25) {
   await page.route("**/api/market?kind=prices", (route) =>
     route.fulfill({
       json: { quotes: { USDC: { usd: 1, updatedAt: Date.now() } } },
@@ -71,12 +71,16 @@ async function fundedAccount(page: Page) {
   const asked = await relayer(page);
   await installPool(page, deployment);
   const commitment = await page.evaluate(
-    async ({ config, position }) => {
+    async ({ config, position, shares }) => {
       const path = "/e2e/fixtures/funded-account.ts";
       const { fundedAccountFixture } = await import(/* @vite-ignore */ path);
-      return fundedAccountFixture(config, position, "25000000");
+      return fundedAccountFixture(config, position, shares);
     },
-    { config: { ...deployment, rpcUrl }, position: usdc.id },
+    {
+      config: { ...deployment, rpcUrl },
+      position: usdc.id,
+      shares: String(balance * 1_000_000),
+    },
   );
   // A root holds the note: the fees alone.
   await fundedSealPool(page, deployment, BigInt(commitment), undefined, {
@@ -84,7 +88,9 @@ async function fundedAccount(page: Page) {
   });
   await page.reload();
   await unlockAccount(page, FIXTURE_PASSWORD);
-  await expect(page.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
+  await expect(page.getByTestId("private-balance")).toContainText(
+    `$${balance.toLocaleString("en-US")}.00`,
+  );
   if ((page.viewportSize()?.width ?? 1440) < 760)
     await navigateMobile(page, "Shielded transfers");
   else
@@ -310,6 +316,21 @@ test("a payment arrives whole: the fees, a reclaimable payment's claim fee too, 
     "Total 10.122 USDC",
   ]);
   await shot(page, `${phone}review-link`, terms(page));
+});
+
+test("the payment link cap includes the claim fee carried by the link", async ({
+  page,
+}) => {
+  await fundedAccount(page, 1010);
+  await card(page).getByRole("button", { name: "As a link" }).click();
+  // A further 0.072 USDC for the claim would put this over the 1,000 USDC cap.
+  await card(page).getByLabel("Amount", { exact: true }).fill("999.95");
+  await card(page)
+    .getByRole("button", { name: /^Review/ })
+    .click();
+  await expect(
+    page.getByText(/A link can hold at most 1000 USDC/),
+  ).toBeVisible();
 });
 
 test("the send card is the only form: a kind is only picked, and Review shows the one picked", async ({

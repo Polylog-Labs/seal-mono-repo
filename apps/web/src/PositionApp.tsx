@@ -4320,9 +4320,11 @@ export function PositionApp({
               typeof claimFee === "bigint" ? await shown(claimFee) : claimFee,
             format: unit,
           });
+          // The bearer can spend everything on the link, including its claim fee.
+          const carried = await previewRedeem(wallet, source, plan.carried);
           const cap = linkCapError(
             selected.symbol as TokenSymbol,
-            formatUnits(assets, selected.decimals),
+            formatUnits(carried, selected.decimals),
           );
           if (cap) throw new Error(cap);
           const linkMinutes = expiryInMinutes(linkExpiryChoice);

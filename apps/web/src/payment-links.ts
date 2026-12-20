@@ -1,5 +1,6 @@
 import { en } from "../../shared/i18n/core";
 import type { TokenSymbol } from "./assets";
+import { parseAmount } from "./math";
 
 const MINUTE = 60_000;
 /** How long a new link works unless the sender picks otherwise: a week. */
@@ -42,8 +43,15 @@ export const linkExpiry = (minutes: number, now = Date.now()) =>
 export function linkCapError(symbol: TokenSymbol, amount: string) {
   const cap = LINK_CAPS[symbol];
   if (!cap) return en("Payment links aren’t available for this asset.");
-  const value = Number(amount);
-  return value > Number(cap)
+  // Keep all 18 decimals when the amount is just over the cap. The form
+  // validates incomplete input separately while the sender is typing.
+  let value: bigint;
+  try {
+    value = parseAmount(amount, 18);
+  } catch {
+    return;
+  }
+  return value > parseAmount(cap, 18)
     ? en`A link can hold at most ${cap} ${symbol}. Anyone who sees it can claim it, so send more to an address instead.`
     : undefined;
 }
