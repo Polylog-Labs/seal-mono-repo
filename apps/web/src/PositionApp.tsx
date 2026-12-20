@@ -1802,7 +1802,9 @@ export function PositionApp({
     }
   }
   useEffect(() => {
-    if (!session) return;
+    // Access is unlocked before the wallet exists. A failed open still needs a retry.
+    const owner = access.session;
+    if (!owner) return;
     let stopped = false;
     let checking = false;
     let forceSync = false;
@@ -1811,7 +1813,7 @@ export function PositionApp({
       document.visibilityState === "visible" &&
       !working.current &&
       !pendingSync.current &&
-      !session.locked;
+      !owner.locked;
     const background = async () => {
       if (!idle() || checking) return;
       checking = true;
@@ -1827,7 +1829,7 @@ export function PositionApp({
         // A return to the tab while the counter was loading also forces a sync.
         if ((!skip || forceSync) && idle() && lastSync.current === last) {
           forceSync = false;
-          await refresh(wallet, session).catch((failure) => {
+          await refresh(wallet, owner).catch((failure) => {
             if (
               idle() &&
               (failure instanceof OfflineError ||
@@ -1856,7 +1858,7 @@ export function PositionApp({
       window.removeEventListener("online", shown);
       document.removeEventListener("visibilitychange", shown);
     };
-  }, [wallet, session]);
+  }, [wallet, access.session]);
   // Opening Activity syncs at once, unless a sync just ran.
   useEffect(() => {
     if (page !== "activity" || !wallet || !session || session.locked) return;

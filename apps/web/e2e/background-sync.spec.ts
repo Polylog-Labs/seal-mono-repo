@@ -160,10 +160,9 @@ test("while an account syncs, turning arrows by the balance say so, and a steady
   await expect(badge).toHaveText("Syncing");
   await expect(badge).toHaveAttribute("role", "status");
   expect(await turning()).toBe("spin");
-  // The status card says it too, in readable type, with the same arrows.
-  const welcome = page.locator(".welcome-syncing");
-  await expect(welcome).toHaveText("Syncing balances…");
-  await expect(welcome.locator(".rate-refreshing")).toBeVisible();
+  // The balance is the only sync indicator. The assets stay in place underneath.
+  await expect(page.locator(".welcome-syncing")).toHaveCount(0);
+  await expect(page.locator(".assets-panel")).toBeVisible();
   chain.release();
   await expect(page.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
   await expect(badge).toHaveCount(0);
@@ -180,20 +179,24 @@ test("while an account syncs, turning arrows by the balance say so, and a steady
   expect(
     await arrows.evaluate((el) => getComputedStyle(el).animationPlayState),
   ).toBe("running");
-  // Readable: no smaller than the card's other text, on the balance's own row.
+  // Readable at the card's text size, aligned to the right of the label.
   expect(
     parseFloat(await badge.evaluate((el) => getComputedStyle(el).fontSize)),
   ).toBeGreaterThanOrEqual(13);
   const figure = (await balance.boundingBox())!;
-  // Under the balance, lined up with its left edge.
-  const under = (await badge.boundingBox())!;
-  expect(under.y).toBeGreaterThanOrEqual(figure.y + figure.height - 1);
-  expect(Math.abs(under.x - figure.x)).toBeLessThan(4);
-  // And clear of the status line under it.
+  const row = (await page
+    .locator(".balance-card .balance-figure")
+    .boundingBox())!;
+  const indicator = (await badge.boundingBox())!;
+  expect(
+    Math.abs(indicator.x + indicator.width - row.x - row.width),
+  ).toBeLessThan(1);
+  expect(indicator.y).toBeLessThan(figure.y);
+  // The status line stays below the figure.
   const statusLine = (await page
     .locator(".balance-card .earning-status")
     .boundingBox())!;
-  expect(statusLine.y).toBeGreaterThanOrEqual(under.y + under.height + 8);
+  expect(statusLine.y).toBeGreaterThanOrEqual(figure.y + figure.height);
   // While it syncs, the status line has no dot of its own; it names the saved figures.
   const status = page.locator(".balance-card .earning-status");
   await expect(status.locator(".status-dot")).toHaveCount(0);
@@ -336,4 +339,37 @@ test("the top bar works while an account opens in this tab, and its highlight fo
   await expect(next.locator(".swap-page-ticket")).toHaveCount(0);
   await expect(overview).toHaveAttribute("aria-current", "page");
   await expect(other).toHaveCount(0);
+});
+
+test("a failed wallet open recovers on reconnect, before a wallet exists", async ({
+  page,
+}) => {
+  await installFundedAccount(page);
+  // Fail only the first wallet open. The unlocked account and its data remain available.
+  await page.route("**/src/seal-wallet.ts", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: `
+        export * from "./seal-wallet.ts?original";
+        import { createSealAccount as open } from "./seal-wallet.ts?original";
+        let first = true;
+        export function createSealAccount(...args) {
+          if (first) {
+            first = false;
+            throw new Error("Network request failed");
+          }
+          return open(...args);
+        }
+      `,
+    }),
+  );
+  await page.reload();
+  await unlockAccount(page, FIXTURE_PASSWORD);
+  const balance = page.getByTestId("private-balance");
+  await expect(balance).toHaveText("Balance unavailable");
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(balance).toHaveText(/^\$25\.00/);
+  await expect(page.locator(".balance-card .earning-status")).toContainText(
+    "Private balance",
+  );
 });
