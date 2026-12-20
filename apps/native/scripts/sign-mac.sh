@@ -2,6 +2,8 @@
 # Sign a built Mac app for TestFlight and the Mac App Store, check it and make the
 # installer package. Nothing is uploaded. Keep the profile outside the checkout.
 set -eu
+# Apple refuses a package with files that only their owner can read.
+umask 022
 cd "$(dirname "$0")/.."
 
 network=${1:-}
@@ -26,7 +28,6 @@ mkdir -p "$out"
 ditto target/release/bundle/macos/SEAL.app "$app"
 cp "$MAC_PROVISION_PROFILE" "$app/Contents/embedded.provisionprofile"
 xattr -cr "$app"
-# Apple refuses a package with files that only their owner can read.
 chmod -R u+w,a+rX "$app"
 
 # The profile says which team and app identifier Apple allows. Everything else comes
