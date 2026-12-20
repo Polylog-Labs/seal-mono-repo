@@ -114,7 +114,10 @@ const AppWalletPanel =
 const TestTokens =
   import.meta.env.VITE_SHELL === "app" &&
   import.meta.env.VITE_CONFIG_URL !== "/mainnet-config.json"
-    ? lazy(() => import("./testnet/TestTokens"))
+    ? lazy(() =>
+        // An extra for testers: the wallet works the same without it.
+        import("./testnet/TestTokens").catch(() => ({ default: () => null })),
+      )
     : undefined;
 
 /** The wallet this network's account had connected last (wallet-connection.ts), if any. */

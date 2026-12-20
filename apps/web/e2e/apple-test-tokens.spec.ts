@@ -44,10 +44,6 @@ const code = encodePaymentLink(
 /** The relayer's dispenser, with an easy puzzle. Returns what the app asked of it. */
 async function dispenser(page: Page, remaining = 1) {
   const asked: string[] = [];
-  // The dispenser imports the committed deployment, which the wallet's mocked one would replace.
-  await page.route(/\/config\/sepolia\/testnet-config\.json/, (route) =>
-    route.continue(),
-  );
   await page.route(sepolia.relayerUrl + "/relay/testnet/**", async (route) => {
     const url = new URL(route.request().url());
     const step = url.pathname.split("/").pop()!;
