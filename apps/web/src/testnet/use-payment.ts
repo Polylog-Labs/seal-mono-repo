@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { parts, type Challenge } from "../../../testnet-links/work.ts";
+import { appShell } from "../platform/shell";
 import {
   Unavailable,
   challenge,
@@ -15,14 +16,17 @@ type State =
   | { kind: "solving"; done: number }
   | { kind: "ready"; payment: Payment };
 
+/** A tab keeps its receipt until it closes; the app, which iOS can stop at any time, keeps it. */
+const receipts = () => (appShell ? localStorage : sessionStorage);
+
 function receipt() {
-  const saved = sessionStorage.getItem(receiptKey);
+  const saved = receipts().getItem(receiptKey);
   if (saved && /^[a-f0-9]{64}$/.test(saved)) return saved;
   const token = Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
   // Save before requesting a payment so a dropped response can be recovered.
-  sessionStorage.setItem(receiptKey, token);
+  receipts().setItem(receiptKey, token);
   return token;
 }
 
@@ -53,21 +57,24 @@ export function usePayment() {
   const [state, set] = useState<State>({ kind: "checking" });
   const attempt = useRef<AbortController | null>(null);
 
-  async function run(start = false) {
+  async function run(start = false): Promise<Payment | undefined> {
     attempt.current?.abort();
     const controller = new AbortController();
     attempt.current = controller;
     const { signal } = controller;
-    const show = (next: State) => {
+    const show = (next: State): undefined => {
       if (!signal.aborted) set(next);
     };
     show({ kind: "checking" });
     try {
-      if (start || sessionStorage.getItem(receiptKey)) {
+      if (start || receipts().getItem(receiptKey)) {
         const token = receipt();
         const result = await challenge(token, signal);
         if (signal.aborted) return;
-        if ("code" in result) return show({ kind: "ready", payment: result });
+        if ("code" in result) {
+          show({ kind: "ready", payment: result });
+          return result;
+        }
         // Checking on reload must never start work in the background.
         if (start) {
           const progress = (done: number) => show({ kind: "solving", done });
@@ -76,7 +83,8 @@ export function usePayment() {
           signal.throwIfAborted();
           show({ kind: "issuing" });
           const payment = await redeem(token, result.until, nonces, signal);
-          return show({ kind: "ready", payment });
+          show({ kind: "ready", payment });
+          return signal.aborted ? undefined : payment;
         }
       }
       const count = await inventory(signal);
@@ -84,7 +92,7 @@ export function usePayment() {
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof Unavailable && error.status === 410) {
-        sessionStorage.removeItem(receiptKey);
+        receipts().removeItem(receiptKey);
         return show({ kind: "expired" });
       }
       if (error instanceof Unavailable && error.status === 409)
@@ -101,9 +109,10 @@ export function usePayment() {
     state,
     parts,
     refresh: () => void run(),
-    start: () => void run(true),
+    /** The payment it earned, if any. */
+    start: () => run(true),
     forget: () => {
-      sessionStorage.removeItem(receiptKey);
+      receipts().removeItem(receiptKey);
       void run();
     },
   };

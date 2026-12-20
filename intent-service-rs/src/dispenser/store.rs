@@ -93,7 +93,7 @@ impl Store {
         Ok(())
     }
 
-    pub async fn donate(&self, payment: &Funded, code: &str) -> Result<bool> {
+    pub async fn donate(&self, payment: &Funded, code: &str, app_only: bool) -> Result<bool> {
         let mut nonce = [0u8; 12];
         OsRng.fill_bytes(&mut nonce);
         let aad = context(
@@ -114,10 +114,10 @@ impl Store {
             .map_err(|_| anyhow!("Could not store payment"))?;
         let sealed = [nonce.as_slice(), &cipher].concat();
         Ok(self.db.get().await?.execute(
-            "INSERT INTO seal_dispenser.payments (pool, commitment, nullifier, expires, refund_after, sealed)
-             VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (pool, commitment) DO NOTHING",
+            "INSERT INTO seal_dispenser.payments (pool, commitment, nullifier, expires, refund_after, sealed, app_only)
+             VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (pool, commitment) DO NOTHING",
             &[&self.pool.as_slice(), &payment.commitment.as_slice(), &payment.nullifier.as_slice(),
-              &(payment.expires as i64), &(payment.refund_after as i64), &sealed],
+              &(payment.expires as i64), &(payment.refund_after as i64), &sealed, &app_only],
         ).await? == 1)
     }
 
@@ -142,15 +142,18 @@ impl Store {
         })
     }
 
-    pub async fn count(&self, cutoff: u64) -> Result<i64> {
+    /// What this caller can receive: the app draws on every link, the public page only on
+    /// those not kept for the app.
+    pub async fn count(&self, cutoff: u64, app: bool) -> Result<i64> {
         Ok(self
             .db
             .get()
             .await?
             .query_one(
                 "SELECT count(*) FROM seal_dispenser.payments
-             WHERE pool = $1 AND receipt IS NULL AND sealed IS NOT NULL AND expires > $2",
-                &[&self.pool.as_slice(), &(cutoff as i64)],
+             WHERE pool = $1 AND receipt IS NULL AND sealed IS NOT NULL AND expires > $2
+               AND ($3 OR NOT app_only)",
+                &[&self.pool.as_slice(), &(cutoff as i64), &app],
             )
             .await?
             .get(0))
@@ -175,15 +178,17 @@ impl Store {
         }
     }
 
-    pub async fn next(&self, cutoff: u64) -> Result<Option<Ticket>> {
+    /// The app's own links go first, so the public ones last longer for everyone else.
+    pub async fn next(&self, cutoff: u64, app: bool) -> Result<Option<Ticket>> {
         self.db
             .get()
             .await?
             .query_opt(
                 "SELECT commitment, nullifier, expires, sealed FROM seal_dispenser.payments
              WHERE pool = $1 AND receipt IS NULL AND sealed IS NOT NULL AND expires > $2
-             ORDER BY expires, commitment LIMIT 1",
-                &[&self.pool.as_slice(), &(cutoff as i64)],
+               AND ($3 OR NOT app_only)
+             ORDER BY app_only DESC, expires, commitment LIMIT 1",
+                &[&self.pool.as_slice(), &(cutoff as i64), &app],
             )
             .await?
             .map(|row| self.decode(row))

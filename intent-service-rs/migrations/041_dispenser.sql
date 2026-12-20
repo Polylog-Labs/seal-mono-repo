@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS seal_dispenser.payments (
   PRIMARY KEY (pool, commitment),
   UNIQUE (pool, receipt)
 );
+-- A link its donor kept for the iPhone app. The public page never counts or issues one.
+ALTER TABLE seal_dispenser.payments ADD COLUMN IF NOT EXISTS app_only boolean NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS dispenser_available ON seal_dispenser.payments(pool, expires, commitment)
   WHERE receipt IS NULL AND sealed IS NOT NULL;
 CREATE INDEX IF NOT EXISTS dispenser_cleanup ON seal_dispenser.payments(refund_after);

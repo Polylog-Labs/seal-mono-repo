@@ -28,6 +28,7 @@ function reason(status: number) {
 export function DonatePayment() {
   const [input, change] = useState("");
   const [approved, approve] = useState(false);
+  const [forApp, keepForApp] = useState(false);
   const [state, show] = useState<
     "idle" | "checking" | "waiting" | "complete" | number
   >("idle");
@@ -55,7 +56,7 @@ export function DonatePayment() {
     const { signal } = controller;
     show("checking");
     try {
-      await donate(link.code, signal);
+      await donate(link.code, forApp, signal);
       if (signal.aborted) return;
       change("");
       approve(false);
@@ -125,6 +126,15 @@ export function DonatePayment() {
       {link && (
         <>
           <PaymentDetails payment={link} />
+          <label className="test-payment-consent">
+            <input
+              type="checkbox"
+              checked={forApp}
+              disabled={busy || state === "waiting"}
+              onChange={(e) => keepForApp(e.target.checked)}
+            />
+            <span>{t("Keep this link for the iPhone app")}</span>
+          </label>
           <label className="test-payment-consent">
             <input
               type="checkbox"

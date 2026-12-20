@@ -122,7 +122,7 @@ export function GetPayment() {
           {t("Stop")}
         </button>
       ) : available || state.kind === "retry" ? (
-        <button className="button primary full" onClick={start}>
+        <button className="button primary full" onClick={() => void start()}>
           {available ? t("Get a payment link") : t("Retry")}{" "}
           <ArrowRight size={18} />
         </button>
