@@ -1,45 +1,68 @@
 import { isRpcReadHeadLag } from "@seal-pool/sdk/rpc-retry";
-import { en } from "../../shared/i18n/core";
-import { interruptedBalanceRead } from "./errors";
+import {
+  chainReadFailed,
+  historyPruned,
+  OfflineError,
+  RpcsUnavailableError,
+} from "./errors";
 
-/** One short retry for a dropped connection, within a single sync. A slow failover
- * already used the budget. Never wrap proofs, signing or submissions in this helper. */
+const HEAD_LAG_WAITS = [500, 1000];
+const SECOND_ROUND_MS = 350;
+
+/**
+ * A read that tries every configured RPC in turn (GuardedRpcProvider), twice at most. When the
+ * whole list fails, the internet is checked first: without it nothing else is asked and the
+ * person reads that they are offline. With it, the list is tried once more before the RPCs are
+ * called unavailable. The caller keeps syncing in the background either way. Never wrap proofs,
+ * signing or submissions in this helper.
+ */
 export async function syncBalances(
   read: () => Promise<void>,
-  current: () => boolean,
-  catchingUp: () => void,
+  {
+    current,
+    catchingUp,
+    internet,
+    fallbacks,
+  }: {
+    current: () => boolean;
+    catchingUp: () => void;
+    /** Whether this device reaches the internet at all. */
+    internet: () => Promise<boolean>;
+    /** Other RPCs stand behind the first. Without them, a pruned history has its own remedy. */
+    fallbacks: boolean;
+  },
 ) {
-  const start = performance.now();
-  for (let attempt = 0; ; attempt++) {
+  let waits = 0;
+  let secondRound = false;
+  for (;;) {
     try {
       return await read();
     } catch (failure) {
+      if (!current()) throw failure;
       const lag =
         isRpcReadHeadLag("eth_getLogs", failure) ||
         (failure instanceof Error &&
           /block range extends beyond current head block/i.test(
             failure.message,
           ));
-      if (!current()) throw failure;
-      if (lag) {
-        if (attempt >= 2)
-          throw new Error(
-            en(
-              "The Sepolia RPC is catching up. Try opening or refreshing the account again.",
-            ),
-          );
+      if (lag && waits < HEAD_LAG_WAITS.length) {
         catchingUp();
-      } else if (
-        attempt ||
-        performance.now() - start >= 7000 ||
-        !interruptedBalanceRead(failure)
-      ) {
-        throw failure;
+        await pause(HEAD_LAG_WAITS[waits++]);
+      } else if (lag) {
+        throw new RpcsUnavailableError(failure);
+      } else {
+        if (!chainReadFailed(failure)) throw failure;
+        if (!(await internet())) throw new OfflineError(failure);
+        if (secondRound)
+          throw !fallbacks && historyPruned(failure)
+            ? failure
+            : new RpcsUnavailableError(failure);
+        secondRound = true;
+        await pause(SECOND_ROUND_MS);
       }
-      await new Promise((resolve) =>
-        setTimeout(resolve, lag ? 500 * (attempt + 1) : 350),
-      );
       if (!current()) throw failure;
     }
   }
 }
+
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

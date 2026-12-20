@@ -312,7 +312,8 @@ export function createRpcGateway(
             ? "Insufficient funds for network gas"
             : value.method === "eth_getLogs" &&
                 /range|too many|limit|exceed|response size/i.test(
-                  result.error.message,
+                  // Some servers say "invalid params" and name the limit in data.
+                  `${result.error.message} ${result.error.data ?? ""}`,
                 )
               ? "Block range too large"
               : "RPC request rejected";

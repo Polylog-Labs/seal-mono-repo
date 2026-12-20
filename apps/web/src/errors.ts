@@ -10,7 +10,6 @@ import { sealErrorText } from "./seal-errors";
 /** Ethers can wrap RPC outages as CALL_EXCEPTION with empty revert data. */
 function rpcFailure(error: unknown) {
   const visited = new Set<unknown>();
-  let unavailableState = false;
   let interrupted = false;
   let connection = false;
   let pruned = false;
@@ -35,7 +34,7 @@ function rpcFailure(error: unknown) {
         message,
       )
     )
-      unavailableState = true;
+      interrupted = true;
     if (
       [
         "TIMEOUT",
@@ -62,20 +61,48 @@ function rpcFailure(error: unknown) {
   }
   read(error);
   if (pruned) return "pruned";
-  if (unavailableState) return "unavailable";
   if (connection) return "connection";
   if (interrupted) return "interrupted";
 }
 
-/** Only used for the read-only balance refresh, never transaction submission. */
-export function interruptedBalanceRead(error: unknown) {
-  const failure = rpcFailure(error);
-  return failure === "interrupted" || failure === "connection";
+/** Only used for the read-only balance refresh, never transaction submission: every chain server
+ * failed or refused the read. A contract's revert is an answer. */
+export function chainReadFailed(error: unknown) {
+  if (rpcFailure(error)) return true;
+  const { code, message = "" } = (error ?? {}) as {
+    code?: unknown;
+    message?: string;
+  };
+  return (
+    code === "SERVER_ERROR" ||
+    /^No configured RPC passed/.test(message) ||
+    (typeof code === "number" && code !== 3 && !/revert/i.test(message))
+  );
 }
 
-/** A failed fetch can indicate lost connectivity. A rate limit or a lagging node cannot. */
-export function balanceConnectionFailed(error: unknown) {
-  return rpcFailure(error) === "connection";
+/** No fallback can help: the person's own RPC lacks the history (Settings names the remedy). */
+export function historyPruned(error: unknown) {
+  return rpcFailure(error) === "pruned";
+}
+
+/** The balance sync stopped because this device has no internet. */
+export class OfflineError extends Error {
+  constructor(cause?: unknown) {
+    super(en("You’re offline. SEAL will update when you’re back online."), {
+      cause,
+    });
+    this.name = "OfflineError";
+  }
+}
+/** The internet works, but every chain server failed twice. */
+export class RpcsUnavailableError extends Error {
+  constructor(cause?: unknown) {
+    super(
+      en("Ethereum RPCs are currently unavailable. SEAL will keep trying."),
+      { cause },
+    );
+    this.name = "RpcsUnavailableError";
+  }
 }
 
 function rpcFailureText(error: unknown): string | undefined {
@@ -84,13 +111,18 @@ function rpcFailureText(error: unknown): string | undefined {
     return en(
       "Your RPC no longer keeps the pool’s older history, so your account couldn’t sync. Try again in a moment, or choose an RPC with full history in Settings → RPC connection.",
     );
-  if (failure === "unavailable")
+  if (failure && typeof navigator !== "undefined" && navigator.onLine === false)
     return en(
-      "The RPC could not read the requested block state. Refresh and try again; the local fork may need recovery.",
+      "You’re offline. Reconnect and try again. If you submitted a transaction, check its status before retrying.",
     );
-  if (failure === "interrupted" || failure === "connection")
+  if (
+    failure ||
+    /^No configured RPC passed/.test(
+      (error as { message?: string } | undefined)?.message ?? "",
+    )
+  )
     return en(
-      "The RPC connection timed out or is temporarily unavailable. Check your connection and refresh. If you submitted a transaction, check its status before retrying.",
+      "Ethereum RPCs are currently unavailable. Try again in a moment. If you submitted a transaction, check its status before retrying.",
     );
 }
 
@@ -141,6 +173,8 @@ export async function viaRelayer<T>(call: () => Promise<T>): Promise<T> {
 export function errorText(error: unknown): string {
   const declined = walletRejection(error);
   if (declined) return declined;
+  if (error instanceof OfflineError) return error.message;
+  if (error instanceof RpcsUnavailableError) return error.message;
   if (error instanceof RelayerDownError) return error.message;
   if (error instanceof RelayerUnreachableError) return error.message;
   if (error instanceof IntentServiceRequestError) return error.message;

@@ -69,6 +69,7 @@ import {
   vaultOfEntry,
   vaultWords,
 } from "./storage";
+import { saveRates } from "./saved-balances";
 import { recoveryDigest } from "./account-backup-status";
 import {
   forgetPasskeyCredential,
@@ -958,12 +959,18 @@ async function saveNewVault(
   );
   try {
     await saveVault(session);
-    // Its first copy goes to slot 0 without searching the relayers for older ones.
-    if (account.fresh)
+    if (account.fresh) {
+      // Its first copy goes to slot 0 without searching the relayers for older ones.
       await writeAccountStorage(
         backupLogKey(account.id),
         JSON.stringify(newBackupLog()),
       );
+      // Words drawn just now hold nothing: the account opens at zero, with or without a network.
+      // Words the person brought may hold funds, so theirs waits for a sync.
+      await saveRates(session, { totals: {}, decimals: {}, shares: {} }).catch(
+        () => {},
+      );
+    }
     // Written last, so a device lists only accounts it can fully open.
     await updateAccessRecord(
       account.id,

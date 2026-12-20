@@ -235,21 +235,24 @@ test("recovery stays available when the first network sync fails", async ({
   const reminder = page.locator(".recovery-notice");
   try {
     await expect(page.getByTestId("balance-sync")).toBeVisible();
-    if (info.project.name !== "macOS") await expect(reminder).toHaveCount(0);
+    // A new account holds nothing: it opens at zero before any answer from the network.
+    await expect(page.getByTestId("private-balance")).toContainText("$0");
+    await expect(page.locator(".assets-panel")).toContainText(
+      "Deposit or receive an asset to get started.",
+    );
+    await expect(reminder).toHaveCount(0);
   } finally {
     release();
   }
-  await expect(page.getByTestId("private-balance")).toHaveText(
-    info.project.name === "iPhone"
-      ? "Check your internet connection"
-      : "Balance unavailable",
+  const note = page.locator(".balance-card .balance-valuation-note");
+  await expect(note).toHaveText(
+    /^(You’re offline\. SEAL will update|Ethereum RPCs are currently unavailable\. SEAL will keep)/,
     { timeout: 30000 },
   );
-  await expect(
-    page.locator(".signup-wave, .overview-top .peace-card"),
-  ).toHaveCount(0);
-  await expect(reminder).toHaveAttribute("role", "alert");
-  await expect(reminder).toContainText("Protect your funds");
+  await expect(page.getByTestId("private-balance")).toContainText("$0");
+  await shot(page, info.project.name + "-New-Offline");
+  await expect(page.locator(".signup-wave")).toHaveCount(0);
+  await expect(reminder).toHaveCount(0);
   await expect(
     page.getByRole("dialog", { name: "Request status" }),
   ).toHaveCount(0);
@@ -258,8 +261,21 @@ test("recovery stays available when the first network sync fails", async ({
   offline = false;
   // On phones this is also the keyboard equivalent of pull-to-refresh.
   await refresh.press("Enter");
+  await expect(note).toHaveCount(0);
   await expect(page.getByTestId("private-balance")).toContainText("$0");
   await expect(reminder).toHaveCount(0);
+});
+
+test("the pool's history is read while the account is being set up", async ({
+  page,
+}) => {
+  let reads = 0;
+  await installPool(page, mock, undefined, (q) => {
+    if (q.method === "eth_getLogs") reads++;
+    return undefined;
+  });
+  await startPasswordSetup(page);
+  await expect.poll(() => reads).toBeGreaterThan(0);
 });
 
 test(
@@ -273,16 +289,29 @@ test(
     const dock = await createAccount(page);
     await dock.getByRole("button", { name: "Do this later" }).click();
     const balance = page.getByTestId("private-balance");
-    await expect(balance).toHaveText("Balance unavailable", { timeout: 30000 });
+    await expect(balance).toContainText("$0");
+    // Without saved figures, as on an account restored from its words, nothing is known yet.
+    await page.evaluate(() => {
+      for (const key of Object.keys(localStorage))
+        if (key.startsWith("seal:account-rates:")) localStorage.removeItem(key);
+    });
+    await page.reload();
+    await enterPin(lockedAccount(page));
+    await expect(balance).toHaveText("RPCs are currently unavailable", {
+      timeout: 30000,
+    });
+    await expect(
+      page.getByText(/RPC (connection )?(failed|timed out)/i),
+    ).toHaveCount(0);
     await page.evaluate(() => window.dispatchEvent(new Event("offline")));
-    await expect(balance).toHaveText("Check your internet connection");
+    await expect(balance).toHaveText("No internet connection");
     await page.setViewportSize({ width: 320, height: 568 });
     await expect(balance).toBeInViewport({ ratio: 1 });
     expect(
       await balance.evaluate((el) => el.scrollWidth - el.clientWidth),
     ).toBeLessThanOrEqual(1);
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    await expect(balance).toHaveText("Balance unavailable");
+    await expect(balance).toHaveText("RPCs are currently unavailable");
   },
 );
 

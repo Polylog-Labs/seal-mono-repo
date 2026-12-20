@@ -50,6 +50,23 @@ describe.each(["wallet", "statement"] as const)("%s log queries", (reader) => {
     ]);
   });
 
+  it("uses the limit a server states only in the error's data", async () => {
+    const rpc = fixture(3_000);
+    rpc.getLogs.mockRejectedValueOnce(
+      Object.assign(new Error("invalid params"), {
+        code: -32602,
+        data: "Block range too large: maximum 1,400 blocks without an access key.",
+      }),
+    );
+    await rpc[reader]();
+    expect(rpc.ranges()).toEqual([
+      [100, 3_099],
+      [100, 1_499],
+      [1_500, 2_899],
+      [2_900, 3_099],
+    ]);
+  });
+
   it("retries the short final page once and preserves the successful pages", async () => {
     const rpc = fixture(50_002);
     rpc.getLogs.mockResolvedValueOnce([]).mockRejectedValueOnce(
