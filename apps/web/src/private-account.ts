@@ -1027,6 +1027,11 @@ interface RestoreOptions {
   cost?: { memoryKiB: number; passes: number };
   /** The name for an account new to this device whose files name none of their own. */
   name?: string;
+  /**
+   * The words came from a device (a QR transfer, the open account), not from the person: they
+   * prove nothing about a copy of the words being kept.
+   */
+  wordsFromDevice?: boolean;
 }
 
 /** `restorePrivateAccount`; with no device password, this device's access record is kept as is. */
@@ -1129,7 +1134,8 @@ async function restoreAccount(
       // New to this device: what the account received before is history, not news. Its first
       // sync counts every payment it holds as seen (payment-arrivals.ts).
       if (!current && !existing) delete session.vault.announcedPayments;
-      session.vault.recoveryVerifiedAt ??= Date.now();
+      if (!options.wordsFromDevice)
+        session.vault.recoveryVerifiedAt ??= Date.now();
       // Copies made before a rename carry the old name: this device's name wins.
       session.vault.access = { kind: "private", id, name };
       session.name = name;
@@ -1199,6 +1205,7 @@ export async function mergeRecoveredBackups(
       current: session,
       files,
       beforeMerge: guard,
+      wordsFromDevice: true,
     },
   );
   restored.vaultKey.fill(0);

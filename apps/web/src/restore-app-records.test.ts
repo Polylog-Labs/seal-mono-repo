@@ -11,6 +11,7 @@ import {
   type NewAccount,
 } from "./private-account";
 import { KDF_LIMITS } from "./account-file";
+import { depositGate } from "./account-root";
 import { initializeAccountStorage } from "./account-storage";
 import { accountLockReleased } from "./storage";
 import { saveWallets } from "./app-wallet";
@@ -224,6 +225,25 @@ it("two devices' relayer copies: the newest one must not hide the other's import
     vault: addresses(c.session),
     nextBackupHasWallet: JSON.stringify(document).includes(wallet),
   }).toEqual({ vault: [wallet], nextBackupHasWallet: true });
+});
+
+it("only words the person brings count as kept, not a transfer's or the open account's", async () => {
+  const { session, phrase } = await create();
+  const { text } = await exportAccountFile(session);
+  await freshDevice();
+  const moved = await restorePrivateAccount(config, phrase, password, {
+    chosenFile: text,
+    wordsFromDevice: true,
+    cost,
+  });
+  track(moved.session);
+  await mergeRecoveredBackups(config, moved.session, [text], () => {});
+  expect(moved.session.vault.recoveryVerifiedAt).toBeUndefined();
+  expect(depositGate(moved.session.vault)).toMatch("Save your recovery file");
+  await freshDevice();
+  const typed = await restorePrivateAccount(config, phrase, password, { cost });
+  track(typed.session);
+  expect(typed.session.vault.recoveryVerifiedAt).toBeGreaterThan(0);
 });
 
 it("the background retry of a restore keeps it too", async () => {
