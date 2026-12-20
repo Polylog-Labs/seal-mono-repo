@@ -44,6 +44,7 @@
   "Waiting for the relayer to see this transfer in Sepolia’s finalized history. Keep this tab open to retry every minute for up to 30 minutes.": "正在等待中继者在 Sepolia 最终确认的交易记录中找到这笔转账。请保持此标签页打开，系统将每分钟重试一次，最多持续 30 分钟。",
   "Try SEAL with test USDC or USDT. These tokens have no real value.": "使用测试用 USDC 或 USDT 体验 SEAL。这些代币没有实际价值。",
   "Use an unclaimed link with at least 15 minutes left.": "请使用尚未领取且有效期还剩至少 15 分钟的链接。",
+  "Your RPC reports an Aave balance that can’t be right. Choose another RPC in Settings, then try again.": "你的 RPC 报告的 Aave 余额不可能正确。请在“设置”中选择其他 RPC，然后重试。",
   "Your link is ready": "你的链接已就绪",
   "{amount} test {symbol}": "{amount} 测试用 {symbol}",
   "{amount} {symbol} Aave shares": "{amount} 份 {symbol} Aave 份额",

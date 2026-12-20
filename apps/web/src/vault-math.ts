@@ -71,6 +71,34 @@ export function poolPreviewRedeem(t: VaultTotals, shares: bigint) {
   return shares === 0n ? 0n : convertToAssets(t, shares, "floor");
 }
 
+/** The RPC reports an Aave balance the pool can't have. */
+export class FalseRateError extends Error {
+  constructor() {
+    super(
+      en(
+        "Your RPC reports an Aave balance that can’t be right. Choose another RPC in Settings, then try again.",
+      ),
+    );
+    this.name = "FalseRateError";
+  }
+}
+/**
+ * Totals that turn a typed amount into shares. The review shows the amount, so a balance reported
+ * too low would spend more shares than it says. A share is worth one `1 / virtualShares` unit at
+ * launch and only gains from there: yield adds to the balance and rounding favours the pool. Below
+ * that the RPC is wrong. A thousandth, and a thousand units for a nearly empty position, allow for
+ * Aave's rounding.
+ */
+async function sharePrice(source: VaultSource, position: string, at?: At) {
+  const t = await vaultTotals(source, position, at?.blockTag);
+  if (
+    (t.totalAssets + 1_000n) * virtual(t) * 1000n <
+    (t.totalSupply + virtual(t)) * 999n
+  )
+    throw new FalseRateError();
+  return t;
+}
+
 type VaultSource =
   | { provider: Provider; pool: string }
   | { options: { provider: Provider; pool: string } };
@@ -142,10 +170,7 @@ export async function previewDeposit(
   assets: bigint,
   at?: At,
 ): Promise<bigint> {
-  return vaultPreviewDeposit(
-    await vaultTotals(source, position, at?.blockTag),
-    assets,
-  );
+  return vaultPreviewDeposit(await sharePrice(source, position, at), assets);
 }
 /** The vault's `previewWithdraw(assets)`, computed here. */
 export async function previewWithdraw(
@@ -154,8 +179,5 @@ export async function previewWithdraw(
   assets: bigint,
   at?: At,
 ): Promise<bigint> {
-  return vaultPreviewWithdraw(
-    await vaultTotals(source, position, at?.blockTag),
-    assets,
-  );
+  return vaultPreviewWithdraw(await sharePrice(source, position, at), assets);
 }

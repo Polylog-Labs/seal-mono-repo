@@ -46,6 +46,7 @@
   "Waiting for the relayer to see this transfer in Sepolia’s finalized history. Keep this tab open to retry every minute for up to 30 minutes.": "Aguardando o relayer encontrar a transferência no histórico finalizado da Sepolia. Mantenha esta aba aberta para tentar novamente a cada minuto por até 30 minutos.",
   "Try SEAL with test USDC or USDT. These tokens have no real value.": "Experimente o SEAL com USDC ou USDT de teste. Esses tokens não têm valor real.",
   "Use an unclaimed link with at least 15 minutes left.": "Use um link ainda não resgatado com pelo menos 15 minutos de validade.",
+  "Your RPC reports an Aave balance that can’t be right. Choose another RPC in Settings, then try again.": "Seu RPC informa um saldo da Aave que não pode estar certo. Escolha outro RPC em Configurações e tente de novo.",
   "Your link is ready": "Seu link está pronto",
   "{amount} test {symbol}": "{amount} {symbol} de teste",
   "{amount} {symbol} Aave shares": "{amount} cotas de {symbol} na Aave",

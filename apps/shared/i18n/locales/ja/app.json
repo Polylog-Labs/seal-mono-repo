@@ -44,6 +44,7 @@
   "Waiting for the relayer to see this transfer in Sepolia’s finalized history. Keep this tab open to retry every minute for up to 30 minutes.": "リレイヤーが Sepolia の確定済み履歴でこの送金を検出するのを待っています。このタブを開いたままにすると、最長30分間、1分ごとに再試行します。",
   "Try SEAL with test USDC or USDT. These tokens have no real value.": "テスト用の USDC または USDT で SEAL をお試しください。これらのトークンに実際の価値はありません。",
   "Use an unclaimed link with at least 15 minutes left.": "未受領で有効期限が15分以上残っているリンクを使用してください。",
+  "Your RPC reports an Aave balance that can’t be right. Choose another RPC in Settings, then try again.": "あなたのRPCが報告するAaveの残高は正しくありません。「設定」で別のRPCを選んでから、もう一度お試しください。",
   "Your link is ready": "リンクの準備ができました",
   "{amount} test {symbol}": "テスト用 {amount} {symbol}",
   "{amount} {symbol} Aave shares": "{symbol} の Aave シェア {amount}",
