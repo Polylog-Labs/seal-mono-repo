@@ -129,6 +129,11 @@ export function decodedPoolActivity(
         }
         break;
       }
+      case "PayoutDeferred":
+        for (const row of byTransaction.get(tx) ?? [])
+          for (const paid of row.withdrawals)
+            if (paid.recipient === log.payee) paid.deferred = true;
+        break;
       case "Deposit": {
         const event = credit ?? add(tx, index, timeOf(block), "deposit");
         credit = undefined;

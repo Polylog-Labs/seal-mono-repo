@@ -107,7 +107,30 @@ describe("withdrawal review", () => {
     expect(settledWithdrawal(logs, "0xAA", "1", recipient, 120n)).toEqual({
       assets: 105n,
       net: 101n,
+      deferred: false,
     });
+    const refused = (payee: string) => ({
+      event: "PayoutDeferred" as const,
+      block: 1,
+      index: 1,
+      tx: "0xaa",
+      payee,
+      amount: "101",
+    });
+    // Only this recipient's refusal counts: a batch pays others, and the relayer, too.
+    for (const [payee, deferred] of [
+      [recipient, true],
+      [direct.executor, false],
+    ] as const)
+      expect(
+        settledWithdrawal(
+          [...logs, refused(payee)],
+          "0xaa",
+          "1",
+          recipient,
+          120n,
+        ),
+      ).toMatchObject({ deferred });
     expect(
       settledWithdrawal(logs, "0xbb", "1", recipient, 120n),
     ).toBeUndefined();

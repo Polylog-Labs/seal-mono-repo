@@ -869,3 +869,29 @@ describe("what an operation was", () => {
     });
   });
 });
+
+it("marks only the withdrawal whose recipient refused its ETH", () => {
+  const hash = tx(901);
+  const { events, keys } = sealPoolActivity(
+    [
+      ...action(hash, 1n, 2n),
+      withdrawn(hash, WALLET, 25n),
+      log(hash, "PayoutDeferred", [WALLET, 25n]),
+      ...action(hash, 3n, 4n),
+      withdrawn(hash, STRANGER, 25n),
+    ],
+    {
+      pool: POOL,
+      chainId: 1,
+      deploymentBlock: 0,
+      intentAdapter: INTENTS,
+      convertAdapter: CONVERT,
+      positions: [],
+    },
+    () => NOW,
+  );
+  const paid = events.flatMap((e) => keys.get(e.id)!.withdrawals);
+  expect(
+    Object.fromEntries(paid.map((p) => [p.recipient, p.deferred])),
+  ).toEqual({ [WALLET]: true, [STRANGER]: undefined });
+});

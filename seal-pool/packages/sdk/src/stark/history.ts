@@ -71,7 +71,9 @@ export type PoolEvent =
       recipient: string;
       relayer: string;
       fee: string;
-    });
+    })
+  /** ETH its recipient refused: the pool holds it until `payee` claims it. */
+  | (At & { event: "PayoutDeferred"; payee: string; amount: string });
 
 /** What a store keeps: the decoded logs through block `through`, whose hash is `hash`. */
 export interface PoolHistorySnapshot {
@@ -184,6 +186,13 @@ export function decodePoolLog(log: Log): PoolEvent | undefined {
         recipient: lower(a.recipient),
         relayer: lower(a.relayer),
         fee: a.fee.toString(),
+      };
+    case "PayoutDeferred":
+      return {
+        ...at,
+        event: "PayoutDeferred",
+        payee: lower(a.payee),
+        amount: a.amount.toString(),
       };
     default:
       return undefined;

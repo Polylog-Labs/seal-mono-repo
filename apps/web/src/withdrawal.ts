@@ -72,6 +72,29 @@ export function withdrawalRequest(
   };
 }
 
+/** Whether `recipient` refused the ETH `hash` paid it. The pool then holds it until it claims. */
+export const payoutDeferred = (
+  logs: PoolView["logs"],
+  hash: string,
+  recipient: string,
+) =>
+  logs.some(
+    (log) =>
+      log.event === "PayoutDeferred" &&
+      log.tx.toLowerCase() === hash.toLowerCase() &&
+      log.payee.toLowerCase() === recipient.toLowerCase(),
+  );
+
+export const WITHDRAWAL_DEFERRED = en(
+  "The receiving address refused the ETH, so the pool holds it for that address. Connect that address as your funding wallet to claim it.",
+);
+/** The receipt of such a withdrawal: title, amount label, description. */
+export const DEFERRED_RESULT: [string, string, string] = [
+  en("Withdrawal not received"),
+  en("Held for the recipient"),
+  WITHDRAWAL_DEFERRED,
+];
+
 /** Credit the receipt with what the pool actually paid. Aave may have
  * accrued yield since review. The history was already read by the wallet. */
 export function settledWithdrawal(
@@ -94,6 +117,7 @@ export function settledWithdrawal(
       return {
         assets: BigInt(log.assets),
         net: BigInt(log.assets) - BigInt(log.fee),
+        deferred: payoutDeferred(logs, hash, recipient),
       };
   }
 }

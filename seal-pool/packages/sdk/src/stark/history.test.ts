@@ -223,6 +223,7 @@ describe("wallet logs from the compiled pool ABI", () => {
         relayer,
         fee: "3",
       },
+      { event: "PayoutDeferred", payee: recipient, amount: "22" },
       { event: "Consolidate", leaf: 5, nf: nfs, memoHash: word(96) },
     ]);
     expect(view.rebuildLogs().logs).toMatchObject([
