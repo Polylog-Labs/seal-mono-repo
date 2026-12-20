@@ -33,6 +33,8 @@ contract {{NAME}} is I{{STEM}}Verifier, {{CONSTS}} {
     // Memory map (bytes).
 {{MEM}}
 
+    // Only the pinned table code hash is accepted, which also excludes the zero address.
+    // forge-lint: disable-next-line
     constructor(address data) {
         if (uint256(data.codehash) != DATA_CODEHASH) revert VerifyFailed(11);
         DATA = data;

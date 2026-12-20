@@ -48,6 +48,8 @@ contract TransactConstraintsP100T is TransactP100TConstants {
     uint256 internal constant M_DATA = 0x9c00; // constraint tables
     // Memory in use ends at 0xd7c0.
 
+    // The deploying verifier checks the table code hash before creating this stage.
+    // forge-lint: disable-next-line
     constructor(address data) {
         DATA = data;
     }
@@ -59,6 +61,8 @@ contract TransactConstraintsP100T is TransactP100TConstants {
             function fail(code) {
                 mstore(0, shl(224, ERR_SELECTOR))
                 mstore(4, code)
+                // A failed check in any round invalidates the entire proof.
+                // forge-lint: disable-next-line
                 revert(0, 36)
             }
 

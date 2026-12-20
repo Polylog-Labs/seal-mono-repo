@@ -3,7 +3,7 @@ pragma solidity ^0.8.28;
 
 import { AdapterBase } from "./AdapterBase.sol";
 import { SealPool, IWETH } from "../../src/contracts/seal/pool/SealPool.sol";
-import { IAaveV3 } from "../../src/contracts/seal/pool/IAaveV3.sol";
+import { IAaveV3, IAaveAToken } from "../../src/contracts/seal/pool/IAaveV3.sol";
 import { IntentAdapter, Intent } from "../../src/contracts/seal/adapters/IntentAdapter.sol";
 import { IntentFill } from "../../src/contracts/seal/routing/IIntentSolver.sol";
 import { MockERC20 } from "./mocks/MockERC20.sol";
@@ -79,6 +79,49 @@ contract PoolManagerTest is AdapterBase {
         vm.stopPrank();
     }
 
+    function test_register_checks_the_whole_pool_response() public {
+        address candidate = address(new MockERC20());
+        bytes memory probe = abi.encodeCall(IAaveAToken.POOL, ());
+        bytes memory response = abi.encode(address(aave));
+
+        vm.mockCall(candidate, probe, response);
+        vm.expectRevert(SealPool.BadToken.selector);
+        list(pool, candidate, 0);
+
+        // The first word still names the pool, but the full response is not one ABI address.
+        vm.mockCall(candidate, probe, bytes.concat(response, new bytes(8192)));
+        vm.prank(manager);
+        // Leave room for registration, but never for copying the oversized response.
+        vm.expectSafeMemoryCall(0x80, 0x400);
+        pool.registerPosition(candidate, 0);
+        assertTrue(pool.registered(idOf(candidate, 0)));
+    }
+
+    function test_register_ignores_short_and_failed_pool_probes() public {
+        bytes memory probe = abi.encodeCall(IAaveAToken.POOL, ());
+        address shortReply = address(new MockERC20());
+        vm.mockCall(shortReply, probe, new bytes(31));
+        list(pool, shortReply, 0);
+
+        address failed = address(new MockERC20());
+        vm.mockCallRevert(failed, probe, abi.encode(address(aave)));
+        list(pool, failed, 0);
+        assertTrue(pool.registered(idOf(shortReply, 0)));
+        assertTrue(pool.registered(idOf(failed, 0)));
+    }
+
+    function test_register_preserves_abi_address_validation() public {
+        address candidate = address(new MockERC20());
+        bytes memory probe = abi.encodeCall(IAaveAToken.POOL, ());
+        vm.mockCall(candidate, probe, abi.encode(type(uint256).max));
+        vm.expectRevert();
+        list(pool, candidate, 0);
+
+        vm.mockCall(candidate, probe, abi.encode(address(this)));
+        list(pool, candidate, 0);
+        assertTrue(pool.registered(idOf(candidate, 0)));
+    }
+
     function test_deposit_into_unlisted_position_rejected() public {
         MockERC20 c = new MockERC20();
         c.mint(alice, 1e18);
@@ -137,7 +180,7 @@ contract PoolManagerTest is AdapterBase {
     function _feeOn(uint16 bps) internal {
         vm.prank(manager);
         intents.setFee(bps);
-        vm.warp(block.timestamp + intents.FEE_INCREASE_DELAY());
+        skip(intents.FEE_INCREASE_DELAY());
         intents.activateFee();
         assertEq(intents.feeBps(), bps);
     }
@@ -165,7 +208,7 @@ contract PoolManagerTest is AdapterBase {
     }
 
     function test_increase_waits_the_delay() public {
-        uint256 availableAt = block.timestamp + 14 days;
+        uint256 availableAt = vm.getBlockTimestamp() + 14 days;
         vm.expectEmit(address(intents));
         emit IntentAdapter.FeeScheduled(10, availableAt);
         vm.prank(manager);
@@ -191,11 +234,11 @@ contract PoolManagerTest is AdapterBase {
     function test_new_increase_restarts_the_delay() public {
         vm.prank(manager);
         intents.setFee(10);
-        vm.warp(block.timestamp + 10 days);
+        skip(10 days);
         vm.prank(manager);
         intents.setFee(20);
-        assertEq(intents.feeAvailableAt(), block.timestamp + 14 days);
-        vm.warp(block.timestamp + 13 days);
+        assertEq(intents.feeAvailableAt(), vm.getBlockTimestamp() + 14 days);
+        skip(13 days);
         vm.expectRevert();
         intents.activateFee();
     }
@@ -314,9 +357,9 @@ contract PoolManagerTest is AdapterBase {
     function test_open_intent_fillable_after_fee_change() public {
         vm.prank(manager);
         intents.setFee(25);
-        vm.warp(block.timestamp + 14 days - 50);
+        skip(14 days - 50);
         Intent memory order = intentOf(terms(sellB, 10e18, buyA, 20e18, 20e18));
-        vm.warp(block.timestamp + 50);
+        skip(50);
         intents.activateFee();
         token.mint(solver, 20.05e18);
         vm.prank(solver);

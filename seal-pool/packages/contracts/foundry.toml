@@ -44,7 +44,10 @@ fs_permissions = [
 ]
 # EIP-170 for everything deployed, in tests too.
 code_size_limit = 24_576
-ignored_error_codes = ["license", "code-size", "init-code-size", "transient-storage"]
+# Test harnesses embed child contracts. The unfiltered test-contracts-warnings check
+# allows size notices only under test/ and script/.
+deny = "warnings"
+ignored_error_codes = ["code-size", "init-code-size"]
 
 # The hash-based contracts (src/contracts/seal, test/seal, test/fixtures/seal).
 # They take the settings above (solc, EVM version, no metadata) and the restrictions below.
@@ -74,6 +77,8 @@ compilation_restrictions = [
 ]
 
 [lint]
+# Forge 1.5.1 rejects newer rule names. For those rules, just test-contracts-lints
+# checks the exact diagnostics behind each unnamed line or statement directive.
 # As in hash-based-seal, for src/contracts/seal and test/seal. screaming-snake-case-immutable:
 # `verifier`, `rootVerifier`, `hasher` are public getters (ABI). unaliased-plain-import: the verifiers
 # import their generated constants files wholesale. unsafe-cheatcode: the suites read fixtures and env

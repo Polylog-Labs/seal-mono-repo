@@ -81,6 +81,19 @@ contracts. Run `just test-contracts` for the default stateful invariants and
 `just test-contracts-invariants` for longer campaigns. Some suites require a fork.
 Check the skipped count. On a small host, run one proving or Forge job at a time.
 
+Run `just test-contracts-warnings` with the pinned Forge 1.5.1 to inspect the raw
+solc diagnostics. The production exception list is empty. Only test and script
+contracts that embed creation code may exceed the size limits.
+
+Run `just test-contracts-lints /path/to/forge` with Forge 1.11.0 to check the newer
+lint rules. Forge 1.5.1 rejects their names in directives, so the affected
+statements use local directives without rule names. The check runs twice in a
+temporary copy. It first rejects warnings and unused directives, then removes
+those unnamed directives and compares each rule's diagnostics with
+`config/forge-lint-reviewed.json`. Each digest covers the sorted file paths and
+flagged source lines, including duplicates. Review the reported lines and their
+inline explanations before changing any digest.
+
 ## Test the wallet on a local fork
 
 Use Foundry 1.5.1, Rust 1.94.1 and local PostgreSQL binaries. The launcher starts a

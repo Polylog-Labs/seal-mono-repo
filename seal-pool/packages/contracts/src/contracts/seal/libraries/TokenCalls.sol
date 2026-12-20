@@ -21,6 +21,8 @@ library TokenCalls {
     }
 
     function _call(address token, bytes memory data) private returns (bool) {
+        // Batch callers check each transfer or approval before continuing.
+        // forge-lint: disable-next-line
         (bool success, bytes memory result) = token.call(data);
         if (!success) return false;
         if (result.length == 0) return token.code.length != 0;

@@ -20,6 +20,8 @@ contract RootVerifierTransact16P100 {
     address public immutable DATA0;
     address public immutable DATA1;
     address public immutable DATA2;
+    // Each table must match its pinned code hash before the first byte is copied.
+    // forge-lint: disable-next-line
     constructor(address data0, address data1, address data2) {
         DATA0 = data0;
         DATA1 = data1;
@@ -34,6 +36,8 @@ contract RootVerifierTransact16P100 {
 
     function verify(bytes calldata proof, uint256[16] calldata statement) external view returns (bool) {
         if (proof.length != CD_SIBLINGS) {
+            // Stage zero verifies the full proof or reverts. Only the split path needs claims.
+            // forge-lint: disable-next-line
             this.evaluate(0, proof, statement);
             return true;
         }
@@ -43,6 +47,8 @@ contract RootVerifierTransact16P100 {
 
     function authenticate(bool fri, bytes calldata opening) external {
         uint256[16] memory unused;
+        // Both authentication stages return their single claim in the first word.
+        // forge-lint: disable-next-line
         (bytes32 claim,) = this.evaluate(fri ? 8 : 7, opening, unused);
         authenticated[fri][claim] = true;
     }
@@ -81,6 +87,8 @@ contract RootVerifierTransact16P100 {
             function fail(code) {
                 mstore(0, shl(224, ERR_SELECTOR))
                 mstore(4, code)
+                // A failed check in any round invalidates the entire proof.
+                // forge-lint: disable-next-line
                 revert(0, 36)
             }
 
