@@ -228,6 +228,8 @@ export async function emptySealPool(
     return answer(q);
   };
   await page.route(rpcUrl, async (route) => {
+    // The app's internet check: any answer means the network works.
+    if (route.request().method() === "HEAD") return route.fulfill();
     const body = route.request().postDataJSON();
     return route.fulfill({
       json: Array.isArray(body)

@@ -175,7 +175,7 @@ export function AssetList({
           !unavailable &&
           visibleAssets.length === 0 && (
             <p className="empty-assets">
-              {t("Assets you deposit will appear here.")}
+              {t("Deposit or receive an asset to get started.")}
             </p>
           )}
         {table && !loading && !unavailable && visibleAssets.length > 0 && (

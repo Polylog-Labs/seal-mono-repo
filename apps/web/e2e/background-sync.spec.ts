@@ -243,7 +243,7 @@ for (const retry of ["manual", "background"]) {
     });
     await page.reload();
     await expect(status).toContainText("Saved balance");
-    const warning = page.getByText(/RPC connection timed out/i);
+    const warning = page.getByText(/RPCs are currently unavailable/i);
     await expect(warning).toBeVisible();
     await expect(page.getByTestId("balance-sync")).toHaveCount(0);
     await expect(balance).toHaveText(/^\$25\.00/);
@@ -281,7 +281,7 @@ test("a balance refresh leaves a separate wallet timeout visible", async ({
     .getByRole("banner")
     .getByRole("button", { name: "Connect wallet" })
     .click();
-  const warning = page.getByText(/RPC connection timed out/i);
+  const warning = page.getByText(/RPCs are currently unavailable/i);
   await expect(warning).toBeVisible();
   const refresh = page.getByRole("button", { name: "Refresh balances" });
   const logs = page.waitForResponse(

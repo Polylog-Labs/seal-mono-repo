@@ -106,5 +106,7 @@ export async function fundFixtureSession(
     );
   }
   await saveVault(session);
+  // Not the zero a new account opens with: no sync has read this one's funds yet.
+  localStorage.removeItem(`seal:account-rates:v1:${session.storageKey}`);
   return state.notes[0].cm;
 }

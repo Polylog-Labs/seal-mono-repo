@@ -402,6 +402,7 @@ import {
   createSealAccount,
   fundsRelay,
   memoStoreFor,
+  poolHistoryFor,
   type BatchRoute,
 } from "./seal-wallet";
 import {
@@ -497,7 +498,8 @@ import { ClearAccountData } from "./components/account/ClearAccountData";
 import { downloadAccountFile } from "./components/account/account-actions";
 import { isWalletNotice } from "./wallet-errors";
 import {
-  balanceConnectionFailed,
+  OfflineError,
+  RpcsUnavailableError,
   errorText,
   RELAYER_UNREACHABLE,
   RelayerUnreachableError,
@@ -505,7 +507,11 @@ import {
 } from "./errors";
 import { saveVault } from "./storage";
 import { useAccountAccess } from "./use-account-access";
-import { useOnlineStatus } from "./use-online-status";
+import {
+  internetAvailable,
+  setConnectivityHosts,
+  useOnlineStatus,
+} from "./use-online-status";
 import { startWork, whileWorking, workRunning } from "./account-session";
 import {
   discoverWallets,
@@ -1109,23 +1115,44 @@ export function PositionApp({
   const quickPages = useQuickActionPages(page, navigate);
   const [busy, setBusy] = useState(false),
     [message, setMessage] = useState(""),
-    [requestError, setError] = useState<string | { sync: string }>("");
+    [requestError, setError] = useState<
+      string | { sync: string; asked?: boolean }
+    >("");
   // A read and a submitted transaction can report the same RPC timeout. A
   // successful balance check resolves only the warning from the read.
   const error =
     typeof requestError === "string" ? requestError : requestError.sync;
   const online = useOnlineStatus();
-  const [connectionFailed, setConnectionFailed] = useState(false);
-  function showSyncError(failure: unknown) {
-    // WebKit can report online on a Wi-Fi network without internet access.
-    setConnectionFailed(balanceConnectionFailed(failure));
+  useEffect(
+    () =>
+      setConnectivityHosts(
+        [
+          config.rpcUrl,
+          ...(config.rpcFallbacks ?? []),
+          ...(config.relayerUrl ? [config.relayerUrl] : []),
+        ].filter((url) => /^https?:/.test(url)),
+      ),
+    [config],
+  );
+  const [syncFailure, setSyncFailure] = useState<
+    "offline" | "rpcs" | "other"
+  >();
+  /** `asked`: the person pressed refresh, so a page without the balance card says it too. */
+  function showSyncError(failure: unknown, asked = false) {
+    setSyncFailure(
+      failure instanceof OfflineError
+        ? "offline"
+        : failure instanceof RpcsUnavailableError
+          ? "rpcs"
+          : "other",
+    );
     const sync = errorText(failure);
     setError((previous) =>
-      typeof previous === "string" && previous ? previous : { sync },
+      typeof previous === "string" && previous ? previous : { sync, asked },
     );
   }
   function clearSyncError() {
-    setConnectionFailed(false);
+    setSyncFailure(undefined);
     setError((previous) => (typeof previous === "string" ? previous : ""));
   }
   /** The running job only opens or syncs the account: the pages stay open to navigation meanwhile. */
@@ -1678,17 +1705,18 @@ export function PositionApp({
       await client.sync();
       await showBalances(client, owner, client.view);
     };
-    if (config.chainId === 11155111 && !config.local) {
-      await syncBalances(
-        read,
-        () =>
+    if (config.local) await read();
+    else
+      await syncBalances(read, {
+        current: () =>
           mount.current &&
           !owner?.locked &&
           !signal?.aborted &&
           (!owner || syncAttempt.current === owner),
-        () => setMessage(en("Waiting for the network RPC to catch up…")),
-      );
-    } else await read();
+        catchingUp: () => setMessage(en("Syncing private balances…")),
+        internet: internetAvailable,
+        fallbacks: !!config.rpcFallbacks?.length,
+      });
     if (owner && !owner.locked && syncAttempt.current === owner)
       clearSyncError();
   }
@@ -1785,7 +1813,7 @@ export function PositionApp({
     }
   }
   useEffect(() => {
-    if (!wallet || !session) return;
+    if (!session) return;
     let stopped = false;
     let checking = false;
     let forceSync = false;
@@ -1799,6 +1827,8 @@ export function PositionApp({
       if (!idle() || checking) return;
       checking = true;
       try {
+        // The account's first sync never got as far as its wallet: start it again.
+        if (!wallet) return await latestRetry.current();
         const last = lastSync.current;
         const skip =
           !forceSync &&
@@ -1808,7 +1838,14 @@ export function PositionApp({
         // A return to the tab while the counter was loading also forces a sync.
         if ((!skip || forceSync) && idle() && lastSync.current === last) {
           forceSync = false;
-          await refresh(wallet, session).catch(() => {});
+          await refresh(wallet, session).catch((failure) => {
+            if (
+              idle() &&
+              (failure instanceof OfflineError ||
+                failure instanceof RpcsUnavailableError)
+            )
+              showSyncError(failure);
+          });
         }
       } finally {
         checking = false;
@@ -1823,9 +1860,11 @@ export function PositionApp({
       }
     };
     document.addEventListener("visibilitychange", shown);
+    window.addEventListener("online", shown);
     return () => {
       stopped = true;
       clearInterval(timer);
+      window.removeEventListener("online", shown);
       document.removeEventListener("visibilitychange", shown);
     };
   }, [wallet, session]);
@@ -1848,7 +1887,7 @@ export function PositionApp({
           !session.locked &&
           syncAttempt.current === session
         )
-          showSyncError(failure);
+          showSyncError(failure, true);
       })
       .finally(() => {
         if (mount.current) setRefreshing(false);
@@ -2089,6 +2128,8 @@ export function PositionApp({
     clearSyncError();
     await startBalanceSync(next);
   }
+  const latestRetry = useRef(retryBalanceSync);
+  latestRetry.current = retryBalanceSync;
   // Paint the new session in its loading state immediately. Otherwise the
   // first frame after unlock says the balance is unavailable before a sync has begun.
   useLayoutEffect(() => {
@@ -7967,6 +8008,31 @@ export function PositionApp({
   // A narrowed Mac still has the desktop signup action, even at phone width.
   const mac = useMacApp();
   const desktopSetup = firstVisit && (desktop || mac === true);
+  // The pool's public history is the long part of a first sync, and the same for everyone. Read
+  // it while the person sets up the account, so their own sync has only the newest blocks left.
+  const preparingAccount =
+    !access.session && ((appShell && firstVisit) || !!accountPanel);
+  useEffect(() => {
+    if (!preparingAccount || !config.sealPool) return;
+    let done = false;
+    let reading = false;
+    const history = poolHistoryFor(config);
+    const read = async () => {
+      if (done || reading || document.visibilityState !== "visible") return;
+      reading = true;
+      await history.sync().then(
+        () => (done = true),
+        () => {},
+      );
+      reading = false;
+    };
+    void read();
+    const timer = setInterval(read, BACKGROUND_SYNC_MS);
+    return () => {
+      done = true;
+      clearInterval(timer);
+    };
+  }, [preparingAccount, config]);
   /** Nothing saved to show yet: its first sync is still reading them. */
   const balancesLoading = !!access.session && !balancesShown && syncing;
   const splitTotals = idleAaveTotals(split, { hidden, shown: balancesShown });
@@ -8009,11 +8075,15 @@ export function PositionApp({
     update: appUpdate.update,
     empty: positions.every((p) => (balances[p.id]?.assets ?? 0n) === 0n),
   });
+  // A failed sync is said on the balance card while SEAL keeps trying, never in a dialog over the
+  // page. Elsewhere only a refresh the person asked for, or an account with no figures yet, says it.
+  const syncError = typeof requestError === "string" ? "" : requestError.sync;
   const inlineSyncError =
-    viewingPortfolio &&
-    status.kind === "retry" &&
-    typeof requestError !== "string"
-      ? requestError.sync
+    syncError &&
+    (viewingPortfolio ||
+      (balancesShown &&
+        !(typeof requestError !== "string" && requestError.asked)))
+      ? syncError
       : "";
   // Refresh also retries a failed first sync when the account client
   // could not finish opening. The phone's pull gesture uses the same action.
@@ -8040,13 +8110,15 @@ export function PositionApp({
       unavailable={accountFigures.unavailable}
       loading={accountOpening || balancesLoading}
       valuationNote={
-        !balancesShown || hidden
-          ? undefined
-          : awaitingFirstPrice && pricesSlow
-            ? t(
-                "Prices are taking longer than usual. Your balance shows in USD as soon as one arrives.",
-              )
-            : excludedNote
+        syncError && !syncing
+          ? say(syncError)
+          : !balancesShown || hidden
+            ? undefined
+            : awaitingFirstPrice && pricesSlow
+              ? t(
+                  "Prices are taking longer than usual. Your balance shows in USD as soon as one arrives.",
+                )
+              : excludedNote
       }
       // Saved figures hold still until the chain confirms them: no yield is added to them.
       paused={!accountSyncedAt}
@@ -8055,9 +8127,11 @@ export function PositionApp({
         access.session
           ? syncing
             ? t("Syncing balances…")
-            : iPhoneApp() && (!online || connectionFailed)
-              ? t("Check your internet connection")
-              : t("Balance unavailable")
+            : !online || syncFailure === "offline"
+              ? t("No internet connection")
+              : syncFailure === "rpcs"
+                ? t("RPCs are currently unavailable")
+                : t("Balance unavailable")
           : t("Open an account")
       }
       welcome={
