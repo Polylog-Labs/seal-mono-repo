@@ -111,7 +111,7 @@
   },
   "claimBatch": 8,
   "sources": {
-    "digest": "e86476fb0df9be7449c90c48e524d783b5d4b60861995da2e848ff86caf4a864",
+    "digest": "9440c7b1886b4e8f5738ae25a451b5f86d5c970405440309c40c6d35500e2093",
     "files": {
       "releases/prover/seal-wasm/manifest.json": "a192a725b17d0c5b868c24f49d34ba0937d292fc35669dd8347e20d4805e0f2d",
       "seal-pool/packages/contracts/src/contracts/seal/adapters/CallAdapter.sol": "54437ef6b7550e879f8b7f808224c2bd8601065ff302f22a261cd8433afcf6ff",
@@ -128,7 +128,7 @@
       "seal-pool/packages/contracts/src/contracts/seal/pool/SealPool.sol": "5ac33e85ff386e74de4c2e7f9ec910ef74f61b695091c9771f423330e0a0380a",
       "seal-pool/packages/contracts/src/contracts/seal/routing/IIntentSolver.sol": "f902c8ae65af07adea173307cc6927eda0436a1e867b77c816bf619ecfa3da0d",
       "seal-pool/packages/contracts/src/contracts/seal/routing/SealRouteSolver.sol": "f698127688879853f8b478ee96e1d8f068a06670894d376fc256d73cad808c0e",
-      "seal-pool/packages/contracts/src/contracts/seal/settlement/BatchSettlement.sol": "f6f6ce6ca0dbb2b4293b09fb6a54698339c130894ae5b93842b8618572f01a0c",
+      "seal-pool/packages/contracts/src/contracts/seal/settlement/BatchSettlement.sol": "58d513ec306b36100bf6d6aadbd20158b6ce1212526b3589ec7d3c957e75f1a9",
       "seal-pool/packages/contracts/src/contracts/seal/settlement/RfqCalldata.sol": "3f525c0da6334548f242d59f838c1326eebae228f4789a1d16e3c0ca6d26d1de",
       "seal-pool/packages/contracts/src/contracts/seal/verifiers/ConsolidateConstraintsP100T.sol": "11b021c4d5e765ca9e011428f703c108837fd103291c2acfc537cd2d655b1e78",
       "seal-pool/packages/contracts/src/contracts/seal/verifiers/ConsolidatePV.sol": "3e8628ac1753d892b9f64735f3fb951b1715c517fecdc8373aa2bd55be2d2f61",
