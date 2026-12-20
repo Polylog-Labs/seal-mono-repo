@@ -47,7 +47,7 @@ export function makerActivity(
     if (leg.deadline >= view.time)
       leg.nullifiers.forEach((nf) => reserved.add(nf));
   for (const order of state.intents)
-    if (!order.cancelled && order.expiresAt >= view.time)
+    if (order.expiresAt >= view.time)
       order.nullifiers.forEach((nf) => reserved.add(nf));
 
   const balances = new Map<string, { shares: bigint; reserved: bigint }>();

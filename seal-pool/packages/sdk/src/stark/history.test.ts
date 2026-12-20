@@ -59,6 +59,34 @@ function fixture(head = latest) {
 }
 
 describe("pool history checkpoints", () => {
+  it("replays a checkpoint saved before deferred ETH was decoded", async () => {
+    const { history, store, getLogs, event } = fixture();
+    const payee = toBeHex(12, 20);
+    const payout = event(kept, 0, "Payout", [0, 12, 12, payee, payee, 0]);
+    const deferred = event(kept, 1, "PayoutDeferred", [payee, 12]);
+    await store.replace({
+      chainId: 1,
+      pool,
+      from: deploymentBlock,
+      through: kept,
+      hash: word(kept),
+      logs: [decodePoolLog(payout)!],
+    });
+    getLogs.mockImplementation(async ({ fromBlock }) =>
+      fromBlock <= kept ? [payout, deferred] : [],
+    );
+    expect((await history.sync()).logs.map((l) => l.event)).toEqual([
+      "Payout",
+      "PayoutDeferred",
+    ]);
+    await history.sync();
+    expect(getLogs).toHaveBeenLastCalledWith({
+      address: pool,
+      fromBlock: kept + 1,
+      toBlock: latest,
+    });
+  });
+
   it("retries an incomplete page from deployment after a failed sync", async () => {
     const { history, store, getLogs, second } = fixture();
     getLogs.mockResolvedValueOnce([second]);

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { batchPayoutDeferred } from "./deferred-payout";
 import { grossForPayout } from "@seal-pool/sdk/stark";
 import { withdrawalRequest, settledWithdrawal } from "./withdrawal";
 
@@ -98,13 +99,13 @@ describe("withdrawal review", () => {
       tx: "0xaa",
       recipient,
       relayer: direct.executor,
-      positionId: "0x01",
+      positionId: "0x00",
       shares: "120",
       assets: "105",
       fee: "4",
     };
     const logs = [event, { ...event, shares: "130", assets: "110" }];
-    expect(settledWithdrawal(logs, "0xAA", "1", recipient, 120n)).toEqual({
+    expect(settledWithdrawal(logs, "0xAA", "0", recipient, 120n)).toEqual({
       assets: 105n,
       net: 101n,
       deferred: false,
@@ -117,6 +118,36 @@ describe("withdrawal review", () => {
       payee,
       amount: "101",
     });
+    expect(
+      settledWithdrawal(
+        [...logs, { ...refused(recipient), amount: "106" }],
+        "0xaa",
+        "0",
+        recipient,
+        120n,
+      )?.deferred,
+    ).toBe(false);
+    const spend = (nf: [string, string]) => ({
+      event: "Transact" as const,
+      tx: event.tx,
+      block: event.block,
+      index: 0,
+      nf,
+      cm: ["1", "2", "3"] as [string, string, string],
+      firstIndex: 0,
+      memoHash: "",
+      hint: "",
+    });
+    const batch = [
+      spend(["1", "2"]),
+      event,
+      spend(["3", "4"]),
+      event,
+      refused(recipient),
+    ];
+    expect(batchPayoutDeferred(batch, "0xAA", ["1", "2"])).toBe(false);
+    expect(batchPayoutDeferred(batch, "0xAA", ["3", "4"])).toBe(true);
+    expect(batchPayoutDeferred(batch, "0xBB", ["3", "4"])).toBe(false);
     // Only this recipient's refusal counts: a batch pays others, and the relayer, too.
     for (const [payee, deferred] of [
       [recipient, true],
@@ -124,18 +155,18 @@ describe("withdrawal review", () => {
     ] as const)
       expect(
         settledWithdrawal(
-          [...logs, refused(payee)],
+          [event, refused(payee), logs[1]],
           "0xaa",
-          "1",
+          "0",
           recipient,
           120n,
         ),
       ).toMatchObject({ deferred });
     expect(
-      settledWithdrawal(logs, "0xbb", "1", recipient, 120n),
+      settledWithdrawal(logs, "0xbb", "0", recipient, 120n),
     ).toBeUndefined();
     expect(
-      settledWithdrawal(logs, "0xaa", "1", direct.executor, 120n),
+      settledWithdrawal(logs, "0xaa", "0", direct.executor, 120n),
     ).toBeUndefined();
   });
 });

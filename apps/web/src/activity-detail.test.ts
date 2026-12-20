@@ -1,5 +1,5 @@
 import { SEAL_POOL } from "@seal-pool/sdk/stark";
-import { sealPoolActivity } from "./seal-pool-activity";
+import { SEAL_ACTIVITY_TOPICS, sealPoolActivity } from "./seal-pool-activity";
 import { describe, expect, it } from "vitest";
 import { formatUnits, toBeHex, ZeroAddress, ZeroHash, type Log } from "ethers";
 import {
@@ -870,12 +870,38 @@ describe("what an operation was", () => {
   });
 });
 
+it("requests deferred payouts when Activity reads the pool directly", () => {
+  expect(SEAL_ACTIVITY_TOPICS).toContain(
+    SEAL_POOL.getEvent("PayoutDeferred")!.topicHash,
+  );
+});
+
+it("distinguishes two withdrawals to the same recipient in a batch", () => {
+  const hash = tx(902);
+  const { events, keys } = sealPoolActivity(
+    [
+      ...action(hash, 5n, 6n),
+      withdrawn(hash, WALLET, 25n),
+      ...action(hash, 7n, 8n),
+      log(hash, "Payout", [0n, 25n, 25n, WALLET, STRANGER, 0n]),
+      log(hash, "PayoutDeferred", [WALLET, 25n]),
+    ],
+    { pool: POOL, chainId: 1, deploymentBlock: 0, positions: [] },
+    () => NOW,
+  );
+  const paid = events.flatMap((e) => keys.get(e.id)!.withdrawals);
+  expect(paid.map((p) => [p.asset, p.deferred])).toEqual([
+    [ZeroHash, true],
+    [USDC, undefined],
+  ]);
+});
+
 it("marks only the withdrawal whose recipient refused its ETH", () => {
   const hash = tx(901);
   const { events, keys } = sealPoolActivity(
     [
       ...action(hash, 1n, 2n),
-      withdrawn(hash, WALLET, 25n),
+      log(hash, "Payout", [0n, 25n, 25n, WALLET, ZeroAddress, 0n]),
       log(hash, "PayoutDeferred", [WALLET, 25n]),
       ...action(hash, 3n, 4n),
       withdrawn(hash, STRANGER, 25n),

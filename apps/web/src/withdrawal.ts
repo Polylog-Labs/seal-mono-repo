@@ -6,6 +6,7 @@ import {
   type readPayoutPreview,
 } from "@seal-pool/sdk/stark";
 import { en } from "../../shared/i18n/core";
+import { payoutDeferred } from "./deferred-payout";
 import { reviewAmount } from "./order-terms";
 import type { AmountRounding } from "./token-amount";
 
@@ -72,19 +73,6 @@ export function withdrawalRequest(
   };
 }
 
-/** Whether `recipient` refused the ETH `hash` paid it. The pool then holds it until it claims. */
-export const payoutDeferred = (
-  logs: PoolView["logs"],
-  hash: string,
-  recipient: string,
-) =>
-  logs.some(
-    (log) =>
-      log.event === "PayoutDeferred" &&
-      log.tx.toLowerCase() === hash.toLowerCase() &&
-      log.payee.toLowerCase() === recipient.toLowerCase(),
-  );
-
 export const WITHDRAWAL_DEFERRED = en(
   "The receiving address refused the ETH, so the pool holds it for that address. Connect that address as your funding wallet to claim it.",
 );
@@ -117,7 +105,7 @@ export function settledWithdrawal(
       return {
         assets: BigInt(log.assets),
         net: BigInt(log.assets) - BigInt(log.fee),
-        deferred: payoutDeferred(logs, hash, recipient),
+        deferred: payoutDeferred(log, logs[i + 1]),
       };
   }
 }

@@ -302,6 +302,7 @@ import {
 import { PrivacySummary } from "./components/PrivacySummary";
 import { useBootHold } from "./boot-hold";
 import { DeferredEth } from "./components/DeferredEth";
+import { batchPayoutDeferred } from "./deferred-payout";
 import { HistoryNotice } from "./components/HistoryNotice";
 import {
   ArrowRight,
@@ -533,7 +534,6 @@ import { aaveExitProblem } from "./aave-exit";
 import { preferEarning } from "./aave-payout";
 import {
   DEFERRED_RESULT,
-  payoutDeferred,
   settledWithdrawal,
   WITHDRAWAL_DEFERRED,
   withdrawalAmount,
@@ -6368,9 +6368,9 @@ export function PositionApp({
     render((n) => n + 1);
     if (!label) return;
     playPaymentSound();
-    const recipient = record?.resend?.witness.recipient;
     setCollectNotice(
-      recipient && payoutDeferred(wallet?.view?.logs ?? [], hash, recipient)
+      record &&
+        batchPayoutDeferred(wallet?.view?.logs ?? [], hash, record.nullifiers)
         ? WITHDRAWAL_DEFERRED
         : batchSettledNotice(label.title, label.amount),
     );
@@ -9788,6 +9788,7 @@ export function PositionApp({
         {session && <HistoryNotice openSettings={() => navigate("settings")} />}
         {connection && config.sealPool && (
           <DeferredEth
+            key={`${config.sealPool.pool}:${connection.address}`}
             signer={connection.signer}
             address={connection.address}
             pool={config.sealPool.pool}

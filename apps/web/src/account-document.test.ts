@@ -340,6 +340,24 @@ describe("merging two copies", () => {
 });
 
 describe("a wallet's save over a slot another writer changed", () => {
+  it("keeps a corrected payment link across a concurrent save in either order", () => {
+    const base = sampleState();
+    const unrelated = sampleState();
+    unrelated.requests = [];
+    const updated = sampleState();
+    const replacement = Array(8).fill(8);
+    updated.notes[2].sk = replacement;
+    for (const [current, next] of [
+      [updated, unrelated],
+      [unrelated, updated],
+    ]) {
+      const saved = rebasePoolState(current, base, next);
+      expect(saved.notes.find((n) => n.cm === base.notes[2].cm)?.sk).toEqual(
+        replacement,
+      );
+    }
+  });
+
   it("keeps what it never saw and drops what it removed", () => {
     const base = sampleState();
     const current = sampleState();

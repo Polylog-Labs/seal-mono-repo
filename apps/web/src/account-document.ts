@@ -693,10 +693,31 @@ function joinIntent(a: IntentRecord, b: IntentRecord) {
 export function mergePoolStates(
   a: PositionWalletState,
   b: PositionWalletState,
+  base?: PositionWalletState,
 ): PositionWalletState {
   if (poolKey(a.chainId, a.pool) !== poolKey(b.chainId, b.pool))
     throw new Error("These copies belong to different pools.");
-  const notes = union(a.notes, b.notes, (n) => lower(n.cm), joinNote);
+  // During a concurrent save, prefer an explicitly re-imported link to the key
+  // both writers started with. Independent backups still merge in a fixed order.
+  const oldKeys = new Map<string, number[]>();
+  for (const { cm, sk } of base?.notes ?? []) {
+    if (sk) oldKeys.set(lower(cm), sk);
+  }
+  const notes = union(
+    a.notes,
+    b.notes,
+    (n) => lower(n.cm),
+    (x, y) => {
+      const prior = oldKeys.get(lower(x.cm));
+      if (prior && x.sk && y.sk) {
+        const unchanged = (key: number[]) =>
+          key.length === prior.length && key.every((v, i) => v === prior[i]);
+        const sameX = unchanged(x.sk);
+        if (sameX !== unchanged(y.sk)) return sameX ? y : x;
+      }
+      return joinNote(x, y);
+    },
+  );
   const sent = union(
     a.sent,
     b.sent,
@@ -788,7 +809,7 @@ export function rebasePoolState(
         ? Math.min(current.memosScanned, next.memosScanned)
         : next.memosScanned,
   };
-  const merged = mergePoolStates(trimmed, next);
+  const merged = mergePoolStates(trimmed, next, base);
   merged.memosScanned = trimmed.memosScanned;
   return merged;
 }

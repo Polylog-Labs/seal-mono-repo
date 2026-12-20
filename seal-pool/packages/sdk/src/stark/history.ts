@@ -77,6 +77,8 @@ export type PoolEvent =
 
 /** What a store keeps: the decoded logs through block `through`, whose hash is `hash`. */
 export interface PoolHistorySnapshot {
+  /** Omitted by older writers that dropped PayoutDeferred events. */
+  includesDeferred?: true;
   chainId: number;
   pool: string;
   from: number;
@@ -370,7 +372,9 @@ export class PoolHistory {
       kept &&
       (kept.chainId !== chainId ||
         lower(kept.pool) !== lower(pool) ||
-        kept.from !== deploymentBlock)
+        kept.from !== deploymentBlock ||
+        (!kept.includesDeferred &&
+          kept.logs.some((log) => log.event === "Payout")))
     )
       kept = undefined;
     if (kept) {
@@ -405,6 +409,7 @@ export class PoolHistory {
       const block = await provider.getBlock(keepThrough);
       if (block?.hash)
         await this.store.replace({
+          includesDeferred: true,
           chainId,
           pool: lower(pool),
           from: deploymentBlock,

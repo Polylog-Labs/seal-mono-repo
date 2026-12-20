@@ -94,7 +94,7 @@ describe("a withdrawal review uses public position values at one block", () => {
     market = addr("f6");
   const position = positionId(token, "aave");
   const shares = 3_000_000n;
-  function node() {
+  function node(supply = 100_000_000n) {
     const calls: { to: string; data: string; blockTag: number }[] = [];
     const abi = AbiCoder.defaultAbiCoder();
     const word = (value: bigint) => abi.encode(["uint256"], [value]);
@@ -105,7 +105,7 @@ describe("a withdrawal review uses public position values at one block", () => {
         calls.push(tx);
         switch (tx.data.slice(0, 10)) {
           case id("totalShares(uint256)").slice(0, 10):
-            return word(100_000_000n);
+            return word(supply);
           case id("weth()").slice(0, 10):
             return address(token);
           case id("aTokenOf(address)").slice(0, 10):
@@ -123,6 +123,18 @@ describe("a withdrawal review uses public position values at one block", () => {
     } as unknown as Provider;
     return { rpc, calls };
   }
+  it("rejects an understated rate for typed withdrawals, keeping fixed-share quotes available", async () => {
+    const { rpc } = node(100_000_000_000n);
+    const preview = await readPayoutPreview(
+      { rpc, pool, chainId: 1n },
+      position,
+    );
+    for (const route of [undefined, relay])
+      expect(() => preview.sharesForNet(2n, recipient, route)).toThrow(
+        /Aave balance/,
+      );
+    expect(preview.quote(100_000_000_000n).assets).toBe(100n);
+  });
   it("quotes direct and batch fees locally from a shared snapshot", async () => {
     const { rpc, calls } = node();
     const preview = await readPayoutPreview(

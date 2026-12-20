@@ -2,7 +2,11 @@
  * sees the same reads for every account, regardless of the amount being valued. */
 import { en } from "../../shared/i18n/core";
 import type { BlockTag, Provider } from "ethers";
-import { AAVE_VIRTUAL_SHARES, readPositionTotals } from "@seal-pool/sdk/stark";
+import {
+  AAVE_VIRTUAL_SHARES,
+  checkAaveRate,
+  readPositionTotals,
+} from "@seal-pool/sdk/stark";
 
 export const VIRTUAL_SHARES = AAVE_VIRTUAL_SHARES;
 
@@ -71,31 +75,10 @@ export function poolPreviewRedeem(t: VaultTotals, shares: bigint) {
   return shares === 0n ? 0n : convertToAssets(t, shares, "floor");
 }
 
-/** The RPC reports an Aave balance the pool can't have. */
-export class FalseRateError extends Error {
-  constructor() {
-    super(
-      en(
-        "Your RPC reports an Aave balance that can’t be right. Choose another RPC in Settings, then try again.",
-      ),
-    );
-    this.name = "FalseRateError";
-  }
-}
-/**
- * Totals that turn a typed amount into shares. The review shows the amount, so a balance reported
- * too low would spend more shares than it says. A share is worth one `1 / virtualShares` unit at
- * launch and only gains from there: yield adds to the balance and rounding favours the pool. Below
- * that the RPC is wrong. A thousandth, and a thousand units for a nearly empty position, allow for
- * Aave's rounding.
- */
+/** Check the rate whenever a typed amount determines how many shares to spend. */
 async function sharePrice(source: VaultSource, position: string, at?: At) {
   const t = await vaultTotals(source, position, at?.blockTag);
-  if (
-    (t.totalAssets + 1_000n) * virtual(t) * 1000n <
-    (t.totalSupply + virtual(t)) * 999n
-  )
-    throw new FalseRateError();
+  if (virtual(t) === AAVE_VIRTUAL_SHARES) checkAaveRate(t);
   return t;
 }
 

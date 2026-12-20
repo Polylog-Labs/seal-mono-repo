@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AbiCoder, getAddress, id, toBeHex, type Provider } from "ethers";
+import { FalseRateError } from "@seal-pool/sdk/stark";
 import {
-  FalseRateError,
   SharesOutOfRangeError,
   VIRTUAL_SHARES,
   convertToAssets,

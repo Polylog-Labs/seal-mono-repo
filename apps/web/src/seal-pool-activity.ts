@@ -4,6 +4,7 @@ import {
   type PoolEvent as DecodedLog,
 } from "@seal-pool/sdk/stark";
 import { ZeroAddress, ZeroHash, type Log } from "ethers";
+import { payoutDeferred } from "./deferred-payout";
 import type { PoolEventKeys } from "./activity-detail";
 import type { PoolEvent } from "./shield-guidance";
 import type { SealPoolDeployment, TokenSymbol } from "./types";
@@ -13,6 +14,7 @@ export const SEAL_ACTIVITY_TOPICS = [
   "Transact",
   "Consolidate",
   "Payout",
+  "PayoutDeferred",
 ].map((name) => SEAL_POOL.getEvent(name)!.topicHash);
 
 /** One row per deposit or proof. Payouts and credits by an adapter belong to its proof. */
@@ -78,7 +80,7 @@ export function decodedPoolActivity(
     byTransaction.set(tx, rows);
     return event;
   };
-  for (const log of logs) {
+  for (const [i, log] of logs.entries()) {
     const { tx, index, block } = log;
     if (transact?.transaction !== tx) transact = undefined;
     if (credit?.transaction !== tx) credit = undefined;
@@ -116,6 +118,7 @@ export function decodedPoolActivity(
           asset: log.positionId,
           assets: BigInt(log.assets),
           fee: BigInt(log.fee),
+          ...(payoutDeferred(log, logs[i + 1]) ? { deferred: true } : {}),
         });
         if (adapter) {
           credit = event;
@@ -129,11 +132,6 @@ export function decodedPoolActivity(
         }
         break;
       }
-      case "PayoutDeferred":
-        for (const row of byTransaction.get(tx) ?? [])
-          for (const paid of row.withdrawals)
-            if (paid.recipient === log.payee) paid.deferred = true;
-        break;
       case "Deposit": {
         const event = credit ?? add(tx, index, timeOf(block), "deposit");
         credit = undefined;
