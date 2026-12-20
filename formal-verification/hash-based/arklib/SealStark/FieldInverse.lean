@@ -93,9 +93,13 @@ theorem finv_correct (x : YulWord.Word) (nonzero : (x.toNat : KoalaBear.Field) �
 
 /-! ## Extension field inversion -/
 
-def inv (a : YulWord.Word) : YulWord.Word :=
+/-- Leave the last two calls abstract so the proof can observe the input to finv. -/
+def invWith (a : YulWord.Word) (invert : YulWord.Word → YulWord.Word)
+    (scale : YulWord.Word → YulWord.Word → YulWord.Word) : YulWord.Word :=
   (yulWord2% "ef_inv" (include_str "../../../../crates/seal-core/src/evm/templates/field.yul")
-    with [] [ef_frob, finv] [ef_mul, ef_mulb]) a frob finv mul mulb
+    with [] [ef_frob, finv] [ef_mul, ef_mulb]) a frob invert mul scale
+
+def inv (a : YulWord.Word) : YulWord.Word := invWith a finv mulb
 
 /-- The input times the product of its other four conjugates is its norm. -/
 private theorem conjugates {K L : Type*} [Field K] [Field L] [Algebra K L] [Finite L] (p : ℕ)
@@ -128,31 +132,40 @@ private theorem low_base (c : KoalaBear.Field) :
   refine h.trans ?_
   congr 2
 
+private def cofactor (x : Ext5) : Ext5 :=
+  let t := x ^ fieldSize
+  let s := t * t ^ fieldSize
+  s * (s ^ fieldSize) ^ fieldSize
+
+private theorem norm_eq (x : Ext5) :
+    x * cofactor x = algebraMap KoalaBear.Field Ext5 (Algebra.norm KoalaBear.Field x) :=
+  conjugates fieldSize (by decide) card_base card_extension x
+
+/-- The parsed routine passes the canonical norm to finv, even for zero. -/
+private theorem inv_steps (x : Ext5) (invert : YulWord.Word → YulWord.Word)
+    (scale : YulWord.Word → YulWord.Word → YulWord.Word) :
+    invWith (enc x) invert scale =
+      scale (enc (cofactor x)) (invert (word (Algebra.norm KoalaBear.Field x).val)) := by
+  simp only [invWith, ef_frob_correct, mul_enc]
+  change scale (enc (cofactor x)) (invert (enc (x * cofactor x) &&& 0x7ffffffffffff)) = _
+  rw [norm_eq, low_base]
+
 /-- ef_inv returns the canonical encoding of the inverse of every nonzero element. -/
 theorem ef_inv_correct (x : Ext5) (nonzero : x ≠ 0) : inv (enc x) = enc x⁻¹ := by
-  let r := x ^ fieldSize * (x ^ fieldSize) ^ fieldSize *
-    (((x ^ fieldSize * (x ^ fieldSize) ^ fieldSize) ^ fieldSize) ^ fieldSize)
   let n := Algebra.norm KoalaBear.Field x
   have hn : n ≠ 0 := Algebra.norm_ne_zero_iff.mpr nonzero
-  have hr : x * r = algebraMap KoalaBear.Field Ext5 n :=
-    conjugates fieldSize (by decide) card_base card_extension x
-  change mulb (mul (mul (frob (enc x)) (frob (frob (enc x))))
-      (frob (frob (mul (frob (enc x)) (frob (frob (enc x)))))))
-    (finv (mul (enc x) (mul (mul (frob (enc x)) (frob (frob (enc x))))
-      (frob (frob (mul (frob (enc x)) (frob (frob (enc x))))))) &&& 0x7ffffffffffff)) = _
-  simp only [ef_frob_correct, mul_enc]
-  change mulb (enc r) (finv (enc (x * r) &&& 0x7ffffffffffff)) = _
   have read : ((word n.val).toNat : KoalaBear.Field) = n := by
     rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt ((ZMod.val_lt n).trans (by decide))]
     exact ZMod.natCast_zmod_val n
-  rw [hr, low_base, finv_correct _ (by rw [read]; exact hn), read, ef_mulb_correct]
+  rw [inv, inv_steps, finv_correct _ (by rw [read]; exact hn), read, ef_mulb_correct]
   apply congrArg enc
   rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt ((ZMod.val_lt n⁻¹).trans (by decide))]
-  exact (congrArg (· • r) (ZMod.natCast_zmod_val n⁻¹)).trans (divide hr hn)
+  exact (congrArg (· • cofactor x) (ZMod.natCast_zmod_val n⁻¹)).trans (divide (norm_eq x) hn)
 
-/-- On zero, finv receives 0, the one input it rejects, whatever else was computed. -/
-theorem zero_rejected (r : Ext5) : mul (enc 0) (enc r) &&& 0x7ffffffffffff = 0 := by
-  rw [mul_enc, zero_mul, ← map_zero (algebraMap KoalaBear.Field Ext5), low_base, ZMod.val_zero]
+/-- Project the argument of finv from ef_inv. The pinned Yul rejects this word. -/
+theorem zero_rejected (invert : YulWord.Word → YulWord.Word) :
+    invWith (enc 0) invert (fun _ n => n) = invert 0 := by
+  rw [inv_steps, Algebra.norm_zero, ZMod.val_zero]
   rfl
 
 end SealStark.FieldInverse
