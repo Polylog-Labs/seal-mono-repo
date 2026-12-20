@@ -1,15 +1,21 @@
 import { popupType } from "../../../shared/apple-webkit";
-import { useEffect, useRef, useState } from "react";
+import { startTransition, useEffect, useRef, useState } from "react";
 import { ArrowDownUp, ChevronRight, Ellipsis, History } from "lucide-react";
 import { Modal } from "./Modal";
 import { navigation, type Page } from "./navigation";
 import { dismissModals } from "../modal-state";
 import { watchKeyboard } from "../keyboard-inset";
+import { iPhoneApp } from "../platform/shell";
 import { currentLocale, plural, say, t } from "../../../shared/i18n/core";
 import "./mobile-navigation.css";
 
 /** The bar's tabs, in order. Swap is a tile on Home, and in More. */
 const primaryPages: readonly Page[] = ["overview", "notes", "activity"];
+// Keep the iPhone order stable across languages and in the sandbox.
+const iPhoneMore: readonly (readonly Page[])[] = [
+  ["swap", "shield", "pool", "aml"],
+  ["relayers", "gas", "status", "settings"],
+];
 /** Icons that read better at the bar's size than the pages' own. */
 const tabIcons: Partial<Record<Page, typeof History>> = {
   notes: ArrowDownUp,
@@ -37,7 +43,7 @@ export function MobileNavigation({
   useEffect(() => {
     if (import.meta.env.VITE_SHELL !== "app" || !ready) return;
     const nav = bar.current;
-    if (!nav || document.documentElement.dataset.nativeOs !== "ios") return;
+    if (!nav || !iPhoneApp()) return;
     let stop: (() => void) | undefined;
     let live = true;
     void import("../platform/ios-tabs").then(({ syncIPhoneTabs }) => {
@@ -49,14 +55,23 @@ export function MobileNavigation({
     };
   }, [ready]);
   const [moreOpen, setMoreOpen] = useState(false);
-  const primary = primaryPages
-    .map((page) => items.find((item) => item.page === page))
-    .filter((item) => item !== undefined);
-  // Alphabetical, like the desktop menu.
-  const secondary = items
-    .filter((item) => !primaryPages.includes(item.page))
-    .sort((a, b) => say(a.label).localeCompare(say(b.label), currentLocale()));
+  const inOrder = (pages: readonly Page[]) =>
+    pages
+      .map((page) => items.find((item) => item.page === page))
+      .filter((item) => item !== undefined);
+  const primary = inOrder(primaryPages);
+  const secondary = items.filter((item) => !primaryPages.includes(item.page));
   const secondaryPage = secondary.find((item) => item.page === page);
+  const ios = iPhoneApp();
+  function moreSections() {
+    if (ios) return iPhoneMore.map(inOrder).filter((items) => items.length);
+    // Browsers keep the same alphabetical order as the desktop menu.
+    return [
+      secondary.sort((a, b) =>
+        say(a.label).localeCompare(say(b.label), currentLocale()),
+      ),
+    ];
+  }
   // An open keyboard hides this bar, and lifts a ticket's action above the keyboard.
   useEffect(() => watchKeyboard(), []);
   useEffect(() => {
@@ -70,7 +85,15 @@ export function MobileNavigation({
   }, [moreOpen]);
   /** The bar goes to its page with no panel left over it, as tapping each ✕ first would. */
   function go(target: Page) {
-    setMoreOpen(false);
+    if (moreOpen) {
+      // More already dismissed the other panels. Closing it synchronously
+      // exposes the previous page before the destination commits.
+      startTransition(() => {
+        setMoreOpen(false);
+        navigate(target);
+      });
+      return;
+    }
     if (!locked) dismissModals();
     navigate(target);
   }
@@ -156,24 +179,32 @@ export function MobileNavigation({
           close={() => setMoreOpen(false)}
         >
           <nav className="mobile-more-pages" aria-label={t("More pages")}>
-            {secondary.map((item) => (
-              <button
-                key={item.page}
-                aria-label={say(item.label)}
-                className={page === item.page ? "active" : ""}
-                aria-current={page === item.page ? "page" : undefined}
-                onClick={() => go(item.page)}
-                {...intent(item.page)}
+            {moreSections().map((section) => (
+              <div
+                className="mobile-more-section"
+                role="group"
+                key={section[0]?.page}
               >
-                <item.icon size={21} aria-hidden="true" />
-                <span>
-                  {say(item.label)}
-                  {item.page === "relayers" && (
-                    <small>{say(item.description)}</small>
-                  )}
-                </span>
-                <ChevronRight size={16} aria-hidden="true" />
-              </button>
+                {section.map((item) => (
+                  <button
+                    key={item.page}
+                    aria-label={say(item.label)}
+                    className={!ios && page === item.page ? "active" : ""}
+                    aria-current={page === item.page ? "page" : undefined}
+                    onClick={() => go(item.page)}
+                    {...intent(item.page)}
+                  >
+                    <item.icon size={21} aria-hidden="true" />
+                    <span>
+                      {say(item.label)}
+                      {item.page === "relayers" && (
+                        <small>{say(item.description)}</small>
+                      )}
+                    </span>
+                    <ChevronRight size={16} aria-hidden="true" />
+                  </button>
+                ))}
+              </div>
             ))}
           </nav>
         </Modal>

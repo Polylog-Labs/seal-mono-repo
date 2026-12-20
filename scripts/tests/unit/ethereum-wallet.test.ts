@@ -11,6 +11,7 @@ import {
   checkAppleBinary,
   checkAppleExecutable,
   checkAppleWallet,
+  type AppleBuild,
 } from "../../release/apple-wallet.ts";
 
 const node = "22.23.5";
@@ -26,18 +27,20 @@ const hosted = JSON.stringify({ ...catalog, relayerSubmissionKey: "pinned" });
 const mirror =
   JSON.stringify({ ...catalog, relayerDiscoverKey: true }, null, 2) + "\n";
 
-async function fixture(t: TestContext, nodeVersion = node) {
+async function fixture(t: TestContext, nodeVersion = node, sepolia?: string) {
   const root = await mkdtemp(join(tmpdir(), "seal-ethereum-wallet-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const repository = join(root, "source");
+  const network = sepolia ? "sepolia" : "ethereum";
+  const filename = sepolia ? "testnet-config.json" : config;
   const inputs = {
     "config/npm/package-lock.json": "lock",
     "config/node-version": nodeVersion + "\n",
     "apps/web/vercel.json": "policy",
     "releases/prover/seal-wasm/manifest.json": "pins",
-    "config/ethereum/mainnet-config.json": hosted,
-    "config/ethereum/relayer-pins.json": "relayer",
-    "config/ethereum/deployment-receipts.json": "receipts",
+    [`config/${network}/${filename}`]: sepolia ?? hosted,
+    [`config/${network}/relayer-pins.json`]: "relayer",
+    [`config/${network}/deployment-receipts.json`]: "receipts",
   };
   for (const [path, bytes] of Object.entries(inputs)) {
     await mkdir(dirname(join(repository, path)), { recursive: true });
@@ -66,8 +69,8 @@ async function fixture(t: TestContext, nodeVersion = node) {
   await mkdir(dirname(path), { recursive: true });
   const record = {
     version: 1,
-    target: "mainnet",
-    configUrl: "/" + config,
+    target: sepolia ? "testnet" : "mainnet",
+    configUrl: "/" + filename,
     commit,
     sourceTree: git("rev-parse", "HEAD^{tree}"),
     sourceModified: false,
@@ -102,12 +105,20 @@ test("Apple releases require the app shell, exact packaged inputs and a clean ma
   await writeFile(join(site, "index.html"), entry);
   const app = { ...record, shell: "app", entry: sha256Hex(entry) };
   const bytes = Buffer.from(JSON.stringify(app));
-  const check = async (changes = {}, packaged?: Buffer, release = true) => {
+  const check = async (
+    changes = {},
+    packaged?: Buffer,
+    mode: AppleBuild = "mainnet",
+  ) => {
     const file = Buffer.from(JSON.stringify({ ...app, ...changes }));
     await writeFile(join(site, walletBuildRecord), file);
-    return checkAppleWallet(repository, site, packaged ?? file, release);
+    return checkAppleWallet(repository, site, packaged ?? file, mode);
   };
   await check();
+  await assert.rejects(
+    check({}, undefined, "sepolia"),
+    /Expected a Sepolia release/,
+  );
   const marker = "seal-app-record:" + sha256Hex(bytes);
   const library = Buffer.from(marker + ":standard");
   checkAppleExecutable(library, bytes);
@@ -127,7 +138,10 @@ test("Apple releases require the app shell, exact packaged inputs and a clean ma
     check({ commit: "0".repeat(40) }),
     /Wrong wallet commit/,
   );
-  await assert.rejects(check({ target: "testnet" }), /release a testnet app/);
+  await assert.rejects(
+    check({ target: "testnet" }),
+    /Expected a mainnet build/,
+  );
   await assert.rejects(check({ version: 2 }, bytes), /build records differ/);
   await writeFile(join(site, config), "changed");
   await assert.rejects(check(), /Wrong app configuration/);
@@ -142,8 +156,89 @@ test("Apple releases require the app shell, exact packaged inputs and a clean ma
       },
     },
     undefined,
-    false,
+    "development",
   );
+});
+
+test("an explicit iOS Sepolia release is pinned to the clean testnet checkout", async (t) => {
+  const deployment = JSON.stringify({ ...catalog, chainId: 11155111 });
+  const { repository, site, record } = await fixture(
+    t,
+    process.versions.node,
+    deployment,
+  );
+  const entry = "<html>Sepolia</html>";
+  await writeFile(join(site, "index.html"), entry);
+  const file = join(site, "testnet-config.json");
+  await writeFile(file, deployment);
+  const app = {
+    ...record,
+    shell: "app",
+    entry: sha256Hex(entry),
+    appDistribution: true,
+  };
+  const check = async (changes = {}, mode: AppleBuild = "sepolia") => {
+    const bytes = Buffer.from(JSON.stringify({ ...app, ...changes }));
+    await writeFile(join(site, walletBuildRecord), bytes);
+    return checkAppleWallet(repository, site, bytes, mode);
+  };
+  const build = await check();
+  assert.equal(build.target, "testnet");
+  assert.equal(build.commit, record.commit);
+  await assert.rejects(check({}, "mainnet"), /Expected a mainnet build/);
+  await assert.rejects(
+    check({ appDistribution: undefined }),
+    /--app-distribution/,
+  );
+  await assert.rejects(check({ sourceModified: true }), /Uncommitted/);
+  await assert.rejects(
+    check({ commit: "a".repeat(40) }),
+    /Wrong wallet commit/,
+  );
+  await assert.rejects(check({ node: "v1" }), /Wrong wallet Node/);
+  await assert.rejects(
+    check({
+      files: {
+        ...record.files,
+        "config/sepolia/relayer-pins.json": sha256Hex("unexpected"),
+      },
+    }),
+    /Wallet inputs/,
+  );
+  for (const [changes, reason] of [
+    [{ chainId: 1 }, /Expected Ethereum Sepolia/],
+    [{ local: true }, /local network/],
+    [{ fork: {} }, /live Sepolia/],
+    [{ preview: true }, /live Sepolia/],
+    [{ relayerUrl: "https://stale.example" }, /Wallet inputs/],
+  ] as const) {
+    const edited = JSON.stringify({ ...JSON.parse(deployment), ...changes });
+    await writeFile(file, edited);
+    await assert.rejects(
+      check({
+        files: {
+          ...record.files,
+          "config/sepolia/testnet-config.json": sha256Hex(edited),
+        },
+      }),
+      reason,
+    );
+  }
+  await writeFile(file, deployment);
+  const bytes = Buffer.from(JSON.stringify(app));
+  const marker = "seal-app-record:" + sha256Hex(bytes);
+  const smoke = Buffer.from(marker + ":smoke");
+  checkAppleExecutable(smoke, bytes);
+  assert.throws(
+    () => checkAppleExecutable(smoke, bytes, true),
+    /smoke test script/,
+  );
+  checkAppleExecutable(Buffer.from(marker + ":standard"), bytes, true);
+  await writeFile(
+    join(repository, "config/sepolia/deployment-receipts.json"),
+    "changed",
+  );
+  await assert.rejects(check(), /clean release checkout/);
 });
 
 test(

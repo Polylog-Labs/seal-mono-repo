@@ -8,7 +8,12 @@ import {
   type PoolConfig,
 } from "./fixtures/seal-pool";
 import { fundedSealPool } from "./fixtures/funded-pool";
-import { lockAccount, openPage, unlockAccount } from "./fixtures/account-setup";
+import {
+  lockAccount,
+  lockedAccount,
+  openPage,
+  unlockAccount,
+} from "./fixtures/account-setup";
 import { FIXTURE_PASSWORD } from "./fixtures/account-access";
 import { testXWingKey } from "../test-support/xwing-key";
 
@@ -68,7 +73,9 @@ async function watchFrames(page: Page) {
     let last = "";
     const sample = () => {
       const balance = document.querySelector(".overview-top .balance-card");
-      const sideCard = document.querySelector(".overview-top .peace-card");
+      const sideCard = document.querySelector(
+        ".overview-top .peace-card, .locked-account-card",
+      );
       const orders = document.querySelector(".overview-orders .orders-panel");
       const positions = document.querySelector(".overview-assets");
       const figure = balance?.querySelector('[data-testid="private-balance"]');
@@ -276,9 +283,7 @@ test("a reload keeps the boot screen until the Overview's sections paint togethe
   // accounts are read (boot-hold.ts), then the page shows as it is and is never covered again.
   await lockAccount(page);
   await page.reload();
-  await expect(
-    page.getByRole("button", { name: "Unlock account", exact: true }),
-  ).toBeVisible();
+  await expect(lockedAccount(page)).toBeVisible();
   await expect(page.locator(".boot-cover")).toHaveCount(0);
   const locked = (await frames()).frames;
   const shownAt = locked.findIndex(

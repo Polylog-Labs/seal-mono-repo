@@ -5,18 +5,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sha256Hex } from "../lib/deploy-plan.ts";
 import { walletBuildRecord } from "../lib/wallet-inputs.ts";
-import { checkEthereumWallet } from "./ethereum-wallet.ts";
+import { checkWalletSource } from "./ethereum-wallet.ts";
+
+export type AppleBuild = "development" | "mainnet" | "sepolia";
 
 /** Match the record stamped into the compiled library by src-tauri/build.rs. */
-export function checkAppleExecutable(executable: Buffer, record: Buffer) {
+export function checkAppleExecutable(
+  executable: Buffer,
+  record: Buffer,
+  distribution = false,
+) {
   const marker = "seal-app-record:" + sha256Hex(record);
   const smoke = executable.includes(marker + ":smoke");
   assert.ok(
     smoke || executable.includes(marker + ":standard"),
     "The executable was compiled for a different UI build",
   );
-  if (JSON.parse(record.toString()).target === "mainnet")
-    assert.ok(!smoke, "The mainnet app contains the smoke test script");
+  if (distribution || JSON.parse(record.toString()).target === "mainnet")
+    assert.ok(!smoke, "The distribution app contains the smoke test script");
 }
 
 /** A universal app has a separate copy of the wallet for each processor.
@@ -26,6 +32,7 @@ export async function checkAppleBinary(
   platform: "MACOS" | "IOS" | "IOSSIMULATOR",
   minimum: string,
   record?: Buffer,
+  distribution = false,
 ) {
   async function check(file: string, arch: string) {
     const version = execFileSync("xcrun", ["vtool", "-show-build", file], {
@@ -42,7 +49,8 @@ export async function checkAppleBinary(
       "Minimum OS differs in executable for " + arch,
     );
     // A simulator's debug launcher can have a separate library with the UI.
-    if (record) checkAppleExecutable(await readFile(file), record);
+    if (record)
+      checkAppleExecutable(await readFile(file), record, distribution);
   }
   const arches = execFileSync("lipo", ["-archs", path], { encoding: "utf8" })
     .trim()
@@ -66,7 +74,7 @@ export async function checkAppleWallet(
   repository: string,
   site: string,
   packagedRecord: Buffer,
-  release: boolean,
+  mode: AppleBuild,
 ) {
   const record = await readFile(join(site, walletBuildRecord));
   assert.ok(
@@ -90,18 +98,39 @@ export async function checkAppleWallet(
     build.target === "testnet" || build.target === "mainnet",
     "Unknown app network",
   );
-  if (release)
-    assert.equal(build.target, "mainnet", "Cannot release a testnet app");
+  if (mode === "mainnet")
+    assert.equal(
+      build.target,
+      "mainnet",
+      "Expected a mainnet build. For the iOS testnet release, use --sepolia",
+    );
+  if (mode === "sepolia")
+    assert.equal(build.target, "testnet", "Expected a Sepolia release");
   const config = build.target + "-config.json";
   assert.equal(build.configUrl, "/" + config, "Wrong app configuration URL");
   const network = build.target === "mainnet" ? "ethereum" : "sepolia";
-  const digest = sha256Hex(await readFile(join(site, config)));
+  const deployment = await readFile(join(site, config));
+  const digest = sha256Hex(deployment);
   assert.equal(
     digest,
     build.files["config/" + network + "/" + config],
     "Wrong app configuration",
   );
-  if (build.target === "mainnet") {
+  if (mode === "sepolia") {
+    assert.equal(
+      build.appDistribution,
+      true,
+      "Build with --app-distribution for Sepolia",
+    );
+    const sepolia = JSON.parse(deployment.toString());
+    assert.equal(sepolia.chainId, 11155111, "Expected Ethereum Sepolia");
+    assert.equal(sepolia.local, false, "Cannot distribute a local network");
+    assert.ok(
+      !sepolia.preview && !sepolia.fork,
+      "Expected a live Sepolia deployment",
+    );
+  }
+  if (mode === "sepolia" || build.target === "mainnet") {
     const commit = execFileSync("git", ["rev-parse", "HEAD"], {
       cwd: repository,
       encoding: "utf8",
@@ -109,16 +138,12 @@ export async function checkAppleWallet(
     const version = (
       await readFile(join(repository, "config/node-version"), "utf8")
     ).trim();
-    await checkEthereumWallet(
-      repository,
-      site,
-      {
-        [walletBuildRecord]: sha256Hex(record),
-        [config]: digest,
-      },
-      commit,
-      { node: version, nodeUsed: process.versions.node },
-    );
+    // The digest above binds the actual packaged config to build.files.
+    // Match every file in that record to the corresponding Git blob.
+    checkWalletSource(repository, build.target, record, commit, {
+      node: version,
+      nodeUsed: process.versions.node,
+    });
   }
   return {
     target: build.target,

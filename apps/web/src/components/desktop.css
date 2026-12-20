@@ -1,10 +1,10 @@
-/* Shared by the desktop site and the Mac app. Narrow windows keep a compact
-   toolbar before switching to the same tab bar as an iPhone. */
+/* Wide iPads share the desktop layout. Keep the toolbar and sidebar controls
+   clear of the system bars when the web view extends under them. */
 @media (min-width: 761px) {
   :root:has(.app-shell[data-layout="desktop"]) {
     --sans: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
     --display: var(--sans);
-    --nav-height: 58px;
+    --nav-height: calc(58px + var(--safe-top));
     font-family: var(--sans);
   }
   .app-shell[data-layout="desktop"] {
@@ -18,7 +18,7 @@
     display: flex;
     flex-direction: column;
     width: var(--sidebar);
-    padding: 0 12px 14px;
+    padding: var(--safe-top) 12px max(14px, var(--safe-bottom));
     background: color-mix(in srgb, var(--surface-soft) 74%, var(--bg));
     border-right: 1px solid var(--border);
     overflow-y: auto;
@@ -114,7 +114,7 @@
     width: calc(100% - var(--sidebar));
   }
   .app-shell .mac-sidebar + .main-column .topbar.topnav {
-    padding: 0 24px;
+    padding: var(--safe-top) 24px 0;
     justify-content: space-between;
     border-bottom: 1px solid var(--border);
     background: var(--bg);
@@ -229,11 +229,11 @@
   }
 }
 
-/* The setup or unlock form takes the invitation's place. Keep the sidebar
+/* The setup form takes the invitation's place. Keep the sidebar
    and account card in the same coordinates while a panel opens and closes. */
 @media (min-width: 1021px) {
   .app-shell[data-layout="desktop"]
-    .app-body:has(> main .overview-top :is(.balance-locked, .balance-welcome)) {
+    .app-body:has(> main .overview-top .balance-welcome) {
     --account-panel: clamp(360px, 34vw, 440px);
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--account-panel);
@@ -269,11 +269,6 @@
     }
     & .overview-top > :is(.balance-card, .peace-card, .account-intro) {
       min-height: 310px;
-    }
-    & .balance-card:has(.balance-locked) {
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
     }
     & .peace-card .peace-text {
       width: 100%;
@@ -358,9 +353,7 @@
   .app-shell[data-layout="desktop"]
     .app-body:has(.dock-panel:not([hidden]))
     > main
-    .overview-top:has(> .peace-card:not([data-all-clear])):not(
-      :has(.balance-locked)
-    ) {
+    .overview-top:has(> .peace-card:not([data-all-clear])) {
     grid-template-columns: minmax(0, 1fr);
     grid-template-areas: "balance" "privacy";
   }

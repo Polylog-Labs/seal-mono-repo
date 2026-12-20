@@ -2,7 +2,11 @@ import { expect, test, type Page } from "./fixtures/test";
 import { id, toBeHex } from "ethers";
 import relayInfo from "../../../scripts/tests/fixtures/relayer-wire/hash-based/info.json" with { type: "json" };
 import mock from "../test-support/fork-deployment.ts";
-import { createAccount, unlockAccount } from "./fixtures/account-setup";
+import {
+  createAccount,
+  lockedAccount,
+  unlockAccount,
+} from "./fixtures/account-setup";
 import { installPool, rpcUrl } from "./fixtures/seal-pool";
 import { fundedSealPool } from "./fixtures/funded-pool";
 
@@ -167,9 +171,7 @@ test("while an account syncs, a pulsing dot under the balance says so, and a ste
   // under it pulses until the sync ends.
   chain.hold();
   await page.reload();
-  await expect(
-    page.getByRole("button", { name: "Unlock account", exact: true }),
-  ).toHaveCount(0);
+  await expect(lockedAccount(page)).toHaveCount(0);
   const balance = page.getByTestId("private-balance");
   await expect(balance).toHaveText(/^\$25\.00/);
   await expect(badge).toHaveText("Syncing");

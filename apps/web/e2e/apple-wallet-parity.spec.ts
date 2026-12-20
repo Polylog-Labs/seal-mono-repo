@@ -135,8 +135,16 @@ async function phoneFlows(target: Page, sendCount: number) {
     ".panel-page-bar h2, .panel-back, .review-payment-address, .funds-review .action-feedback .button",
   );
   expect(payment.length).toBeGreaterThanOrEqual(4);
+  // Keep the form in place when Back restores the toolbar. A layout shift
+  // here can send the next tap on More to the content underneath the tab.
+  const formTop = () =>
+    target
+      .locator(".app-body")
+      .evaluate((body) => body.getBoundingClientRect().top + window.scrollY);
+  const top = await formTop();
   await review.getByRole("button", { name: "Back", exact: true }).click();
   await expect(target.getByLabel("Amount", { exact: true })).toHaveValue("5");
+  expect(await formTop()).toBe(top);
   await navigateMobile(target, "Proof of funds");
   await expect(target.locator(".aml-generate")).toBeVisible();
   const report = await measure(

@@ -1,7 +1,7 @@
 import { appShell } from "../../platform/shell";
 import { useState } from "react";
 import { Trash2 } from "lucide-react";
-import { clearAccountData } from "../../account-clear";
+import type { RemovalVerification } from "../../account-removal";
 import type { SavedAccount } from "../../account-profile";
 import { RemovalConfirm } from "./RemovalConfirm";
 import { t } from "../../../../shared/i18n/core";
@@ -14,12 +14,12 @@ import "./clear-account.css";
 export function ClearAccountData({
   accounts,
   saveBackup,
-  lock,
+  clear,
 }: {
   accounts: readonly SavedAccount[];
   /** Present while an account is open, so its account file can be saved first. */
   saveBackup?: () => Promise<void>;
-  lock: () => Promise<void>;
+  clear: (verification: RemovalVerification) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -75,12 +75,7 @@ export function ClearAccountData({
           saveBackup={saveBackup}
           confirm={t("Clear account data")}
           working={t("Clearing…")}
-          onConfirm={async (verification) => {
-            await verification.requireCurrent("all");
-            await lock();
-            await clearAccountData(verification);
-            location.reload();
-          }}
+          onConfirm={clear}
           onCancel={() => setOpen(false)}
         />
       )}

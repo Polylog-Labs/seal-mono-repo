@@ -548,6 +548,7 @@
   "Authorize limit order": "指値注文を承認",
   "Auto-lock": "自動ロック",
   "Auto-save to a folder": "フォルダーに自動保存",
+  "Automatic ({language})": "自動（{language}）",
   "Automatic backup": "自動バックアップ",
   "Automatic backup is on. The first copy is on its way.": "自動バックアップがオンになりました。最初のコピーを作成しています。",
   "Automatic delivery will retry in the background.": "自動配信をバックグラウンドで再試行します。",
@@ -702,6 +703,7 @@
   "Check wallet network": "ウォレットのネットワークを確認",
   "Check what this links": "何が結びつくかを確認",
   "Check withdrawal": "出金を確認",
+  "Check your internet connection": "インターネット接続を確認してください",
   "Check your order amounts.": "注文の金額を確認してください。",
   "Check your recovery file": "リカバリーファイルを確認",
   "Check {operation}": "{operation}を確認",
@@ -5118,6 +5120,7 @@
   "Unlock your account to use its wallet.": "ウォレットを使うにはアカウントのロックを解除してください。",
   "This wallet uses the network SEAL is on.": "このウォレットは SEAL と同じネットワークを使います。",
   "About SEAL": "SEAL について",
+  "App support": "アプリのサポート",
   "App version": "アプリのバージョン",
   "Source": "ソースコード",
   "with local changes": "ローカルでの変更あり",
@@ -5334,7 +5337,6 @@
   "Enter the same six digits again.": "同じ6桁をもう一度入力してください。",
   "Enter your PIN": "PINを入力",
   "Enter your current PIN": "現在のPINを入力",
-  "Forgot PIN? Restore account": "PINをお忘れですか？アカウントを復元",
   "Incorrect PIN. Try again.": "PINが違います。もう一度お試しください。",
   "Invalid native PIN response": "デバイスのPIN応答が無効です",
   "PIN": "PIN",
@@ -5470,5 +5472,8 @@
   "Deposits and withdrawals by asset": "資産ごとの入出金額",
   "Current TVL": "現在の TVL",
   "Amounts are in each asset’s own units. Withdrawals include fees. Moves between vaults are excluded. TVL always uses the displayed block.": "金額は各資産の単位で表示されます。出金額には手数料が含まれます。保管庫間の移動は集計対象外です。TVL は常に表示中のブロック時点の値です。",
-  "Test network · USD values are for reference only.": "テストネット · USD 換算額は参考値です。"
+  "Test network · USD values are for reference only.": "テストネット · USD 換算額は参考値です。",
+  "Welcome back": "おかえりなさい",
+  "Your account is encrypted on this device.": "アカウントはこの端末で暗号化されています。",
+  "Use recovery words": "リカバリーフレーズを使う"
 }

@@ -14,6 +14,7 @@ import {
   createAccount,
   DEVICE_PASSWORD,
   lockAccount,
+  lockedAccount,
   openAccountDock,
   openOverviewDeposit,
   openPage,
@@ -50,7 +51,6 @@ test("a phone's Overview has one row of action tiles, and its mobile lock badge 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.route("https://**/*", (route) => route.abort());
   await installPool(page, original);
-  const banner = page.getByRole("banner");
   await createAccount(page);
   await expect(
     page.getByRole("dialog", { name: "Deposit", exact: true }),
@@ -80,7 +80,8 @@ test("a phone's Overview has one row of action tiles, and its mobile lock badge 
 
   await lockAccount(page);
   await expect(tiles).toHaveCount(0);
-  for (const selector of [".balance-card", ".topnav-deposit"]) {
+  await expect(page.locator(".topnav-deposit")).toHaveCount(0);
+  for (const selector of [".locked-account"]) {
     const glyph = page.locator(`${selector} .account-avatar-lock svg`);
     await expect(glyph).toBeVisible();
     expect((await glyph.boundingBox())?.width).toBeGreaterThanOrEqual(12);
@@ -124,7 +125,7 @@ test("a phone's Overview has one row of action tiles, and its mobile lock badge 
   );
   await page.reload();
   const placeholder = page.locator(
-    ".balance-card .card-account-avatar .account-avatar-placeholder",
+    ".locked-account .card-account-avatar .account-avatar-placeholder",
   );
   await expect(placeholder).toBeVisible();
   const circle = (await placeholder.boundingBox())!;
@@ -137,15 +138,11 @@ test("a phone's Overview has one row of action tiles, and its mobile lock badge 
   ).toBeLessThanOrEqual(1);
   // The picture sits flush in its trigger, not pushed down by the header's text margin.
   const trigger = (await page
-    .locator(".balance-card .card-account-avatar")
+    .locator(".locked-account .card-account-avatar")
     .boundingBox())!;
   expect(Math.abs(circle.y - trigger.y)).toBeLessThanOrEqual(1);
 
-  await unlockAccount(
-    page,
-    DEVICE_PASSWORD,
-    banner.getByRole("button", { name: "Unlock", exact: true }),
-  );
+  await unlockAccount(page, DEVICE_PASSWORD);
   await expect(page.locator(".account-avatar-lock")).toHaveCount(0);
 });
 
@@ -682,11 +679,12 @@ test("A landing draft opens its form after unlock, once, behind the recovery-fil
     await page.goto(url);
   };
   const dock = accountDock(page);
+  const locked = lockedAccount(page);
   const unlock = async () => {
-    await dock
+    await locked
       .getByLabel("Device password", { exact: true })
       .fill(DEVICE_PASSWORD);
-    await dock.getByRole("button", { name: "Unlock", exact: true }).click();
+    await locked.getByRole("button", { name: "Unlock", exact: true }).click();
   };
   const synced = page.getByRole("button", {
     name: "Refresh balances",
@@ -696,7 +694,7 @@ test("A landing draft opens its form after unlock, once, behind the recovery-fil
   // A locked account shows unlock first, then the withdrawal it prepared.
   await open("#action=action=withdraw&asset=USDC&amount=5");
   await expect(
-    dock.getByLabel("Device password", { exact: true }),
+    locked.getByLabel("Device password", { exact: true }),
   ).toBeVisible();
   // Read once: the fragment is gone, so a reload or Back never fills it again.
   await expect(page).toHaveURL(/:\d+\/$/);
@@ -746,10 +744,12 @@ test("A landing draft opens its form after unlock, once, behind the recovery-fil
     deposit.getByRole("button", { name: "Select asset" }),
   ).toHaveText("USDT");
 
-  // Closing the unlock step drops the draft; a later unlock opens nothing.
+  // Leaving the Overview without unlocking drops the draft; a later unlock opens nothing.
   await open("#action=action=send&asset=USDC&amount=1");
-  await dock.getByRole("button", { name: "Close dialog" }).click();
+  await expect(locked).toBeVisible();
+  await openPage(page, "Pool");
   await expect(dock).toHaveCount(0);
+  await openPage(page, "Overview");
   await unlockAccount(page);
   await expect(synced).toBeVisible({ timeout: 60_000 });
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -757,12 +757,7 @@ test("A landing draft opens its form after unlock, once, behind the recovery-fil
   // A draft for an asset this network lacks is no draft: the URL is left alone.
   const hash = "#action=action=deposit&asset=NOPE&amount=1";
   await open(hash);
-  await expect(
-    page.getByRole("button", { name: "Unlock account", exact: true }),
-  ).toBeVisible();
-  await expect(page.getByTestId("private-balance")).toHaveText(
-    "Balance locked",
-  );
+  await expect(locked).toBeVisible();
   expect(new URL(page.url()).hash).toBe(hash);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });

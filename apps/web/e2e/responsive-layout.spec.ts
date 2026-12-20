@@ -141,8 +141,27 @@ for (const width of WIDTHS) {
           .filter((button) => (button as HTMLElement).offsetParent !== null)
           .map((button) => button.getAttribute("aria-label")!),
       );
+    if (width <= 760) {
+      expect(shown).toEqual([]);
+      await expect(
+        banner.getByRole("button", { name: "Network: Sandbox" }),
+      ).toBeInViewport({ ratio: 1 });
+      const gear = banner.getByRole("button", {
+        name: "Settings",
+        exact: true,
+      });
+      await gear.focus();
+      await page.keyboard.press("Enter");
+      await expect(title).toHaveText("Settings");
+      await expect(
+        page.getByRole("combobox", { name: "Language" }),
+      ).toBeVisible();
+      await banner.getByRole("button", { name: "Back", exact: true }).click();
+      await expect(title).toHaveText("Overview");
+      return;
+    }
     const more = banner.getByRole("button", {
-      name: width <= 760 ? "Quick settings" : "More",
+      name: "More",
       exact: true,
     });
     if (width >= 1021) {
@@ -167,13 +186,11 @@ for (const width of WIDTHS) {
     await expect(more).toBeVisible();
     const panel = page.locator(`#${await more.getAttribute("aria-controls")}`);
     // A dropdown on the bar, not a dialog: it opens on hover…
-    if (width > 760) {
-      await more.hover();
-      await expect(panel).toBeVisible();
-      await expect(page.getByRole("dialog")).toHaveCount(0);
-      await page.mouse.move(width / 2, 700);
-      await expect(panel).toBeHidden();
-    }
+    await more.hover();
+    await expect(panel).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await page.mouse.move(width / 2, 700);
+    await expect(panel).toBeHidden();
     // …and from the keyboard, focusing its first item; Escape returns.
     await more.focus();
     await page.keyboard.press("Enter");
@@ -187,18 +204,10 @@ for (const width of WIDTHS) {
           button.getAttribute("aria-label")!.replace(/, \d+ incoming$/, ""),
         ),
       );
-    if (width > 760) {
-      // Every page is either in the bar or in the menu, once.
-      expect([...shown, ...folded].sort()).toEqual(
-        [...PAGES, ...MORE_PAGES].sort(),
-      );
-    } else {
-      // Phones keep pages in the bottom bar; the menu holds the tools.
-      expect(folded).toEqual([]);
-      await expect(
-        panel.getByRole("button", { name: "Settings", exact: true }),
-      ).toBeVisible();
-    }
+    // Every page is either in the bar or in the menu, once.
+    expect([...shown, ...folded].sort()).toEqual(
+      [...PAGES, ...MORE_PAGES].sort(),
+    );
     await page.keyboard.press("Escape");
     await expect(panel).toBeHidden();
     await expect(more).toBeFocused();
@@ -249,7 +258,7 @@ test("the account app's Overview and Swap fit every width", async ({
 }) => {
   await page.route("https://**/*", (route) => route.abort());
   await serveAaveRates(page);
-  await installPool(page, mock);
+  await fundedAccount(page);
   const title = page.getByRole("banner").getByRole("heading", { level: 1 });
   await expect(title).toHaveText("Overview");
   for (const width of WIDTHS) {
@@ -388,11 +397,11 @@ test("the Swap page has three tabs, and Swap is a market order with no route", a
   await page.goto(swapFixture("?mode=market"));
   const ticket = page.getByRole("region", { name: "Swap assets" });
   const tabs = ticket.getByRole("group", { name: "Order type" });
-  await expect(tabs.getByRole("button")).toHaveText([
-    "Swap",
-    "Limit",
-    "Private quotes",
-  ]);
+  // The small-screen RFQ abbreviation is hidden at this width.
+  await expect(tabs.getByRole("button")).toHaveText(
+    ["Swap", "Limit", "Private quotes"],
+    { useInnerText: true },
+  );
   await expect(tabs.getByRole("button", { name: "Swap" })).toHaveAttribute(
     "aria-pressed",
     "true",

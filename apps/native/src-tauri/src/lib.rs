@@ -363,6 +363,20 @@ fn main_window(app: &tauri::App) -> tauri::Result<()> {
     // WebKit reports the URL but no path when a download finishes.
     let pending = Mutex::new(HashMap::<String, Export>::new());
     let builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+    // Ask iOS to match the device's preferences (including per-app language)
+    // to our bundled localizations. Expose just that match before first paint.
+    #[cfg(target_os = "ios")]
+    let builder = {
+        let language = objc2_foundation::NSBundle::mainBundle()
+            .preferredLocalizations()
+            .firstObject()
+            .map(|code| code.to_string())
+            .unwrap_or_else(|| "en".into());
+        builder.initialization_script(format!(
+            "window.__SEAL_IOS_LANGUAGE__ = {};",
+            serde_json::Value::String(language)
+        ))
+    };
     #[cfg(target_os = "macos")]
     let builder = builder.visible(false);
     let _window = builder

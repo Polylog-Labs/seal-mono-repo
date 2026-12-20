@@ -1,9 +1,12 @@
 # Apple release and review checklist
 
-The default app uses Sepolia. Keep test versions in development or TestFlight.
-This is an internal checklist. Confirm the applicable sections of the
+The iOS Sepolia edition is a wallet for test tokens with a separate local sandbox.
+Use TestFlight for beta builds. For an App Store submission, ship a complete, supported
+product, describe the network limits clearly and keep its services available to reviewers.
+Check sections 2.1, 2.2 and 3.1.5 of the
 [App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)
 against the final binary and its distribution territories.
+See the [English listing and screenshot instructions](APP_STORE.md) for iPhone and iPad.
 
 ## Before a production build
 
@@ -11,10 +14,14 @@ against the final binary and its distribution territories.
   wallet. Confirm the submitting entity, wallet functionality and regional authorization for
   the actual swap, exchange, yield and other financial features with the compliance owner.
   Restrict distribution and feature availability as required. See 3.1.5 and 3.2.1.
-- [ ] Review the mainnet deployment, contracts, relayer keys and operational services. Check
-  the Ethereum catalog, relayer pins and deployment receipts into `config/ethereum/` through
-  the repository's release process. The native client does not use the website's hosted
-  deposit-screening endpoint. Confirm that the native configuration meets launch requirements.
+- [ ] For Sepolia, review the catalog, relayer pins and receipts in `config/sepolia/`.
+  Check that the relayer serves the configured pool on chain 11155111 and can process
+  test transfers. Arrange a verified way for reviewers to obtain test tokens. Confirm
+  that the listing, terms and screens distinguish the test network from the sandbox.
+- [ ] For an Ethereum mainnet release, review the contracts, relayer keys and operational
+  services. Check the catalog, relayer pins and deployment receipts into `config/ethereum/`
+  through the release process. The native client does not use the website's hosted
+  deposit-screening endpoint. Confirm that the chosen configuration meets launch requirements.
 - [ ] Use a clean checkout of the reviewed release commit, pinned Node, locked dependencies,
   the shipping bundle ID and an unused build number. Check the intended team, provisioning
   profile, supported architectures, signing identities and the current SDK requirements.
@@ -23,6 +30,9 @@ against the final binary and its distribution territories.
   [terms](https://sealpool.app/tos) and support URL on a new device. Publish reviewed,
   production-accurate text first. Include account removal, data retention, contact and
   provider details. Test all in-app links and every supported language.
+- [ ] Confirm the app name, copyright holder, age rating, content rights, availability,
+  pricing and the support contact in App Store Connect. Provide a reachable reviewer
+  contact and any access instructions in the private App Review fields.
 - [ ] Reconcile the Xcode archive privacy report, all linked dependencies and API uses with
   `PrivacyInfo.xcprivacy`. Review the file timestamp and boot-time reasons against the
   shipping code. Complete [App Privacy](https://developer.apple.com/app-store/app-privacy-details/)
@@ -36,11 +46,20 @@ against the final binary and its distribution territories.
 
 ## Build and inspect
 
-From `apps/native`, use the release tasks to produce **unsigned** inspection bundles.
-They require the reviewed inputs and reject a Sepolia UI. The package check compares the
-app build record to the identifier embedded in the executable and the entry page in
+From `apps/native`, build the **unsigned** iPhone and iPad bundle for Sepolia with
+
+```sh
+npm run build:release:ios:sepolia
+```
+
+This selects the pinned Sepolia deployment and requires a clean release checkout.
+It rejects local forks, preview deployments, simulators and smoke-test executables.
+The package check compares the app build record to the identifier embedded in the
+executable and the entry page in
 `apps/web/dist-app`. It verifies the wallet inputs against Git and checks the package
 metadata, deployment targets, permission translations and privacy manifest.
+
+The following commands are for Ethereum mainnet and reject a Sepolia UI.
 
 ```sh
 npm run build:release:ios
@@ -58,16 +77,43 @@ npx tauri build --bundles app --target universal-apple-darwin --no-sign -- --loc
 npm run check:apple -- --release target/universal-apple-darwin/release/bundle/macos/SEAL.app
 ```
 
-Create the distribution archives from the same clean source and production UI with the
-approved signing workflow. The development tasks rebuild the UI for Sepolia. Keep
-`dist-app` from the release build for comparison. For each exported app, run
+### App Store Connect export
+
+Use the approved team and distribution signing setup in a clean checkout of the release
+commit. In [App Store Connect](https://developer.apple.com/help/app-store-connect/create-an-app-record/add-a-new-app/),
+select the organization, open Apps and create or select the iOS record for
+`com.polyloglabs.seal`. Use the same bundle ID and team in Xcode. Development
+installations use their own bundle ID ending in `.dev` and keep separate account storage.
+
+The following Sepolia command builds and checks the unsigned production device bundle
+first, then runs [Tauri’s iOS build](https://v2.tauri.app/distribute/app-store/) with the
+`app-store-connect` export method. Xcode may update provisioning when signing. The export
+stays local and preserves the reviewed build number. The development task `npm run build:ios`
+uses Sepolia and a debugging export.
 
 ```sh
-npm run check:apple -- --signed "$EXPORTED_APP_PATH"
+npm run build:app-store:ios:sepolia
 ```
 
-This also checks code signing, application identifier and debug entitlements. Verify the
-actual team, certificate, profile, device support and distribution channel separately.
+Keep `apps/web/dist-app` from this build. Set `IPA` to the path that Tauri printed and
+check the signed app inside that export before uploading it.
+
+```sh
+npm run check:apple -- --signed --sepolia "$IPA"
+```
+
+For Ethereum mainnet use `npm run build:app-store:ios` and omit `--sepolia` from the
+signed package check. In Xcode Organizer validate the matching archive, then choose
+Distribute App → App Store Connect → Upload. An authorized team member can use
+[cloud-managed distribution signing](https://developer.apple.com/help/account/certificates/cloud-managed-certificates/).
+After processing, answer the encryption questions and add the build to an
+[internal TestFlight group](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/).
+Select the verified build on the iOS version page for review.
+
+For Mac, use the approved signing workflow with the same production UI and run
+`npm run check:apple -- --signed "$EXPORTED_APP_PATH"`. The signed checks also verify
+code signing, the application identifier and debug entitlements. Verify the actual team,
+certificate, profile, device support and distribution channel separately.
 
 - [ ] Validate the exported iOS archive in Xcode and install the distribution candidate
   through TestFlight. Test upgrading an existing test installation and a clean install.
@@ -88,9 +134,14 @@ production user data out of screenshots, logs, review notes and support messages
   in the Save panel.
 - [ ] Confirm a fresh install can start without granting permissions. On iPhone, enter and confirm
   a six-digit PIN with a leading zero. Check PIN-only setup and optional Face ID or Touch ID.
-  Cancel the biometric prompt on relaunch and unlock with the PIN. Check retry delays after
+  Cancel Face ID on relaunch. Confirm only the PIN pad and **Restore account** appear for a
+  single PIN account. Open recovery, go Back and retry Face ID. Lock from Settings and wait
+  for inactivity lock on Transfers. Check that neither reveals the wallet or tabs. Enter the
+  PIN and confirm the correct page returns. Check retry delays after
   three wrong PINs across relaunch, inactivity lock, device lock and changed biometric enrollment.
   Verify no sensitive snapshot in the iOS app switcher.
+- [ ] Open every page in More. Check the previous page stays hidden during each switch.
+  Disconnect before a first sync, check the connection hint, reconnect and refresh the balance.
 - [ ] Upgrade a test account in place. Verify the existing unlock, add a PIN in Settings,
   rotate it and reject the old PIN. Restore from an independently saved recovery PDF and set a
   new PIN. Check the address, wallet and history. On Mac check password setup and Touch ID.
@@ -110,20 +161,27 @@ path with reachable services for funded flows under 2.1. These steps cover the b
 demo and local functions. No personal funds or existing recovery words should be required.
 If legal or security obligations prevent providing a review account, obtain Apple's
 approval before relying on demo mode in its place. Confirm that reviewers can exercise
-every feature. The sample balance alone cannot demonstrate funded mainnet flows.
+every feature. A sandbox balance alone cannot demonstrate a Sepolia transaction.
 
 1. On first launch choose **Try sandbox mode**.
    From an existing account choose **Settings → Try sandbox**. Use the eye button to hide
    or reveal simulated balances. Open **Transfers** and claim the example payment. From
-   **Settings**, switch back to the original network. The demo has separate balances.
+   **Overview**, tap the network name. The checkmark identifies the active network.
+   On iPhone choose **Back** to leave it unchanged, then reopen **Network** and select
+   **Sepolia**. Demo funds stay in the sandbox. Use only Sepolia test tokens on this network.
 2. Choose **Create account** to create a disposable account. On iPhone set a six-digit PIN and optionally enable biometrics. On Mac choose a
    password if biometric unlock is unavailable. Keep your recovery words private.
-3. Open **Transfers → Receive** to see the account address and QR. **More → Settings**
-   contains the account, backup and privacy controls. On Mac use the sidebar or ⌘,.
+3. Open **Transfers → Receive** to see the account address and QR. Use the approved
+   test-token instructions supplied in the private review notes. Send a test payment
+   to the review recipient and verify it in **Activity**.
+   On iPhone tap the gear on Overview or **More → Settings** to reach the account,
+   backup and privacy controls. **Language → Automatic** follows the device language.
+   Tap **Back** to return to Overview. On Mac use the sidebar or ⌘,.
 4. Open **Settings → Advanced → Run proof benchmark**. This computes sample proofs
    locally without funds. Export the results through the system share sheet or Save panel.
-5. Lock and reopen the account. Check **Settings → Clear account data** for removal on
-   this device. Confirm only for the disposable account.
+5. Choose **Lock** in Settings. On iPhone, **Restore account** opens recovery. Go Back and
+   enter the PIN. Relaunch to try Face ID if enabled. Check **Settings → Clear account data**
+   for removal on this device. Confirm only for the disposable account.
 
 For 4.2, describe the bundled client, local native proving, device-protected unlock, QR
 account transfer and native export workflow. Provide accurate device screenshots, an

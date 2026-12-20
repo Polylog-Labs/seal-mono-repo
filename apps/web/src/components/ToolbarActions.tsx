@@ -63,9 +63,9 @@ export function ToolbarActions({
           {sandbox ? t("Sandbox") : t("Testnet")}
         </span>
       )}
-      {fit.value.tools < 2 && (
+      {(fit.value.tools < 2 || (fit.mobile && settings)) && (
         <span className="topnav-fold" data-fold="network">
-          <NetworkMenu config={config} />
+          <NetworkMenu config={config} onBack={() => navigate("overview")} />
         </span>
       )}
       {fit.value.tools < 1 && (

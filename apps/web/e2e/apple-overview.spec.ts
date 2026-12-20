@@ -58,6 +58,113 @@ test("the Mac toolbar groups language and notifications and keeps yield at the b
   await checkDesktopOverview(page);
 });
 
+for (const mode of ["wallet", "sandbox"])
+  test(
+    `choosing a page from More never exposes the previous page in the ${mode}`,
+    { tag: "@ios" },
+    async ({ page }) => {
+      if (mode === "wallet") await fundedAccount(page);
+      else await sandbox(page);
+      const tabs = page.locator(".mobile-tabs");
+      const more = tabs.getByRole("button", { name: "More", exact: true });
+      const menu = page.getByRole("navigation", { name: "More pages" });
+      const overview = page.locator(".overview-top");
+      await more.click();
+      await expect(menu).toBeVisible();
+      const sections = await menu
+        .getByRole("group")
+        .evaluateAll((groups) =>
+          groups.map((group) =>
+            Array.from(
+              group.querySelectorAll("button"),
+              (button) => button.getAttribute("aria-label")!,
+            ),
+          ),
+        );
+      expect(sections).toEqual([
+        ["Swap", "Shield", "Pool", "Proof of funds"],
+        ["Relayers", "Gas", "Status", "Settings"],
+      ]);
+      const labels = sections.flat();
+      for (const name of labels) {
+        await expect(menu).toBeVisible();
+        const row = menu.getByRole("button", { name, exact: true });
+        const colors = () =>
+          row.evaluate((button) => {
+            const { backgroundColor, color } = getComputedStyle(button);
+            return { backgroundColor, color };
+          });
+        const idle = await colors();
+        // Inspect each DOM commit. A screenshot after navigation misses a
+        // single frame of the balance between the list and the destination.
+        await overview.evaluate((old) => {
+          const observer = new MutationObserver(() => {
+            if (!old.isConnected) return observer.disconnect();
+            if (old.checkVisibility({ checkVisibilityCSS: true }))
+              document.documentElement.dataset.exposedOverview = "1";
+          });
+          observer.observe(document.querySelector(".app-body")!, {
+            childList: true,
+            subtree: true,
+          });
+        });
+        await row.tap();
+        await expect(menu).toHaveCount(0);
+        await expect(overview).toHaveCount(0);
+        await expect(page.locator("html"), name).not.toHaveAttribute(
+          "data-exposed-overview",
+        );
+        await more.tap();
+        await expect(row).toBeVisible();
+        expect(await colors(), name).toEqual(idle);
+        await page
+          .getByRole("dialog", { name: "More" })
+          .getByRole("button", { name: "Back" })
+          .tap();
+        await expect(menu).toHaveCount(0);
+        await tabs
+          .getByRole("button", { name: "Overview", exact: true })
+          .click();
+        await expect(overview).toBeVisible();
+        await more.click();
+      }
+    },
+  );
+
+test(
+  "More stays visible until a slow sandbox page is ready",
+  { tag: "@ios" },
+  async ({ page }) => {
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => (release = resolve));
+    const settings = /\/PreviewSettingsPage\.tsx(?:\?.*)?$/;
+    await page.route(settings, async (route) => {
+      await hold;
+      await route.continue();
+    });
+    await sandbox(page);
+    const menu = page.getByRole("navigation", { name: "More pages" });
+    try {
+      await Promise.all([
+        page.waitForRequest(settings),
+        navigateMobile(page, "Settings"),
+      ]);
+      await page.waitForURL(/#settings$/);
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      expect(await menu.isVisible()).toBe(true);
+    } finally {
+      release();
+    }
+    await expect(menu).toHaveCount(0);
+    await expect(page.locator(".settings-page")).toBeVisible();
+  },
+);
+
 test("all secondary pages stay in sandbox and work offline", async ({
   page,
 }, info) => {

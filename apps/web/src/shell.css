@@ -784,17 +784,6 @@ body:has(.dock-panel:not([hidden])) .toast {
   font-weight: 650;
   letter-spacing: -0.02em;
 }
-button.balance-locked {
-  padding: 0;
-  border: 0;
-  background: none;
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-button.balance-locked:hover {
-  opacity: 0.85;
-}
 .balance-locked svg {
   flex: none;
   width: 0.8em;

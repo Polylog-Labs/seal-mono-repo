@@ -2,6 +2,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -12,7 +14,11 @@ import {
 } from "../../release/apple-wallet.ts";
 
 const { values, positionals } = parseArgs({
-  options: { release: { type: "boolean" }, signed: { type: "boolean" } },
+  options: {
+    release: { type: "boolean" },
+    signed: { type: "boolean" },
+    sepolia: { type: "boolean" },
+  },
   allowPositionals: true,
 });
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -22,6 +28,11 @@ const config = JSON.parse(
   readFileSync(join(native, "tauri.conf.json"), "utf8"),
 );
 const release = Boolean(values.release || values.signed);
+assert.ok(
+  !values.sepolia || release,
+  "Use --sepolia with --release or --signed",
+);
+const mode = values.sepolia ? "sepolia" : release ? "mainnet" : "development";
 
 function plist(file: string, input?: Buffer) {
   return JSON.parse(
@@ -70,6 +81,7 @@ function checkSignature(path: string, mac: boolean) {
 
 async function bundle(path: string) {
   const mac = existsSync(join(path, "Contents/Info.plist"));
+  assert.ok(!mac || !values.sepolia, "The Sepolia release is for iOS");
   const contents = mac ? join(path, "Contents") : path;
   const resources = mac ? join(contents, "Resources") : path;
   const info = plist(join(contents, "Info.plist"));
@@ -110,6 +122,18 @@ async function bundle(path: string) {
     required.push("NSFaceIDUsageDescription");
     assert.ok(info.UIApplicationSceneManifest, "Missing scene support");
     assert.ok(info.UIDeviceFamily.includes(1), "Missing iPhone support");
+    assert.equal(
+      info.CFBundleIcons?.CFBundlePrimaryIcon?.CFBundleIconName,
+      "AppIcon",
+      "Missing iPhone app icon",
+    );
+    if (info.UIDeviceFamily.includes(2))
+      assert.equal(
+        info["CFBundleIcons~ipad"]?.CFBundlePrimaryIcon?.CFBundleIconName,
+        "AppIcon",
+        "Missing iPad app icon",
+      );
+    assert.ok(existsSync(join(path, "Assets.car")), "Missing asset catalog");
     if (release)
       assert.deepEqual(
         info.CFBundleSupportedPlatforms,
@@ -142,7 +166,7 @@ async function bundle(path: string) {
   );
   assert.equal(privacy.NSPrivacyTracking, false);
   const record = readFileSync(join(resources, "seal-build-inputs.json"));
-  const build = await checkAppleWallet(root, site, record, release);
+  const build = await checkAppleWallet(root, site, record, mode);
   // Xcode moves the debug build's code into a dylib for simulator previews.
   const debug = executable + ".debug.dylib";
   const simulator =
@@ -151,7 +175,7 @@ async function bundle(path: string) {
   const binary = simulator && existsSync(debug) ? debug : executable;
   if (binary !== executable)
     await checkAppleBinary(executable, target, minimum);
-  await checkAppleBinary(binary, target, minimum, record);
+  await checkAppleBinary(binary, target, minimum, record, release);
   if (values.signed) checkSignature(path, mac);
   console.log(
     `${mac ? "macOS" : "iOS"} ${config.version}, minimum ${minimum}, ${build.target}, ${build.commit}${build.modified ? " (modified)" : ""}`,
@@ -159,14 +183,30 @@ async function bundle(path: string) {
 }
 
 if (!positionals.length) {
-  assert.ok(!values.signed, "Provide a signed .app bundle");
+  assert.ok(!values.signed, "Provide a signed .app bundle or .ipa export");
   console.log(
     await checkAppleWallet(
       root,
       site,
       readFileSync(join(site, walletBuildRecord)),
-      release,
+      mode,
     ),
   );
 }
-for (const path of positionals) await bundle(resolve(path));
+for (const path of positionals) {
+  if (!path.endsWith(".ipa")) {
+    await bundle(resolve(path));
+    continue;
+  }
+  // Inspect the actual export, including any changes made during signing.
+  assert.ok(values.signed, "Use --signed to verify an App Store export");
+  const directory = await mkdtemp(join(tmpdir(), "seal-ipa-"));
+  try {
+    execFileSync("ditto", ["-x", "-k", resolve(path), directory]);
+    const app = join(directory, "Payload", config.productName + ".app");
+    assert.ok(existsSync(join(app, "Info.plist")), "Missing iOS app in export");
+    await bundle(app);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}

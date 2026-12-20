@@ -628,6 +628,7 @@
   "Authorize limit order": "Autorizar orden límite",
   "Auto-lock": "Bloqueo automático",
   "Auto-save to a folder": "Guardar automáticamente en una carpeta",
+  "Automatic ({language})": "Automático ({language})",
   "Automatic backup": "Respaldo automático",
   "Automatic backup is on. The first copy is on its way.": "El respaldo automático está activado. La primera copia está en camino.",
   "Automatic delivery will retry in the background.": "La entrega automática se reintentará en segundo plano.",
@@ -782,6 +783,7 @@
   "Check wallet network": "Comprobar la red de la billetera",
   "Check what this links": "Comprueba qué vincula esto",
   "Check withdrawal": "Comprobar retiro",
+  "Check your internet connection": "Comprueba tu conexión a internet",
   "Check your order amounts.": "Revisa los montos de tu orden.",
   "Check your recovery file": "Comprueba tu archivo de recuperación",
   "Check {operation}": "Comprobar {operation}",
@@ -5322,6 +5324,7 @@
   "Unlock your account to use its wallet.": "Desbloquea tu cuenta para usar su billetera.",
   "This wallet uses the network SEAL is on.": "Esta billetera usa la misma red que SEAL.",
   "About SEAL": "Acerca de SEAL",
+  "App support": "Soporte de la app",
   "App version": "Versión de la app",
   "Source": "Código fuente",
   "with local changes": "con cambios locales",
@@ -5538,7 +5541,6 @@
   "Enter the same six digits again.": "Vuelve a ingresar los mismos seis dígitos.",
   "Enter your PIN": "Ingresa tu PIN",
   "Enter your current PIN": "Ingresa tu PIN actual",
-  "Forgot PIN? Restore account": "¿Olvidaste tu PIN? Restaura tu cuenta",
   "Incorrect PIN. Try again.": "PIN incorrecto. Inténtalo de nuevo.",
   "Invalid native PIN response": "Respuesta de PIN del dispositivo no válida",
   "PIN": "PIN",
@@ -5684,5 +5686,8 @@
   "Deposits and withdrawals by asset": "Depósitos y retiros por activo",
   "Current TVL": "TVL actual",
   "Amounts are in each asset’s own units. Withdrawals include fees. Moves between vaults are excluded. TVL always uses the displayed block.": "Los montos se expresan en las unidades de cada activo. Los retiros incluyen comisiones. Se excluyen los movimientos entre bóvedas. El TVL siempre corresponde al bloque indicado.",
-  "Test network · USD values are for reference only.": "Red de prueba · Los valores en USD son solo de referencia."
+  "Test network · USD values are for reference only.": "Red de prueba · Los valores en USD son solo de referencia.",
+  "Welcome back": "Hola de nuevo",
+  "Your account is encrypted on this device.": "Tu cuenta está cifrada en este dispositivo.",
+  "Use recovery words": "Usar palabras de recuperación"
 }

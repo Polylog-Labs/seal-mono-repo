@@ -1,0 +1,181 @@
+/* The locked Overview: one card, a little above the middle of the page. */
+.locked-account {
+  position: relative;
+  isolation: isolate;
+  flex: 1 0 auto;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  padding-block: 8px clamp(16px, 9vh, 110px);
+}
+.locked-account-wave {
+  position: absolute;
+  z-index: -1;
+  inset: calc(-1 * var(--page-top)) -24px 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 46% 44% at 50% 44%,
+    color-mix(in srgb, var(--blue) 13%, transparent),
+    transparent
+  );
+  mask-image: radial-gradient(ellipse 60% 58% at 50% 46%, #000, transparent);
+}
+.locked-account-wave .balance-flow {
+  z-index: 0;
+}
+.locked-account-wave .balance-flow[data-ready="true"] {
+  opacity: 0.3;
+}
+:root:not([data-theme="blue"]) .locked-account-wave .balance-flow {
+  display: none;
+}
+.locked-account-card {
+  display: grid;
+  justify-items: center;
+  width: min(100%, 440px);
+  min-width: 0;
+  padding: 28px 36px 24px;
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background: var(--surface);
+  box-shadow: 0 18px 60px #00152c1f;
+}
+[data-theme="blue"] .locked-account-card {
+  box-shadow: 0 24px 80px #00000066;
+}
+.locked-account-seal {
+  width: 120px;
+  height: 120px;
+  /* The drawing has empty space around it. */
+  margin-block: -14px -2px;
+}
+.locked-account-card > h2 {
+  margin: 0;
+  color: var(--text);
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+  text-align: center;
+  text-wrap: balance;
+}
+.locked-account-who {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  max-width: 100%;
+  margin: 14px 0 22px;
+}
+.locked-account-who .account-switcher {
+  flex: 0 1 auto;
+}
+.locked-account-who h2 {
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.locked-account-who .account-switcher-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.locked-account-who .account-switcher-trigger {
+  margin-inline: 0;
+}
+.locked-account-who .account-switcher-trigger > svg {
+  color: var(--muted);
+}
+.locked-account-who
+  .account-switcher-trigger:is(:hover, [aria-expanded="true"]) {
+  background: var(--surface-soft);
+}
+.locked-account-who .account-switcher-trigger:focus-visible {
+  outline-color: var(--blue);
+}
+.locked-account-card > :is(.account-flow, .button) {
+  width: 100%;
+}
+.locked-account-card .button.full-width {
+  min-height: 48px;
+  font-size: 15px;
+}
+.locked-account-card .secret-input input {
+  min-height: 48px;
+  font-size: 15px !important;
+}
+/* The card's one field has focus from the start: its caret shows that, with no ring. */
+.locked-account-card .secret-input input:focus-visible {
+  outline: none;
+}
+.locked-account-card .account-links {
+  justify-content: center;
+  gap: 2px 18px;
+  padding-top: 0;
+  border-top: 0;
+}
+.locked-account-card .account-links .text-button {
+  color: var(--muted);
+  font-size: 13px;
+}
+.locked-account-card .account-links .text-button:hover:enabled {
+  color: var(--blue);
+}
+.locked-account-card .locked-account-note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.locked-account-note svg {
+  flex: none;
+}
+
+/* On a phone the page is the card. */
+@media (max-width: 760px) {
+  .locked-account-card {
+    padding: 0 6px;
+    border: 0;
+    background: none;
+  }
+  .locked-account-card,
+  [data-theme="blue"] .locked-account-card {
+    box-shadow: none;
+  }
+  .locked-account-wave {
+    inset-inline: -14px;
+  }
+  .locked-account-who {
+    margin-block: 10px 18px;
+  }
+  .locked-account-who .account-switcher-trigger {
+    margin-block: 0;
+    padding-block: 4px;
+  }
+  .locked-account-card .secret-input input {
+    font-size: 16px !important;
+  }
+  .locked-account-card .account-links .text-button {
+    min-height: 44px;
+    font-size: 14px;
+  }
+}
+@media (max-height: 700px) {
+  .locked-account {
+    padding-bottom: 16px;
+  }
+  .locked-account-seal {
+    width: 88px;
+    height: 88px;
+    margin-block: -10px 0;
+  }
+}

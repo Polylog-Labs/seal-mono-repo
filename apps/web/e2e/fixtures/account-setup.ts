@@ -43,9 +43,13 @@ export const accountRestore = (page: Page) =>
     .locator(".account-signup, .balance-card")
     .getByRole("button", { name: "Restore account", exact: true });
 
-export const accountDock = (page: Page) => page.locator(".modal.account-dock");
+export const accountDock = (page: Page) => page.locator(".account-dock");
 
-/** A saved account opens its unlock panel. First visits go straight to the requested flow. */
+/** Where a locked account opens: the Overview's card, or the iPhone app's lock screen. */
+export const lockedAccount = (page: Page) =>
+  page.locator(".locked-account-card, .account-lock");
+
+/** Opens an account from the Overview. First visits go straight to the requested flow. */
 export const accountOpener = (page: Page, firstVisit = accountSignup(page)) =>
   page
     .getByRole("button", {
@@ -54,8 +58,16 @@ export const accountOpener = (page: Page, firstVisit = accountSignup(page)) =>
     .or(firstVisit)
     .first();
 
-/** The account dock from the Overview's opener, or from `opener`. */
+/**
+ * Where an account opens: the locked Overview's card when it has the form, else the account dock
+ * from the Overview's opener or from `opener`.
+ */
 export async function openAccountDock(page: Page, opener?: Locator) {
+  if (!opener) {
+    const locked = lockedAccount(page);
+    await expect(locked.or(accountOpener(page)).first()).toBeVisible();
+    if (await locked.isVisible()) return locked;
+  }
   await (opener ?? accountOpener(page)).click();
   await expect(accountDock(page)).toBeVisible();
   return accountDock(page);
@@ -210,10 +222,13 @@ export async function restoreAccount(
     ? accountDock(page)
     : await openAccountDock(
         page,
-        options.opener ?? accountOpener(page, accountRestore(page)),
+        options.opener ??
+          ((await lockedAccount(page).isVisible())
+            ? undefined
+            : accountOpener(page, accountRestore(page))),
       );
   const restore = dock.getByRole("button", {
-    name: /Restore with recovery words|Use your recovery words/,
+    name: /Restore with recovery words|Use (your )?recovery words/,
   });
   if (await restore.first().isVisible()) await restore.first().click();
   const panel = accountDock(page);
@@ -346,7 +361,8 @@ export async function unlockAccount(
   const dock = await openAccountDock(page, opener);
   await dock.getByLabel("Device password", { exact: true }).fill(password);
   await dock.getByRole("button", { name: "Unlock", exact: true }).click();
-  await expect(accountDock(page)).toHaveCount(0, { timeout: 30_000 });
+  await expect(dock).toHaveCount(0, { timeout: 30_000 });
+  await expect(accountDock(page)).toHaveCount(0);
 }
 
 /** Transfers → My private address: the account's public identity. */

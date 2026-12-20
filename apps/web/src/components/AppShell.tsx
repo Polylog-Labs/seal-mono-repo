@@ -44,7 +44,8 @@ export function AppShell({
   pages,
   held: bootHeld = false,
   faceIdPending = false,
-  signup = false,
+  accountScreen,
+  accountDock,
   onRefresh,
   onLock,
   children,
@@ -74,10 +75,14 @@ export function AppShell({
    * yet, so its sections appear together (useBootHold). */
   held?: boolean;
   faceIdPending?: boolean;
-  signup?: boolean;
+  /** Lock replaces the wallet, including dialogs and navigation, on every page. */
+  accountScreen?: "signup" | "locked";
+  /** Keep the account steps mounted as the wallet opens or locks. */
+  accountDock?: ReactNode;
   children: ReactNode;
 }) {
   const online = useOnlineStatus();
+  const locked = accountScreen === "locked";
   const mac = useMacApp();
   const desktop = !usePhonePage();
   const { sidebar, collapsed, toggle } = useSidebar(desktop);
@@ -101,7 +106,7 @@ export function AppShell({
     mac,
     nav,
     held,
-    navigationLocked: navigationLocked || signup,
+    navigationLocked: navigationLocked || !!accountScreen,
     onLock,
     onRefresh,
   });
@@ -114,7 +119,7 @@ export function AppShell({
       data-sidebar={sidebar && collapsed ? "collapsed" : undefined}
       className={`app-shell ${sandbox ? "sandbox-shell" : ""}${held ? " app-shell-held" : ""}`}
     >
-      <SignupWave active={signup} />
+      <SignupWave active={!!accountScreen} />
       {faceIdPending ? (
         <div
           className="boot-screen boot-cover"
@@ -128,13 +133,13 @@ export function AppShell({
       ) : (
         <FirstFrame />
       )}
-      {!signup && (
+      {!accountScreen && (
         <a className="skip-link" href="#main-content">
           {t("Skip to content")}
         </a>
       )}
 
-      {!signup && sidebar && (
+      {!accountScreen && sidebar && (
         <AppSidebar
           nav={nav}
           celebration={celebration}
@@ -143,7 +148,7 @@ export function AppShell({
         />
       )}
       <div className="main-column">
-        {!signup && (
+        {!accountScreen && (
           <AppToolbar
             nav={nav}
             config={config}
@@ -164,12 +169,12 @@ export function AppShell({
             />
           </AppToolbar>
         )}
-        <div className={signup ? "signup-layout" : "app-body"}>
-          {!signup && page === "overview" && !asset && onRefresh && (
+        <div className={accountScreen ? "signup-layout" : "app-body"}>
+          {!accountScreen && page === "overview" && !asset && onRefresh && (
             <PullToRefresh onRefresh={onRefresh} />
           )}
           <main id="main-content" aria-busy={navigating}>
-            {!online && (
+            {!locked && !online && (
               <div className="connection-notice" role="status">
                 <WifiOff size={18} aria-hidden="true" />
                 <div>
@@ -182,24 +187,25 @@ export function AppShell({
                 </div>
               </div>
             )}
-            {navigating && (
+            {!locked && navigating && (
               <span className="visually-hidden" role="status">
                 {say(OPENING[destination])}
               </span>
             )}
-            {children}
+            {!locked && children}
+            {accountDock}
 
-            {!signup && <AppFooter nav={nav} />}
+            {!accountScreen && <AppFooter nav={nav} />}
           </main>
           <aside
             ref={registerDock}
-            className={signup ? "signup-dock" : "side-dock"}
-            data-theme={signup && iPhoneApp() ? "blue" : undefined}
+            className={accountScreen ? "signup-dock" : "side-dock"}
+            data-theme={accountScreen && iPhoneApp() ? "blue" : undefined}
             aria-label={t("Details")}
           />
         </div>
       </div>
-      {!signup && (
+      {!accountScreen && (
         <MobileNavigation
           ready={!held}
           page={destination}

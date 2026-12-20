@@ -4,6 +4,7 @@ import { installPool } from "./fixtures/seal-pool";
 import {
   accountDock,
   createAccount,
+  lockedAccount,
   openPage,
   privateAddress,
   unlockAccount,
@@ -28,9 +29,7 @@ async function addressOf(page: Page) {
 /** The Overview says the account is locked. */
 async function locked(page: Page) {
   await openPage(page, "Overview");
-  await expect(page.getByTestId("private-balance")).toHaveText(
-    "Balance locked",
-  );
+  await expect(lockedAccount(page)).toBeVisible();
 }
 const otherTab = (page: Page) =>
   page.getByRole("dialog", { name: "Account open in another tab" });
@@ -272,18 +271,18 @@ test("a new tab opens without the password; activity in either tab keeps both; L
     .getByRole("button", { name: "Open in this tab" })
     .click();
   await expect(
-    accountDock(next).getByRole("heading", { name: "Unlock your account" }),
+    lockedAccount(next).getByRole("heading", { name: "Welcome back" }),
   ).toBeVisible();
   // A reload of either tab stays locked.
   await page.reload();
   await locked(page);
-  await accountDock(next)
+  await lockedAccount(next)
     .getByLabel("Device password", { exact: true })
     .fill(password);
-  await accountDock(next)
+  await lockedAccount(next)
     .getByRole("button", { name: "Unlock", exact: true })
     .click();
-  await expect(accountDock(next)).toHaveCount(0, { timeout: 30_000 });
+  await expect(lockedAccount(next)).toHaveCount(0, { timeout: 30_000 });
   expect(await addressOf(next)).toBe(address);
 });
 
