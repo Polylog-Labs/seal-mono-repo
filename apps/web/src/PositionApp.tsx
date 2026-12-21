@@ -379,6 +379,7 @@ import type { PoolPosition } from "./types";
 import {
   FRESH_ROOT_BATCH_WINDOW,
   SEAL_POOL,
+  isEth,
   relayOperation as relayOperationOf,
   payoutAssets,
   readPayoutPreview,
@@ -4222,12 +4223,25 @@ export function PositionApp({
             direct.assets,
           );
           if (exitProblem) throw new Error(exitProblem);
+          // ETH is paid with a call: a recipient that refuses it may never get it out of the pool.
+          const deployment = config.sealPool;
           const check = await recipientCheck(
             session,
             "withdraw",
             address,
             connection?.signer.provider ?? undefined,
             connection?.address,
+            [],
+            isEth(source) && deployment
+              ? {
+                  pool: config.pool,
+                  amount: direct.assets,
+                  depositAddressFactories: [
+                    deployment.depositAddressFactory,
+                    deployment.previousDepositAddressFactory,
+                  ].filter((factory) => factory !== undefined),
+                }
+              : undefined,
           );
           const tokens = (units: bigint, rounding: AmountRounding) =>
             withdrawalAmount(selected, units, rounding);
@@ -4291,24 +4305,31 @@ export function PositionApp({
             };
           };
           const now = describe(direct);
-          const withdrawSettlement = await batchOffer({
-            gate,
-            now: en("Withdraw now"),
-            direct: now,
-            slot: async (slotRelay, window) => {
-              const plan = withdrawal.price(slotRelay);
-              if (!slotRelay.newRoot && wallet.commitsRoot(source, plan.shares))
-                throw new Error(
-                  "The relayer's fee doesn't cover these notes yet: ask it for a new quote.",
-                );
-              return describe(plan, window);
-            },
-            hold: {
-              spend: "withdrawal",
-              position: source,
-              note: WITHDRAWAL_PUBLIC,
-            },
-          });
+          // Not to a contract that a batch payout's gas can't pay (`ethPayoutCheck`).
+          const withdrawSettlement =
+            check?.batch === false
+              ? undefined
+              : await batchOffer({
+                  gate,
+                  now: en("Withdraw now"),
+                  direct: now,
+                  slot: async (slotRelay, window) => {
+                    const plan = withdrawal.price(slotRelay);
+                    if (
+                      !slotRelay.newRoot &&
+                      wallet.commitsRoot(source, plan.shares)
+                    )
+                      throw new Error(
+                        "The relayer's fee doesn't cover these notes yet: ask it for a new quote.",
+                      );
+                    return describe(plan, window);
+                  },
+                  hold: {
+                    spend: "withdrawal",
+                    position: source,
+                    note: WITHDRAWAL_PUBLIC,
+                  },
+                });
           setReview({
             ...reviewFields(
               en("Review withdrawal"),
