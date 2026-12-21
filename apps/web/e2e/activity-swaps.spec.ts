@@ -88,7 +88,7 @@ for (const [name, viewport] of [
     await page.setViewportSize(viewport);
     await installPool(page, mock);
     const creditAmount = 2998_710000n;
-    const commitment = await page.evaluate(
+    const { commitment, depositHint } = await page.evaluate(
       async ({ config, filled, open, bought }) => {
         const path = "/e2e/fixtures/swap-activity-account.ts";
         const { swapActivityAccountFixture } = await import(
@@ -119,7 +119,7 @@ for (const [name, viewport] of [
       3,
       creditAmount,
       creditAmount,
-      ZeroHash,
+      depositHint,
     ]);
     await emptySealPool(
       page,
