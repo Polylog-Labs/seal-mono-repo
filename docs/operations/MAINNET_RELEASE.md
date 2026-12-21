@@ -28,7 +28,15 @@ The default prover in `0.4.0-default` uses 16 slots, 22 root queries and 24 bits
 
 Run `just check-ethereum-build` on the candidate. It regenerates the verifier from the committed key, checks the prover, proof prefix and gas catalog, and checks all creation hashes and size limits against the Ethereum profile. Save the report with the full commit ID. This local check needs no RPC or signer.
 
-Run `just check-launch-freeze`. If it reports changes, compare them with `just compare-release-sources "$reviewed" "$candidate"`. Use the matching binaries and key on [Sepolia](SEPOLIA_SANDBOX.md).
+Run `just check-launch-freeze`. The `0.5.0-rc-0` baseline is `b6aec9711fde5018591da07ab9a03bfc5bb0cc78`. It covers the contracts, prover, verifier key and selected SDK sources. The comparison runs locally without an RPC or Safe address.
+
+To reproduce the source comparison from the previous freeze, run
+
+```sh
+just compare-release-sources 5dabec6c4a7d3faabfde969382424448d9b930ff b6aec9711fde5018591da07ab9a03bfc5bb0cc78
+```
+
+If the check reports changes, compare the pinned commit with the proposed release using `just compare-release-sources "$reviewed" "$candidate"`. Review the changes before updating the pin. A matching source tree leaves the gate records above unchanged. Use the matching binaries and key on [Sepolia](SEPOLIA_SANDBOX.md).
 
 ## V1 asset target
 
