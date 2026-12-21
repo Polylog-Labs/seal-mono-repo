@@ -689,16 +689,12 @@ export function rowsInScope(activity: StatementActivity, scope: StatementScope) 
 // ---------------------------------------------------------------------------------------------
 // Key proofs
 
-/** The prover's `leaves` lines for a tree holding only `leaves` (zeros elsewhere). */
-export function sparseLeaves(leaves: { leaf: number; cm: string }[]): string[] {
-  const top = Math.max(...leaves.map((l) => l.leaf));
-  const all = new Array<string>(top + 1).fill(ZeroHash);
-  for (const l of leaves) all[l.leaf] = lower(l.cm);
-  return [`0 ${all.join(" ")}`];
-}
-
-/** The witness of a key proof over `inputs` (one or two notes of one position). */
+/**
+ * The witness of a key proof over `inputs` (one or two notes of one position), against the tree
+ * that holds only them (zeros elsewhere): its root and their paths, the same size at any leaf.
+ */
 export function keyProofWitness(
+  helpers: Pick<StarkHelpers, "sparseMembership">,
   chainId: bigint,
   pool: string,
   digest: string,
@@ -712,7 +708,10 @@ export function keyProofWitness(
     memoHash: digest,
     in: inputs.map((i) => i.file),
     inIndex: inputs.map((i) => i.leaf),
-    leaves: sparseLeaves(inputs),
+    ...helpers.sparseMembership(
+      inputs.map((i) => i.leaf),
+      inputs.map((i) => lower(i.cm)),
+    ),
   };
 }
 
@@ -887,6 +886,7 @@ export async function buildStatement(
   for (const [k, batch] of batches.entries()) {
     options.onProgress?.("proving", k, batches.length);
     const witness = keyProofWitness(
+      helpers,
       chainId,
       pool,
       digest,

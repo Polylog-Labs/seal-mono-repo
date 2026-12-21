@@ -2032,8 +2032,8 @@ values used).
 `noteCommitment`) and requires `leaves[leaf] = cm` in the pool's logs through `asOf.block`.
 
 **Key proofs.** One transact proof per one or two ordinary notes of one position:
-* witness: the notes as inputs at their real leaf indices; `leaves` holds those notes and zeros
-  elsewhere; `memoHash = digest`; `recipient`, `relayer`, `fee`, `actionHash`, `hint` zero;
+* witness: the notes as inputs at their real leaf indices, with the `root` and `paths` of the tree
+  that holds those notes and zeros elsewhere (`sparseMembership`, §7.3); `memoHash = digest`; `recipient`, `relayer`, `fee`, `actionHash`, `hint` zero;
   `expiry = 0`; outputs the default zero-value ones;
 * the verifier runs `verifyTransact`, requires `ctx = transactCtx(0, 0, 0, 0, digest, 0, 0)`,
   `scope` the pool's, `refund = 0`, `publicOut = 0`, and `root` equal to the root of the tree that
@@ -2723,7 +2723,8 @@ One JSON object: the flags of the CLI command in camelCase, with the note files 
 |---|---|---|---|
 | `in` | 1–2 note files | 1–8 ordinary note files | as `seal-stark note` / `seal-stark pending` / `seal-stark deposit --out` write them: `sk[8]`, `blind[7]`, `position`, `shares`; a pending note adds `recipientPk`, `refundPk`, `rho[7]` (§1.7); `pk`, `pre`, `cm` are checked when present |
 | `inIndex` | ✓ | ✓ | the leaf index of each `in` note, in order; the prover checks that the leaf holds the note's commitment. One commitment can sit at several leaves (two deposits of one amount through one deposit address): separate notes whose nullifiers bind the index (§1.5). The CLI's `--index N`, one per `--in`, may be left out when each commitment sits at one leaf |
-| `leaves` | ✓ | ✓ | the lines of the `--leaves` file: `INDEX CM [CM...]`, every index from 0 once |
+| `root`, `paths` | ✓ | ✓ | the root the proof names, and each `in` note's path to it in order: 32 sibling digests from the leaf up. The prover checks that each path leads from the note's commitment at its `inIndex` to `root`. The witness stays the same size as the pool grows (#370) |
+| `leaves` | instead of `root`, `paths` | instead of `root`, `paths` | the lines of the `--leaves` file: `INDEX CM [CM...]`, every index from 0 once; the prover proves against the root of the tree of them |
 | `toPre`, `toShares` | optional | – | output 0; without them, a zero-share note to self |
 | `feePre`, `feeShares` | optional | – | output 2, the relayer's private fee note (§2.1); without them, a zero-share note to self |
 | `refund` | optional (`false`) | – | refund pending inputs with the sender's key instead of claiming them (§1.7) |
@@ -2755,6 +2756,16 @@ Both result types also include the following fields.
 * with `words`: `hint` is derived from the account and outputs, and for a transact with `toSelf`,
   `toPendingPk` or `toLink` `paymentNote` (the account's copy of output 0, to spend or refund
   it), with `toLink` also `linkNote` (the link's one-time key and opening, for the payee).
+
+`new PoolTree()` is the pool's tree, which a client keeps between proofs: `append(leaves)` adds
+the pool's next commitments in leaf order (about one compression per leaf), and
+`membership(leaves, indices)` returns `{root, paths}` for the tree of the first `leaves` of them,
+whatever the tree holds after them: the `root` and `paths` of a witness. The SDK keeps one per
+pool, appends only the leaves since its last proof, builds it again from the leaves when they no
+longer continue it or its root is not the one the proof names, and refuses the logs when the
+root still differs (`seal-pool/packages/sdk/src/stark/poolTree.ts`). `sparseMembership(indices,
+cms)` returns `{root, paths}` of the tree that holds only `cms` at `indices`, a key proof's
+(§4.16).
 
 `rebuild` (and `seal-stark recover`) reads `{positions, logs}`: the listed position words and the
 `Deposit` (`tx`, `position`, `cm`, `index`, `shares`, `hint`), `Transact` (`tx`, `nf[2]`,

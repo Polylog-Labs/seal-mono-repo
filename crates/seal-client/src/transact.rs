@@ -10,9 +10,10 @@ use rand::rngs::StdRng;
 use serde::Deserialize;
 
 use crate::codec::{
-    addr, addr_word, digest, fe_list, hex, keccak, opt_addr, opt_amount, opt_word, parse_leaves,
-    pv_digest, tree_of, u_word,
+    addr, addr_word, digest, fe_list, hex, keccak, opt_addr, opt_amount, opt_word, pv_digest,
+    u_word,
 };
+use crate::membership::{Membership, Merkle};
 use crate::memo;
 use crate::notes::{NoteFile, NoteJson, PendingOpening, Position, Spend};
 use crate::words::{op_named, pool_account};
@@ -26,7 +27,6 @@ use seal_core::pending::PendingNote;
 use seal_core::prove::{prove_transact_with_config, verify_transact};
 use seal_core::statement::{TransactCtx, scope};
 use seal_core::trace::transact::{Input, Output, TransactWitness};
-use seal_core::tree::Tree;
 
 /// Public-value offsets of `TransactAir<2, 3>` (SPEC §2.2): root, nf[2], cmOut[3].
 pub const PV_ROOT: usize = 0;
@@ -75,17 +75,22 @@ pub fn zero_output(sk: &Sk, rng: &mut StdRng) -> Output {
 pub fn prove_tx(
     p: &Profile,
     config: &DirectConfig,
-    tree: &Tree,
+    tree: &impl Merkle,
     tx: Tx,
     rng: &mut StdRng,
 ) -> Result<Proved> {
     prove_witness(p, config, &tx_witness(tree, tx, rng)?)
 }
 
-/// The witness of `tx` against `tree`'s root, after the checks a proof of it needs: one or two
-/// distinct inputs of one position, balanced shares, and pending inputs this key may claim or
-/// refund. A missing second input is disabled with a dummy nullifier drawn from `rng`.
-pub fn tx_witness(tree: &Tree, tx: Tx, rng: &mut StdRng) -> Result<TransactWitness<2, N_OUT>> {
+/// The witness of `tx` against `tree`'s root (the pool's leaves, or the inputs' paths), after
+/// the checks a proof of it needs: one or two distinct inputs of one position, balanced shares,
+/// and pending inputs this key may claim or refund. A missing second input is disabled with a
+/// dummy nullifier drawn from `rng`.
+pub fn tx_witness(
+    tree: &impl Merkle,
+    tx: Tx,
+    rng: &mut StdRng,
+) -> Result<TransactWitness<2, N_OUT>> {
     let Tx {
         inputs,
         outputs,
@@ -303,7 +308,8 @@ pub struct TransactRequest {
     pub inputs: Vec<NoteFile>,
     /// The leaf index of each input (SPEC §1.5: the nullifier binds it).
     pub indices: Vec<u32>,
-    pub leaves: Vec<Digest>,
+    /// The pool's leaves under the root to prove against, or the root and the inputs' paths.
+    pub membership: Membership,
     pub to: Option<(Digest, u128)>,
     pub fee_to: Option<(Digest, u128)>,
     pub refund: bool,
@@ -316,7 +322,8 @@ pub struct TransactRequest {
 
 /// The JSON witness of a transact proof (`seal-stark transact --witness`, `proveTransact`): the
 /// flags of `seal-stark transact` in camelCase, with `in` holding the note files themselves,
-/// `inIndex` their leaf indices and `leaves` the lines of the `--leaves` file. Amounts are decimal strings, `chainId` and
+/// `inIndex` their leaf indices, and `leaves` the lines of the `--leaves` file or instead
+/// `root` and `paths`, each input's path to it ([`Membership::from_witness`]). Amounts are decimal strings, `chainId` and
 /// `expiry` numbers, addresses and hashes hex; omitted optional fields take the flags'
 /// defaults (zero). `memo` (hex, `MEMO_BYTES`) binds `memoHash = keccak256(memo)` and is
 /// returned beside the proof; or `memoHash` is bound as given. `words` derives the outputs
@@ -328,7 +335,9 @@ struct TransactJson {
     #[serde(rename = "in")]
     inputs: Vec<NoteJson>,
     in_index: Vec<u32>,
-    leaves: Vec<String>,
+    leaves: Option<Vec<String>>,
+    root: Option<String>,
+    paths: Option<Vec<Vec<String>>>,
     to_pre: Option<String>,
     #[serde(default)]
     to_self: bool,
@@ -417,8 +426,8 @@ impl TransactRequest {
                 .iter()
                 .map(NoteFile::from_json)
                 .collect::<Result<_>>()?,
+            membership: Membership::from_witness(j.leaves, j.root, j.paths, &j.in_index)?,
             indices: j.in_index,
-            leaves: parse_leaves(j.leaves.iter().map(String::as_str))?,
             to,
             fee_to,
             refund: j.refund,
@@ -677,10 +686,10 @@ pub struct Prepared {
 /// (`transact`) or a batch client proof (`seal-wasm`'s `proveBatch`). The dummy nullifier, and
 /// without words the blindings of the change and the notes to self, come from `rng`.
 pub fn prepare(req: &TransactRequest, rng: &mut StdRng) -> Result<Prepared> {
-    let inputs = Spend::all(&req.inputs, &req.indices, &req.leaves)?;
+    let inputs = Spend::all(&req.inputs, &req.indices, &req.membership)?;
     let plan = plan(req, &inputs, rng)?;
     let witness = tx_witness(
-        &tree_of(&req.leaves),
+        &req.membership,
         Tx {
             inputs: &inputs,
             outputs: plan.outputs,

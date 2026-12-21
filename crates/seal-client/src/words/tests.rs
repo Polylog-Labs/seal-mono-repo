@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::codec::{keccak, tree_of};
 use crate::consolidate;
+use crate::membership::Membership;
 use crate::memo::MEMO_BYTES;
 use crate::notes::Spend;
 use crate::transact::{self, DerivedPayment, FromWords, TransactRequest};
@@ -58,7 +59,7 @@ fn words_and_logs_rebuild_the_wallet() {
     let req = TransactRequest {
         inputs: vec![d.clone()],
         indices: vec![0],
-        leaves: leaves.clone(),
+        membership: Membership::Leaves(tree_of(&leaves)),
         to: None,
         fee_to: None,
         refund: false,
@@ -72,7 +73,7 @@ fn words_and_logs_rebuild_the_wallet() {
             received: 0,
         }),
     };
-    let spends = Spend::all(&req.inputs, &req.indices, &req.leaves).unwrap();
+    let spends = Spend::all(&req.inputs, &req.indices, &req.membership).unwrap();
     let plan = transact::plan(&req, &spends, &mut rng).unwrap();
     let m = plan.memo.clone().unwrap();
     assert_eq!(m, memo);
@@ -98,9 +99,9 @@ fn words_and_logs_rebuild_the_wallet() {
     leaves.extend(cms);
 
     // Consolidate the change (leaf 2) alone.
-    let change = Spend::all(std::slice::from_ref(&plan.change), &[2], &leaves).unwrap();
-    let cmemo = vec![1u8; MEMO_BYTES];
     let tree = tree_of(&leaves);
+    let change = Spend::all(std::slice::from_ref(&plan.change), &[2], &tree).unwrap();
+    let cmemo = vec![1u8; MEMO_BYTES];
     let cplan = consolidate::plan(
         &tree,
         &change,
@@ -209,7 +210,7 @@ fn one_commitment_at_two_leaves_is_two_notes() {
         100,
     ));
     let cm = d.cm().unwrap();
-    let leaves = vec![cm, cm];
+    let leaves = tree_of(&[cm, cm]);
     let first = Spend::all(std::slice::from_ref(&d), &[0], &leaves).unwrap();
     let second = Spend::all(std::slice::from_ref(&d), &[1], &leaves).unwrap();
     assert_eq!(second[0].index, 1);
