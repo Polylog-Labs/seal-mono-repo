@@ -111,7 +111,8 @@ export function noteCommitment(position, shares, pre) {
  * `noteSecret(words, chainId, pool, kind, nonce, index)`: the 7-element note secret of `kind`
  * (SPEC §1.2): a precommitment's `blind`, or for `payment.rho` a pending payment's `rho`.
  * `nonce` is 16 bytes of hex for `deposit.rho` and `request.rho`, else the action's first
- * nullifier; `index` is the output slot for `output.rho`, else 0.
+ * nullifier; `index` is the output slot for `output.rho`, the RFQ desk (below 8) for
+ * `credit.rho`, else 0.
  * @param {string} words
  * @param {bigint} chainId
  * @param {string} pool
@@ -668,7 +669,7 @@ function __wbg_get_imports(memory) {
             table.set(1026, true);
             table.set(1027, false);
         },
-        memory: memory || new WebAssembly.Memory({initial:21,maximum:65536,shared:true}),
+        memory: memory || new WebAssembly.Memory({initial:22,maximum:65536,shared:true}),
     };
     return {
         __proto__: null,

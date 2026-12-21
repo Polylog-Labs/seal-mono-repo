@@ -6,7 +6,7 @@
 //! in between. Its words and the logs alone rebuild every note it kept.
 
 use super::*;
-use crate::keys::{Account, DEPOSIT_NONCE_BYTES};
+use crate::keys::{Account, DEPOSIT_NONCE_BYTES, Kind, Nonce};
 use crate::note::{MODE_AAVE, asset_id, nullifier_dummy, position_id, random_digest};
 use crate::statement::Scope;
 use rand::rngs::StdRng;
@@ -457,6 +457,65 @@ fn words_and_logs_rebuild_every_kept_note() {
     let ia: HashSet<u32> = ra.kept.iter().map(|k| k.index).collect();
     assert!(rb.kept.iter().all(|k| !ia.contains(&k.index)));
     assert!(rb.unopened.is_empty());
+}
+
+/// An RFQ taker that asked several desks: whichever desk's quote it took, the words rebuild what
+/// that desk paid. An index past the last desk is none a wallet hands out, and is not tried.
+#[test]
+fn rfq_proceeds_rebuild_at_every_desk() {
+    let (p1, p2) = (asset_id(&[0x11; 20]), asset_id(&[0x22; 20]));
+    let positions = [p1, p2];
+    for desk in [0, 1, RFQ_DESKS - 1, RFQ_DESKS] {
+        let mut pool = Pool {
+            leaves: Vec::new(),
+            logs: Vec::new(),
+            txs: 0,
+        };
+        let (mut a, mut b) = (Wallet::new(WORDS_A, 1), Wallet::new(WORDS_B, 2));
+        let tx = pool.tx();
+        let ad = a.deposit(&mut pool, tx, p1, 1000);
+        let tx = pool.tx();
+        let bd = b.deposit(&mut pool, tx, p2, 100);
+        let nf_a = a.nf(&ad);
+        assert_eq!(
+            a.a.rfq_owner(&nf_a, 0).unwrap(),
+            a.a.credit_owner(&nf_a).unwrap()
+        );
+        let a_recv = if desk < RFQ_DESKS {
+            a.a.rfq_owner(&nf_a, desk).unwrap()
+        } else {
+            assert!(a.a.rfq_owner(&nf_a, desk).is_err());
+            Owner {
+                pk: a.a.pk,
+                blind: a
+                    .a
+                    .domain
+                    .blind(Kind::CreditRho, Nonce::action(&nf_a), desk)
+                    .unwrap(),
+            }
+        };
+        // B quotes as a hosted maker does, at a `request.rho` precommitment.
+        let b_recv = b.a.request_owner(&[7; 16]).unwrap();
+        let tx = pool.tx();
+        let leg_a = Action {
+            received: 77,
+            ..Action::new(Op::Rfq, Out0::To(b_recv.pre(), 200), 800)
+        };
+        let _ = a.act(&mut pool, tx, &[ad], leg_a);
+        let leg_b = Action {
+            received: 200,
+            ..Action::new(Op::Rfq, Out0::To(a_recv.pre(), 77), 23)
+        };
+        let (_, paid) = b.act(&mut pool, tx, &[bd], leg_b);
+        let ra = rebuild(&a.a, &positions, &pool.logs).unwrap();
+        let found = ra.kept.iter().find(|k| k.index == paid).map(|k| k.opening);
+        let expected = (desk < RFQ_DESKS).then_some(Opening::Note(Note {
+            asset: p2,
+            shares: 77,
+            owner: a_recv,
+        }));
+        assert_eq!(found, expected, "desk {desk}");
+    }
 }
 
 /// The rebuild finds exactly the notes `w` made, spent as the logs say, each at its leaf.

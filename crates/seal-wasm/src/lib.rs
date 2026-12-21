@@ -286,7 +286,8 @@ pub fn account_pk_js(words: &str) -> Result<String, JsError> {
 /// `noteSecret(words, chainId, pool, kind, nonce, index)`: the 7-element note secret of `kind`
 /// (SPEC §1.2): a precommitment's `blind`, or for `payment.rho` a pending payment's `rho`.
 /// `nonce` is 16 bytes of hex for `deposit.rho` and `request.rho`, else the action's first
-/// nullifier; `index` is the output slot for `output.rho`, else 0.
+/// nullifier; `index` is the output slot for `output.rho`, the RFQ desk (below 8) for
+/// `credit.rho`, else 0.
 #[wasm_bindgen(js_name = noteSecret, unchecked_return_type = "number[]")]
 pub fn note_secret_js(
     words: &str,
