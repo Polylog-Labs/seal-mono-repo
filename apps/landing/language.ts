@@ -28,22 +28,3 @@ export function inLanguage(url: URL) {
   if (currentLocale() !== "en") url.searchParams.set("lang", currentLocale());
   return url;
 }
-
-/** A click outside the language menu, or Escape, closes it. */
-export function mountLanguageMenu(menu: HTMLDetailsElement | null) {
-  if (!menu) return () => {};
-  const outside = (event: PointerEvent) => {
-    if (!menu.contains(event.target as Node)) menu.open = false;
-  };
-  const escape = (event: KeyboardEvent) => {
-    if (event.key !== "Escape" || !menu.open) return;
-    menu.open = false;
-    menu.querySelector("summary")?.focus();
-  };
-  document.addEventListener("pointerdown", outside);
-  document.addEventListener("keydown", escape);
-  return () => {
-    document.removeEventListener("pointerdown", outside);
-    document.removeEventListener("keydown", escape);
-  };
-}

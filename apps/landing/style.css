@@ -762,9 +762,6 @@ details p {
     height: 73px;
     gap: 18px;
   }
-  .nav-wrap nav {
-    display: none;
-  }
   .wordmark {
     font-size: 36px;
   }
@@ -1001,11 +998,6 @@ details p {
   }
   .nav-wrap nav {
     gap: 20px;
-  }
-}
-@media (max-width: 900px) {
-  .nav-wrap nav {
-    display: none;
   }
 }
 @media (max-width: 700px) {
@@ -1720,7 +1712,8 @@ details[id] {
   height: auto;
   overflow: visible;
 }
-.trade-chart[hidden] {
+.trade-chart[hidden],
+.trade-chart[hidden] + .trade-chart-legend {
   display: none;
 }
 .trade-chart line,

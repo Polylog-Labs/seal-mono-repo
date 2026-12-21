@@ -26,7 +26,30 @@ details[id],
   width: min(1240px, calc(100% - 96px));
 }
 .nav-wrap {
+  position: relative;
   height: calc(var(--landing-header-height) - 1px);
+}
+.nav-toggle {
+  display: none;
+  place-items: center;
+  justify-self: end;
+  margin-left: auto;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.nav-toggle:is(:hover, [aria-expanded="true"]) {
+  background: var(--pale);
+  color: var(--blue);
+}
+.nav-toggle[aria-expanded="false"] path:last-child,
+.nav-toggle[aria-expanded="true"] path:first-child {
+  display: none;
 }
 .nav-wrap .landing-nav {
   gap: 8px;
@@ -940,9 +963,6 @@ details[id],
   .nav-wrap {
     grid-template-columns: auto 1fr;
   }
-  .nav-wrap nav {
-    display: none;
-  }
   .header-actions {
     justify-self: end;
   }
@@ -1531,15 +1551,48 @@ details[id],
   }
 }
 @media (max-width: 1100px) {
-  :root:not([lang="en"]) .nav-wrap nav {
+  :root:not([lang="en"]) .nav-toggle {
+    display: grid;
+  }
+  :root:not([lang="en"]) .nav-toggle[aria-expanded="false"] + .landing-nav {
     display: none;
   }
-  :root:not([lang="en"]) .nav-wrap {
-    grid-template-columns: auto 1fr;
+}
+@media (max-width: 900px) {
+  .nav-toggle {
+    display: grid;
   }
-  :root:not([lang="en"]) .header-actions {
-    justify-self: end;
+  .nav-toggle[aria-expanded="false"] + .landing-nav {
+    display: none;
   }
+}
+.nav-toggle[aria-expanded="true"] + .landing-nav {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  display: grid;
+  gap: 2px;
+  width: min(264px, 100%);
+  max-height: calc(100dvh - var(--landing-header-height) - 24px);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: 0 8px 32px #00152c24;
+}
+.nav-toggle[aria-expanded="true"] + .landing-nav a {
+  min-height: 44px;
+  justify-content: start;
+  padding-inline: 14px;
+  border-radius: 9px;
+}
+.nav-toggle[aria-expanded="true"] + .landing-nav a::after {
+  display: none;
+}
+.nav-toggle[aria-expanded="true"] + .landing-nav a:is(:hover, [aria-current]) {
+  background: var(--pale);
+  color: var(--blue);
 }
 /* The wider translations need up to eleven em per line. */
 :root:is(:lang(es), :lang(pt-BR), :lang(ru), :lang(tr), :lang(ja)) .hero h1 {

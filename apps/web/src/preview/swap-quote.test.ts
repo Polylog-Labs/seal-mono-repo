@@ -46,6 +46,21 @@ afterEach(() => {
 });
 
 describe("bounded sandbox quotes", () => {
+  it("rejects amounts above the demo limit before contacting a market", async () => {
+    for (const source of ["USDC", "WBTC", "WETH"] as const)
+      await expect(
+        quoteSandboxSwap(
+          config,
+          source,
+          "USDT",
+          1_000_000n * demoUnit(source) + 1n,
+          50,
+          new AbortController().signal,
+        ),
+      ).rejects.toThrow(/Invalid swap amount/);
+    expect(market).not.toHaveBeenCalled();
+  });
+
   it("uses live quotes when they finish, with no background timeout", async () => {
     market.mockImplementation(async (_, __, request) => live(request));
     const result = await quote();

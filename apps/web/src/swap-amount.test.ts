@@ -13,7 +13,8 @@ it("MAX leaves room for each capped pair rate at every supported token precision
         const amount = maxPoolSwapAmount(balance, bps);
         const fee = (amount * BigInt(bps)) / 10000n;
         expect(amount + fee).toBeLessThanOrEqual(balance);
-        expect(balance - amount - fee).toBeLessThanOrEqual(1n);
+        const next = amount + 1n;
+        expect(next + (next * BigInt(bps)) / 10000n).toBeGreaterThan(balance);
       }
     }
 });

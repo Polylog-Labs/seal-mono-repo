@@ -333,8 +333,17 @@ export function PositionSwapTicket({
   } catch {
     /* Incomplete amount */
   }
+  const sellFunds = versionsOf(sell.symbol).map(fundsOf);
+  const shortfall =
+    opened && balances !== undefined
+      ? fundsShortfall(sellFunds, sell.id, sellAmount)
+      : undefined;
+  const insufficient = Boolean(shortfall);
+  // Keep public estimates available before opening an account. Once funds are
+  // known, a quote must fit the selected position, excluding any holds.
+  const canQuote = quoting && sellAmount > 0n && !insufficient;
   useEffect(() => {
-    if (!quoting || !quoter || sellAmount <= 0n) return;
+    if (!canQuote || !quoter) return;
     let active = true;
     const timer = setTimeout(async () => {
       try {
@@ -377,7 +386,7 @@ export function PositionSwapTicket({
     };
   }, [
     key,
-    quoting,
+    canQuote,
     quoter,
     sellAmount,
     config,
@@ -388,14 +397,10 @@ export function PositionSwapTicket({
     buyUsd,
     ethUsd,
   ]);
-  const current = quote?.key === key ? quote : undefined;
-  const loading = quoting && sellAmount > 0n && !current;
+  const current = canQuote && quote?.key === key ? quote : undefined;
+  const loading = canQuote && !current;
   const refresh = () => setRevision((n) => n + 1);
-  const seconds = useSwapRefresh(
-    quoting && sellAmount > 0n && !busy,
-    loading,
-    refresh,
-  );
+  const seconds = useSwapRefresh(canQuote && !busy, loading, refresh);
   // Makers are asked only on "Get best quote", for the amount rounded down into its size bucket.
   // The amount on the ticket becomes that size as the request goes out, so the request, the
   // quotes and the review all show the same amount.
@@ -420,14 +425,6 @@ export function PositionSwapTicket({
   );
   /** The quote under review ran out before it was confirmed. */
   const expiredInReview = Boolean(rfq && reviewing && offer && !liveOffer);
-  // An amount larger than the chosen position can sell asks nothing of a relayer or a maker: it
-  // could never settle, and the ticket says at once why and what to do.
-  const sellFunds = versionsOf(sell.symbol).map(fundsOf);
-  const shortfall =
-    opened && balances !== undefined
-      ? fundsShortfall(sellFunds, sell.id, sellAmount)
-      : undefined;
-  const insufficient = Boolean(shortfall);
   // The unchanged ticket mirrors the order being watched. Its own hold is
   // expected. Keep it out of spendable funds even while hiding the warning.
   const watchingOwnHold =
@@ -727,7 +724,7 @@ export function PositionSwapTicket({
             <SwapQuoteRefresh
               seconds={seconds}
               refreshing={loading}
-              disabled={busy || loading || sellAmount <= 0n}
+              disabled={busy || loading || !canQuote}
               refresh={refresh}
             />
           )}

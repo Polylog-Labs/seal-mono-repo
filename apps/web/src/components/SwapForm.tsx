@@ -41,6 +41,7 @@ export function SwapAmountCards<T extends string = TokenSymbol>({
   destinations,
   amount,
   amountLabel = t("Swap amount"),
+  amountError,
   onAmount,
   onSource,
   onDestination,
@@ -70,6 +71,7 @@ export function SwapAmountCards<T extends string = TokenSymbol>({
   destinations: readonly T[];
   amount: string;
   amountLabel?: string;
+  amountError?: string;
   onAmount: (value: string) => void;
   onSource: (value: T) => void;
   onDestination: (value: T) => void;
@@ -98,6 +100,7 @@ export function SwapAmountCards<T extends string = TokenSymbol>({
   disabled?: boolean;
 }) {
   const buyAmountId = useId();
+  const errorId = useId();
   const displayedOutput =
     output ?? (!amount || /^0*(\.0*)?$/.test(amount) ? "0" : undefined);
   /**
@@ -140,6 +143,8 @@ export function SwapAmountCards<T extends string = TokenSymbol>({
           <input
             className="swap-amount-input"
             aria-label={amountLabel}
+            aria-invalid={amountError ? true : undefined}
+            aria-describedby={amountError ? errorId : undefined}
             inputMode="decimal"
             autoComplete="off"
             spellCheck={false}
@@ -192,6 +197,11 @@ export function SwapAmountCards<T extends string = TokenSymbol>({
             )}
           </div>
         </div>
+        {amountError && (
+          <p className="form-error" id={errorId} role="alert">
+            {say(amountError)}
+          </p>
+        )}
         {sellNote && <div className="swap-sell-note">{sellNote}</div>}
         {totalDebit && (
           <div className="swap-total-debit">

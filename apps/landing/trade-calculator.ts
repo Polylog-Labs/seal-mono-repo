@@ -24,6 +24,9 @@ export interface TradeEstimate {
   status: "ready" | "unhealthy-at-entry" | "liquidation-before-target";
 }
 
+// A short needs (1 + leverage) × 0.78 > leverage at entry. The last healthy 0.1× step is 3.5×.
+const maxLeverage = { long: 5, short: 3.5 };
+
 /** The margin value is entered in USDC; a long's margin is held in WETH. */
 export function estimateTrade(
   scenario: TradeScenario,
@@ -34,7 +37,7 @@ export function estimateTrade(
     !["long", "short"].includes(direction) ||
     !Number.isFinite(marginValue) ||
     marginValue <= 0 ||
-    (direction === "short" && leverage > 4)
+    leverage > maxLeverage[direction]
   )
     return;
   const inputs: CalculatorInputs = {
@@ -89,8 +92,15 @@ const signedMoney = (value: number) =>
   `${value > 0 ? "+" : value < 0 ? "−" : ""}${money.format(Math.abs(value))}`;
 
 /** Plot the pre-liquidation estimates; the shaded region does not forecast an exit. */
-function drawChart(chart: SVGSVGElement, { inputs, result }: TradeEstimate) {
+function drawChart(
+  chart: SVGSVGElement,
+  { inputs, result, status }: TradeEstimate,
+) {
   chart.querySelector("g")?.remove();
+  if (status !== "ready") {
+    chart.setAttribute("hidden", "");
+    return;
+  }
   const low = Math.min(inputs.currentPrice * 0.4, inputs.expectedPrice * 0.9);
   const high = Math.max(inputs.currentPrice * 1.6, inputs.expectedPrice * 1.1);
   const outcomes = Array.from({ length: 81 }, (_, index) =>
@@ -198,14 +208,12 @@ function drawChart(chart: SVGSVGElement, { inputs, result }: TradeEstimate) {
     class: "trade-chart-area",
   });
   shape("path", { d: path, class: "trade-chart-line" });
-  if (!result.expected.liquidated) {
-    shape("circle", {
-      cx: x(inputs.expectedPrice),
-      cy: y(result.expected.pnl),
-      r: 4,
-      class: "trade-chart-point",
-    });
-  }
+  shape("circle", {
+    cx: x(inputs.expectedPrice),
+    cy: y(result.expected.pnl),
+    r: 4,
+    class: "trade-chart-point",
+  });
   for (const [price, anchor] of [
     [low, "start"],
     [(low + high) / 2, "middle"],
@@ -279,24 +287,19 @@ export function mountTradeCalculator(container: HTMLElement | null) {
 
   const update = () => {
     const side = direction();
-    leverage.max = side === "long" ? "5" : "4";
-    leverage.value = String(
-      Math.min(Number(leverage.value), Number(leverage.max)),
-    );
-    value.value = `${Number(leverage.value).toFixed(1).replace(/\.0$/, "")}×`;
+    const max = maxLeverage[side];
+    leverage.max = String(max);
+    const selected = Math.min(leverage.valueAsNumber, max);
+    leverage.valueAsNumber = selected;
+    value.value = `${selected}×`;
     leverage.style.setProperty(
       "--leverage-fill",
-      `${((Number(leverage.value) - 1) / (Number(leverage.max) - 1)) * 100}%`,
+      `${((selected - 1) / (max - 1)) * 100}%`,
     );
     for (const tick of ticks) {
-      tick.hidden = Number(tick.dataset.leverage) > Number(leverage.max);
-      tick.setAttribute(
-        "aria-pressed",
-        String(
-          Math.abs(Number(tick.dataset.leverage) - Number(leverage.value)) <
-            0.05,
-        ),
-      );
+      const step = Number(tick.dataset.leverage);
+      tick.hidden = step > max || (side === "long" && !Number.isInteger(step));
+      tick.setAttribute("aria-pressed", String(step === selected));
     }
     const values = [margin, entry, target].map((field) => {
       const parsed = parsePositive(field.value);
@@ -309,7 +312,7 @@ export function mountTradeCalculator(container: HTMLElement | null) {
           marginValue: values[0]!,
           entryPrice: values[1]!,
           expectedPrice: values[2]!,
-          leverage: Number(leverage.value),
+          leverage: selected,
         })
       : undefined;
     error.hidden = Boolean(estimate);

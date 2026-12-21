@@ -77,22 +77,31 @@ test("configured swap tiers apply in the sandbox while deposits and withdrawals 
   await openPage(page, "Swap");
   const dialog = page.getByRole("dialog");
   const ticket = page.getByRole("region", { name: "Swap assets" });
-  await ticket.getByLabel("Swap amount", { exact: true }).fill("1000");
-  await ticket
-    .getByRole("button", { name: "Review swap", exact: true })
-    .click();
+  const amount = ticket.getByLabel("Swap amount", { exact: true });
+  const review = ticket.getByRole("button", {
+    name: "Review swap",
+    exact: true,
+  });
+  await amount.fill("23829.126535");
+  await expect(amount).toHaveAccessibleDescription(
+    "Your demo balance must cover the amount and swap fee.",
+  );
+  await expect(review).toBeDisabled();
+  await ticket.getByRole("button", { name: "MAX" }).click();
+  await expect(review).toBeEnabled();
+  await expect(ticket.getByRole("alert")).toHaveCount(0);
+  await amount.fill("1000");
+  await review.click();
   await expect(dialog).toContainText("SEAL swap fee · 0.1%");
   await expect(dialog).toContainText("1,001 USDC");
-  await page.getByRole("button", { name: "Close dialog", exact: true }).click();
+  await dialog.getByRole("button", { name: /^(Back|Close dialog)$/ }).click();
   await ticket.getByRole("button", { name: "Swap to", exact: true }).click();
   await page.getByRole("option", { name: /^WETH/ }).click();
-  await ticket.getByLabel("Swap amount", { exact: true }).fill("1000");
-  await ticket
-    .getByRole("button", { name: "Review swap", exact: true })
-    .click();
+  await amount.fill("1000");
+  await review.click();
   await expect(dialog).toContainText("SEAL swap fee · 0.25%");
   await expect(dialog).toContainText("1,002.5 USDC");
-  await page.getByRole("button", { name: "Close dialog", exact: true }).click();
+  await dialog.getByRole("button", { name: /^(Back|Close dialog)$/ }).click();
   // Deposit and Withdraw share the detailed funds panel.
   await openSandboxDeposit(page);
   await dialog.getByRole("tab", { name: "Withdraw", exact: true }).click();
@@ -102,7 +111,7 @@ test("configured swap tiers apply in the sandbox while deposits and withdrawals 
     .getByRole("button", { name: "Review withdraw", exact: true })
     .click();
   await expect(dialog.getByText("Privacy fee", { exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "Close dialog", exact: true }).click();
+  await dialog.getByRole("button", { name: /^(Back|Close dialog)$/ }).click();
   await openSandboxDeposit(page);
   await page.getByLabel("You deposit", { exact: true }).fill("100");
   await expect(dialog).not.toContainText("SEAL deposit fee");

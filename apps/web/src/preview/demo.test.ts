@@ -7,6 +7,7 @@ import {
   applyDemoOperation,
   DEMO_DELAY,
   demoAmount,
+  demoSwapInput,
   encodeDemoTransfer,
   initialDemo,
   readDemoTransfer,
@@ -23,6 +24,46 @@ import { isSandboxAddress, sandboxAddressProblem } from "../sandbox-addresses";
 import { contactAddressProblem } from "../contacts";
 const unit = 1000000n;
 const alex = sandboxAddress("Alex");
+
+describe("sandbox swap amounts", () => {
+  const balance = 23_829_126_535n;
+  const input = (text: string, available = balance, stableSwapBps = 0) =>
+    demoSwapInput(text, "USDC", "USDT", available, {
+      ...preview,
+      protocolFees: { ...preview.protocolFees, stableSwapBps },
+    } as Config);
+
+  it("compares exact units and includes the fee in the debit", () => {
+    expect(input("23829.126535")).toMatchObject({
+      amount: balance,
+      maximum: balance,
+      error: undefined,
+    });
+    for (const amount of ["23829.126536", "50000", "10000000000000000000000"])
+      expect(input(amount).error).toMatch(/exceeds the available balance/);
+    expect(input("0.000001", 0n).error).toMatch(/balance/);
+    const max = input("100", 100_250_000n, 25);
+    expect(max.maximum).toBe(100n * unit);
+    expect(max.fees.debit).toBe(100_250_000n);
+    expect(max.error).toBeUndefined();
+    expect(input("100.000001", 100_250_000n, 25).error).toMatch(/swap fee/);
+  });
+
+  it("caps MAX and typed amounts even if the account holds more than the demo limit", () => {
+    const available = 2_000_000n * unit;
+    expect(input("1000000", available)).toMatchObject({
+      maximum: 1_000_000n * unit,
+      error: undefined,
+    });
+    expect(input("1000000.000001", available).error).toMatch(/1,000,000 USDC/);
+    for (const partial of ["", "0", "0.0", "1."])
+      expect(input(partial)).toMatchObject({
+        amount: undefined,
+        error: undefined,
+      });
+  });
+});
+
 function marketQuote(amountIn: bigint): SandboxSwapQuote {
   const assetsOut = (amountIn * 10n ** 18n) / (3500n * unit);
   return {
