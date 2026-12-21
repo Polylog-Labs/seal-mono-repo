@@ -7,7 +7,12 @@ import {
   type V3Quote,
 } from "../quote";
 import type { Config } from "../types";
-import { DEMO_USD_PRICES, demoUnit, type DemoTokenSymbol } from "./markets";
+import {
+  DEMO_USD_PRICES,
+  demoAmountLimit,
+  demoUnit,
+  type DemoTokenSymbol,
+} from "./markets";
 import type { SandboxSwapQuote } from "./swap-quote-types";
 import { SWAP_QUOTE_LIFETIME_SECONDS } from "../slippage";
 
@@ -32,7 +37,7 @@ export async function quoteSandboxSwap(
     (token) => token.symbol === destination,
   )?.address;
   if (!tokenIn || !tokenOut) throw new Error("Unsupported swap asset.");
-  if (amountIn <= 0n || amountIn >= 1n << 255n)
+  if (amountIn <= 0n || amountIn > demoAmountLimit(source))
     throw new Error("Invalid swap amount.");
   swapMinimumReceived(10000n, slippageBps);
   const candidates = sealSwapPaths(config.marketSwap.pools, tokenIn, tokenOut);

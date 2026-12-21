@@ -70,7 +70,10 @@ async function pickAlex(page: Page) {
     .click();
 }
 async function close(page: Page) {
-  await page.getByRole("button", { name: "Close dialog", exact: true }).click();
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: /^(Back|Close dialog)$/ })
+    .click();
 }
 async function transaction(
   page: Page,
@@ -246,6 +249,8 @@ test("every Ethereum sandbox pool asset can be swapped for every other asset", a
         ).toBeVisible();
       await page.keyboard.press("Escape");
     }
+    await page.getByRole("button", { name: "Swap from", exact: true }).click();
+    await page.getByRole("option", { name: /^USDC\b/ }).click();
     await page.getByLabel("Swap amount", { exact: true }).fill("1");
     await page
       .getByRole("button", { name: "Review swap", exact: true })
@@ -1227,6 +1232,66 @@ test("sandbox swaps verify a real proof, debit the fee once, and keep outputs pr
   await expect(page.locator(".activity-row")).toHaveCount(1);
 });
 
+test("an over-balance swap clears the quote and cannot request or review a new one", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const quoter = previewConfig.marketSwap.quoter.toLowerCase();
+  let requests = 0;
+  page.on("request", (request) => {
+    if (
+      request.url().startsWith(previewConfig.rpcUrl) &&
+      request.postData()?.toLowerCase().includes(quoter)
+    )
+      requests++;
+  });
+  await page.goto("/sandbox#swap");
+  const ticket = page.locator(".swap-page-ticket");
+  const amount = ticket.getByLabel("Swap amount", { exact: true });
+  const output = ticket.getByLabel("Estimated swap output");
+  const review = ticket.getByRole("button", { name: "Review swap" });
+  const refresh = ticket.getByRole("button", { name: "Refresh quote" });
+  await expect(ticket).toContainText("23,829.126");
+  for (const value of ["50000", "10000000000000000000000"]) {
+    await amount.fill(value);
+    await expect(amount).toHaveAccessibleDescription(
+      "Amount exceeds the available balance.",
+    );
+    await expect(review).toBeDisabled();
+    await expect(refresh).toBeDisabled();
+    await page.clock.fastForward(1000);
+    await expect(output).toHaveText("—");
+    await expect(ticket).not.toContainText("1 USDT =");
+    expect(requests).toBe(0);
+  }
+  await ticket.getByRole("button", { name: "MAX" }).click();
+  await expect(amount).toHaveValue("23829.126535");
+  await expect(review).toBeEnabled();
+  await expect(ticket).toContainText("1 USDT =");
+  expect(requests).toBeGreaterThan(0);
+  await amount.fill("23829.126536");
+  await expect(ticket.getByRole("alert")).toContainText(
+    "exceeds the available balance",
+  );
+  await expect(output).toHaveText("—");
+  await expect(ticket).not.toContainText("1 USDT =");
+  await expect(review).toBeDisabled();
+  await ticket.getByRole("button", { name: "Limit", exact: true }).click();
+  await expect(
+    ticket.getByRole("button", { name: "Review limit order" }),
+  ).toBeDisabled();
+  await ticket.getByRole("button", { name: "Private quotes" }).click();
+  await expect(
+    ticket.getByRole("button", { name: "Get best quote" }),
+  ).toBeDisabled();
+  await amount.fill("100");
+  await expect(ticket.getByRole("alert")).toHaveCount(0);
+  await ticket.getByRole("button", { name: "Get best quote" }).click();
+  await expect(
+    ticket.getByRole("button", { name: "Review quote" }),
+  ).toBeEnabled();
+});
+
 test("swap cards reverse assets, retain fees, and fit both themes without overflowing the ticket", async ({
   page,
 }, info) => {
@@ -1248,6 +1313,11 @@ test("swap cards reverse assets, retain fees, and fit both themes without overfl
   );
   await expect(page.getByLabel("Swap to", { exact: true })).toHaveText("USDC");
   await expect(page.getByLabel("Swap amount", { exact: true })).toHaveValue("");
+  await page.getByLabel("Swap amount", { exact: true }).fill("1");
+  await expect(ticket.getByRole("alert")).toHaveText(
+    "Amount exceeds the available balance.",
+  );
+  await expect(ticket.getByLabel("Estimated swap output")).toHaveText("—");
   await expect(
     page.getByRole("button", { name: "Review swap", exact: true }),
   ).toBeDisabled();

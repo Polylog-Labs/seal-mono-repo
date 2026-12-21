@@ -14,8 +14,9 @@ import { SwapSettingsPopover } from "./SwapSettingsPopover";
 import { useSwapRefresh } from "../use-swap-refresh";
 import { useUsdPrices } from "../prices";
 import { readSwapEstimate } from "../swap-estimate";
-import { formatSwapAmount, maxPoolSwapAmount } from "../swap-amount";
-import { formatUnits } from "ethers/utils";
+import { formatSwapAmount } from "../swap-amount";
+import { decimalUnits } from "../number-format";
+import { demoAmount, demoSwapInput } from "../preview/demo";
 import { PrivateQuotesTab, SwapTicket } from "./SwapTicket";
 import { canEarn } from "../swap-asset";
 import { useEarnOnSwap } from "../use-earn-preference";
@@ -56,7 +57,7 @@ export function SwapPage({
   config,
   open,
   disabled,
-  balances,
+  balances: available,
   marketAvailable = true,
   initialDraft,
   book,
@@ -70,7 +71,7 @@ export function SwapPage({
   open: (draft: SwapDraft) => void;
   disabled: boolean;
   marketAvailable?: boolean;
-  balances?: Partial<Record<TokenSymbol, string>>;
+  balances?: Record<TokenSymbol, bigint>;
   /** The order under review, when returning to the page while it waits. */
   initialDraft?: SwapDraft;
   /** Open orders for the selected pair, priced in the buy asset per sell asset. */
@@ -166,26 +167,25 @@ export function SwapPage({
     setLimitPrice("");
     setPriceEdited(false);
   };
-  const stablePair = [source, destination].every(
-    (symbol) =>
-      config.tokens.find((token) => token.symbol === symbol)?.stablecoin,
+  const balances =
+    available &&
+    Object.fromEntries(
+      config.tokens.map(({ symbol, decimals }) => [
+        symbol,
+        decimalUnits(available[symbol], decimals),
+      ]),
+    );
+  const {
+    amount: sellUnits,
+    error: amountError,
+    maximum,
+  } = demoSwapInput(
+    amount,
+    source,
+    destination,
+    available?.[source] ?? 0n,
+    config,
   );
-  let maximum: string | undefined;
-  try {
-    const balance = parseAmount(balances?.[sourceKey] ?? "", sourceDecimals);
-    // Live fills charge the solver, so MAX is the whole balance. Sandbox example rates
-    // are charged on top, as the demo swap does.
-    const sandboxBps = stablePair
-      ? config.protocolFees?.stableSwapBps
-      : config.protocolFees?.otherSwapBps;
-    if (balance > 0n)
-      maximum = formatUnits(
-        maxPoolSwapAmount(balance, sandboxBps ?? 0),
-        sourceDecimals,
-      );
-  } catch {
-    /* A missing balance is not spendable. */
-  }
   const [estimate, setEstimate] = useState<{
     fields: string;
     output?: string;
@@ -195,16 +195,11 @@ export function SwapPage({
     at?: number;
     error?: string;
   }>();
-  const fields = `${source}:${destination}:${amount}`;
-  let sellUnits: bigint | undefined;
-  try {
-    sellUnits = parseAmount(amount, sourceDecimals);
-  } catch {
-    /* Incomplete input is not a reviewable amount. */
-  }
+  const fields = `${kind}:${source}:${destination}:${amount}:${slippage}`;
   const valid =
     source !== destination &&
     sellUnits !== undefined &&
+    !amountError &&
     (limitMode || parseSlippageBps(slippage) !== undefined);
   const marketQuoteEnabled =
     !limitMode &&
@@ -215,7 +210,10 @@ export function SwapPage({
     !config.walletDeployment;
   /** Asks every maker for the ticket's amount: each quotes over the market swap. */
   async function askMakers() {
-    if (!privateQuotes || sellUnits === undefined || !valid) return;
+    if (!privateQuotes || sellUnits === undefined || !valid || disabled) return;
+    pending.current?.abort();
+    const controller = new AbortController();
+    pending.current = controller;
     setAsking(true);
     try {
       const market = await readSwapEstimate(
@@ -223,9 +221,10 @@ export function SwapPage({
         source,
         destination,
         sellUnits,
-        new AbortController().signal,
+        controller.signal,
         parseSlippageBps(slippage),
       );
+      if (controller.signal.aborted) return;
       const list = privateQuotes.makers
         .map((maker) => ({
           maker,
@@ -236,6 +235,7 @@ export function SwapPage({
         .sort((a, b) => (b.assetsOut > a.assetsOut ? 1 : -1));
       setOffers({ fields, list, picked: list[0]?.maker.name ?? "" });
     } catch (error) {
+      if (controller.signal.aborted) return;
       setOffers(undefined);
       setEstimate({
         fields,
@@ -245,19 +245,22 @@ export function SwapPage({
             : en("Makers could not quote. Try again."),
       });
     } finally {
-      setAsking(false);
+      if (!controller.signal.aborted) setAsking(false);
     }
   }
   useEffect(() => {
-    pending.current?.abort();
+    setAsking(false);
+    setOffers(undefined);
+    setEstimate(undefined);
     setQuoting(marketQuoteEnabled);
-    if (!marketQuoteEnabled) return;
-    const timer = setTimeout(() => void getQuote(), SWAP_QUOTE_DEBOUNCE_MS);
+    const timer = marketQuoteEnabled
+      ? setTimeout(() => void getQuote(), SWAP_QUOTE_DEBOUNCE_MS)
+      : undefined;
     return () => {
       clearTimeout(timer);
       pending.current?.abort();
     };
-  }, [fields, config, marketQuoteEnabled]);
+  }, [fields, config, marketQuoteEnabled, valid, disabled]);
   async function getQuote() {
     if (!marketQuoteEnabled || sellUnits === undefined) {
       setQuoting(false);
@@ -307,7 +310,9 @@ export function SwapPage({
   if (limitMode) {
     try {
       minimumValue = units(
-        parseAmount(minimum, destinationDecimals),
+        config.preview
+          ? demoAmount(minimum, destination)
+          : parseAmount(minimum, destinationDecimals),
         destinationDecimals,
       );
     } catch {
@@ -318,7 +323,10 @@ export function SwapPage({
     minimumValue > 0 &&
     Number.isSafeInteger(expiryMinutes * 60) &&
     expiryMinutes > 0;
-  const rfqOffers = rfqMode && offers?.fields === fields ? offers : undefined;
+  const currentEstimate =
+    valid && estimate?.fields === fields ? estimate : undefined;
+  const rfqOffers =
+    valid && rfqMode && offers?.fields === fields ? offers : undefined;
   const pickedOffer = rfqOffers?.list.find(
     (offer) => offer.maker.name === rfqOffers.picked,
   );
@@ -337,11 +345,8 @@ export function SwapPage({
         simulated: true,
         error: undefined,
       }
-    : !limitMode && estimate?.fields === fields
-      ? estimate
-      : undefined;
-  const quoteError =
-    rfqMode && estimate?.fields === fields ? estimate.error : quote?.error;
+    : currentEstimate;
+  const quoteError = currentEstimate?.error;
   const refreshIn = useSwapRefresh(
     marketQuoteEnabled && Boolean(quote),
     quoting,
@@ -489,11 +494,12 @@ export function SwapPage({
         }}
         balance={balances?.[sourceKey]}
         onMax={
-          maximum === undefined
+          maximum === 0n
             ? undefined
             : () => {
-                setAmount(maximum!);
-                if (limitMode && limitPrice) applyLimit(maximum!, limitPrice);
+                const max = decimalUnits(maximum, sourceDecimals);
+                setAmount(max);
+                if (limitMode && limitPrice) applyLimit(max, limitPrice);
               }
         }
         balances={balances}
@@ -512,8 +518,9 @@ export function SwapPage({
               }
             : undefined
         }
-        outputLoading={(quoting || asking) && !quote?.output}
-        inputUsd={usd(inputValue, source)}
+        outputLoading={valid && (quoting || asking) && !quote?.output}
+        inputUsd={amountError ? undefined : usd(inputValue, source)}
+        amountError={amountError}
         outputUsd={usd(limitMode ? minimumValue : outputValue, destination)}
         outputNote={
           earnYield && canEarn(destination)
@@ -571,11 +578,13 @@ export function SwapPage({
       ) : (
         <div className="swap-ticket-rate" aria-live="polite">
           <span>
-            {exchangeRate
-              ? `1 ${destination} = ${exchangeRate.toLocaleString("en-US", { maximumFractionDigits: source === "WBTC" ? 8 : 6 })} ${source}`
-              : config.walletDeployment
-                ? t("Set your minimum receive before review")
-                : t("Enter an amount to get a quote")}
+            {amountError
+              ? null
+              : exchangeRate
+                ? `1 ${destination} = ${exchangeRate.toLocaleString("en-US", { maximumFractionDigits: source === "WBTC" ? 8 : 6 })} ${source}`
+                : config.walletDeployment
+                  ? t("Set your minimum receive before review")
+                  : t("Enter an amount to get a quote")}
           </span>
           <button
             type="button"

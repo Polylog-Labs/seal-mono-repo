@@ -1,8 +1,10 @@
 import type { DemoNotes } from "./demo-notes";
+import { en } from "../../../shared/i18n/core";
 import { swapMinimumReceived } from "../quote";
 import type { SandboxSwapQuote } from "./swap-quote-types";
 import type { Config } from "../types";
 import { parseAmount } from "../math";
+import { maxPoolSwapAmount } from "../swap-amount";
 import { shareBase, sandboxPathForChain } from "../network";
 import { ASSETS } from "../assets";
 import { sandboxAddress, sandboxContacts } from "./demo-addresses";
@@ -10,6 +12,7 @@ import { LINK_DEFAULT_MINUTES, linkExpiryError } from "../payment-links";
 import {
   DEMO_SYMBOLS,
   DEMO_USD_PRICES,
+  demoAmountLimit,
   demoUnit,
   demoSwapFees,
   type DemoTokenSymbol,
@@ -238,11 +241,46 @@ export function initialDemo(
   );
   return state;
 }
-export function demoAmount(text: string, symbol: TokenSymbol = "USDC") {
+export function demoAmount(
+  text: string,
+  symbol: TokenSymbol = "USDC",
+  balance?: bigint,
+) {
   const amount = parseAmount(text, ASSETS[symbol].decimals);
-  if (amount > 1000000n * demoUnit(symbol))
+  if (balance !== undefined && amount > balance)
+    throw new Error("Amount exceeds the available balance.");
+  if (amount > demoAmountLimit(symbol))
     throw new Error(`Try an amount up to 1,000,000 ${symbol} in the demo.`);
   return amount;
+}
+
+/** Validate the exact debit before either the ticket or the review asks for a quote. */
+export function demoSwapInput(
+  text: string,
+  source: TokenSymbol,
+  destination: TokenSymbol,
+  balance: bigint,
+  config: Config,
+) {
+  let amount: bigint | undefined;
+  let error: string | undefined;
+  try {
+    amount = demoAmount(text, source, balance);
+  } catch (cause) {
+    // Leave a blank, zero or unfinished decimal quiet while the user types.
+    if (
+      cause instanceof Error &&
+      !/^0*(\.0*)?$/.test(text) &&
+      !text.endsWith(".")
+    )
+      error = cause.message;
+  }
+  const fees = demoSwapFees(source, destination, amount ?? 0n, config);
+  if (fees.debit > balance)
+    error = en("Your demo balance must cover the amount and swap fee.");
+  const spendable = maxPoolSwapAmount(balance, fees.bps);
+  const cap = demoAmountLimit(source);
+  return { amount, fees, error, maximum: spendable < cap ? spendable : cap };
 }
 export type DemoOperation =
   | {
@@ -334,7 +372,7 @@ export function applyDemoOperation(
     if (
       !DEMO_SYMBOLS.includes(token) ||
       amount <= 0n ||
-      amount > 1000000n * demoUnit(token)
+      amount > demoAmountLimit(token)
     )
       throw new Error("Enter a valid demo amount.");
     if (operation.kind === "swap") {

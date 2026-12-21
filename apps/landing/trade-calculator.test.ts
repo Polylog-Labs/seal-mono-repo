@@ -40,15 +40,6 @@ test("liquidation is flagged before displaying an unreachable target return", ()
     estimateTrade({ ...example, direction: "short" })?.status,
     "liquidation-before-target",
   );
-  assert.strictEqual(
-    estimateTrade({
-      ...example,
-      direction: "short",
-      leverage: 4,
-      expectedPrice: 2400,
-    })?.status,
-    "unhealthy-at-entry",
-  );
   const noDebt = estimateTrade({
     ...example,
     leverage: 1,
@@ -57,6 +48,24 @@ test("liquidation is flagged before displaying an unreachable target return", ()
   assert.strictEqual(noDebt.status, "ready");
   assert.strictEqual(noDebt.result.liquidationPrice, undefined);
   close(noDebt.result.expected.pnl, -500);
+});
+
+test("the last selectable short step is healthy at entry", () => {
+  const short = {
+    ...example,
+    direction: "short" as const,
+    expectedPrice: 2400,
+  };
+  const top = estimateTrade({ ...short, leverage: 3.5 })!;
+  assert.strictEqual(top.status, "ready");
+  assert.ok(top.result.liquidationPrice! > short.entryPrice);
+  close(top.result.expected.pnl, 700);
+  for (const leverage of [3.6, 4, 5])
+    assert.strictEqual(estimateTrade({ ...short, leverage }), undefined);
+  assert.strictEqual(
+    estimateTrade({ ...example, leverage: 5 })?.status,
+    "ready",
+  );
 });
 
 test("invalid, overflowing and unavailable leverage scenarios are rejected", () => {
@@ -70,7 +79,6 @@ test("invalid, overflowing and unavailable leverage scenarios are rejected", () 
     { leverage: 0.9 },
     { leverage: 5.1 },
     { leverage: Infinity },
-    { direction: "short" as const, leverage: 4.1 },
     { marginValue: Number.MAX_VALUE, leverage: 5 },
     { marginValue: 1, entryPrice: 1, expectedPrice: 1e308, leverage: 1 },
   ])

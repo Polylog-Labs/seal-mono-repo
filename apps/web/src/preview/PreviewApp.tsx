@@ -859,12 +859,7 @@ export default function PreviewApp({
             <SwapPage
               initialDraft={swapPanel ? swapDraft : assetSwap}
               config={config}
-              balances={Object.fromEntries(
-                demoTokens.map((t) => [
-                  t.symbol,
-                  decimalUnits(account.balances[t.symbol], t.decimals),
-                ]),
-              )}
+              balances={account.balances}
               open={(draft) => {
                 open("swap");
                 setSwapDraft(draft);

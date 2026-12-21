@@ -37,6 +37,9 @@ export const DEMO_USD_PRICES: Record<DemoTokenSymbol, bigint> = {
 export function demoUnit(symbol: DemoTokenSymbol) {
   return 10n ** BigInt(ASSETS[symbol].decimals);
 }
+export function demoAmountLimit(symbol: DemoTokenSymbol) {
+  return 1_000_000n * demoUnit(symbol);
+}
 export function demoUnits(value: bigint, symbol: DemoTokenSymbol) {
   return units(value, ASSETS[symbol].decimals);
 }

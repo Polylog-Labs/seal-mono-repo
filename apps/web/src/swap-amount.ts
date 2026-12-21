@@ -67,9 +67,9 @@ export const formatSwapAmount = (
 /** Hard cap on every SEAL protocol fee, in basis points: 0.25%. Each launches at 0%. */
 export { MAX_PROTOCOL_FEE_BPS };
 
-/** Fee is charged on top; integer arithmetic keeps MAX within the balance. */
+/** The fee rounds down. The largest debit that fits is strictly below balance + 1 before rounding. */
 export function maxPoolSwapAmount(balance: bigint, feeBps = 0) {
   if (!Number.isInteger(feeBps) || feeBps < 0 || feeBps > MAX_PROTOCOL_FEE_BPS)
     throw new RangeError("Invalid swap rate");
-  return (balance * 10000n) / (10000n + BigInt(feeBps));
+  return ((balance + 1n) * 10000n - 1n) / (10000n + BigInt(feeBps));
 }

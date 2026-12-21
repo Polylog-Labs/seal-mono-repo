@@ -4,7 +4,7 @@ import { ModalPanels } from "../components/ModalPanels";
 import type { SwapDraft } from "../components/SwapPage";
 import { networkName } from "../network";
 import type { Config } from "../types";
-import { formatSwapAmount, maxPoolSwapAmount } from "../swap-amount";
+import { formatSwapAmount } from "../swap-amount";
 import type { AmountRounding } from "../token-amount";
 import { useEffect, useRef, useState } from "react";
 import { decodeSwapPath, swapMinimumReceived } from "../quote";
@@ -25,10 +25,10 @@ import { ArrowRight } from "lucide-react";
 import { Modal } from "../components/Modal";
 import { DemoProofStatus } from "./DemoProofStatus";
 import type { DemoProving } from "./use-demo-proving";
-import { demoAmount, type DemoOperation, type DemoState } from "./demo";
-import { demoSwapFees, demoValue, type DemoTokenSymbol } from "./markets";
+import { demoSwapInput, type DemoOperation, type DemoState } from "./demo";
+import { demoValue, type DemoTokenSymbol } from "./markets";
 import { ASSETS } from "../assets";
-import * as utils from "ethers";
+import { decimalUnits } from "../number-format";
 import { money, units, normalizeAmountInput } from "../math";
 import {
   SwapAmountCards,
@@ -108,12 +108,12 @@ export function DemoSwapDialog({
   const to = destinations.includes(destination!)
     ? destination!
     : destinations[0];
-  let input: bigint | undefined;
-  try {
-    input = demoAmount(amount, source);
-  } catch {
-    /* Incomplete input. */
-  }
+  const {
+    amount: input,
+    fees,
+    error: amountError,
+    maximum,
+  } = demoSwapInput(amount, source, to, account.balances[source], config);
   useEffect(() => {
     onDraftChange?.({
       source,
@@ -123,14 +123,18 @@ export function DemoSwapDialog({
     });
   }, [source, to, amount, slippageInput, onDraftChange]);
   const fields = `${source}:${to}:${amount}:${slippageInput}`;
-  const market = quotedFields === fields ? marketQuote : undefined;
+  const canQuote = Boolean(input && !amountError && slippage !== undefined);
+  // Keep the receipt after the completed swap has reduced the available balance.
+  const market =
+    quotedFields === fields &&
+    (canQuote || stage === "complete" || stage === "proving")
+      ? marketQuote
+      : undefined;
   const isEstimate = market?.source === "demo-estimate";
-  const fees = demoSwapFees(source, to, input ?? 0n, config);
   const quote = market ? { ...fees, received: market.assetsOut } : undefined;
   const secondsLeft = market
     ? Math.max(0, Number(market.expiresAt) - Math.floor(now / 1000))
     : 0;
-  const canQuote = Boolean(input && slippage !== undefined);
   const refreshIn = useSwapRefresh(
     canQuote &&
       !proving.running &&
@@ -140,14 +144,10 @@ export function DemoSwapDialog({
     () => void getQuote(),
   );
   const valid = Boolean(
-    canQuote &&
-      quote &&
-      quote.received > 0n &&
-      secondsLeft > 0 &&
-      fees.debit <= account.balances[source],
+    canQuote && quote && quote.received > 0n && secondsLeft > 0,
   );
   useEffect(() => {
-    if (proving.running || stage === "complete") return;
+    if (proving.running || stage === "proving" || stage === "complete") return;
     pending.current?.abort();
     setMarketQuote(undefined);
     setQuoting(canQuote);
@@ -311,6 +311,7 @@ export function DemoSwapDialog({
               destinations={destinations}
               amount={amount}
               amountLabel={t("You swap")}
+              amountError={amountError}
               onAmount={(value) => setAmount(normalizeAmountInput(value))}
               onSource={(symbol) => changeSource(symbol as DemoTokenSymbol)}
               onDestination={(symbol) =>
@@ -322,17 +323,9 @@ export function DemoSwapDialog({
                 setAmount("");
               }}
               onMax={
-                account.balances[source] > 1n
+                maximum > 0n
                   ? () =>
-                      setAmount(
-                        utils.formatUnits(
-                          maxPoolSwapAmount(
-                            account.balances[source],
-                            demoSwapFees(source, to, 0n, config).bps,
-                          ),
-                          ASSETS[source].decimals,
-                        ),
-                      )
+                      setAmount(decimalUnits(maximum, ASSETS[source].decimals))
                   : undefined
               }
               balance={demoLabel(account.balances[source], source, "down")}
@@ -476,11 +469,6 @@ export function DemoSwapDialog({
                 )}
               </p>
             )}
-            {input && fees.debit > account.balances[source] && (
-              <p className="form-error" role="alert">
-                {t("Your demo balance must cover the amount and swap fee.")}
-              </p>
-            )}
             {(error || proving.error) && (
               <p className="form-error" role="alert">
                 {say(error || proving.error)}{" "}
@@ -500,7 +488,7 @@ export function DemoSwapDialog({
                 {(market || error) && !fromTicket && (
                   <button
                     className="text-button"
-                    disabled={quoting}
+                    disabled={!canQuote || quoting}
                     onClick={() => void getQuote()}
                   >
                     {t("Refresh quote")}

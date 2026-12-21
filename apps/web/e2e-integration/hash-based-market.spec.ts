@@ -51,7 +51,17 @@ test("a hash-based limit order appears in the book and a market swap credits the
 
   const swap = await openSwap(page, "Swap", "USDC", "WETH");
   const fromBlock = await rpc.getBlockNumber();
-  await swap.getByRole("textbox", { name: "Swap amount" }).fill("2000");
+  const amount = swap.getByRole("textbox", { name: "Swap amount" });
+  // The limit order holds half the deposits. Only the other 2,000 USDC can be quoted.
+  await amount.fill("2000.000001");
+  await expect(
+    swap.getByRole("button", { name: /Insufficient USDC/ }),
+  ).toBeDisabled();
+  await expect(
+    swap.getByRole("button", { name: "Refresh quote" }),
+  ).toBeDisabled();
+  await expect(swap.getByLabel("Estimated swap output")).toHaveText("—");
+  await amount.fill("2000");
   await expect(
     swap.getByRole("status", { name: "Estimated swap output" }),
   ).toHaveText(/^\d[\d,]*\.\d*[1-9]/, { timeout: 90_000 });

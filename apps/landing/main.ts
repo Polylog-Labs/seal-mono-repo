@@ -9,16 +9,15 @@ import { mountLandingMotion } from "./motion";
 import { mountCardHighlight } from "./card-highlight";
 import { mountHeroCipher } from "./hero-cipher";
 import { mountFeeTicker } from "./fee-ticker";
-import { inLanguage, loadLanguage, mountLanguageMenu } from "./language";
+import { inLanguage, loadLanguage } from "./language";
+import { mountHeaderMenus } from "./header-menus";
 import { t } from "../shared/i18n/core";
 import { mountQuoteCipher, shuffleQuotes } from "./quote-cipher";
 
-await loadLanguage();
+const disposeMenus = mountHeaderMenus();
+import.meta.hot?.dispose(disposeMenus);
 
-const disposeLanguages = mountLanguageMenu(
-  document.querySelector<HTMLDetailsElement>("[data-languages]"),
-);
-import.meta.hot?.dispose(disposeLanguages);
+await loadLanguage();
 
 const disposeHero = mountHeroBackground(document.querySelector(".hero-flow"));
 import.meta.hot?.dispose(disposeHero);

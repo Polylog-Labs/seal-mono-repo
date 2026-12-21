@@ -82,7 +82,28 @@
         <a class="wordmark" translate="no" href="#" aria-label="SEAL home"
           >seal<span>.</span></a
         >
-        <nav class="landing-nav" aria-label="Main navigation">
+        <button
+          class="nav-toggle"
+          type="button"
+          aria-label="Main navigation"
+          aria-controls="landing-nav"
+          aria-expanded="false"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            width="22"
+            height="22"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <path d="M3 5h18M3 12h18M3 19h18" />
+            <path d="m5 5 14 14M19 5 5 19" />
+          </svg>
+        </button>
+        <nav class="landing-nav" id="landing-nav" aria-label="Main navigation">
           <a href="#why-seal" aria-current="location">About</a>
           <a href="#trading" data-context="menu">Trade</a>
           <a href="#build">Build</a>
@@ -963,8 +984,14 @@
                         aria-label="Set leverage"
                       >
                         <button type="button" data-leverage="1">1×</button
+                        ><button type="button" data-leverage="1.5" hidden>
+                          1.5×</button
                         ><button type="button" data-leverage="2">2×</button
+                        ><button type="button" data-leverage="2.5" hidden>
+                          2.5×</button
                         ><button type="button" data-leverage="3">3×</button
+                        ><button type="button" data-leverage="3.5" hidden>
+                          3.5×</button
                         ><button type="button" data-leverage="4">4×</button
                         ><button type="button" data-leverage="5">5×</button>
                       </div>

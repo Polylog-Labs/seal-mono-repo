@@ -65,18 +65,20 @@ test("leverage calculator in Trade estimates P&L and liquidation from its inputs
   await expect(calculator.locator("[data-trade-notice]")).toContainText(
     "Liquidation would happen",
   );
+  await expect(chart).toBeHidden();
+  await expect(calculator.locator(".trade-chart-legend")).toBeHidden();
   await field("Expected price").fill("");
   await expect(calculator.locator(".trade-error")).toBeVisible();
   await expect(chart).toBeHidden();
 
-  // A short goes up to 4× and profits when the price falls.
+  // A short profits when the price falls.
   await field("Expected price").fill("2400");
   await calculator
     .locator(".trade-direction label")
     .filter({ hasText: "Short" })
     .click();
   await expect(calculator.getByRole("radio", { name: /Short/ })).toBeChecked();
-  await expect(slider).toHaveAttribute("max", "4");
+  await expect(slider).toHaveAttribute("max", "3.5");
   await expect(
     calculator.getByRole("button", { name: "5×", exact: true }),
   ).toBeHidden();
@@ -85,6 +87,37 @@ test("leverage calculator in Trade estimates P&L and liquidation from its inputs
   await expect(liquidation).toHaveText("3,510 USDC");
   await expect(chart).toBeVisible();
   expect(await fits(chart)).toBe(true);
+});
+
+test("switching from a 5× long caps the short at a healthy 3.5×", async ({
+  page,
+}) => {
+  await page.goto("/#trading");
+  const calculator = page.locator("[data-trade-calculator]");
+  const slider = calculator.getByRole("slider");
+  const tick = (name: string) =>
+    calculator.getByRole("button", { name, exact: true });
+  await tick("5×").click();
+  await calculator
+    .locator(".trade-direction label")
+    .filter({ hasText: "Short" })
+    .click();
+  await expect(slider).toHaveValue("3.5");
+  await expect(tick("4×")).toBeHidden();
+  await expect(tick("5×")).toBeHidden();
+  await expect(tick("3.5×")).toHaveAttribute("aria-pressed", "true");
+  await slider.press("ArrowRight");
+  await expect(slider).toHaveValue("3.5");
+  await expect(calculator.locator("[data-trade-notice]")).toBeHidden();
+  await expect(calculator.locator("[data-trade-pnl]")).toHaveText("+$700.00");
+  await expect(calculator.locator("[data-trade-chart]")).toBeVisible();
+  await calculator
+    .locator(".trade-direction label")
+    .filter({ hasText: "Long" })
+    .click();
+  await expect(slider).toHaveAttribute("max", "5");
+  await expect(tick("3.5×")).toBeHidden();
+  await expect(tick("5×")).toBeVisible();
 });
 
 test("Trade links go to pages that exist: the sandbox opens Swap", async ({

@@ -39,7 +39,7 @@ async function openSwapTicket(page: Page, url: string) {
   const editTicket = async () => {
     if (await review.isVisible()) {
       await review
-        .getByRole("button", { name: "Close dialog", exact: true })
+        .getByRole("button", { name: /^(Back|Close dialog)$/ })
         .click();
     }
   };
@@ -266,11 +266,21 @@ for (const [network, config] of [
   ["base", base],
 ] as const) {
   for (const source of config.tokens) {
-    test(`${network} sandbox automatically quotes ${source.symbol} against every other asset, including assets with no demo balance`, async ({
+    test(`${network} sandbox automatically quotes funded ${source.symbol} against every other asset`, async ({
       page,
     }) => {
       await serveSwapQuotes(page);
       const swap = await openSwapTicket(page, `/sandbox?network=${network}`);
+      // Give the sandbox the source asset so every route is exercised.
+      await page.evaluate((symbol) => {
+        const key = Object.keys(localStorage).find((key) =>
+          key.startsWith("seal:demo-account:v3:"),
+        )!;
+        const snapshot = JSON.parse(localStorage.getItem(key)!);
+        snapshot.account.balances[symbol] = snapshot.account.wallet[symbol];
+        localStorage.setItem(key, JSON.stringify(snapshot));
+      }, source.symbol);
+      await page.reload();
       // Received assets plainly: the ticket then says whether its quote is
       // live ("Estimated output") or the example fallback ("Demo estimate").
       await swap.openSettings();
