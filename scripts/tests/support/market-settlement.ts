@@ -105,8 +105,11 @@ export async function marketSettlement({
   const deadline = view.time + 3600;
   const nonce = hexlify(randomBytes(32));
   // Each party picks its leg's notes first: it receives at the `credit.rho` owner of the first.
+  // The taker asks two desks, each with its own precommitment, and takes the second desk's quote.
   const makerAsk = await maker.rfqReceive(usdc, dollars.shares / 2n);
-  const takerAsk = await taker.rfqReceive(eth, ether.shares / 2n);
+  const takerAsk = await taker.rfqReceive(eth, ether.shares / 2n, 2);
+  assert.equal(takerAsk.precommitments.length, 2);
+  assert.notEqual(takerAsk.precommitments[0], takerAsk.precommitments[1]);
   const sold = maker
     .spendable(view, usdc)
     .find((n) => n.cm === makerAsk.notes[0]);
@@ -122,7 +125,7 @@ export async function marketSettlement({
   const toTaker = {
     position: usdc,
     shares: dollars.shares / 2n,
-    precommitment: takerAsk.precommitment,
+    precommitment: takerAsk.precommitments[1],
   };
 
   // Resumed: nothing was saved, the words derive the same precommitment from the same note.
