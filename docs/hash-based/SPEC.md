@@ -1312,6 +1312,19 @@ Each leg's ctx is `(recipient = adapter, relayer, fee, actionHash = tradeHash, m
 hint, expiry = deadline)`. Each party supplies its own `memoHash` and `hint`. Both
 proofs bind the same `tradeHash`, which can be computed before either proof is made.
 
+**Receive precommitment.** A party picks its leg's inputs before it hands out the
+precommitment the counterparty pays, and hands out the `credit.rho` owner of its first input,
+`out(TAG_PRE ‖ pk ‖ secret(credit.rho, a:<nf0>, 0, 7))` with `nf0` that input's nullifier
+(§1.2), as an intent's `receivePrecommitment` (§4.3). Its leg then spends that note as input 0,
+and its hint (op 0x09, §4.13) lets the words rebuild the note it receives (§4.14). The wallet's
+`rfqReceive` picks the inputs and returns the precommitment with them; `proveRfqLeg` refuses a
+precommitment that is not the `credit.rho` owner of its first input. The same inputs give the
+same precommitment, so every maker asked for one trade sees the same value. Makers that compare
+requests can tell they came from one taker, and a maker that was not chosen can test the
+settled trade's `takerNote` against guessed amounts. A party that hands out precommitments before
+it chooses inputs, as the hosted maker does, uses `request.rho` (§1.2). Only its account document
+then holds the note it receives, as for RFQ legs proved by earlier wallet builds.
+
 **`settle(makerLeg, takerLeg, terms)`**, open to anyone:
 1. Check `now ≤ deadline` and `makerNote ≠ takerNote`.
 2. Check the notes: `makerLeg.cmOut[0] = takerNote` and `takerLeg.cmOut[0] = makerNote`.
@@ -1961,7 +1974,8 @@ account record can provide it. See the [account format and restore procedure](..
      that event's position and shares.
    * **RFQ** (op 0x09): another `Transact` of the same transaction whose output 0 equals
      `commitment(pre, position, b)`, with `pre` from `credit.rho` as above, for a candidate
-     position. Its index is that event's `firstIndex`.
+     position. Its index is that event's `firstIndex`. A leg that received at a `request.rho`
+     precommitment (§4.4) is not rebuilt: its account document holds that note.
 6. **Spent status.** Check for the note's nullifier (§1.5 and §1.7) in
    `Transact` and `Consolidate` events. Its absence means the note is unspent.
    The owner must also satisfy the spending relation. The wallet separately

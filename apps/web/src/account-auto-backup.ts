@@ -149,14 +149,15 @@ export function backupLogStore(session: Session): BackupLogStore {
 
 /**
  * Payments others sent this account that only its own copy knows how to spend: notes received
- * from another key (a pending payment, a payment link) and direct payments into precommitments it
- * handed out. RFQ proceeds are left out: the counterparty's leg names them, and they come back
- * with the trade.
+ * from another key (a pending payment, a payment link), direct payments into precommitments it
+ * handed out, and RFQ proceeds paid to a precommitment an earlier build handed out (`source:
+ * "rfq"`, #369). An RFQ leg proved now receives at its first input's `credit.rho` owner, which the
+ * words rebuild, so it saves no note.
  */
 export function incomingPayments(vault: AccountVault): Set<string> {
   const found = new Set<string>();
   for (const note of vault.sealWallet?.notes ?? [])
-    if (note.source !== "rfq") found.add(`${note.source}:${note.cm}`);
+    found.add(`${note.source}:${note.cm}`);
   return found;
 }
 

@@ -303,6 +303,8 @@ export type DarkPoolMiss =
   | "unreachable"
   | "fee"
   | "price"
+  /** The free notes can't pay the amount in one leg: too few, or too many to spend at once. */
+  | "notes"
   /** A quote was accepted and the maker didn't settle. */
   | "failed"
   /** The quote was taken. */
@@ -467,6 +469,10 @@ export function darkPoolText(why: DarkPoolMiss): string {
     case "price":
       return en(
         "The makers’ quotes couldn’t be checked. Ask again, or use Swap.",
+      );
+    case "notes":
+      return en(
+        "Your free notes can’t pay this amount in one trade. Combine your notes or choose a smaller amount, then ask again.",
       );
     case "failed":
       return en(

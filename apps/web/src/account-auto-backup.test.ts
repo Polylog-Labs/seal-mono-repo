@@ -280,7 +280,7 @@ it("sends a copy soon after a payment to this account is first seen", async () =
   expect(uploadBackup).toHaveBeenCalledTimes(2);
 });
 
-it("counts received, direct and payment-link notes, not RFQ proceeds", () => {
+it("counts received, direct, payment-link and saved RFQ notes", () => {
   const note = (byte: number, source: string) => ({
     position: "0x" + "10".repeat(32),
     shares: "1",
@@ -299,10 +299,12 @@ it("counts received, direct and payment-link notes, not RFQ proceeds", () => {
       ],
     },
   } as unknown as Session["vault"];
+  // An RFQ note saved by an earlier build paid a handed-out precommitment the words can't rebuild.
   expect([...incomingPayments(vault)].sort()).toEqual([
     `direct:0x${"2".repeat(64)}`,
     `link:0x${"3".repeat(64)}`,
     `received:0x${"1".repeat(64)}`,
+    `rfq:0x${"4".repeat(64)}`,
   ]);
 });
 

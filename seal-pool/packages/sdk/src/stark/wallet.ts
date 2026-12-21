@@ -181,7 +181,11 @@ export interface StoredNote {
   pending?: PendingOpening;
   source: "received" | "direct" | "rfq" | "link";
 }
-/** A precommitment the account handed out (seal-cli's `Request`). */
+/**
+ * A precommitment the account handed out (seal-cli's `Request`). Builds before #369 also handed one
+ * out for each RFQ quote (`purpose: "rfq"`); those are still read. An RFQ leg now receives at the
+ * `credit.rho` owner of its first input (`rfqReceive`), which the words rebuild.
+ */
 export interface PaymentRequest {
   /** The 16-byte request nonce, 0x hex: `request.rho` derives from it. */
   nonce: string;
@@ -2734,34 +2738,48 @@ export class PositionWallet {
 
   // ---------------------------------------------------------- direct and RFQ
 
-  /** A precommitment for a payer: `request.rho` of a fresh 16-byte nonce, kept in the state. */
-  private async request(purpose: PaymentRequest["purpose"], until?: number) {
-    const nonce = hexlify(randomBytes(16));
-    const pre = lower(
-      this.options.helpers.requestPre(
-        this.words,
-        this.chainId,
-        this.poolAddress,
-        nonce,
-      ),
+  /**
+   * The precommitment an RFQ counterparty pays this account (§4.4): the `credit.rho` owner of the
+   * leg's first input, as an intent's `receivePrecommitment`, so the words rebuild the note it
+   * receives (§4.14). It picks the notes a leg paying `shares` of `position` spends, from the last
+   * sync, and names them (`notes`, input 0 first): prove the leg over exactly those
+   * (`rfqTakerLeg(quote, notes)`). Nothing is saved or held until the leg is proved. The same notes
+   * give the same precommitment, so every counterparty asked for one trade sees the same one.
+   */
+  async rfqReceive(position: string, shares: bigint) {
+    const view = await this.view();
+    const inputs = this.pick(
+      view,
+      position,
+      this.spendable(view, position),
+      shares,
     );
-    this.state.requests.push({
-      nonce,
-      pre,
-      purpose,
-      ...(until ? { until } : {}),
-    });
-    await this.save();
+    if (!inputs) throw new NeedsConsolidationError(position);
     return {
-      precommitment: pre,
+      precommitment: lower(this.creditPre(inputs[0].nf)),
       viewingPublicKey: this.keys.viewing.publicKey,
+      notes: inputs.map((n) => n.cm),
     };
   }
 
-  /** A precommitment the RFQ counterparty pays, held for `holdSeconds` of chain time. */
-  async rfqReceive(holdSeconds = 3600n) {
-    const view = await this.view();
-    return this.request("rfq", view.time + Number(holdSeconds));
+  /**
+   * The leg's inputs with the note whose `credit.rho` owner is `receive` first: the `nf[0]` its
+   * precommitment came from (`rfqReceive`). An equal note (one commitment at another leaf) has
+   * another nullifier, so it is swapped for the one that owns `receive` when that one is free.
+   */
+  private rfqInputs(free: HeldNote[], picked: HeldNote[], receive: string) {
+    const owns = (n: HeldNote) =>
+      lower(this.creditPre(n.nf)) === lower(receive);
+    const at = picked.findIndex(owns);
+    if (at >= 0) return [picked[at], ...picked.filter((_, i) => i !== at)];
+    for (const twin of free) {
+      const i = picked.findIndex((p) => p.cm === twin.cm);
+      if (i >= 0 && !picked.includes(twin) && owns(twin))
+        return [twin, ...picked.filter((_, j) => j !== i)];
+    }
+    throw new Error(
+      "The precommitment was not made for these notes: ask for a new quote",
+    );
   }
 
   /**
@@ -2840,8 +2858,9 @@ export class PositionWallet {
   /**
    * Proves one leg of an RFQ trade (§4.4): output 0 pays the counterparty `pay.shares` of the
    * spent position to its precommitment, and the counterparty's leg pays this account
-   * `receive.shares` to the precommitment `rfqReceive` handed out. Both legs bind the trade hash;
-   * the leg's notes stay reserved until the deadline.
+   * `receive.shares` to the precommitment `rfqReceive` made for the leg's first input. Both legs
+   * bind the trade hash; the leg's notes stay reserved until the deadline. The note it receives is
+   * rebuilt from the words once the trade settles, so it is not saved.
    */
   async proveRfqLeg(request: PositionRfqLegRequest) {
     return this.exclusive(async () => {
@@ -2851,13 +2870,6 @@ export class PositionWallet {
       if (request.deadline <= view.time)
         throw new Error("The deadline has passed");
       const { helpers } = this.options;
-      const ask = this.state.requests.find(
-        (r) =>
-          r.purpose === "rfq" &&
-          lower(r.pre) === lower(request.receive.precommitment),
-      );
-      if (!ask)
-        throw new Error("This account did not hand out that precommitment");
       const payNote = lower(
         helpers.noteCommitment(
           positionHex(request.pay.position),
@@ -2865,24 +2877,30 @@ export class PositionWallet {
           request.pay.precommitment,
         ),
       );
-      const received = this.requestNote(
-        ask,
-        request.receive.position,
-        request.receive.shares,
-        "rfq",
+      const received = lower(
+        helpers.noteCommitment(
+          positionHex(request.receive.position),
+          request.receive.shares.toString(),
+          request.receive.precommitment,
+        ),
       );
       const terms: RfqTerms = {
-        makerNote: request.role === "maker" ? received.cm : payNote,
-        takerNote: request.role === "maker" ? payNote : received.cm,
+        makerNote: request.role === "maker" ? received : payNote,
+        takerNote: request.role === "maker" ? payNote : received,
         deadline: BigInt(request.deadline),
         nonce: request.nonce,
       };
       const tradeHash = rfqTradeHash(this.chainId, adapter, terms);
       const notes = this.spendable(view, request.pay.position);
-      const inputs = request.notes
+      const picked = request.notes
         ? namedNotes(notes, request.notes)
         : this.pick(view, request.pay.position, notes, request.pay.shares);
-      if (!inputs) throw new NeedsConsolidationError(request.pay.position);
+      if (!picked) throw new NeedsConsolidationError(request.pay.position);
+      const inputs = this.rfqInputs(
+        notes,
+        picked,
+        request.receive.precommitment,
+      );
       const out = await this.spend({
         view,
         inputs,
@@ -2909,12 +2927,11 @@ export class PositionWallet {
         memoHash: r.memoHash,
         hint: r.hint,
       };
-      this.addNote(received);
       this.state.legs.push({
         tradeHash,
         deadline: request.deadline,
         nullifiers: inputs.map((n) => n.nf),
-        receives: received.cm,
+        receives: received,
       });
       await this.save();
       return {
@@ -2923,7 +2940,7 @@ export class PositionWallet {
         terms,
         tradeHash,
         pays: payNote,
-        receives: received.cm,
+        receives: received,
         ms: out.ms,
       };
     });
@@ -3461,8 +3478,8 @@ export interface PositionRfqLegRequest {
   deadline: number;
   /** What this leg pays: shares of the spent position, to the counterparty's precommitment. */
   pay: { position: string; shares: bigint; precommitment: string };
-  /** What the counterparty's leg pays this account, to a precommitment from `rfqReceive`. */
+  /** What the counterparty's leg pays this account, to the precommitment `rfqReceive` made. */
   receive: { position: string; shares: bigint; precommitment: string };
-  /** Spend exactly these notes. */
+  /** Spend exactly these notes: the ones `rfqReceive` named for `receive.precommitment`. */
   notes?: readonly string[];
 }
