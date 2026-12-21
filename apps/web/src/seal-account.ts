@@ -152,6 +152,19 @@ export class SealAccountWallet {
   private reserved = new Set<string>();
   /** Each held note's commitment, by its nullifier. */
   private nullifiers = new Map<string, string>();
+  /** When each committed root was committed, by root and block: it never changes. */
+  private rootTimes = new Map<string, bigint>();
+
+  /** `rootTime` of a committed root, read from the pool once. */
+  private async rootTime(root: { root: string; block: number }) {
+    const key = `${root.root}:${root.block}`;
+    const known = this.rootTimes.get(key);
+    if (known !== undefined) return known;
+    const time = BigInt(await this.sdk.pool.rootTime(root.root));
+    // Zero is no commit (a root this RPC has not seen yet): read it again next time.
+    if (time > 0n) this.rootTimes.set(key, time);
+    return time;
+  }
 
   /** Whether an open intent or a live RFQ leg holds this note. */
   private heldBy(nf: string) {
@@ -378,11 +391,9 @@ export class SealAccountWallet {
       else {
         const root = view.firstRoot(note.index + 1);
         if (root) {
-          const committed = await this.sdk.pool
-            .rootTime(root.root)
-            .catch(() => undefined);
+          const committed = await this.rootTime(root).catch(() => undefined);
           if (committed !== undefined)
-            refundableAt = Number(BigInt(committed) + REFUND_DELAY);
+            refundableAt = Number(committed + REFUND_DELAY);
         }
         state =
           refundableAt !== undefined && refundableAt <= view.time

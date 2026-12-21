@@ -64,6 +64,7 @@ import {
   viaRelayer,
 } from "./errors";
 import { browserHistoryStore } from "./seal-history-store";
+import { openMemosOffThread } from "./memo-open";
 import { batchRouteOffered } from "./batch-settlement";
 
 /** The deployment's hash-based pool, or undefined on a network that has not moved to it. */
@@ -119,12 +120,25 @@ export function memoStoreFor(config: Config): Promise<MemoStore | undefined> {
       fetch: (input, init) =>
         fetch(input, { ...init, signal: AbortSignal.timeout(6_000) }),
     });
+    // A feed page carries up to 500 memos (about 1 MB).
+    const feedReader = relayClient({
+      ...options,
+      retryAfterLimitSeconds: 2,
+      fetch: (input, init) =>
+        fetch(input, { ...init, signal: AbortSignal.timeout(30_000) }),
+    });
     found = reader
       .info()
-      .then(() => ({
-        get: reader.memos.get,
-        put: relayClient(options).memos.put,
-      }))
+      .then(
+        (): MemoStore => ({
+          get: reader.memos.get,
+          put: relayClient(options).memos.put,
+          feed: feedReader.memos.feed,
+          feedPoints: feedPoints(
+            `seal-memo-feed:v1:${config.chainId}:${seal.pool.toLowerCase()}:${config.relayerUrl}`,
+          ),
+        }),
+      )
       .catch(() => {
         // One failed read (a phone waking, a dropped connection) is asked again next time.
         relayers.delete(key);
@@ -133,6 +147,54 @@ export function memoStoreFor(config: Config): Promise<MemoStore | undefined> {
     relayers.set(key, found);
   }
   return found;
+}
+
+/**
+ * Where the relayer's memo feed meets blocks (`MemoStore.feedPoints`), kept on this device so a
+ * reload resumes its feed reads without searching for its place. Public: every reader of the
+ * relayer sees the same feed. Without storage they are found again on each load.
+ */
+function feedPoints(key: string): NonNullable<MemoStore["feedPoints"]> {
+  return {
+    load() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+        return Array.isArray(saved) ? saved : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    save(points) {
+      try {
+        localStorage.setItem(key, JSON.stringify(points));
+      } catch {
+        // Only a few requests are lost without it.
+      }
+    },
+  };
+}
+
+/**
+ * The block the account was made at, from its document, when it is this deployment's: logs before
+ * it hold none of its notes or payments (`PositionWalletOptions.startBlock`). None for an account
+ * restored from its words alone, which reads from the deployment.
+ */
+export function accountStartBlock(
+  config: Config,
+  vault: Pick<Session["vault"], "creationBlock">,
+): number | undefined {
+  const seal = config.sealPool;
+  const origin = vault.creationBlock;
+  if (
+    !seal ||
+    !origin ||
+    origin.chainId !== config.chainId ||
+    origin.deploymentId !== config.deploymentId ||
+    !Number.isSafeInteger(origin.number) ||
+    origin.number <= seal.deploymentBlock
+  )
+    return undefined;
+  return origin.number;
 }
 
 /**
@@ -575,6 +637,8 @@ export async function createSealWallet(
     prove: browserProve(session, hooks),
     proofsVerifiedByProver: true,
     memos,
+    startBlock: accountStartBlock(config, session.vault),
+    openMemos: openMemosOffThread,
     // Cancel stops an order waiting for the root it asked for, before it sends anything more.
     signal: hooks.signal,
     history: poolHistoryFor(config),

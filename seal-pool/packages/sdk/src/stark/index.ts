@@ -11,7 +11,9 @@ export * from "./abi.js";
 export * from "./memo.js";
 export * from "./address.js";
 export * from "./history.js";
-export { logPages } from "./logPages.js";
+export { logPages, logRanges, type LogRange } from "./logPages.js";
+export * from "./discovery.js";
+export * from "./memoFeed.js";
 export * from "./planner.js";
 export * from "./intent.js";
 export * from "./rfq.js";
@@ -37,4 +39,8 @@ export * from "../recoverySheet.js";
 export * from "../paymentAddressFormat.js";
 export * from "../xwing.js";
 export * from "../admission.js";
-export { createRootPhrase, normalizeRootPhrase, RootPhraseError } from "../mnemonic.js";
+export {
+  createRootPhrase,
+  normalizeRootPhrase,
+  RootPhraseError,
+} from "../mnemonic.js";

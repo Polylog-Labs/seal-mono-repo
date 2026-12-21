@@ -114,15 +114,12 @@ describe("pool history checkpoints", () => {
       hash: word(kept),
       logs: [decodePoolLog(second)!],
     });
+    // The kept logs are checked when they are read, before any request.
     await expect(history.sync()).rejects.toThrow("Leaf 0 is missing");
+    expect(getLogs).not.toHaveBeenCalled();
     expect(await store.load()).toBeUndefined();
     expect((await history.sync()).leaves).toEqual([word(10), word(11)]);
-    expect(getLogs).toHaveBeenNthCalledWith(1, {
-      address: pool,
-      fromBlock: kept + 1,
-      toBlock: latest,
-    });
-    expect(getLogs).toHaveBeenNthCalledWith(2, {
+    expect(getLogs).toHaveBeenCalledExactlyOnceWith({
       address: pool,
       fromBlock: deploymentBlock,
       toBlock: latest,
@@ -313,4 +310,71 @@ describe("wallet logs from the compiled pool ABI", () => {
       });
     },
   );
+});
+
+describe("a cold download", () => {
+  it("keeps each deep page as it arrives, so a failed download resumes after it", async () => {
+    const head = deploymentBlock + 1_000;
+    const { store, getLogs, getBlock, first, second } = fixture(head);
+    let call = 0;
+    getLogs.mockImplementation(async ({ fromBlock, toBlock }) => {
+      call++;
+      if (call === 1) throw new Error("query returned more than 10000 results");
+      if (call === 3) throw new Error("connection closed");
+      return [first, second].filter(
+        (log) => log.blockNumber >= fromBlock && log.blockNumber <= toBlock,
+      );
+    });
+    const provider = { getBlock, getLogs } as unknown as Provider;
+    const open = () =>
+      new PoolHistory({ chainId: 1, pool, deploymentBlock, provider, store });
+    await expect(open().sync()).rejects.toThrow("connection closed");
+    // The first half was kept, through its last log, before the second failed.
+    const saved = await store.load();
+    expect(saved?.through).toBe(deploymentBlock + 1);
+    expect(saved?.hash).toBe(word(deploymentBlock + 1));
+    expect(saved?.logs).toHaveLength(2);
+    // A reload goes on from there.
+    const view = await open().sync();
+    expect(view.leaves).toEqual([word(10), word(11)]);
+    expect(getLogs.mock.calls[3][0]).toMatchObject({
+      fromBlock: deploymentBlock + 2,
+      toBlock: head,
+    });
+    expect((await store.load())?.through).toBe(head - KEPT_DEPTH);
+  });
+
+  it("appends what a warm sync adds and never writes the kept logs again", async () => {
+    const head = deploymentBlock + 1_000;
+    const { history, store, event, getLogs, getBlock, first, second } =
+      fixture(head);
+    const later = event(head - 60, 0, "RootCommitted", [word(30), 2]);
+    getLogs.mockImplementation(async ({ fromBlock, toBlock }) =>
+      [first, second, later].filter(
+        (log) => log.blockNumber >= fromBlock && log.blockNumber <= toBlock,
+      ),
+    );
+    const replace = vi.spyOn(store, "replace");
+    const append = vi.spyOn(store, "append");
+    // The first sync: one page, written whole; the root is still too shallow to keep.
+    await history.sync();
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(append).not.toHaveBeenCalled();
+    expect((await store.load())?.logs).toHaveLength(2);
+    // Ten blocks later the root is deep: only it is written.
+    getBlock.mockImplementation(async (tag: number | "latest") => {
+      const number = tag === "latest" ? head + 10 : tag;
+      return { number, hash: word(number), timestamp: 1_700_000_000 + number };
+    });
+    const view = await history.sync();
+    expect(view.committedRoot(2)?.root).toBe(word(30));
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(append).toHaveBeenCalledExactlyOnceWith({
+      from: head - KEPT_DEPTH + 1,
+      through: head + 10 - KEPT_DEPTH,
+      hash: word(head + 10 - KEPT_DEPTH),
+      logs: [decodePoolLog(later)],
+    });
+    expect((await store.load())?.logs).toHaveLength(3);
+  });
 });
