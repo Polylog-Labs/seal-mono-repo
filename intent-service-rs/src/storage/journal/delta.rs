@@ -36,8 +36,9 @@ fn apply<T>(map: &mut BTreeMap<String, T>, changes: Changes<T>) {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 enum Edit<T> {
+    #[default]
     Keep,
     Set(Option<T>),
 }
@@ -68,6 +69,10 @@ pub(super) struct Delta {
     budgets: Changes<String>,
     records: Changes<Record>,
     fee_notes: Changes<String>,
+    #[serde(default)]
+    earnings: Edit<super::earnings::Earnings>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    credited: Changes<bool>,
 }
 
 impl Delta {
@@ -83,6 +88,8 @@ impl Delta {
             budgets,
             records,
             fee_notes,
+            earnings,
+            credited,
         } = new;
         Self {
             next_nonce: *next_nonce,
@@ -92,6 +99,8 @@ impl Delta {
             budgets: changed(&old.budgets, budgets),
             records: changed(&old.records, records),
             fee_notes: changed(&old.fee_notes, fee_notes),
+            earnings: Edit::between(&old.earnings, earnings),
+            credited: changed(&old.credited, credited),
         }
     }
 
@@ -103,5 +112,7 @@ impl Delta {
         apply(&mut data.budgets, self.budgets);
         apply(&mut data.records, self.records);
         apply(&mut data.fee_notes, self.fee_notes);
+        self.earnings.apply(&mut data.earnings);
+        apply(&mut data.credited, self.credited);
     }
 }

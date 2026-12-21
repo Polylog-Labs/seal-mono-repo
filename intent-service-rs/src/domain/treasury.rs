@@ -1,4 +1,4 @@
-//! Self-funding on Ethereum mainnet: what the relayer turns into ETH, and the calls that do it.
+//! Self-funding on Ethereum and Base: what the relayer turns into ETH, and the calls that do it.
 //!
 //! The executor pays gas and earns fees in tokens, which it keeps until it runs low on ETH. Then
 //! the tokens it holds are swapped to ETH on Uniswap V3 in one transaction, and a hot reserve key
@@ -7,6 +7,9 @@
 //!
 //! A token is left out of a batch when the pool quotes noticeably less than the Chainlink feeds
 //! say it is worth: a manipulated or drained pool, or a stale feed, never moves funds at a bad price.
+
+mod gas_wallet;
+pub(crate) use gas_wallet::{BASE_USDC, GasWallet, code_hashes};
 
 use alloy::{
     consensus::{SignableTransaction, TxEip1559},
@@ -45,7 +48,7 @@ sol! {
 pub const ADDRESS_THIS: Address = Address::with_last_byte(2);
 /// Gas the plan expects a batch to use, to know whether the executor can pay for it. The engine
 /// still estimates the transaction itself.
-const APPROVE_GAS: u64 = 60_000;
+pub(crate) const APPROVE_GAS: u64 = 60_000;
 const BATCH_GAS: u64 = 60_000;
 const SWAP_GAS: u64 = 100_000;
 const HOP_GAS: u64 = 90_000;
@@ -72,6 +75,10 @@ pub(crate) const ETHEREUM_USDC: Address =
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
 pub struct Policy {
+    /// Set only for the supervisor's automatic policy. Operator-selected treasuries
+    /// keep their explicit wei bands and token inventory behavior.
+    #[serde(skip)]
+    pub(crate) gas_wallet: Option<GasWallet>,
     /// Uniswap `SwapRouter02`.
     pub router: Address,
     /// Uniswap `QuoterV2`.
@@ -235,6 +242,7 @@ impl Default for Policy {
             ),
         ]);
         Self {
+            gas_wallet: None,
             router: address(MAINNET_ROUTER),
             quoter: address(MAINNET_QUOTER),
             weth,
@@ -282,11 +290,11 @@ impl Policy {
             None => Ok(self.executor.target()?.saturating_mul(U256::from(2))),
         }
     }
-    /// Checked by `Config::validate`. Sepolia keeps its own funding; Base has other routes.
+    /// Checked by `Config::validate`. Sepolia keeps its own funding.
     pub fn validate(&self, chain_id: u64, executor: Address, service_max_fee: U256) -> Result<()> {
         check!(
-            [1, 31337, 31338, 31339].contains(&chain_id),
-            "The treasury runs on Ethereum mainnet and local mainnet forks only"
+            [1, 8453, 31337, 31338, 31339].contains(&chain_id),
+            "The treasury requires Ethereum, Base or a supported local fork"
         );
         check!(
             !self.router.is_zero()
@@ -298,16 +306,17 @@ impl Policy {
                 && ![self.router, self.quoter, self.weth].contains(&executor),
             "Invalid treasury router, quoter or WETH"
         );
-        check!(
-            chain_id != 1 || self.weth == address(MAINNET_WETH),
-            "The treasury must unwrap canonical WETH"
-        );
-        check!(
-            chain_id != 1
-                || (self.router == address(MAINNET_ROUTER)
-                    && self.quoter == address(MAINNET_QUOTER)),
-            "The treasury approves and quotes only through Uniswap's SwapRouter02 and QuoterV2"
-        );
+        if matches!(chain_id, 1 | 8453) {
+            let expected = Self::for_chain(chain_id);
+            check!(
+                self.weth == expected.weth,
+                "The treasury must unwrap canonical WETH"
+            );
+            check!(
+                self.router == expected.router && self.quoter == expected.quoter,
+                "The treasury approves and quotes only through Uniswap's SwapRouter02 and QuoterV2"
+            );
+        }
         check!(
             !self.tokens.is_empty() && self.tokens.len() <= 32,
             "Invalid treasury token list"
@@ -634,7 +643,25 @@ fn batch_cost(snapshot: &Snapshot, policy: &Policy) -> U256 {
 /// the reserve tops it up first if it cannot pay for the batch, and after if it is still low.
 pub fn plan(snapshot: &Snapshot, policy: &Policy) -> Result<Plan> {
     let mut plan = Plan::default();
-    let floor = policy.executor.floor()?;
+    let floor = policy.floor(snapshot.eth_usd)?;
+    if policy.gas_wallet.is_some() {
+        if snapshot.max_fee > uint(&policy.max_fee_per_gas_wei)? {
+            plan.skipped.push((Address::ZERO, "gas_price"));
+        } else if snapshot.executor < policy.refill_floor(snapshot)? {
+            // Keep the reserve for proving and withdrawing fee notes. A gas wallet
+            // never sweeps the solver's inventory or another account's tokens.
+            if policy.claim_fee_notes {
+                plan.steps.push(Step::ClaimFeeNotes);
+            }
+            plan.steps.push(Step::Convert);
+        } else if let Some(held) = snapshot.filler {
+            let (low, target) = policy.filler_band(snapshot.eth_usd)?;
+            if held < low && snapshot.executor - floor >= target - held {
+                plan.steps.push(Step::FundFiller);
+            }
+        }
+        return Ok(plan);
+    }
     if snapshot.executor >= floor {
         if snapshot
             .filler
@@ -837,14 +864,18 @@ pub fn batch(snapshot: &Snapshot, policy: &Policy) -> Result<Batch> {
         needs.push((holding.token, holding.allowance, total));
     }
     for (token, allowance, amount) in needs {
-        if allowance < amount {
+        let exact = policy.gas_wallet.is_some();
+        if allowance < amount || (exact && allowance != amount) {
             if !allowance.is_zero() {
                 batch.approvals.push((token, U256::ZERO));
             }
-            batch.approvals.push((token, U256::MAX));
+            batch
+                .approvals
+                .push((token, if exact { amount } else { U256::MAX }));
         }
     }
-    if !batch.is_empty() && value <= dollars(policy.min_batch_usd) {
+    let minimum = dollars(policy.min_batch_usd);
+    if !batch.is_empty() && (value < minimum || (value == minimum && policy.gas_wallet.is_none())) {
         let mut skipped = std::mem::take(&mut batch.skipped);
         skipped.push((Address::ZERO, "below_min_batch"));
         return Ok(Batch {
@@ -1030,7 +1061,7 @@ mod tests {
     }
 
     #[test]
-    fn the_treasury_is_refused_on_sepolia_and_base_and_bounded_elsewhere() {
+    fn mainnet_treasury_routes_are_refused_on_other_networks() {
         let executor = Address::with_last_byte(9);
         let cap = U256::from(50_000_000_000u64);
         for chain in [11155111, 8453, 10] {

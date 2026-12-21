@@ -5,7 +5,10 @@ use super::super::{
     crypto,
     domain::quote,
     storage::{
-        journal::{self, Journal, Record},
+        journal::{
+            self, Journal, Record,
+            earnings::{Amounts, Credit, Earnings, Swap},
+        },
         progress::{self, REPORTER, Reporter},
     },
     transport::{
@@ -101,7 +104,7 @@ type Queued<T, R> = (T, oneshot::Sender<Result<R>>, Option<std::fs::File>);
 
 pub struct Direct {
     sender: mpsc::Sender<Queued<Value, Value>>,
-    sponsored: mpsc::Sender<Queued<Sponsored, primitives::B256>>,
+    sponsored: mpsc::Sender<Queued<ExecutorCall, primitives::B256>>,
     batch: mpsc::Sender<Queued<BatchCommand, BatchSent>>,
     statuses: Arc<RwLock<BTreeMap<String, Value>>>,
     load: Arc<std::sync::Mutex<Load>>,
@@ -116,6 +119,7 @@ pub struct Direct {
 #[derive(Clone, Default)]
 pub struct View {
     pub next_nonce: u64,
+    pub(crate) earnings: Earnings,
     /// The executor's transaction count at the latest block, as last read.
     pub latest_nonce: Option<u64>,
     /// The newest block seen when `latest_nonce` was first read behind `next_nonce`.
@@ -162,6 +166,7 @@ impl View {
     }
     fn refresh(&mut self, data: &journal::Data) {
         self.next_nonce = data.next_nonce;
+        self.earnings = data.earnings.clone().unwrap_or_default();
         if self
             .latest_nonce
             .is_some_and(|latest| latest >= data.next_nonce)
@@ -253,6 +258,14 @@ pub struct Sponsored {
     pub input: primitives::Bytes,
 }
 
+/// Treasury operations share the executor's single journal writer. Only calls that
+/// actually swap tokens reserve credits. Approvals leave the balance untouched.
+enum ExecutorCall {
+    Send(Sponsored, Option<Amounts>),
+    Credit(primitives::B256, Credit),
+    Resolve(primitives::B256, bool),
+}
+
 /// A transaction of the batch route (`crate::batch`): `authenticateCompact`, `certify` or
 /// `settle` on the deployment's `BatchSettlement`, or the pool's `commitRoot`. It is signed by the
 /// same serialized engine as every other executor transaction, at the next executable nonce, with
@@ -316,6 +329,7 @@ pub enum BatchCommand {
     /// join the fee ledger, and their memos (hex) by slot, which the memo store keeps.
     Settled {
         fee_notes: Vec<(String, String)>,
+        token_fees: Vec<(primitives::B256, Credit)>,
         memos: Vec<(String, String)>,
     },
 }
@@ -437,7 +451,9 @@ impl Direct {
                     }
                     call = sponsored_calls.recv(), if !waiting => {
                         let Some((call, response, _lease)) = call else { break };
-                        let _ = response.send(engine.sponsor(call).await);
+                        let result = engine.execute(call).await;
+                        view.lock().unwrap().refresh(&engine.journal.data);
+                        let _ = response.send(result);
                     }
                     command = batch_commands.recv() => {
                         let Some((command, response, _lease)) = command else { break };
@@ -545,9 +561,35 @@ impl Direct {
     /// Signs and broadcasts a sponsored call at the executor's next nonce. Fails with
     /// `nonce::Delay("executor_busy")` while another executor transaction is unmined.
     pub async fn sponsor(&self, call: Sponsored) -> Result<primitives::B256> {
+        self.executor_call(ExecutorCall::Send(call, None)).await
+    }
+
+    pub(super) async fn swap(&self, call: Sponsored, amounts: Amounts) -> Result<primitives::B256> {
+        self.executor_call(ExecutorCall::Send(call, Some(amounts)))
+            .await
+    }
+
+    pub(super) async fn credit(&self, hash: primitives::B256, credit: Credit) -> Result<()> {
+        self.executor_call(ExecutorCall::Credit(hash, credit))
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn resolve_swap(&self, hash: primitives::B256, reverted: bool) -> Result<()> {
+        self.executor_call(ExecutorCall::Resolve(hash, reverted))
+            .await?;
+        Ok(())
+    }
+
+    async fn executor_call(&self, call: ExecutorCall) -> Result<primitives::B256> {
         let (sender, receiver) = oneshot::channel();
+        let lease = if matches!(call, ExecutorCall::Send(_, _)) {
+            priority::enter()?
+        } else {
+            None
+        };
         self.sponsored
-            .try_send((call, sender, priority::enter()?))
+            .try_send((call, sender, lease))
             .map_err(|_| anyhow::anyhow!(AdmissionError::Capacity))?;
         receiver.await?
     }
@@ -750,7 +792,35 @@ impl Engine {
     /// One sponsored call, under the same rules as a signed intent: only at the next executable
     /// nonce, within the transaction and daily budgets, and committed to the journal before it is
     /// broadcast. A call that never reaches the chain leaves a gap the nonce repair fills.
+    async fn execute(&mut self, call: ExecutorCall) -> Result<primitives::B256> {
+        let (hash, next) = match call {
+            ExecutorCall::Send(call, amounts) => return self.send_call(call, amounts).await,
+            ExecutorCall::Credit(hash, credit) => {
+                let mut next = self.journal.data.clone();
+                next.credit(Some(hash), credit);
+                (hash, next)
+            }
+            ExecutorCall::Resolve(hash, reverted) => {
+                let mut next = self.journal.data.clone();
+                next.resolve_swap(hash, reverted)?;
+                (hash, next)
+            }
+        };
+        self.journal
+            .commit(next)
+            .context(AdmissionError::StorageUnavailable)?;
+        Ok(hash)
+    }
+
     async fn sponsor(&mut self, call: Sponsored) -> Result<primitives::B256> {
+        self.send_call(call, None).await
+    }
+
+    async fn send_call(
+        &mut self,
+        call: Sponsored,
+        amounts: Option<Amounts>,
+    ) -> Result<primitives::B256> {
         use alloy::{
             consensus::{SignableTransaction, TxEip1559},
             eips::Encodable2718,
@@ -809,9 +879,9 @@ impl Engine {
         );
         let max_fee = (head.max_fee * U256::from(SPONSORED_FEE_HEADROOM)).min(cap);
         let priced = rpc::Head { max_fee, ..head };
-        let (execution, l1, operator) = rpc
-            .costs(config, &priced, gas, config.unsigned_bytes)
-            .await?;
+        // Empty access list. 256 bytes covers all other EIP-1559 fields including the signature.
+        let unsigned_bytes = (call.input.len() as u64).saturating_add(256);
+        let (execution, l1, operator) = rpc.costs(config, &priced, gas, unsigned_bytes).await?;
         let cost = quote::add(quote::add(execution, l1)?, operator)?;
         ensure!(
             cost <= uint(&config.max_transaction_wei)?,
@@ -865,6 +935,22 @@ impl Engine {
         rpc.canonical(&priced).await?;
         let mut next = self.journal.data.clone();
         next.next_nonce = latest + 1;
+        if let Some(amounts) = amounts {
+            ensure!(
+                config
+                    .treasury
+                    .as_ref()
+                    .is_some_and(|policy| policy.gas_wallet.is_some()
+                        && target == policy.router
+                        && call.value.is_zero()),
+                "Invalid fee swap"
+            );
+            next.reserve_swap(Swap {
+                hash,
+                nonce: latest,
+                amounts,
+            })?;
+        }
         next.rfq_bundle = deadline.map(|_| journal::RfqBundle {
             raw: raw.clone(),
             attempted_block: Some(priced.number),
@@ -1687,6 +1773,12 @@ impl Engine {
         let reason = record.reason.clone();
         let event = record.state.clone();
         let completed = record.completed_at.is_some();
+        if state == "confirmed"
+            && result["success"] == true
+            && let Some(value) = signed.get("tokenFee")
+        {
+            next.credit(None, serde_json::from_value(value.clone())?);
+        }
         self.journal
             .commit(next)
             .context(AdmissionError::StorageUnavailable)?;

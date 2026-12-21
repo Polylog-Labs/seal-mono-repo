@@ -1,7 +1,10 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { parseXWingPublicKey } from "@seal-pool/sdk";
 import * as utils from "ethers";
-import { baseRelayOracles, ethereumRelayOracles } from "../lib/ethereum-relay-oracles.ts";
+import {
+  baseRelayOracles,
+  ethereumRelayOracles,
+} from "../lib/ethereum-relay-oracles.ts";
 import { sealPositionId, type SealPosition } from "../lib/seal-deployment.ts";
 import { pathToFileURL } from "node:url";
 
@@ -98,7 +101,9 @@ export function relayerConfig(
   const oracles = deployment.chainId === 1 ? ethereumRelayOracles() : base;
   const local = [31337, 31338, 31339].includes(deployment.chainId);
   if (oracles && !oracles.assets[seal.weth.toLowerCase()]?.nativeWrapped)
-    throw new Error("WETH differs from relay fee policy");
+    throw new Error(
+      `${base ? "Base" : "Ethereum"} WETH differs from relay fee policy`,
+    );
   const ids = new Set<string>();
   const tokens = new Map<string, SealPosition>();
   const positions: SealPosition[] = seal.positions.map(

@@ -148,21 +148,40 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
     // Quotes price measured gas where this checkout has measurements; never saved with the
     // operator's settings.
     config.load_measured_gas()?;
+    let production = options
+        .worker
+        .as_ref()
+        .is_some_and(|worker| matches!(worker.chain, 1 | 8453));
     let supervisor = if let Some(worker) = &options.worker {
         let run = Run::selected(&env::current_dir()?)?;
-        ensure!(run.deployment["chainId"] == worker.chain && config.chain_id == worker.chain,
-            StartupFailure("Worker, deployment and configuration must name the same network."));
+        ensure!(
+            run.deployment["chainId"] == worker.chain && config.chain_id == worker.chain,
+            StartupFailure("Worker, deployment and configuration must name the same network.")
+        );
+        checked(selected_config(config.clone(), &run.deployment, &run.pins))?;
         run.require_rehearsal_rpc(Rpc::new()?.url())?;
         check_identity(&private_env(env_file)?, &config).context(StartupFailure(
-            "The worker keys do not match this network's configuration."
+            "The worker keys do not match this network's configuration.",
         ))?;
-        if matches!(worker.chain, 1 | 8453) && config.treasury.is_none() {
-            config.treasury = Some(crate::domain::treasury::Policy::gas_wallet(&config)?);
+        if production {
+            production_worker(
+                &mut config,
+                seal_pool(&run.deployment)?,
+                env::var("SEAL_SOLVER_PRIVATE_RPC_URL")
+                    .ok()
+                    .filter(|url| !url.is_empty()),
+                env::var(super::solver::KEY).is_ok_and(|key| !key.is_empty()),
+                run.rehearsal(),
+            )?;
         }
         config.validate()?;
-        let Some(control) = worker.ready(&config).await? else { return Ok(()); };
+        let Some(control) = worker.ready(&config).await? else {
+            return Ok(());
+        };
         Some(control)
-    } else { None };
+    } else {
+        None
+    };
     // Each pricing and limit setting, and whether it is this release's default or the operator's.
     super::diagnostics::settings(&config)?;
     let backup_max_bytes = super::backup::max_bytes()?;
@@ -211,7 +230,9 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
     if matches!(config.chain_id, 1 | 8453) {
         let run = Run::selected(&env::current_dir()?)?;
         run.require_rehearsal_rpc(rpc.url())?;
-        if config.chain_id == 1 && let Ok(endpoint) = env::var("SEAL_SOLVER_PRIVATE_RPC_URL")
+        if !production
+            && config.chain_id == 1
+            && let Ok(endpoint) = env::var("SEAL_SOLVER_PRIVATE_RPC_URL")
             && !endpoint.is_empty()
         {
             ensure!(
@@ -478,7 +499,12 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
     // The maker this relayer hosts, when SEAL_MAKER_CONFIG names its configuration: it answers
     // on `/relay/rfq/*` and settles through the executor. A maker that cannot start leaves the
     // relayer running, and the RFQ routes answer that none is hosted.
-    let maker = match env::var_os("SEAL_MAKER_CONFIG") {
+    let maker_config = if production {
+        None
+    } else {
+        env::var_os("SEAL_MAKER_CONFIG")
+    };
+    let maker = match maker_config {
         Some(path) => {
             match super::maker::host(Path::new(&path), &api.config, &api.rpc, api.direct.clone()) {
                 Ok(desk) => {
@@ -594,8 +620,93 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Apply the opt-in profile only in memory, so the endpoint stays in the
-/// private environment and removing the opt-in disables the filler on restart.
+/// The shared operator runs a public intent solver, never an RFQ desk, on both production
+/// chains. Apply this policy before the three-worker barrier, without persisting any endpoint.
+fn production_worker(
+    config: &mut Config,
+    seal: &Value,
+    private: Option<String>,
+    has_key: bool,
+    rehearsal: bool,
+) -> Result<()> {
+    use crate::domain::treasury;
+    ensure!(
+        matches!(config.chain_id, 1 | 8453),
+        "Expected Ethereum or Base"
+    );
+    config.rfq = None;
+    if config.treasury.is_none() {
+        config.treasury = Some(treasury::Policy::gas_wallet(config)?);
+    }
+    let active = config.mode == "profitable" && !config.pause_signing;
+    ensure!(
+        !active || has_key,
+        StartupFailure(
+            "Set a separate SEAL_SOLVER_PRIVATE_KEY for each signing production worker."
+        )
+    );
+    if !active && !has_key && private.is_none() && config.solver.is_none() {
+        return Ok(());
+    }
+    ensure!(
+        !rehearsal || private.is_none(),
+        StartupFailure("Use local solver settings for a rehearsal.")
+    );
+    let adapter = serde_json::from_value::<Address>(seal["intentAdapter"].clone()).context(
+        StartupFailure("The production run must pin an intent adapter."),
+    )?;
+    let contract = serde_json::from_value::<Address>(seal["routeSolver"].clone()).context(
+        StartupFailure("The production run must pin a route solver."),
+    )?;
+    ensure!(
+        config.intent_adapter == Some(adapter)
+            && config.code_hashes.contains_key(&adapter)
+            && config.code_hashes.contains_key(&contract),
+        StartupFailure("The production run must pin the intent adapter and route solver.")
+    );
+    let margin = config.service_markup_bps.max(500);
+    if let Some(settings) = &mut config.solver {
+        settings.min_gas_margin_bps = settings.min_gas_margin_bps.max(margin);
+        ensure!(
+            settings.contract == contract && settings.mock_market.is_none() && private.is_none(),
+            StartupFailure(
+                "Use the pinned solver without a mock market. Set the private RPC in only one place."
+            )
+        );
+    } else {
+        let mut settings = if config.chain_id == 1 {
+            let endpoint = private.context(StartupFailure(
+                "Set SEAL_SOLVER_PRIVATE_RPC_URL for Ethereum fills.",
+            ))?;
+            super::solver::ethereum_defaults(contract, config.max_fee_per_gas_wei.clone(), endpoint)
+        } else {
+            let venue = treasury::Policy::for_chain(8453);
+            config::Solver {
+                contract,
+                swap_router: venue.router,
+                wrapped_native: Some(venue.weth),
+                pool_fee: 500,
+                poll_seconds: 2,
+                max_fee_per_gas_wei: config.max_fee_per_gas_wei.clone(),
+                quoter: Some(venue.quoter),
+                fee_tiers: vec![100, 500, 3000, 10000],
+                via: vec![venue.weth, treasury::BASE_USDC],
+                mock_market: None,
+                min_notional_usd: 0,
+                min_gas_margin_bps: 500,
+                private_rpc_url: private,
+                public_fallback_blocks: 5,
+            }
+        };
+        // Judge fills on the priced proceeds after all gas costs, including Base data fees.
+        settings.min_notional_usd = 0;
+        settings.min_gas_margin_bps = settings.min_gas_margin_bps.max(margin);
+        config.solver = Some(settings);
+    }
+    Ok(())
+}
+
+/// The single-network opt-in profile stays in memory and never saves a private endpoint.
 fn bind_ethereum_solver(config: &mut Config, seal: &Value, endpoint: String) -> Result<()> {
     ensure!(
         config.chain_id == 1 && config.solver.is_none(),
@@ -667,7 +778,9 @@ fn reserve_key(env_file: &Path, config: &Config) -> Result<Option<String>> {
     ))?;
     direct::log(
         "reserve key created",
-        json!({"reserve": reserve, "action": "Send ETH to this reserve address; the service tops up the executor from it."}),
+        json!({"reserve": reserve, "action": if config.treasury.as_ref().is_some_and(|p| p.gas_wallet.is_some()) {
+            "The executor funds this fee-claim account only when needed."
+        } else { "Send ETH to this reserve address; the service tops up the executor from it." }}),
     );
     Ok(Some(key))
 }
@@ -938,8 +1051,10 @@ impl Run {
             "Cannot read the selected deployment catalog and runtime pins.",
         )?;
         ensure!(
-            matches!((mainnet, deployment["chainId"].as_u64()),
-                (true, Some(1 | 8453)) | (false, Some(11155111))),
+            matches!(
+                (mainnet, deployment["chainId"].as_u64()),
+                (true, Some(1 | 8453)) | (false, Some(11155111))
+            ),
             "Deployment catalog and chain disagree"
         );
         let pins = read(
@@ -1183,7 +1298,10 @@ fn production_feed_defaults(config: &mut Value) -> Result<()> {
         Some(8453) => include_str!("../../../config/relay-oracles.base.json"),
         _ => anyhow::bail!("No production feed policy for this chain"),
     })?;
-    ensure!(policy["chainId"].as_str() == Some(config["chainId"].to_string().as_str()), "Wrong fee policy network");
+    ensure!(
+        policy["chainId"].as_str() == Some(config["chainId"].to_string().as_str()),
+        "Wrong fee policy network"
+    );
     if config["chainId"] == 8453 {
         for field in ["gasPriceOracle", "sequencerUptimeFeed"] {
             config[field] = policy["networkFees"][field].clone();
@@ -1286,9 +1404,10 @@ fn load_selection(root: &Path) -> Result<(Config, Config)> {
 pub(super) fn select_saved(root: &Path, raw: Value) -> Result<(Config, Config)> {
     if raw["chainId"] == 11155111 {
         let run = Run::selected(root)?;
-        ensure!(run.deployment["chainId"] == raw["chainId"], StartupFailure(
-            "Sepolia needs its own deployment directory."
-        ));
+        ensure!(
+            run.deployment["chainId"] == raw["chainId"],
+            StartupFailure("Sepolia needs its own deployment directory.")
+        );
         let old: Option<Address> = serde_json::from_value(raw["pool"].clone()).ok();
         if old != Some(run.pool()?) {
             let selected = run.moved(&raw).context(StartupFailure(
@@ -1967,7 +2086,10 @@ fn initialize_at(root: &Path, env_file: &Path, resume: bool) -> Result<()> {
                 .unwrap_or_else(|_| deployment["relayerUrl"].as_str().unwrap_or("").into()),
         ),
     ]));
-    if matches!(deployment["chainId"].as_u64(), Some(1 | 8453)) || env::var_os("SEAL_TESTNET_RUN").is_some() || env::var_os("SEAL_DEPLOYMENT_RUN").is_some() {
+    if matches!(deployment["chainId"].as_u64(), Some(1 | 8453))
+        || env::var_os("SEAL_TESTNET_RUN").is_some()
+        || env::var_os("SEAL_DEPLOYMENT_RUN").is_some()
+    {
         keys.insert(
             "SEAL_DEPLOYMENT_RUN".into(),
             Run::directory(root)
@@ -2073,22 +2195,22 @@ pub(super) fn staged(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
 }
 
 fn check_identity(keys: &BTreeMap<String, String>, config: &Config) -> Result<()> {
-        let key = |name: &str| keys.get(name).context("Required private key missing");
-        for name in ["SEAL_QUOTE_KEY", "SEAL_ADMISSION_KEY", "SEAL_JOURNAL_KEY"] {
-            crypto::fixed::<32>(key(name)?)?;
-        }
-        let executor = key("SEAL_EXECUTOR_PRIVATE_KEY")?.parse::<Secp256k1Signer>()?;
-        ensure!(
-            executor.address() == config.executor,
-            "Executor key mismatch"
-        );
-        ensure!(
-            seed_publics(keys)? == [config.submission_key.clone()],
-            "Encryption key mismatch"
-        );
-        crate::domain::stark::FeeKey::parse(key("SEAL_FEE_SPEND_KEY")?)
-            .context("Invalid fee spending key")?;
-        Ok(())
+    let key = |name: &str| keys.get(name).context("Required private key missing");
+    for name in ["SEAL_QUOTE_KEY", "SEAL_ADMISSION_KEY", "SEAL_JOURNAL_KEY"] {
+        crypto::fixed::<32>(key(name)?)?;
+    }
+    let executor = key("SEAL_EXECUTOR_PRIVATE_KEY")?.parse::<Secp256k1Signer>()?;
+    ensure!(
+        executor.address() == config.executor,
+        "Executor key mismatch"
+    );
+    ensure!(
+        seed_publics(keys)? == [config.submission_key.clone()],
+        "Encryption key mismatch"
+    );
+    crate::domain::stark::FeeKey::parse(key("SEAL_FEE_SPEND_KEY")?)
+        .context("Invalid fee spending key")?;
+    Ok(())
 }
 
 fn setup_step<T>(result: Result<T>, message: &str) -> Result<T> {
@@ -2260,6 +2382,71 @@ mod tests {
     use super::{requested_subsidy, *};
     use alloy::primitives::{Address, B256};
     use std::{env, ffi::OsStr};
+
+    #[test]
+    fn main_workers_disable_rfq_and_use_pinned_profitable_intent_routes() -> Result<()> {
+        use crate::domain::treasury;
+        for chain in [1, 8453] {
+            let adapter = Address::repeat_byte(1);
+            let contract = Address::repeat_byte(2);
+            let seal = json!({"intentAdapter":adapter,"routeSolver":contract});
+            let endpoint = (chain == 1).then(|| "https://private.example".to_owned());
+            let mut cfg = support::config();
+            cfg.chain_id = chain;
+            cfg.mode = "profitable".into();
+            cfg.pause_signing = false;
+            cfg.solver = None;
+            cfg.treasury = None;
+            cfg.rfq = Some(serde_json::from_value(
+                json!({"adapter":Address::repeat_byte(3)}),
+            )?);
+            cfg.intent_adapter = Some(adapter);
+            cfg.code_hashes.insert(adapter, "a".into());
+            cfg.service_markup_bps = 1_000;
+            // Missing or inconsistent inputs fail at the barrier before a database is opened.
+            assert!(
+                production_worker(&mut cfg.clone(), &seal, endpoint.clone(), false, false).is_err()
+            );
+            assert!(
+                production_worker(&mut cfg.clone(), &seal, endpoint.clone(), true, false).is_err()
+            );
+            cfg.code_hashes.insert(contract, "b".into());
+            if chain == 1 {
+                assert!(production_worker(&mut cfg.clone(), &seal, None, true, false).is_err());
+                assert!(
+                    production_worker(&mut cfg.clone(), &seal, endpoint.clone(), true, true)
+                        .is_err()
+                );
+            }
+            let mut sim = cfg.clone();
+            sim.mode = "simulate".into();
+            production_worker(&mut sim, &seal, None, false, false)?;
+            assert!(sim.rfq.is_none() && sim.solver.is_none());
+            production_worker(&mut cfg, &seal, endpoint.clone(), true, false)?;
+            assert!(cfg.rfq.is_none());
+            let solver = cfg.solver.as_ref().unwrap();
+            let venue = treasury::Policy::for_chain(chain);
+            assert_eq!(solver.contract, contract);
+            assert_eq!(solver.private_rpc_url, endpoint);
+            assert_eq!(solver.wrapped_native, Some(venue.weth));
+            assert_eq!(solver.quoter, Some(venue.quoter));
+            assert_eq!(solver.swap_router, venue.router);
+            assert_eq!(solver.fee_tiers, [100, 500, 3_000, 10_000]);
+            assert_eq!(solver.min_notional_usd, 0);
+            assert_eq!(solver.min_gas_margin_bps, 1_000);
+            assert!(cfg.treasury.as_ref().unwrap().gas_wallet.is_some());
+            if chain == 8453 {
+                assert!(solver.via.contains(&treasury::BASE_USDC));
+                assert!(!solver.via.contains(&treasury::ETHEREUM_USDC));
+            }
+            for (saved, expected) in [(0, 1_000), (2_000, 2_000)] {
+                cfg.solver.as_mut().unwrap().min_gas_margin_bps = saved;
+                production_worker(&mut cfg, &seal, None, true, false)?;
+                assert_eq!(cfg.solver.as_ref().unwrap().min_gas_margin_bps, expected);
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn default_ethereum_solver_requires_both_pins_and_preserves_explicit_settings() {

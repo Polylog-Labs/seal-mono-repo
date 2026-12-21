@@ -17,9 +17,14 @@ static PRIORITY: OnceLock<Priority> = OnceLock::new();
 
 pub(super) fn join(path: PathBuf, chain: u64) -> anyhow::Result<()> {
     anyhow::ensure!(matches!(chain, 1 | 8453 | 11155111), "Unknown worker chain");
-    let priority = Priority { path, production: chain != 11155111 };
+    let priority = Priority {
+        path,
+        production: chain != 11155111,
+    };
     priority.file()?;
-    PRIORITY.set(priority).map_err(|_| anyhow::anyhow!("Worker priority already set"))
+    PRIORITY
+        .set(priority)
+        .map_err(|_| anyhow::anyhow!("Worker priority already set"))
 }
 
 impl Priority {
@@ -59,7 +64,10 @@ mod tests {
     #[test]
     fn either_chain_delays_testnet_until_the_last_request_finishes() {
         let file = tempfile::NamedTempFile::new().unwrap();
-        let worker = |production| Priority { path: file.path().to_path_buf(), production };
+        let worker = |production| Priority {
+            path: file.path().to_path_buf(),
+            production,
+        };
         let (ethereum, base, sepolia) = (worker(true), worker(true), worker(false));
         assert!(!sepolia.waiting());
         assert!(sepolia.enter().unwrap().is_none());

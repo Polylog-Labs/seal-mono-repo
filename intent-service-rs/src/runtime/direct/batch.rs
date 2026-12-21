@@ -79,10 +79,17 @@ impl Engine {
                 }
                 Ok(BatchSent::Idle)
             }
-            BatchCommand::Settled { fee_notes, memos } => {
-                if !fee_notes.is_empty() {
+            BatchCommand::Settled {
+                fee_notes,
+                token_fees,
+                memos,
+            } => {
+                if !fee_notes.is_empty() || !token_fees.is_empty() {
                     let mut next = self.journal.data.clone();
                     next.fee_notes.extend(fee_notes);
+                    for (id, credit) in token_fees {
+                        next.credit(Some(id), credit);
+                    }
                     self.journal
                         .commit(next)
                         .context(AdmissionError::StorageUnavailable)?;

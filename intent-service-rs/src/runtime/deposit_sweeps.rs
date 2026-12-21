@@ -326,6 +326,13 @@ impl Watcher {
                 row.transaction_hash = None;
             }
             Step::Swept => {
+                if let (Some(hash), Some(fee), Ok(token)) =
+                    (row.transaction_hash, row.fee, row.terms.token(&self.config))
+                    && let Some(credit) =
+                        crate::storage::journal::earnings::Credit::new(&self.config, token, fee)
+                {
+                    self.direct.credit(hash, credit).await?;
+                }
                 row.state = State::Swept;
                 row.by_relayer = Some(true);
                 row.sweeps += 1;

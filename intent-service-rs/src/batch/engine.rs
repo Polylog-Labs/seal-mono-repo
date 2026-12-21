@@ -199,15 +199,25 @@ impl<H: Host> Engine<H> {
         let ids: Vec<String> = slots.iter().map(|(slot, _)| slot.id.clone()).collect();
         let payloads = self.store.payloads(&ids).await?;
         let mut fee_notes = Vec::new();
+        let mut token_fees = Vec::new();
         let mut memos = Vec::new();
         for ((slot, _), (_, memo)) in slots.iter().zip(&payloads) {
             if let Some(note) = &slot.fee_note {
                 fee_notes.push(note.clone());
+            } else if let Some(credit) = crate::storage::journal::earnings::Credit::from_quote(
+                self.host.config(),
+                &slot.quote,
+            ) {
+                token_fees.push((alloy::primitives::keccak256(slot.id.as_bytes()), credit));
             }
             memos.push((slot.id.clone(), format!("0x{}", hex::encode(memo))));
         }
         self.host
-            .transaction(BatchCommand::Settled { fee_notes, memos })
+            .transaction(BatchCommand::Settled {
+                fee_notes,
+                token_fees,
+                memos,
+            })
             .await?;
         for (slot, hash) in slots.iter_mut() {
             slot.transaction_hash = Some(*hash);
@@ -639,7 +649,9 @@ impl<H: Host> Engine<H> {
                             .await;
                     }
                     if batch.calls.is_empty() {
-                        if crate::runtime::priority::waiting() { return Ok(()); }
+                        if crate::runtime::priority::waiting() {
+                            return Ok(());
+                        }
                         let _lease = crate::runtime::priority::enter()?;
                         let started = self.host.now();
                         self.aggregating_since.store(started, Ordering::Relaxed);

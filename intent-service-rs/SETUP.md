@@ -39,6 +39,68 @@ renewal settings.
    Browser. [Verify the files and pool](../docs/operations/MIRRORS.md#run-both-mirrors-on-a-relayer-vps).
    Report only the public CID, onion URL and results. Never share secrets or client data.
 
+## Run Ethereum, Base and Sepolia together
+
+Use one foreground supervisor only after you have a finalized deployment directory for each
+production chain. The single-network launcher stays in effect until you select a directory.
+With no deployment on either mainnet, keep the existing Sepolia installation as it is.
+
+1. Use a private directory such as `/var/lib/seal/networks` with mode `0700`. Put
+   `ethereum.env`, `base.env` and `sepolia.env` in it. Use regular files with mode
+   `0600`, owned by the same non-root account. Keep a single writer for each identity.
+   To reuse an existing Sepolia service, stop the old writer at cutover and move its
+   environment intact, retaining the existing absolute paths, database, journal and keys.
+   Back up the private state first. Never reinitialize that identity.
+2. For each **new** production identity, work as the service account in a writable checkout.
+   Set `SEAL_DEPLOYMENT_RUN` to its verified directory containing `mainnet-config.json`
+   and `relayer-pins.json`, and set its `SEAL_RPC_URL`, `SEAL_BIND` and
+   `SEAL_RELAYER_ORIGIN`. Use absolute paths accessible to the worker account.
+   Run the following once for Ethereum, then repeat with Base's settings and
+   `name=base`. The new configuration starts in `simulate` mode.
+
+   ```sh
+   dir=/var/lib/seal/networks
+   name=ethereum
+   service=./intent-service-rs/target/release/seal-intent-service
+   "$service" --env "$dir/$name.env" init
+   "$service" --env "$dir/$name.env" postgres
+   ```
+
+   Each worker needs its own database, journal directory, configuration and loopback port.
+   Use a separate database per network even on a shared PostgreSQL server. To supply
+   your own, configure `SEAL_DATABASE_URL` before initialization. Keep any transfer
+   database separate across networks too. Route each HTTPS origin to its worker, for
+   example Ethereum on `127.0.0.1:8787`, Base on `127.0.0.1:8788` and Sepolia on
+   `127.0.0.1:8789`. The supervisor does not install proxy routes or prepare site mirrors.
+3. Before enabling `profitable` mode in a production configuration, put a separate
+   `SEAL_SOLVER_PRIVATE_KEY` in its environment. Set `SEAL_SOLVER_PRIVATE_RPC_URL` for
+   Ethereum. It is optional on Base. Keep the executor, solver and fee-claim reserve
+   accounts distinct and keep all production signers separate from Sepolia. Back up
+   the reserve key with the other keys. The workers fill public zkIntents only when
+   proceeds cover gas and the configured margin, and disable RFQ quoting and making
+   on both mainnets. See [gas funding](../docs/operations/SIMPLE_RELAYER.md#self-funding-on-mainnet).
+4. Check the files from the repository root before changing your launcher.
+
+   ```sh
+   make check-all INTENT_NETWORKS_DIR=/var/lib/seal/networks
+   ```
+
+   This checks the three local configurations and shared resources without opening
+   journals, starting database servers, binding HTTP ports or sending transactions.
+   It cannot check RPC availability, live deployments, funding or database access.
+   Recheck after changing the signing policy.
+5. When ready to start, save `INTENT_NETWORKS_DIR := /var/lib/seal/networks` in the
+   ignored `intent-service-rs/.runtime.mk`. Your normal `make run` now uses
+   `run-all`. Check each worker's `/relay/health` and `/relay/info`, chain,
+   executor, pool and solver status through its own origin. Remove the directory
+   setting to select the single-network launcher again, with the correct environment.
+
+Ethereum and Base run concurrently. Sepolia defers new execution while either
+production worker has work, then resumes. Signed transactions and recovery work
+can finish. The dispenser and any test gas sponsorship stay on Sepolia. Once the
+local checks pass, a worker that exits is rechecked and retried independently.
+Stop the supervisor once and let every worker drain before restarting.
+
 ## Optional Sepolia payment dispenser
 
 On a supported Sepolia deployment, **`make run`** starts the public
@@ -171,13 +233,11 @@ Obtain these inputs before dependent steps:
 | Origins    | Intended HTTPS intent service origin and exact allowed frontend origin                      |
 | Activation | Approved signing policy and transaction/daily limits                                        |
 
-Current `init` accepts only the selected mock Sepolia deployment
-(chain 11155111). Ethereum/Base signing needs separately reviewed deployment,
-price-feed, and policy configuration; do not adapt these initialization commands
-by changing a chain ID.
+The following single-network examples use Sepolia. Ethereum and Base need
+their own verified deployment, prices and signing policy. Follow
+[the three-network setup](#run-ethereum-base-and-sepolia-together) for a shared host.
 
-An Ethereum mainnet configuration may add a `treasury` section so the service
-funds itself; see
+An Ethereum or Base configuration may specify its own `treasury` policy. See
 [Self-funding on mainnet](../docs/operations/SIMPLE_RELAYER.md#self-funding-on-mainnet).
 Its reserve key, `SEAL_RESERVE_PRIVATE_KEY`, is written by `keys` and created by
 `make run` when missing; back it up with the other keys. It must differ from the

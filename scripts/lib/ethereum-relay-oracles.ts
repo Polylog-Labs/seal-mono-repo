@@ -12,7 +12,10 @@ export function baseRelayOracles() {
 }
 
 /** Fee assets are identified by underlying address. A fork may age its frozen rounds. */
-function relayOracles(policy: typeof ethereum | typeof base, forkMaxAgeSeconds?: number) {
+function relayOracles(
+  policy: typeof ethereum | typeof base,
+  forkMaxAgeSeconds?: number,
+) {
   const feed = ({ address, decimals, maxAgeSeconds }: Feed) => ({
     address,
     decimals,

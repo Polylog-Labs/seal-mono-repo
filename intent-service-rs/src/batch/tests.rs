@@ -1331,7 +1331,9 @@ impl Host for Fake {
                 }
                 BatchSent::Idle
             }
-            BatchCommand::Settled { fee_notes, memos } => {
+            BatchCommand::Settled {
+                fee_notes, memos, ..
+            } => {
                 if chain.record_fails {
                     chain.record_fails = false;
                     anyhow::bail!("journal unavailable");

@@ -1621,25 +1621,58 @@ runs low.
 
 ## Self-funding on mainnet
 
-Fee notes are the hash-based pool's, claimed with `seal fees claim`; the treasury has not yet been
-run against a hash-based mainnet deployment.
+### Automatic gas funding with three workers
 
-On Ethereum mainnet a `treasury` section makes the relayer pay for itself. The
+The [three-network launcher](../../intent-service-rs/SETUP.md#run-ethereum-base-and-sepolia-together)
+applies the following policy in memory on Ethereum and Base when the operator has
+omitted `treasury`. Leave it absent to use the defaults below. An explicit
+`treasury` section, even `{}`, selects the separate inventory policy described next.
+
+| Network | Executor floor → target | Solver floor → target | Fee-claim gas limit | Minimum swap | Minimum fee claim |
+| --- | --- | --- | --- | --- | --- |
+| Ethereum | $30 → $50 | $5 → $12 | $12 | $3 | $8 |
+| Base | $8 → $15 | $1 → $3 | $3 | $1 |
+
+Fund the executors with ETH first. They need gas to relay, approve and swap.
+At the current oracle price, the combined targets and claim allowances total $95.
+These are refill targets. ETH price changes, incoming transfers and earned balances
+can take the wallets above that amount. The service does not sell excess ETH.
+
+Every minute the treasury checks its gas balance. When the executor falls below its
+floor, or cannot refill a low solver while preserving that floor, the treasury tries
+to claim eligible fee notes and convert earned tokens up to the executor target.
+It prefers WETH, then USDC. The solver receives ETH from the executor once the
+executor can cover its own floor. Small or uneconomic amounts wait for a later pass.
+
+The executor journal credits confirmed public fees and payments from fee-note
+withdrawals. Token balances unrelated to those credits and the solver's trading
+inventory remain untouched. Each chain uses its own Uniswap V3 router, quoter,
+WETH and token paths. The treasury checks prices, gas, slippage and its daily budget
+before approving the exact inputs. It unwraps the proceeds to ETH in the swap.
+A pending swap reserves its inputs across restarts. Only a confirmed revert restores
+the credit. Keep the recovery journal with its original keys and deployment.
+
+### Operator-selected inventory policy
+
+The fee-note claim uses `seal fees claim`. Production settlement still needs to be
+verified on the selected live deployment.
+
+On Ethereum and Base a `treasury` section gives the operator control of gas funding. The
 operator funds one hot **reserve key** with ETH. The executor keeps the fees it
 earns, in tokens, while it holds enough ETH. When it runs low, the service turns
 them into ETH on Uniswap V3 in one transaction: token fees, what the solver's
 fills left the filler, and private fee notes. If that is not enough, the reserve
-tops it up. The service also keeps the solver's filler funded. The section is
-refused on Sepolia, which keeps its own funding, and on Base; it is accepted on
-chain 1 and on local mainnet forks (31337, 31338). The service must also have the
-ETH/USD feed in `nativeUsd`, and it sends nothing in `simulate` mode or with
-`pauseSigning`.
+tops it up. The service also keeps the solver's filler funded. Sepolia keeps
+its own funding and rejects this section. Ethereum and Base each use their own
+router and feed defaults. The local Ethereum forks (31337, 31338) use Ethereum's
+defaults. The service needs the ETH/USD feed in `nativeUsd` and sends nothing
+in `simulate` mode or with `pauseSigning`.
 
 ```json
 "treasury": {}
 ```
 
-enables every default below. Add `"cold": "0x…"`, the operator's cold wallet,
+enables each chain's defaults. The following examples use Ethereum. Add `"cold": "0x…"`, the operator's cold wallet,
 to send earnings there instead of letting them pile up in the executor (see
 [key separation](#key-separation)). A full section, with the defaults (`poolFromBlock` has none: set it to the pool's deployment block):
 

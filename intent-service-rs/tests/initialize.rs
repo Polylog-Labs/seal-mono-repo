@@ -640,3 +640,171 @@ fn fresh_ethereum_uses_the_selected_wallet_pins_and_preserves_its_chain() {
     assert_eq!(saved["SEAL_DEPLOYMENT_RUN"], directory.to_str().unwrap());
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn three_network_preflight_is_local_and_rejects_shared_resources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let service = || {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_seal-intent-service"));
+        cmd.env_clear().current_dir(&root).env("HOME", &root);
+        cmd
+    };
+    let networks = [
+        ("ethereum", 1, "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"),
+        ("base", 8453, "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"),
+        ("sepolia", 11155111, USDC),
+    ];
+    let mut files = Vec::new();
+    for (i, (name, chain, token)) in networks.into_iter().enumerate() {
+        let dir = root.join(name);
+        let pool = "0x0000000000000000000000000000000000000100";
+        let (mut catalog, mut pins) =
+            seal_run(&dir, pool, vec![position(token, "USDC", 6, "idle")]);
+        if chain != 11155111 {
+            catalog["pool"] = json!(pool);
+            catalog["chainId"] = json!(chain);
+            catalog["sealPool"]["chainId"] = json!(chain);
+            pins["chainId"] = json!(chain);
+            for (field, id) in [("intentAdapter", 1), ("routeSolver", 2), ("rfqAdapter", 3)] {
+                let address = format!("0x{id:040x}");
+                catalog["sealPool"][field] = json!(address);
+                pins["codeHashes"][address] = json!(format!("0x{}", "ab".repeat(32)));
+            }
+            catalog["codeHashes"] = pins["codeHashes"].clone();
+            catalog["sealPool"]["codeHashes"] = pins["codeHashes"].clone();
+            fs::remove_file(dir.join("testnet-config.json")).unwrap();
+            fs::write(dir.join("mainnet-config.json"), catalog.to_string()).unwrap();
+            fs::write(dir.join("relayer-pins.json"), pins.to_string()).unwrap();
+        }
+        let path = root.join(format!("{name}.env"));
+        let output = service()
+            .arg("--env")
+            .arg(&path)
+            .arg("init")
+            .env("SEAL_DEPLOYMENT_RUN", &dir)
+            .env("SEAL_BIND", format!("127.0.0.1:{}", 8790 + i))
+            .env("SEAL_RELAYER_ORIGIN", format!("https://{name}.example.com"))
+            .env(
+                "SEAL_DATABASE_URL",
+                format!("postgresql://u:TEST_ONLY@127.0.0.1:5432/{name}?sslmode=verify-full"),
+            )
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{name}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let vars: BTreeMap<_, _> = dotenvy::from_path_iter(&path)
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let config: Value =
+            serde_json::from_slice(&fs::read(&vars["SEAL_RELAYER_CONFIG"]).unwrap()).unwrap();
+        assert_eq!(config["chainId"], chain);
+        assert_eq!(config["mode"], "simulate");
+        assert!(config["treasury"].is_null());
+        if name == "base" {
+            assert_eq!(config["assets"][token]["usd"][0]["decimals"], 8);
+            assert_eq!(config["nativeUsd"][0]["maxAgeSeconds"], 1320);
+            assert_eq!(
+                config["gasPriceOracle"]
+                    .as_str()
+                    .unwrap()
+                    .to_ascii_lowercase(),
+                "0x420000000000000000000000000000000000000f"
+            );
+            assert!(config["sequencerUptimeFeed"].is_string());
+        }
+        files.push((path, vars));
+    }
+    let check = || {
+        // None of the caller's own settings may become worker settings.
+        let output = service()
+            .arg("check-all")
+            .arg(&root)
+            .arg("--testnet")
+            .env("SEAL_SUBSIDIZE_TESTNET_GAS", "1")
+            .env("SEAL_DEPLOYMENT_RUN", root.join("wrong-deployment"))
+            .env("SEAL_BIND", "0.0.0.0:1")
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!text.contains("TEST_ONLY"));
+        for (_, vars) in &files {
+            assert!(!text.contains(&vars["SEAL_EXECUTOR_PRIVATE_KEY"]));
+            assert!(!Path::new(&vars["SEAL_JOURNAL_PATH"]).exists());
+        }
+        (output.status.success(), text)
+    };
+    let (ok, text) = check();
+    assert!(ok && text.contains("No networks started"), "{text}");
+    // Switching the two production fixtures to signing mode must require their own
+    // solver keys and Ethereum private relay before the supervisor releases any worker.
+    for (index, (path, vars)) in files[..2].iter().enumerate() {
+        let file = &vars["SEAL_RELAYER_CONFIG"];
+        let mut config: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        config["mode"] = json!("profitable");
+        fs::write(file, config.to_string()).unwrap();
+        assert!(!check().0, "missing solver key");
+        let key = alloy::signers::local::Secp256k1Signer::random();
+        let mut private = fs::read_to_string(path).unwrap();
+        private.push_str(&format!(
+            "\nSEAL_SOLVER_PRIVATE_KEY=0x{}\n",
+            hex::encode(key.to_bytes())
+        ));
+        fs::write(path, &private).unwrap();
+        if index == 0 {
+            assert!(!check().0, "missing Ethereum private RPC");
+            private.push_str("SEAL_SOLVER_PRIVATE_RPC_URL=https://private.example.com\n");
+            fs::write(path, &private).unwrap();
+        }
+        let (ok, text) = check();
+        assert!(ok, "{text}");
+        assert!(!text.contains(&hex::encode(key.to_bytes())));
+        assert_eq!(fs::read_to_string(path).unwrap(), private);
+        assert_eq!(fs::read_to_string(file).unwrap(), config.to_string());
+    }
+    let path = &files[1].0;
+    let original = fs::read_to_string(path).unwrap();
+    for (name, value) in [
+        ("SEAL_BIND", "127.0.0.1:8790"),
+        ("SEAL_RELAYER_ORIGIN", "https://ethereum.example.com"),
+        ("SEAL_RELAYER_ORIGIN", "https://TEST_ONLY@base.example.com"),
+        ("SEAL_RESERVE_PRIVATE_KEY", "invalid"),
+        (
+            "SEAL_RESERVE_PRIVATE_KEY",
+            &files[1].1["SEAL_EXECUTOR_PRIVATE_KEY"],
+        ),
+        (
+            "SEAL_SOLVER_PRIVATE_KEY",
+            &files[2].1["SEAL_EXECUTOR_PRIVATE_KEY"],
+        ),
+        (
+            "SEAL_DATABASE_URL",
+            "postgresql://owner:TEST_ONLY@localhost/ethereum?sslmode=require",
+        ),
+        ("SEAL_JOURNAL_PATH", &files[0].1["SEAL_JOURNAL_PATH"]),
+        ("SEAL_DEPLOYMENT_RUN", &files[0].1["SEAL_DEPLOYMENT_RUN"]),
+        (
+            "SEAL_EXECUTOR_PRIVATE_KEY",
+            &files[0].1["SEAL_EXECUTOR_PRIVATE_KEY"],
+        ),
+    ] {
+        let new = original
+            .lines()
+            .filter(|s| !s.starts_with(&format!("{name}=")))
+            .collect::<Vec<_>>()
+            .join("\n");
+        fs::write(path, format!("{new}\n{name}={value}\n")).unwrap();
+        assert!(!check().0, "accepted invalid {name}");
+    }
+    fs::write(path, original).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(!check().0, "accepted world-readable environment");
+}

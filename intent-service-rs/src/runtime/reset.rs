@@ -599,6 +599,8 @@ impl Instance {
             let mut next = journal.data.clone();
             next.records.clear();
             next.fee_notes.clear();
+            next.earnings = None;
+            next.credited.clear();
             journal.commit(next)?;
         }
         reached("journal")?;

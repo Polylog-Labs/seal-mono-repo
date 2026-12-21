@@ -1,0 +1,55 @@
+#!/bin/sh
+# Run the supervisor as the account that owns all three environments. Root only installs
+# checkout artifacts. Each worker loads its own deployment and private state as that account.
+set -eu
+case "$1" in check-all|run-all) ;; *) exit 2 ;; esac
+action=$1
+directory=$2
+shift 2
+case "$directory" in /*) ;; *) directory="$PWD/$directory" ;; esac
+case "${DISPENSER:-1}" in
+    1) set -- --testnet-if-supported "$@" ;;
+    0) ;;
+    *) echo "DISPENSER must be 0 or 1." >&2; exit 1 ;;
+esac
+
+owner=
+for name in ethereum base sepolia; do
+    file="$directory/$name.env"
+    if [ ! -f "$file" ] || [ -L "$file" ]; then
+        echo "Expected a regular $name.env in INTENT_NETWORKS_DIR." >&2
+        exit 1
+    fi
+    uid=$(stat -c %u "$file" 2>/dev/null || stat -f %u "$file")
+    if [ "$uid" = 0 ] || [ "$uid" != "${owner:-$uid}" ]; then
+        echo "Use one non-root owner for ethereum.env, base.env and sepolia.env." >&2
+        exit 1
+    fi
+    owner=$uid
+done
+binary=intent-service-rs/target/release/seal-intent-service
+SEAL_COMMIT=$(git rev-parse --verify HEAD 2>/dev/null || true)
+export SEAL_COMMIT
+if [ "$(id -u)" != 0 ]; then
+    test "$(id -u)" = "$owner" || { echo "Run as the environment files' owner." >&2; exit 1; }
+    exec "$binary" "$action" "$directory" "$@"
+fi
+
+# A checkout in /root is inaccessible to the worker account. Stage only fixed paths
+# from this checkout. Never read a private file or install a user-supplied path as root.
+user=$(id -nu "$owner")
+home=$(getent passwd "$owner" | cut -d: -f6)
+test -n "$home"
+copy=/usr/local/lib/seal-intent-service/networks
+install -d -m 0755 "$copy" "$copy/config" "$copy/config/sepolia"
+install -m 0755 "$binary" "$copy/seal-intent-service"
+install -m 0644 config/measured-gas.json "$copy/config/"
+install -m 0644 config/sepolia/testnet-config.json config/sepolia/relayer-pins.json "$copy/config/sepolia/"
+if [ "$action" = run-all ]; then
+    install -m 0755 seal-cli/target/release/seal crates/target/release/seal-stark "$copy/"
+    install -m 0644 seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key "$copy/"
+fi
+cd "$copy"
+exec runuser -u "$user" -- env -i HOME="$home" PATH="$PATH" SEAL_COMMIT="$SEAL_COMMIT" \
+    SEAL_CLI="$copy/seal" SEAL_STARK_BIN="$copy/seal-stark" SEAL_BATCH_ROOT_KEY="$copy/root16.key" \
+    "$copy/seal-intent-service" "$action" "$directory" "$@"

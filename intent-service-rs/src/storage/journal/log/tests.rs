@@ -351,3 +351,81 @@ fn pruning_on_open_is_read_only_and_the_next_save_removes_expired_history() {
     assert!(saved == recovered.data);
     assert!(stale.commit(stale.data.clone()).is_err());
 }
+
+#[test]
+fn earned_fees_replay_once_and_swaps_keep_their_reservations_across_restarts() {
+    use crate::storage::journal::earnings::{Amounts, Credit, Swap};
+    use alloy::primitives::{Address, B256, U256};
+
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("journal.bin");
+    let mut journal = load(&path);
+    let mut data = journal.data.clone();
+    // Simulate upgrading an old journal with neither a credit nor a swap.
+    data.next_nonce = 7;
+    journal.commit(data).unwrap();
+    drop(journal);
+    let mut journal = load(&path);
+    let mut data = journal.data.clone();
+    assert!(data.earnings.is_none() && data.credited.is_empty());
+    let usdc = Address::with_last_byte(1);
+    let weth = Address::with_last_byte(2);
+    let credit = Credit {
+        token: usdc,
+        amount: U256::from(400),
+    };
+    let id = B256::with_last_byte(7);
+    data.credit(Some(id), credit);
+    data.credit(
+        None,
+        Credit {
+            token: weth,
+            amount: U256::from(500),
+        },
+    );
+    journal.commit(data).unwrap();
+    drop(journal);
+    let mut journal = load(&path);
+    let mut data = journal.data.clone();
+    data.credit(Some(id), credit);
+    assert_eq!(data.earnings, journal.data.earnings);
+    let mut swap = Swap {
+        hash: B256::with_last_byte(8),
+        nonce: 7,
+        amounts: Amounts::from([(usdc, U256::from(300)), (weth, U256::from(501))]),
+    };
+    assert!(data.reserve_swap(swap.clone()).is_err());
+    assert_eq!(data.earnings, journal.data.earnings);
+    swap.amounts.insert(weth, U256::from(500));
+    data.reserve_swap(swap.clone()).unwrap();
+    data.next_nonce += 1;
+    journal.commit(data).unwrap();
+    drop(journal);
+    let mut journal = load(&path);
+    let mut data = journal.data.clone();
+    let pending = data.earnings.as_ref().unwrap();
+    assert_eq!(pending.available[&usdc], U256::from(100));
+    assert_eq!(pending.available[&weth], U256::ZERO);
+    assert_eq!(pending.pending.as_ref(), Some(&swap));
+    assert!(data.reserve_swap(swap.clone()).is_err());
+    assert!(data.resolve_swap(id, true).is_err());
+    data.credit(None, credit);
+    data.resolve_swap(swap.hash, true).unwrap();
+    assert!(data.resolve_swap(swap.hash, true).is_err());
+    assert_eq!(
+        data.earnings.as_ref().unwrap().available[&usdc],
+        U256::from(800)
+    );
+    swap.hash = B256::with_last_byte(9);
+    swap.nonce += 1;
+    data.reserve_swap(swap.clone()).unwrap();
+    data.resolve_swap(swap.hash, false).unwrap();
+    journal.commit(data).unwrap();
+    drop(journal);
+    let mut data = load(&path).data.clone();
+    data.credit(Some(id), credit);
+    let final_state = data.earnings.as_ref().unwrap();
+    assert!(final_state.pending.is_none());
+    assert_eq!(final_state.available[&usdc], U256::from(500));
+    assert_eq!(final_state.available[&weth], U256::ZERO);
+}

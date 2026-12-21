@@ -100,6 +100,11 @@ The package and primary executable are named `seal-intent-service`. Use `intent-
 
 ## Run from this directory
 
+To run Ethereum, Base and Sepolia concurrently, follow the
+[three-network setup](SETUP.md#run-ethereum-base-and-sepolia-together).
+Use `make check-all INTENT_NETWORKS_DIR=/absolute/private/directory` for a local
+configuration check. With no directory selected, these commands run one network.
+
 ```sh
 cd intent-service-rs
 make run
@@ -166,6 +171,9 @@ reconciliation record without displaying an unconfirmed rejected hash as a
 pending transaction.
 
 ## Private RFQ
+
+The three-network launcher disables RFQ on Ethereum and Base. The following
+applies to a configured maker on Sepolia or a separate single-network service.
 
 A taker and a maker trade privately through `RfqAdapter`: each proves one transact that pays the
 other a note, both bound to one trade hash (`seal-pool/packages/sdk/src/stark/rfq.ts`;

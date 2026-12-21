@@ -122,6 +122,11 @@ pub async fn evaluate_direct(
         if config.lane_reservations {
             decision["laneKeys"] = json!(prepared.lane_keys);
         }
+        if let Some(credit) =
+            crate::storage::journal::earnings::Credit::from_quote(config, &prepared.quote)
+        {
+            decision["tokenFee"] = json!(credit);
+        }
         decision["feeCommitment"] = json!(prepared.fee_commitment.map(hex::encode));
         decision["feePayload"] = json!(prepared.fee_payload(fee_key));
         if !prepared.memos.is_empty() {
