@@ -6479,7 +6479,7 @@ export function PositionApp({
     labels: batchLabels,
     until: batchUntil,
     settled: (id, status) => void batchSettled(id, status),
-    // Its notes are free again: the balance shows them.
+    // The relayer dropped it, or the chain ended it and freed its notes: the balance shows which.
     ended: () => {
       if (wallet && session) void showBalances(wallet, session).catch(() => {});
     },

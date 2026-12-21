@@ -3696,7 +3696,14 @@ Any account can send each transaction. Each public fee goes to that slot's bound
   under the same certificate if it becomes eligible at or before its expiry.
   For example, an unknown root can be committed while it is still current. See
   `test_skipped_rows_can_settle_under_the_same_certificate` in
-  `seal-pool/packages/contracts/test/seal/SealPoolBatch.t.sol`.
+  `seal-pool/packages/contracts/test/seal/SealPoolBatch.t.sol`. An Aave row
+  skipped while Aave can't pay, and a refund skipped for its young root, can
+  settle the same way (`test_aave_skip_settles_later`,
+  `test_early_refund_skip_settles_later` in `BatchSettlement.t.sol`). An
+  expired or spent row never can. So the wallet keeps the notes of a slot the
+  relayer reports skipped or released until the chain settles it, spends its
+  nullifiers or passes its expiry, and proves it again only over the same
+  nullifiers, so at most one of the two can settle.
 
 **Bounded payouts.** Apply the gas rules for the target chain and fork (§0).
 Where EIP-8037 applies,

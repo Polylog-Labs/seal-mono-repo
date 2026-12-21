@@ -325,9 +325,30 @@ const NOTHING_CHARGED = en(
   "Nothing was charged, and its funds are free again.",
 );
 
-/** The relayer says it ended, but holds a proof that stays valid until its deadline. */
+/**
+ * The relayer says it ended, but holds a proof that stays valid until its deadline. Said of a slot
+ * an earlier build released early, freeing its notes.
+ */
 const couldStillSettle = (until: string) =>
   en`The relayer could still settle it until ${until}. Sending it now can’t pay twice, but starting it again before then could.`;
+
+/**
+ * The relayer says it ended, but the pool can still settle it until its deadline (SPEC §B.4
+ * Retries): its notes stay held until then (#380).
+ */
+const stillHeld = (until: string) => [
+  en`Nothing has been charged. It could still settle until ${until}, so its funds stay held until then.`,
+  en(
+    "Send it now to settle it at once, for the normal fee. It spends the same funds, so it can’t pay twice.",
+  ),
+];
+
+/**
+ * Where a batched action's record stands on this device: `open` while it holds its notes (the
+ * chain hasn't settled it, replaced it or passed its deadline), `released` when an earlier build
+ * freed its notes before its deadline, `ended` once the chain decided it.
+ */
+export type BatchSlotHold = "open" | "released" | "ended";
 
 /** Why the pool skipped a slot in its batch, from the relayer's `reason`. */
 export function skipReasonText(reason?: string) {
@@ -356,8 +377,32 @@ export function releaseReasonText(reason?: string) {
 /** What a batched action's wait shows: its state, what it means, and what can be done. */
 export function batchWaitView(
   wait: BatchWait,
-  { reason, until }: { reason?: string; until: string },
+  {
+    reason,
+    until,
+    hold = "open",
+  }: { reason?: string; until: string; hold?: BatchSlotHold },
 ): BatchWaitView {
+  // The relayer's word that it ended unsettled, said of a slot that can still settle.
+  const unsettled = (why: string): BatchWaitView =>
+    hold === "open"
+      ? {
+          label: en("Not settled yet"),
+          tone: "pending",
+          text: [why, ...stillHeld(until)],
+          sendNow: true,
+          dismiss: false,
+        }
+      : {
+          label: en("Not settled"),
+          tone: "ended",
+          text:
+            hold === "released"
+              ? [why, NOTHING_CHARGED, couldStillSettle(until)]
+              : [why, NOTHING_CHARGED],
+          sendNow: true,
+          dismiss: true,
+        };
   switch (wait) {
     case "waiting":
     case "queued":
@@ -413,37 +458,23 @@ export function batchWaitView(
         dismiss: false,
       };
     case "skipped":
-      return {
-        label: en("Not settled"),
-        tone: "ended",
-        text: [
-          skipReasonText(reason),
-          NOTHING_CHARGED,
-          couldStillSettle(until),
-        ],
-        sendNow: true,
-        dismiss: true,
-      };
+      return unsettled(skipReasonText(reason));
     case "released":
-      return {
-        label: en("Not settled"),
-        tone: "ended",
-        text: [
-          releaseReasonText(reason),
-          NOTHING_CHARGED,
-          couldStillSettle(until),
-        ],
-        sendNow: true,
-        dismiss: true,
-      };
+      return unsettled(releaseReasonText(reason));
     case "expired":
-      return {
-        label: en("Not settled"),
-        tone: "ended",
-        text: [en("No batch formed before its time ran out."), NOTHING_CHARGED],
-        sendNow: true,
-        dismiss: true,
-      };
+      // Past its deadline the pool can't settle it: once the chain says so, nothing holds it.
+      return hold === "open"
+        ? unsettled(en("No batch formed before its time ran out."))
+        : {
+            label: en("Not settled"),
+            tone: "ended",
+            text: [
+              en("No batch formed before its time ran out."),
+              NOTHING_CHARGED,
+            ],
+            sendNow: true,
+            dismiss: true,
+          };
     case "unknown":
       return {
         label: en("Not found"),

@@ -3141,11 +3141,15 @@ export class PositionWallet {
   /**
    * Follows a batch slot in flight (`SpendResult.batch.inFlightId`) until the relayer says it is
    * final, through `relay.followBatch` (`relayClient()`), reporting each state to `onStatus`.
-   * Settled: resolves once its outputs are in the pool. Skipped, released or expired: the slot
-   * will not settle, so its notes are free again (the record still follows the chain, so a slot
-   * that lands after all is recognised). A slot whose notes another action spent (a `sendNow`) is
-   * skipped and never charged. `signal` stops watching with its reason. It cannot cancel a
-   * submitted action, release its notes or undo a broadcast already recorded.
+   * Settled: resolves once its outputs are in the pool. Skipped, released or expired: the relayer's
+   * wait is over, but the slot can still settle until its deadline. The pool checks a skipped row
+   * again each time anyone sends its certified batch again, and settles it once it is eligible
+   * (an Aave payout that can pay again, a refund whose root has aged, a root committed while still
+   * current: SPEC §B.4 Retries), and a relayer that dropped a slot still holds its proof. So its
+   * notes stay held until the chain ends it: its nullifiers spent (`mined`, or `replaced` by a
+   * `sendNow`, which spends the same notes, so only one of the two can settle) or its deadline
+   * passed (`expired`). `signal` stops watching with its reason. It cannot cancel a submitted
+   * action, release its notes or undo a broadcast already recorded.
    * It holds no position-operation lock, so a wallet follows all its slots at once, and acts
    * (`sendNow` included) while it does.
    */
@@ -3181,8 +3185,7 @@ export class PositionWallet {
       throw new Error(`The relayer reports ${status.state} as final`);
     // No position-operation lock: following picks no notes and sends nothing, so several slots
     // are followed at once, beside an action (a `sendNow`). It syncs and updates only its own
-    // record, as `balances()` syncs; releasing a slot's notes early is safe, since any action
-    // over them spends the same nullifiers. It reports no progress: it runs in the background.
+    // record, as `balances()` syncs. It reports no progress: it runs in the background.
     if (status.state === "settled") {
       if (status.transactionHash)
         await this.markInFlight(id, "broadcast", {
@@ -3191,15 +3194,11 @@ export class PositionWallet {
       await this.landed(id, record.commitments, record.deadline, signal);
       return status;
     }
+    // Not settled by the relayer, not ended on chain: the record keeps its notes until the sync
+    // sees it mined, replaced or past its deadline. Freed now, the notes would fund a new payment
+    // over other nullifiers while this slot could still pay (#380).
     await abortable(this.sync(), signal);
     signal?.throwIfAborted();
-    // The state may have been read again meanwhile: release the record it holds now.
-    const open = this.state.inFlight.find((r) => r.id === id);
-    if (open && !isFinalInFlight(open.state) && !open.released) {
-      open.released = true;
-      open.updatedAt = Date.now();
-      await this.save();
-    }
     return status;
   }
 
