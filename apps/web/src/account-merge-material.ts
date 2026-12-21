@@ -111,6 +111,10 @@ export function mergeVaultMaterial(
     ...current,
     sealWallet,
     ...mergeAppFields(current, restored),
+    newerRecords:
+      current.newerRecords || restored.newerRecords
+        ? { ...restored.newerRecords, ...current.newerRecords }
+        : undefined,
     ...mergeAccountOrigin(current, restored),
     // A display estimate as of a block: the newest of the two. Spending never reads it.
     balanceCache: config

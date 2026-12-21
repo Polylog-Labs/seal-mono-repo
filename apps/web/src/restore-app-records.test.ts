@@ -8,9 +8,12 @@ import {
   prepareNewAccount,
   readAccountFile,
   restorePrivateAccount,
+  unlockPrivateAccount,
   type NewAccount,
 } from "./private-account";
-import { KDF_LIMITS } from "./account-file";
+import { KDF_LIMITS, sealAccountFile } from "./account-file";
+import { encodeAccountDocument } from "./account-document";
+import { depositGate } from "./account-root";
 import { initializeAccountStorage } from "./account-storage";
 import { accountLockReleased } from "./storage";
 import { saveWallets } from "./app-wallet";
@@ -224,6 +227,60 @@ it("two devices' relayer copies: the newest one must not hide the other's import
     vault: addresses(c.session),
     nextBackupHasWallet: JSON.stringify(document).includes(wallet),
   }).toEqual({ vault: [wallet], nextBackupHasWallet: true });
+});
+
+it("a copy with a newer version's record restores, and the next copy still carries it", async () => {
+  const { session, phrase } = await create();
+  const good = (await exportAccountFile(session)).text;
+  await importWallet(session);
+  const { document } = await readAccountFile(
+    (await exportAccountFile(session)).text,
+    session.encryptionKey,
+  );
+  const later = { amount: { $bigint: "5" } };
+  Object.assign(document.pools[0].app!, { later });
+  const newer = await sealAccountFile(
+    session.encryptionKey,
+    encodeAccountDocument(document),
+  );
+  await freshDevice();
+  const r = await restorePrivateAccount(config, phrase, password, {
+    files: [good, newer],
+    cost,
+  });
+  expect(r.skipped).toBe(0);
+  expect(addresses(r.session)).toEqual([wallet]);
+  // Saved, opened again and exported.
+  r.session.releaseLock?.();
+  await accountLockReleased(r.session.storageKey);
+  const opened = await unlockPrivateAccount(config, r.session.address, {
+    password,
+  });
+  track(opened.session);
+  const next = await readAccountFile(
+    (await exportAccountFile(opened.session)).text,
+    opened.session.encryptionKey,
+  );
+  expect(next.document.pools[0].app).toMatchObject({ later });
+});
+
+it("only words the person brings count as kept, not a transfer's or the open account's", async () => {
+  const { session, phrase } = await create();
+  const { text } = await exportAccountFile(session);
+  await freshDevice();
+  const moved = await restorePrivateAccount(config, phrase, password, {
+    chosenFile: text,
+    wordsFromDevice: true,
+    cost,
+  });
+  track(moved.session);
+  await mergeRecoveredBackups(config, moved.session, [text], () => {});
+  expect(moved.session.vault.recoveryVerifiedAt).toBeUndefined();
+  expect(depositGate(moved.session.vault)).toMatch("Save your recovery file");
+  await freshDevice();
+  const typed = await restorePrivateAccount(config, phrase, password, { cost });
+  track(typed.session);
+  expect(typed.session.vault.recoveryVerifiedAt).toBeGreaterThan(0);
 });
 
 it("the background retry of a restore keeps it too", async () => {

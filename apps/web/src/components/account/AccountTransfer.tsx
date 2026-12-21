@@ -102,14 +102,14 @@ export function ShareAccountFlow({
           <ShieldCheck size={22} />
         </span>
         <p className="account-lede">
-          {t("Does the other device show these six digits?")}
+          {t("Does the other device show the same 20 digits?")}
         </p>
         <p className="transfer-check" translate="no">
           {offer.check}
         </p>
         <p className="field-note">
           {t(
-            "If they differ, the codes you scanned didn’t come from that screen. Scan again.",
+            "Compare all five groups. If any digit differs, the codes you scanned didn’t come from that screen. Scan again.",
           )}
         </p>
         {error && (
@@ -218,12 +218,14 @@ export function ReceiveAccount({
             </li>
             <li>
               <QrCode size={16} aria-hidden="true" />
-              {t("Let it scan these codes, and check it shows")}{" "}
-              <strong className="transfer-check-inline" translate="no">
-                {receiver.check}
-              </strong>
+              {t(
+                "Let it scan these codes, then check that it shows all five groups of digits below.",
+              )}
             </li>
           </ol>
+          <p className="transfer-check" translate="no">
+            {receiver.check}
+          </p>
           <FramesQr
             frames={offer}
             label={t("This device’s one-time key, as QR codes")}

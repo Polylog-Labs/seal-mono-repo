@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   accountDataKey,
   accountStorageKeys,
+  forgetLostStorage,
   initializeAccountStorage,
   readAccountStorage,
   writeAccountStorage,
@@ -57,8 +58,41 @@ it("never treats a missing account database as a new empty account", async () =>
     getItem: () => JSON.stringify({ format: "seal-account-location" }),
   });
   await expect(readAccountStorage(context)).rejects.toThrow(
-    "do not clear SEAL browser data",
+    "Restore it with your 24 recovery words",
   );
+});
+it("forgets only an account's lost entries, and nothing while the database can't be read", async () => {
+  const local = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    get length() {
+      return local.size;
+    },
+    key: (i: number) => [...local.keys()][i] ?? null,
+    getItem: (key: string) => local.get(key) ?? null,
+    setItem: (key: string, value: string) => void local.set(key, value),
+    removeItem: (key: string) => void local.delete(key),
+  });
+  const id = "0x" + "11".repeat(20);
+  await writeAccountStorage(context, "good account");
+  const marker = local.get(context)!;
+  const lost = `seal:account-access:${id}`;
+  const another = `seal:account-access:0x${"22".repeat(20)}`;
+  local.set(lost, marker);
+  local.set(another, marker);
+  const database = indexedDB;
+  vi.stubGlobal("indexedDB", {
+    open: () => {
+      throw new DOMException("Try again", "UnknownError");
+    },
+  });
+  await expect(forgetLostStorage(id)).rejects.toMatchObject({
+    name: "AccountStorageError",
+  });
+  expect([...local.keys()]).toEqual([context, lost, another]);
+  vi.stubGlobal("indexedDB", database);
+  await forgetLostStorage(id);
+  expect([...local.keys()]).toEqual([context, another]);
+  expect(await readAccountStorage(context)).toBe("good account");
 });
 
 it("replaces the active encrypted copy without accumulating old snapshots", async () => {

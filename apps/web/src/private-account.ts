@@ -33,7 +33,9 @@ import {
 import { backupLogKey, newBackupLog } from "./account-backup-relayer";
 import { deriveWrappingKey } from "./account-kdf";
 import {
+  ACCOUNT_MISSING,
   accountStorageKeys,
+  forgetLostStorage,
   readAccountStorage,
   writeAccountStorage,
 } from "./account-storage";
@@ -535,10 +537,7 @@ export async function openPrivateAccount(
       });
       break;
     }
-  if (!initial)
-    throw new Error(
-      "This account’s data is missing on this device. Restore it from your account file.",
-    );
+  if (!initial) throw new Error(ACCOUNT_MISSING);
   if (initial.access?.kind !== "private" || initial.access.id !== record.id)
     throw new Error("Saved account data doesn’t match its access record.");
   const session = await openIndependentAccount(config, initial, vaultKey);
@@ -952,6 +951,7 @@ async function saveNewVault(
     | { version: 3; passkey: PasskeyUnlock }
     | PinAccess,
 ): Promise<Session> {
+  await forgetLostStorage(account.id);
   const session = await openIndependentAccount(
     account.config,
     account.vault,
@@ -1034,6 +1034,11 @@ interface RestoreOptions {
   cost?: { memoryKiB: number; passes: number };
   /** The name for an account new to this device whose files name none of their own. */
   name?: string;
+  /**
+   * The words came from a device (a QR transfer, the open account), not from the person: they
+   * prove nothing about a copy of the words being kept.
+   */
+  wordsFromDevice?: boolean;
 }
 
 /** `restorePrivateAccount`; with no device password, this device's access record is kept as is. */
@@ -1049,6 +1054,7 @@ async function restoreAccount(
   try {
     const vaultKey = await importVaultKey(raw);
     const id = fresh.id;
+    await forgetLostStorage(id);
     const existing = await readAccessRecord(id).catch(() => null);
     const opened: AccountDocument[] = [];
     const skippedCopies = new Map<number, string>();
@@ -1136,7 +1142,8 @@ async function restoreAccount(
       // New to this device: what the account received before is history, not news. Its first
       // sync counts every payment it holds as seen (payment-arrivals.ts).
       if (!current && !existing) delete session.vault.announcedPayments;
-      session.vault.recoveryVerifiedAt ??= Date.now();
+      if (!options.wordsFromDevice)
+        session.vault.recoveryVerifiedAt ??= Date.now();
       // Copies made before a rename carry the old name: this device's name wins.
       session.vault.access = { kind: "private", id, name };
       session.name = name;
@@ -1206,6 +1213,7 @@ export async function mergeRecoveredBackups(
       current: session,
       files,
       beforeMerge: guard,
+      wordsFromDevice: true,
     },
   );
   restored.vaultKey.fill(0);

@@ -110,6 +110,13 @@ const DEVICE_FIELDS = [
   "batchSlots",
 ] as const satisfies readonly (keyof AccountVault)[];
 
+/** Every field a vault saves beside its root and pool state. */
+const SAVED_FIELDS = [
+  ...DEVICE_FIELDS,
+  ...APP_FIELDS,
+  "newerRecords",
+] as const satisfies readonly (keyof AccountVault)[];
+
 /** The account's 24 words, from an open vault. */
 export function vaultWords(vault: Pick<AccountVault, "keys">) {
   const root = vault.keys.root;
@@ -118,9 +125,21 @@ export function vaultWords(vault: Pick<AccountVault, "keys">) {
   return phraseFromEntropy(root);
 }
 
+/** The vault fields of a copy's app records: those this version doesn't know go to `newerRecords`. */
+function readAppRecords(app: Record<string, unknown>): Partial<AccountVault> {
+  const isKnown = ([field]: [string, unknown]) =>
+    (APP_FIELDS as readonly string[]).includes(field);
+  const records = Object.entries(app);
+  const newer = records.filter((record) => !isKnown(record));
+  return {
+    ...Object.fromEntries(records.filter(isKnown)),
+    ...(newer.length ? { newerRecords: Object.fromEntries(newer) } : {}),
+  };
+}
+
 /** A vault's app records, as the account document carries them. */
 export function appRecords(vault: AccountVault): Json | undefined {
-  const app: Record<string, unknown> = {};
+  const app: Record<string, unknown> = { ...vault.newerRecords };
   for (const field of APP_FIELDS)
     if (vault[field] !== undefined) app[field] = vault[field];
   return Object.keys(app).length ? encode(app) : undefined;
@@ -242,11 +261,8 @@ export function vaultOfEntry(
   entry: PoolEntry,
 ): AccountVault {
   const app = (entry.app ? decode(entry.app) : {}) as Record<string, unknown>;
-  for (const field of Object.keys(app))
-    if (!(APP_FIELDS as readonly string[]).includes(field))
-      throw new Error("This account copy holds records this app doesn’t know.");
   const vault = {
-    ...app,
+    ...readAppRecords(app),
     version: 1,
     keyFormat: 1,
     keys: like.keys,
@@ -271,7 +287,7 @@ function persistedVault(vault: AccountVault) {
       pool: vault.sealWallet.pool,
       state: vault.sealWallet,
     });
-  for (const field of [...DEVICE_FIELDS, ...APP_FIELDS])
+  for (const field of SAVED_FIELDS)
     if (vault[field] !== undefined) saved[field] = vault[field];
   return saved;
 }
@@ -284,7 +300,7 @@ async function openedVault(
   if (!saved || typeof saved !== "object" || Array.isArray(saved))
     throw new Error("Invalid account");
   const record = saved as Record<string, unknown>;
-  const allowed = ["stack", "root", "pool", ...DEVICE_FIELDS, ...APP_FIELDS];
+  const allowed = ["stack", "root", "pool", ...SAVED_FIELDS];
   if (
     record.stack !== STACK ||
     Object.keys(record).some((key) => !allowed.includes(key)) ||
@@ -295,8 +311,10 @@ async function openedVault(
   const keys =
     currentKeys ??
     (await vaultKeysFromPhrase(phraseFromEntropy(record.root))).keys;
-  const { stack: _stack, root: _root, pool, ...rest } = record;
+  const { stack: _stack, root: _root, pool, newerRecords, ...rest } = record;
   const vault = {
+    // Sorted again: an app update may know a record the version that saved it didn't.
+    ...readAppRecords((newerRecords ?? {}) as Record<string, unknown>),
     ...rest,
     version: 1,
     keyFormat: 1,

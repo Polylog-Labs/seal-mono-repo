@@ -69,6 +69,8 @@ interface Found {
   appCopies: string[];
   backupNote?: string;
   retry: boolean;
+  /** It came from another device's screen: the person has not shown they keep the words. */
+  received: boolean;
 }
 
 /**
@@ -185,7 +187,7 @@ export function RestoreAccountFlow({
             .readAccountCopies(id)
             .catch(() => [])
         : [];
-    setFound({ phrase, id, backups, appCopies, backupNote, retry });
+    setFound({ phrase, id, backups, appCopies, backupNote, retry, received });
     setTyped("");
     setStep(1);
   }
@@ -201,6 +203,7 @@ export function RestoreAccountFlow({
         files,
         chosenFile,
         name: nextAccountName(await listAccountRecords()),
+        wordsFromDevice: found.received,
       };
       const result = setup
         ? await restoreWithPin(config, found.phrase, setup, options)

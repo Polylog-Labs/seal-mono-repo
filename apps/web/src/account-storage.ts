@@ -19,6 +19,9 @@ const isAccount = (key: string) =>
   /^seal:account:v1:\d+:/.test(key) ||
   /^seal:account-access:0x[\da-f]{40}$/.test(key);
 
+export const ACCOUNT_MISSING = en(
+  "This account’s data is missing on this device. Restore it with your 24 recovery words, and your account file if you have one.",
+);
 export class AccountStorageError extends Error {
   constructor(cause?: unknown) {
     super(
@@ -171,10 +174,39 @@ export async function readAccountStorage(
     marker = null;
   }
   if ((marker as { format?: unknown } | null)?.format === MARKER)
-    throw new AccountStorageError(
-      "Encrypted account database is missing; restore your account file.",
-    );
+    throw new Error(ACCOUNT_MISSING);
   return null;
+}
+/**
+ * Before a restore or a new account: drops the location markers of account `id` that name no
+ * database entry, so what the browser lost counts as never saved. A database that can't be read
+ * throws, so a good copy is never taken for a lost one.
+ */
+export async function forgetLostStorage(id: string) {
+  const stored = new Set(
+    await access<IDBValidKey[]>("readonly", (tx) =>
+      tx.objectStore(CONTENTS).getAllKeys(),
+    ),
+  );
+  removeMarkers((key) => key.includes(id) && !stored.has(accountDataKey(key)));
+}
+function removeMarkers(match: (key: string) => boolean) {
+  try {
+    const markers: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !match(key)) continue;
+      try {
+        if (JSON.parse(localStorage.getItem(key) ?? "null")?.format === MARKER)
+          markers.push(key);
+      } catch {
+        /* Not a marker. */
+      }
+    }
+    for (const key of markers) localStorage.removeItem(key);
+  } catch {
+    /* Without Web Storage there are no markers. */
+  }
 }
 /**
  * Deletes, in one transaction, every saved entry whose name `match` accepts, with its location
@@ -202,22 +234,7 @@ export async function deleteAccountStorage(match: (key: string) => boolean) {
     db.close();
   }
   known = new Set([...known].filter((key) => !match(key)));
-  try {
-    const markers: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (!key || !match(key)) continue;
-      try {
-        if (JSON.parse(localStorage.getItem(key) ?? "null")?.format === MARKER)
-          markers.push(key);
-      } catch {
-        /* Not a marker. */
-      }
-    }
-    for (const key of markers) localStorage.removeItem(key);
-  } catch {
-    /* Without Web Storage there are no markers. */
-  }
+  removeMarkers(match);
 }
 /**
  * Where an account record's sequence number is kept: how many times a session has written it.
