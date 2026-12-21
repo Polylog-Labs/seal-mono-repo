@@ -18,6 +18,8 @@ pub const ROUTES: [&str; 4] = [
     "/archive/backup/info",
 ];
 
+const DISPENSER: &str = "/relay/testnet/status";
+
 const FIX: &str = "Forward /healthz, /relay/, /memos/, /history/ and /archive/ from your HTTPS \
 proxy to this service (127.0.0.1:8789 by default), with client_max_body_size 288k on /relay/, 4k \
 on /memos/, 1k on /history/ and 2m on /archive/; see docs/operations/SIMPLE_RELAYER.md. Reload the \
@@ -57,7 +59,7 @@ pub fn problem(
 
 /// Reads every route through `origin` and logs the outcome. A relayer without an HTTPS origin
 /// (reached over Tor or through a hub, say) has no proxy to check.
-pub async fn check(origin: &str, executor: Address) {
+pub async fn check(origin: &str, executor: Address, dispenser_pool: Option<Address>) {
     let origin = origin.trim_end_matches('/');
     if !origin.starts_with("https://") {
         direct::log(
@@ -67,18 +69,29 @@ pub async fn check(origin: &str, executor: Address) {
         return;
     }
     let Ok(client) = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
         .build()
     else {
         return;
     };
     let mut problems = Vec::new();
-    for route in ROUTES {
+    let mut routes = ROUTES.to_vec();
+    if dispenser_pool.is_some() {
+        routes.push(DISPENSER);
+    }
+    for &route in &routes {
         let answer = match client.get(format!("{origin}{route}")).send().await {
             Ok(response) => {
                 let status = response.status().as_u16();
                 let body = response.json::<Value>().await.ok();
-                problem(route, status, body.as_ref(), executor)
+                problem(route, status, body.as_ref(), executor).or_else(|| {
+                    if route == DISPENSER {
+                        dispenser_problem(body.as_ref()?, dispenser_pool?)
+                    } else {
+                        None
+                    }
+                })
             }
             Err(_) => Some(format!("{route} could not be reached through the proxy")),
         };
@@ -87,7 +100,7 @@ pub async fn check(origin: &str, executor: Address) {
     if problems.is_empty() {
         direct::log(
             "public routes reach this relayer",
-            json!({"origin":origin,"routes":ROUTES}),
+            json!({"origin":origin,"routes":routes}),
         );
     } else {
         direct::log(
@@ -95,6 +108,19 @@ pub async fn check(origin: &str, executor: Address) {
             json!({"origin":origin,"problems":problems,"fix":FIX}),
         );
     }
+}
+
+fn dispenser_problem(body: &Value, pool: Address) -> Option<String> {
+    let named = body["pool"]
+        .as_str()
+        .and_then(|s| s.parse::<Address>().ok());
+    if body["chainId"] != 11_155_111 || named != Some(pool) || body["remaining"].as_u64().is_none()
+    {
+        return Some(format!(
+            "{DISPENSER} did not return inventory for this Sepolia pool"
+        ));
+    }
+    None
 }
 
 #[cfg(test)]
@@ -146,6 +172,20 @@ mod tests {
                 .unwrap()
                 .contains("another relayer")
         );
+    }
+
+    #[test]
+    fn dispenser_check_accepts_empty_inventory_only_for_the_selected_pool() {
+        let pool = Address::repeat_byte(0x12);
+        let mut body = json!({"chainId":11_155_111,"pool":pool,"remaining":0});
+        assert!(dispenser_problem(&body, pool).is_none());
+        assert!(dispenser_problem(&body, Address::ZERO).is_some());
+        body["remaining"] = json!(-1);
+        assert!(dispenser_problem(&body, pool).is_some());
+        body["remaining"] = json!(1);
+        body["chainId"] = json!(8453);
+        assert!(dispenser_problem(&body, pool).is_some());
+        assert!(problem(DISPENSER, 404, None, EXECUTOR).is_some());
     }
 
     #[test]

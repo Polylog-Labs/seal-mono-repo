@@ -1,6 +1,6 @@
 //! Optional Sepolia distribution of payments already created by wallet users.
-//! No operator RPCs, signing or deposits. The default relayer creates no table
-//! and installs no routes.
+//! No operator RPCs, signing or deposits. Only a supported Sepolia deployment
+//! can open the dispenser and install its routes.
 mod http;
 mod payment;
 mod store;

@@ -41,8 +41,10 @@ renewal settings.
 
 ## Optional Sepolia payment dispenser
 
-Use **`make run-testnet`** in place of `make run` to enable the public
-[test payment dispenser](../apps/testnet-links/README.md#public-dispenser).
+On a supported Sepolia deployment, **`make run`** starts the public
+[test payment dispenser](../apps/testnet-links/README.md#public-dispenser)
+automatically. Use `make run DISPENSER=0` to keep it off or `make run-testnet`
+to require a supported deployment. Ethereum and Base never serve these routes.
 For a service manager that launches the prepared binary directly, use
 `seal-intent-service --env PRIVATE_ENV_FILE run --testnet`. Keep the existing
 environment, deployment selection and gas policy. The flag requires Sepolia
@@ -51,7 +53,7 @@ It never switches networks. Gas sponsorship remains independent.
 
 Stop the old relayer process before starting the new one. No host reboot,
 reinitialization or additional listener is needed. Check for
-`"testnetDispenser":true` in the startup log and verify the pool matches
+`"testnetDispenser":true` in the startup log and `/relay/health`. Verify the pool matches
 the Sepolia web build.
 
 ```sh

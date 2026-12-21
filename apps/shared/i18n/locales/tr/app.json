@@ -3505,6 +3505,7 @@
   "Test assets require the Sepolia test DEX and its configured guardian.": "Test varlıkları Sepolia test DEX’ini ve yapılandırılmış koruyucusunu gerektirir.",
   "Test connection": "Bağlantıyı test et",
   "Test it": "Test et",
+  "Test payments are offline. Keep this link and try again later.": "Test ödemeleri şu anda kullanılamıyor. Bu bağlantıyı saklayın ve daha sonra tekrar deneyin.",
   "Test relayer": "Aktarıcıyı test et",
   "Test tokens": "Test token’ları",
   "Test-token conversion uses fresh public market reference prices. Test tokens have no monetary value.": "Test token’ı dönüşümünde güncel herkese açık piyasa referans fiyatları kullanılır. Test token’larının parasal değeri yoktur.",

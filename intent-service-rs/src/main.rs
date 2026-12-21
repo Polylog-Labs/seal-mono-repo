@@ -390,7 +390,7 @@ async fn run() -> anyhow::Result<()> {
             )?;
         }
         _ => println!(
-            "seal-intent-service [--env PRIVATE_ENV_FILE] setup [--execute] [--from-env EXISTING_ENV] | check-config | --env PRIVATE_ENV_FILE check-handover | init | [--env PRIVATE_ENV_FILE] run [--testnet] [--subsidize] | [--env PRIVATE_ENV_FILE] set FIELD=VALUE... | [--env PRIVATE_ENV_FILE] reset [--execute [--pool POOL_ADDRESS] [--mainnet]] | [--env PRIVATE_ENV_FILE] mirror | delivery-migrate | price-feeds | solver | validate | pin-code | keys PRIVATE_OUTPUT | export-fees PRIVATE_OUTPUT"
+            "seal-intent-service [--env PRIVATE_ENV_FILE] setup [--execute] [--from-env EXISTING_ENV] | check-config | --env PRIVATE_ENV_FILE check-handover | init | [--env PRIVATE_ENV_FILE] run [--testnet|--testnet-if-supported] [--subsidize] | [--env PRIVATE_ENV_FILE] set FIELD=VALUE... | [--env PRIVATE_ENV_FILE] reset [--execute [--pool POOL_ADDRESS] [--mainnet]] | [--env PRIVATE_ENV_FILE] mirror | delivery-migrate | price-feeds | solver | validate | pin-code | keys PRIVATE_OUTPUT | export-fees PRIVATE_OUTPUT"
         ),
     }
     Ok(())

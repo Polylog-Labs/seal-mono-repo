@@ -1,15 +1,21 @@
 import { ArrowUpRight, CheckCircle2, Gift } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../../shared/i18n/core";
-import { Unavailable, donate, payment } from "./api";
+import { Unavailable, donate, inventory, payment } from "./api";
 import { PaymentDetails } from "./PaymentDetails";
 
 const example = "https://app.sealpool.app/#claim=…";
 const minute = 60_000;
 const claimWindow = 15 * minute;
 
-function reason(status: number) {
+function reason(status: number | "offline") {
   switch (status) {
+    case "offline":
+    case 404:
+    case 405:
+      return t(
+        "Test payments are offline. Keep this link and try again later.",
+      );
     case 425:
       return t(
         "The relayer couldn’t find this transfer in Sepolia’s finalized history. Check the link and try again.",
@@ -30,14 +36,18 @@ export function DonatePayment() {
   const [approved, approve] = useState(false);
   const [forApp, keepForApp] = useState(false);
   const [state, show] = useState<
-    "idle" | "checking" | "waiting" | "complete" | number
+    "idle" | "checking" | "waiting" | "complete" | "offline" | number
   >("idle");
   const busy = state === "checking";
   const attempt = useRef<AbortController | null>(null);
   useEffect(() => () => attempt.current?.abort(), []);
   const link = payment(input);
   const error =
-    typeof state === "number" ? state : input && !link ? 400 : undefined;
+    typeof state === "number" || state === "offline"
+      ? state
+      : input && !link
+        ? 400
+        : undefined;
 
   function stop() {
     attempt.current?.abort();
@@ -55,6 +65,17 @@ export function DonatePayment() {
     attempt.current = controller;
     const { signal } = controller;
     show("checking");
+    // A healthy relayer can have its optional dispenser switched off. Check the
+    // Sepolia chain and pool before disclosing a spendable link, even after a retry.
+    try {
+      await inventory(signal);
+    } catch {
+      if (!signal.aborted) show("offline");
+      return;
+    }
+    if (signal.aborted) return;
+    if (Date.now() + claimWindow >= link.expiresAt) return show(410);
+    if (Date.now() >= until) return show(425);
     try {
       await donate(link.code, forApp, signal);
       if (signal.aborted) return;

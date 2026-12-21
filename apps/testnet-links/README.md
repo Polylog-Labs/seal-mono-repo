@@ -10,7 +10,9 @@ Test tokens have no real value.
 - Under **Donate**, choose **Open Transfers**. This opens a separate tab
   with **As a link** selected. Send Sepolia USDC or USDT from Idle or Aave,
   then paste the new link into the dispenser. Review the amount and
-  consent to public distribution. The relayer receives the payment code.
+  consent to public distribution. The page checks that the dispenser serves
+  this Sepolia pool before sending the payment code. If it reports that test
+  payments are offline, keep the same link and retry once service resumes.
   Never paste a wallet backup or a private key.
   The relayer can take several minutes to see a confirmed payment in its
   finalized history. After you choose **Donate link**, keep the tab open.

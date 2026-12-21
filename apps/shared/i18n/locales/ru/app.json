@@ -3638,6 +3638,7 @@
   "Test assets require the Sepolia test DEX and its configured guardian.": "Для тестовых активов нужны тестовый DEX Sepolia и его настроенный guardian.",
   "Test connection": "Проверить подключение",
   "Test it": "Проверить пароль",
+  "Test payments are offline. Keep this link and try again later.": "Тестовые платежи недоступны. Сохраните эту ссылку и попробуйте позже.",
   "Test relayer": "Проверить релейера",
   "Test tokens": "Тестовые токены",
   "Test-token conversion uses fresh public market reference prices. Test tokens have no monetary value.": "Для пересчёта тестовых токенов берутся свежие публичные справочные рыночные цены. Тестовые токены не имеют денежной стоимости.",

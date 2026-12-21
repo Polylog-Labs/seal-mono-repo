@@ -13,12 +13,12 @@ Run `just check-sepolia-markets` to check liquidity without sending transactions
 After pulling the release on the VPS, run just one command from the repository root.
 
 ```sh
-make run-testnet
+make run
 ```
 
 The launcher builds the binaries, reads the private environment, selects `config/sepolia` by default and preserves the executor identity. An explicit `SEAL_DEPLOYMENT_RUN` or `SEAL_TESTNET_RUN` selects another deployment. Keep the existing keys and database. If the service reports unresolved transactions from the old pool, reconcile them before switching. Never reset the service to bypass that check.
 
-Verify that `/relay/health` reports the pulled commit, the configured pool, the original executor and active signing. Before promoting the wallet, confirm that `/relay/info` agrees on chain and pool and that `depositAddresses.factory` matches `sealPool.depositAddressFactory` in the wallet configuration.
+Verify that `/relay/health` reports the pulled commit, the configured pool, the original executor, active signing and `"testnetDispenser":true`. Check `/relay/testnet/status` for the same pool and a count of available links. An empty dispenser returns `remaining` of zero. Before promoting the wallet, confirm that `/relay/info` agrees on chain and pool and that `depositAddresses.factory` matches `sealPool.depositAddressFactory` in the wallet configuration.
 
 Replacing only the deposit factory leaves the pool and notes unchanged. The wallet can recover funds at addresses derived from `previousDepositAddressFactory`, and the relayer keeps watching existing registrations there. New deposit addresses use the replacement factory. If the pool itself changes, keep the previous wallet and proof files available for direct exits.
 
