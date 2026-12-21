@@ -1,4 +1,5 @@
 import { expect, test } from "./fixtures/test";
+import { accountSignup } from "./fixtures/account-setup";
 // The hosted Sepolia build: a development server never redirects its root and
 // serves its local deployment. Build and serve it with:
 //   just build-testnet
@@ -28,19 +29,20 @@ test("hosted root opens the Sepolia account and both app routes stay free of ana
     )
       analytics.push(request.url());
   });
-  await page.goto(hosted + "/");
-  // The account lives at the root: the address stays as it is.
-  await expect(page).toHaveURL(hosted + "/");
-  await expect(
-    page.getByRole("button", { name: "Network: Sepolia", exact: true }),
-  ).toBeVisible();
-  await expect(page.locator(".network-tag .network-logo-sandbox")).toHaveCount(
-    0,
-  );
-  await page.reload();
-  await expect(
-    page.getByRole("button", { name: "Network: Sepolia", exact: true }),
-  ).toBeVisible();
+  // First visits show signup before the network menu. Check the deployment
+  // actually loaded by the app, including after a reload.
+  for (const reload of [false, true]) {
+    const catalog = page.waitForResponse(hosted + "/testnet-config.json");
+    if (reload) await page.reload();
+    else await page.goto(hosted + "/");
+    const deployment = await (await catalog).json();
+    expect(deployment.chainId).toBe(11155111);
+    await expect(page).toHaveURL(hosted + "/");
+    await expect(accountSignup(page)).toBeVisible();
+    await expect(
+      page.locator(".network-tag .network-logo-sandbox"),
+    ).toHaveCount(0);
+  }
   await page.goto(hosted + "/sandbox");
   await expect(
     page.getByRole("button", { name: "Network: Sandbox", exact: true }),

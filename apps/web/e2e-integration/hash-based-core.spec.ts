@@ -159,7 +159,7 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
     contexts.push(alice.context, bob.context);
     await expect(balances(alice.page)).toBeVisible({ timeout: 120_000 });
     await expect(balances(alice.page)).toHaveText(
-      "Assets you deposit will appear here.",
+      "Deposit or receive an asset to get started.",
     );
 
     // 1. Deposits: ETH and USDC, idle and Aave.
