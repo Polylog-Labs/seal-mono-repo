@@ -172,9 +172,24 @@ test("connecting a wallet keeps the page in place: the pill says Connecting…, 
         return { x, y, width, height };
       }),
     );
+  // The empty vault resolves after the transfer form mounts. Wait for the
+  // locked form and its height transition before measuring the connection.
+  await expect(
+    sections.getByRole("button", { name: "Open account to send" }),
+  ).toBeVisible();
   await page.evaluate(async () => {
     await document.fonts.ready;
   });
+  const panel = sections.getByRole("tabpanel", { name: "Send" });
+  await expect
+    .poll(() =>
+      panel.evaluate(
+        (card) =>
+          card.getAnimations().length === 0 &&
+          card.clientHeight === card.firstElementChild?.clientHeight,
+      ),
+    )
+    .toBe(true);
   const before = await layout();
   await header.getByRole("button", { name: "Connect wallet" }).click();
   await expect(
