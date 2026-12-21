@@ -34,7 +34,8 @@ use super::{
 
 /// Logs in one answer, before the last block's own are completed.
 const MAX_PAGE: usize = 1_000;
-/// Logs kept at most. Past it the history stays complete up to where it stopped.
+/// Logs kept for the pages at most. Past it the pages stay complete up to where they stopped, and
+/// the history reads on for the memo hashes alone, so memos are still backed.
 const MAX_LOGS: usize = 250_000;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -54,11 +55,15 @@ pub struct PoolLog {
 struct Kept {
     delayed: bool,
     logs: Vec<PoolLog>,
-    /// The last finalized block the logs reach, and its hash.
+    /// The last finalized block the logs reach, and its hash: where the pages end.
+    served: Option<(u64, B256)>,
+    /// The last finalized block read, and its hash. Past `served` once the logs are full.
     through: Option<(u64, B256)>,
     /// The block of the first `Transact` or `Consolidate` that binds each memo hash, in the order
-    /// they were read.
+    /// they were read, from the first the memo store has not promoted yet.
     memos: Vec<(B256, u64)>,
+    /// How many memo hashes were read before the first in `memos`.
+    memos_before: usize,
     memo_blocks: BTreeMap<B256, u64>,
 }
 
@@ -80,6 +85,8 @@ pub fn memo_hash(log: &PoolLog) -> Option<B256> {
 pub struct History {
     pool: Address,
     from: Option<u64>,
+    /// Logs kept for the pages at most.
+    max_logs: usize,
     kept: RwLock<Kept>,
     tip: RwLock<Option<PoolTip>>,
     reading: tokio::sync::Mutex<()>,
@@ -121,10 +128,17 @@ impl History {
         Self {
             pool,
             from,
+            max_logs: MAX_LOGS,
             kept: RwLock::default(),
             tip: RwLock::default(),
             reading: tokio::sync::Mutex::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_max_logs(mut self, max_logs: usize) -> Self {
+        self.max_logs = max_logs;
+        self
     }
 
     /// Read once per observed block, independently of how many wallets ask for /relay/info.
@@ -167,8 +181,8 @@ impl History {
         self.from?;
         let kept = self.kept.read().expect("pool history");
         Some(json!({
-            "through": kept.through.map(|(height, _)| height),
-            "delayed": kept.delayed || kept.logs.len() >= MAX_LOGS,
+            "through": kept.served.map(|(height, _)| height),
+            "delayed": kept.delayed || kept.logs.len() >= self.max_logs,
         }))
     }
 
@@ -179,16 +193,18 @@ impl History {
                 let kept = self.kept.read().expect("pool history");
                 (
                     kept.through.map_or(first, |(block, _)| block + 1),
-                    kept.logs.len() >= MAX_LOGS,
+                    kept.logs.len() >= self.max_logs,
                 )
             };
-            if full || next > finalized {
+            if next > finalized {
                 return Ok(());
             }
             // Publish one full RPC range at a time. A later failure resumes at
             // the first missing block without discarding earlier finalized logs.
+            // Once the pages are full, only the events that bind memos are read: the memo store
+            // promotes from them, and must never stop where the pages do.
             let to = finalized.min(next.saturating_add(rpc::MAX_LOG_SPAN - 1));
-            let logs = self.read(rpc, next, to).await?;
+            let logs = self.read(rpc, next, to, !full).await?;
             let hash = if to == finalized {
                 finalized_hash
             } else {
@@ -205,20 +221,30 @@ impl History {
                     kept.memos.push((memo, log.block));
                 }
             }
-            kept.logs.extend(logs);
+            if !full {
+                kept.logs.extend(logs);
+                kept.served = Some((to, hash));
+            }
             kept.through = Some((to, hash));
         }
     }
 
-    async fn read(&self, rpc: &Rpc, from: u64, to: u64) -> Result<Vec<PoolLog>> {
+    /// The pool's logs from `from` through `to`. Only the `Transact` and `Consolidate` logs when
+    /// not `kept`, with no time: they are read for their memo hashes alone.
+    async fn read(&self, rpc: &Rpc, from: u64, to: u64, kept: bool) -> Result<Vec<PoolLog>> {
+        use alloy::sol_types::SolEvent;
         let mut logs = Vec::new();
         // Times a provider's logs leave out, read once per block.
         let mut times: BTreeMap<u64, u64> = BTreeMap::new();
-        for log in rpc
-            .logs(&json!({"address": self.pool}), from, to)
-            .await?
-            .iter()
-        {
+        let filter = if kept {
+            json!({"address": self.pool})
+        } else {
+            json!({"address": self.pool, "topics": [[
+                SealPool::Transact::SIGNATURE_HASH,
+                SealPool::Consolidate::SIGNATURE_HASH,
+            ]]})
+        };
+        for log in rpc.logs(&filter, from, to).await?.iter() {
             ensure!(log["removed"] != true, "Pool log was removed");
             let address: Address = serde_json::from_value(log["address"].clone())?;
             let number = rpc::number(&log["blockNumber"])?;
@@ -228,6 +254,7 @@ impl History {
             );
             let block_hash: B256 = serde_json::from_value(log["blockHash"].clone())?;
             let time = match (&log["blockTimestamp"], times.get(&number)) {
+                _ if !kept => 0,
                 (Value::Null, Some(time)) => *time,
                 (Value::Null, None) => {
                     let (_, hash, time) = block(rpc, json!(format!("{number:#x}"))).await?;
@@ -283,19 +310,20 @@ impl History {
             .copied()
     }
     /// The memo hashes bound after the first `from` read, with their blocks, and how many there
-    /// are in all: what the memo store promotes.
+    /// are in all: what the memo store promotes. The first `from` are promoted, and forgotten
+    /// here; `memo_block` still finds them.
     pub fn memos_from(&self, from: usize) -> (Vec<(B256, u64)>, usize) {
-        let kept = self.kept.read().expect("pool history");
-        (
-            kept.memos.get(from..).unwrap_or_default().to_vec(),
-            kept.memos.len(),
-        )
+        let mut kept = self.kept.write().expect("pool history");
+        let done = from.saturating_sub(kept.memos_before).min(kept.memos.len());
+        kept.memos.drain(..done);
+        kept.memos_before += done;
+        (kept.memos.clone(), kept.memos_before + kept.memos.len())
     }
     /// The logs after block `after`: whole blocks, about `limit` of them. `None` when the pool's
     /// first block isn't known.
     pub fn page(&self, after: u64, limit: usize) -> Option<Page> {
         let kept = self.kept.read().expect("pool history");
-        let (through, hash) = kept.through.unzip();
+        let (through, hash) = kept.served.unzip();
         let start = kept.logs.partition_point(|log| log.block <= after);
         let mut end = kept.logs.len().min(start + limit);
         if let Some(last) = end.checked_sub(1).filter(|last| *last >= start) {
@@ -406,6 +434,73 @@ mod tests {
             page.logs.iter().map(|l| l.block).collect::<Vec<_>>(),
             [12, 12, 12, 40, 60]
         );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn memos_are_read_past_the_pages_cap() {
+        use alloy::sol_types::SolEvent;
+        use std::sync::atomic::Ordering;
+        let pool = support::config().pool;
+        let (rpc, chain, server) = support::mock().await;
+        let span = rpc::MAX_LOG_SPAN;
+        chain.block_number.store(3 * span, Ordering::SeqCst);
+        let bind = |block: u64, index: u64, memo: u8, consolidate: bool| {
+            let (topic, word) = if consolidate {
+                (SealPool::Consolidate::SIGNATURE_HASH, 10)
+            } else {
+                (SealPool::Transact::SIGNATURE_HASH, 4)
+            };
+            let mut data = vec![0u8; 32 * (word + 1)];
+            data[32 * word + 31] = memo;
+            let mut log = log(pool, block, index, Some(900 + block));
+            log["topics"] = json!([topic]);
+            log["data"] = json!(Bytes::from(data));
+            log
+        };
+        chain.payment_logs.lock().unwrap().extend([
+            bind(5, 0, 1, false),
+            log(pool, 6, 0, Some(906)),
+            // Past the pages: only the events that bind memos are read, with no time.
+            log(pool, span + 1, 0, None),
+            bind(span + 1, 1, 2, false),
+            bind(2 * span + 3, 0, 3, true),
+        ]);
+        let history = History::new(pool, Some(1)).with_max_logs(2);
+        history.refresh(&rpc).await.unwrap();
+        // The pages stay complete up to where they stopped.
+        let page = history.page(0, 100).unwrap();
+        assert_eq!(
+            (page.through, page.logs.len(), page.next),
+            (Some(span), 2, None)
+        );
+        assert_eq!(
+            history.status(),
+            Some(json!({"through": span, "delayed": true}))
+        );
+        // The memo hashes are read on (#372).
+        let memo = B256::with_last_byte;
+        assert_eq!(history.memo_block(&memo(2)), Some(span + 1));
+        assert_eq!(history.memo_block(&memo(3)), Some(2 * span + 3));
+        assert_eq!(
+            history.memos_from(0),
+            (
+                vec![(memo(1), 5), (memo(2), span + 1), (memo(3), 2 * span + 3)],
+                3
+            )
+        );
+        // Newer ones follow; the promoted ones leave the queue, not the index.
+        chain.block_number.store(4 * span, Ordering::SeqCst);
+        chain
+            .payment_logs
+            .lock()
+            .unwrap()
+            .push(bind(3 * span + 7, 0, 4, false));
+        history.refresh(&rpc).await.unwrap();
+        assert_eq!(history.memos_from(3), (vec![(memo(4), 3 * span + 7)], 4));
+        assert_eq!(history.memos_from(4), (vec![], 4));
+        assert_eq!(history.memo_block(&memo(1)), Some(5));
+        assert_eq!(history.page(0, 100).unwrap().through, Some(span));
         server.abort();
     }
 

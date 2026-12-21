@@ -40,8 +40,11 @@ accepted only when it hashes to the bound value.
 
 A memo is **backed** once an indexed `Transact` or `Consolidate` of the pool binds its hash: it is
 then kept and joins the feed in the order it was backed. Until then it is **provisional**: it
-expires after an hour, and at most 1,000 wait at once, so uploads nothing binds cannot fill the
-store. A relayer's own actions' memos are backed when their events are indexed.
+expires after an hour. A relayer stores its own actions' memos once each is mined, outside any
+quota, and they are backed when their events are indexed. Of uploads, at most 1,000 wait at once:
+a new upload drops the oldest, so uploads nothing binds can neither fill the store nor refuse a
+payment's memo. One client may have 32 uploads waiting, and onion clients that share one identity
+256 together; a client past its count gets `429` until its memos are backed or expire.
 
 ### Replication
 

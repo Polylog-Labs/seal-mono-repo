@@ -188,7 +188,6 @@ fn config(paper: bool, change: impl FnOnce(&mut Value)) -> MakerConfig {
         "pairs": [pair],
         "prices": {"source": "fixed", "fixed": [{"sellPosition": format!("{SELL:#x}"),
             "buyPosition": format!("{BUY:#x}"), "numerator": "1", "denominator": "1"}]},
-        "rails": {"maxQuotedShareBps": 10000},
         "paperInventory": [{"position": format!("{BUY:#x}"), "shares": "6000"}],
     });
     change(&mut config);
@@ -240,7 +239,16 @@ fn request(shares: u64) -> QuoteRequest {
 
 impl Setup {
     async fn request_quote(&self, request: QuoteRequest) -> Result<Quote, Refusal> {
-        self.desk.quote(self.desk.quote_request(request)?).await
+        self.request_quote_from("taker", request).await
+    }
+
+    async fn request_quote_from(
+        &self,
+        client: &str,
+        request: QuoteRequest,
+    ) -> Result<Quote, Refusal> {
+        let request = self.desk.quote_request(request)?;
+        self.desk.quote(client.as_bytes().to_vec(), request).await
     }
 
     /// A quote, its terms handed to the wallet, and the taker's leg named `name` for it.
@@ -306,9 +314,12 @@ async fn a_quote_is_priced_after_the_spread_and_names_both_notes() {
         stark::note_commitment(quote.maker_precommitment, U256::from(SELL), 1_000).unwrap()
     );
     assert_eq!(quote.trade_hash, terms.trade_hash(&venue()));
-    // The quote holds one note of the maker's: the smallest that covers it.
-    let state = setup.desk.lock();
-    assert_eq!(state.quotes[&quote.quote_id].notes.len(), 1);
+    // The quote holds none of the maker's notes; its acceptance takes the smallest that covers it.
+    assert!(setup.desk.lock().quotes[&quote.quote_id].notes.is_empty());
+    let taker = leg(&venue(), &terms, "taker", terms.maker_note, None);
+    setup.accept("alice", &quote, &taker).await.unwrap();
+    setup.ended(quote.trade_hash).await;
+    assert_eq!(setup.desk.wallet.legs.lock().unwrap()[0].notes.len(), 1);
 }
 
 #[tokio::test]
@@ -383,7 +394,7 @@ async fn the_last_look_refuses_a_price_that_moved_and_frees_everything() {
 }
 
 #[tokio::test]
-async fn sepolia_quotes_the_whole_position_once_and_releases_both_notes_at_expiry() {
+async fn sepolia_quotes_the_whole_position_and_the_first_acceptance_takes_both_notes() {
     const FULL: u64 = 50_000_000_000;
     let setup = setup(false, |c| {
         c["minShares"] = json!("1000000");
@@ -417,12 +428,29 @@ async fn sepolia_quotes_the_whole_position_once_and_releases_both_notes_at_expir
     let full = setup.request_quote(request(FULL)).await.unwrap();
     assert_eq!(full.sell_shares, full.buy_shares);
     assert_eq!(full.buy_shares, FULL.to_string());
-    let cost = full.costs.unwrap();
+    let cost = full.costs.clone().unwrap();
     assert_eq!(
         (cost.network_shares.as_str(), cost.spread_shares.as_str()),
         ("0", "0")
     );
-    assert_eq!(setup.desk.lock().quotes[&full.quote_id].notes.len(), 2);
+    // An open quote holds nothing: another taker is quoted from the same notes.
+    let small = setup.request_quote(request(1_000_000)).await.unwrap();
+    // The first acceptance takes both notes, and the other quote waits for them.
+    setup.desk.wallet.proving.forget_permits(64);
+    let terms = full.terms().unwrap();
+    setup.desk.wallet.terms.lock().unwrap().push(terms);
+    let taker = leg(&venue(), &terms, "full", terms.maker_note, None);
+    setup.accept("alice", &full, &taker).await.unwrap();
+    let small_terms = small.terms().unwrap();
+    let small_leg = leg(
+        &venue(),
+        &small_terms,
+        "small",
+        small_terms.maker_note,
+        None,
+    );
+    let waits = setup.accept("bob", &small, &small_leg).await.unwrap_err();
+    assert_eq!((waits.status, waits.code), (429, "busy"));
     assert_eq!(
         setup
             .request_quote(request(1_000_000))
@@ -431,7 +459,19 @@ async fn sepolia_quotes_the_whole_position_once_and_releases_both_notes_at_expir
             .code,
         "insufficient_inventory"
     );
+    // Expiry frees nothing an acceptance holds.
     setup.clock.store(START + 91, Ordering::SeqCst);
+    assert_eq!(
+        setup
+            .request_quote(request(1_000_000))
+            .await
+            .unwrap_err()
+            .code,
+        "insufficient_inventory"
+    );
+    setup.desk.settler.fail.store(true, Ordering::SeqCst);
+    setup.desk.wallet.proving.add_permits(64);
+    assert_eq!(setup.ended(full.trade_hash).await.state, rfq::State::Failed);
     assert_eq!(
         setup.request_quote(request(FULL)).await.unwrap().buy_shares,
         FULL.to_string()
@@ -843,4 +883,105 @@ async fn a_limits_write_failure_pauses_before_submission() {
     assert_eq!(desk.desk.public_status()["state"], "paused");
     drop(desk);
     fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn free_quotes_never_lock_the_maker_for_other_takers() {
+    // The red team's three free quotes every 20 s (#374): quotes that are never accepted hold
+    // none of the maker's notes, so another taker is still quoted and fills.
+    let setup = setup(false, |_| {}).await;
+    for round in 0..3u64 {
+        for _ in 0..3 {
+            setup
+                .request_quote_from("attacker", request(1_000))
+                .await
+                .unwrap();
+        }
+        let honest = setup.request_quote_from("honest", request(1_000)).await;
+        assert!(honest.is_ok(), "round {round}: {:?}", honest.err());
+        // The attacker never accepts: its quotes lapse after 20 s and it asks again.
+        setup.clock.fetch_add(21, Ordering::SeqCst);
+        setup.desk.tick().await;
+    }
+    let (quote, _, taker) = setup.quote("honest").await;
+    for _ in 0..3 {
+        setup
+            .request_quote_from("attacker", request(1_000))
+            .await
+            .unwrap();
+    }
+    setup.accept("honest", &quote, &taker).await.unwrap();
+    assert_eq!(
+        setup.ended(quote.trade_hash).await.state,
+        rfq::State::Settled
+    );
+}
+
+#[tokio::test]
+async fn open_quotes_are_capped_per_client() {
+    let setup = setup(false, |c| c["rails"]["maxOpenQuotes"] = json!(2)).await;
+    for _ in 0..2 {
+        setup
+            .request_quote_from("attacker", request(1_000))
+            .await
+            .unwrap();
+    }
+    let capped = setup
+        .request_quote_from("attacker", request(1_000))
+        .await
+        .unwrap_err();
+    assert_eq!((capped.status, capped.code), (429, "busy"));
+    // Another client is quoted as usual, and the cap frees as the quotes lapse.
+    setup
+        .request_quote_from("other", request(1_000))
+        .await
+        .unwrap();
+    setup.clock.fetch_add(21, Ordering::SeqCst);
+    setup.desk.tick().await;
+    setup
+        .request_quote_from("attacker", request(1_000))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_first_acceptance_takes_the_last_note_and_the_second_may_retry() {
+    let setup = setup(false, |_| {}).await;
+    {
+        let mut state = setup.desk.lock();
+        let inventory = state.inventory.as_mut().unwrap();
+        inventory.notes.truncate(1);
+        inventory
+            .balances
+            .insert(U256::from(BUY), U256::from(1_000));
+    }
+    // Both are quoted from the one note.
+    let (first, _, first_leg) = setup.quote("first").await;
+    let (second, _, second_leg) = setup.quote("second").await;
+    setup.desk.wallet.proving.forget_permits(64);
+    setup.desk.settler.fail.store(true, Ordering::SeqCst);
+    setup.accept("alice", &first, &first_leg).await.unwrap();
+    let lost = setup.accept("bob", &second, &second_leg).await.unwrap_err();
+    assert_eq!((lost.status, lost.code), (429, "busy"));
+    // The quote that lost stays open and holds nothing; its leg holds nothing either.
+    {
+        let state = setup.desk.lock();
+        let open = &state.quotes[&second.quote_id];
+        assert!(!open.accepted && open.notes.is_empty());
+        assert!(!state.clients.contains_key(b"bob".as_slice()));
+    }
+    // Once the first trade fails, the note is free and the second acceptance takes it.
+    setup.desk.wallet.proving.add_permits(64);
+    assert_eq!(
+        setup.ended(first.trade_hash).await.state,
+        rfq::State::Failed
+    );
+    setup.desk.settler.fail.store(false, Ordering::SeqCst);
+    setup.accept("bob", &second, &second_leg).await.unwrap();
+    assert_eq!(
+        setup.ended(second.trade_hash).await.state,
+        rfq::State::Settled
+    );
+    let legs = setup.desk.wallet.legs.lock().unwrap();
+    assert_eq!(legs[0].notes, legs[1].notes);
 }

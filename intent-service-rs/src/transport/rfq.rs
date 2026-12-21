@@ -115,8 +115,8 @@ pub(crate) async fn quote(
             "Invalid quote request.",
         );
     };
-    // A quote holds the maker's notes, so it costs work; its cooldown is a quote's, apart from
-    // the relayer's own quotes.
+    // A quote takes one of the maker's precommitments, so it costs work; its cooldown is a
+    // quote's, apart from the relayer's own quotes.
     let Some(work) = api.admitted(&headers, path.as_str(), &body) else {
         return api.work_required();
     };
@@ -127,7 +127,7 @@ pub(crate) async fn quote(
     if let Some(response) = api.admit_write(&client, work, Some(("quote", Some(b"rfq")))) {
         return response;
     }
-    match desk.quote(request).await {
+    match desk.quote(client.identity.clone(), request).await {
         Ok(quote) => Json(quote).into_response(),
         Err(refusal) => refused(refusal),
     }

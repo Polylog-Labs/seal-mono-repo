@@ -7,8 +7,11 @@
 //!
 //! A memo is *backed* once an indexed `Transact` or `Consolidate` of the pool binds its hash, and
 //! is then kept and listed in the feed. Until then it is *provisional*: it expires after
-//! [`PROVISIONAL_SECONDS`], and at most [`MAX_PROVISIONAL`] wait at once. Memos of the actions this
-//! relayer submits are stored when the action is mined, and promoted when its event is indexed.
+//! [`PROVISIONAL_SECONDS`]. Memos of the actions this relayer submits are stored when the action is
+//! mined, and promoted when its event is indexed; nothing but the storage limit bounds them. Of
+//! the memos anyone uploads at most [`MAX_PROVISIONAL`] wait at once: a new upload drops the
+//! oldest, so uploads nothing binds can neither fill the store nor refuse a payment's memo
+//! (#379). The API also bounds each client's (`transport::api`).
 
 use super::super::domain::relay::{MEMO_BYTES, check_memo};
 use alloy::primitives::{B256, keccak256};
@@ -22,8 +25,10 @@ pub const SCHEMA: &str = include_str!("../../migrations/030_memo_store.sql");
 /// How long a memo no indexed event binds is kept: an hour, time for its action to be mined and
 /// finalized.
 pub const PROVISIONAL_SECONDS: u64 = 3_600;
-/// Provisional memos kept at once, about 1.5 MB.
+/// Uploaded memos kept provisional at once, about 1.5 MB.
 pub const MAX_PROVISIONAL: i64 = 1_000;
+/// Hashes per query when the memo store looks for the provisional memos a history promotes.
+const PROMOTE_CHUNK: usize = 1_000;
 /// Counts this process's promotions, so a feed read waiting at the head wakes at once. A write by
 /// another process sharing the database is seen when the wait ends.
 static STORED: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::channel(0).0);
@@ -61,6 +66,22 @@ pub struct Stored {
     pub memo_hash: B256,
     pub backed: bool,
     pub expires_at: Option<u64>,
+    /// The oldest uploads dropped to make room for this one.
+    #[serde(skip)]
+    pub evicted: u64,
+}
+
+/// Why a memo is stored, which decides how long it is kept and whether it counts against the
+/// upload quota.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// An indexed event at this block binds it: backed at once.
+    Bound(u64),
+    /// This relayer submitted the action that binds it and saw it mined: provisional, outside the
+    /// upload quota, and never dropped for an upload.
+    Relayed,
+    /// Anyone's upload: provisional, one of at most [`MAX_PROVISIONAL`].
+    Uploaded,
 }
 
 #[derive(Clone)]
@@ -68,7 +89,7 @@ pub struct Store {
     pub pool: deadpool_postgres::Pool,
 }
 impl Store {
-    /// Whether the tables are this version's: 030 was applied.
+    /// Whether the tables are this version's: 030 was applied, with the `relayed` column.
     pub async fn current(&self) -> Result<bool> {
         Ok(self
             .pool
@@ -76,6 +97,8 @@ impl Store {
             .await?
             .query_one(
                 "SELECT to_regclass('seal_delivery.memos') IS NOT NULL
+                   AND EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('seal_delivery.memos')
+                     AND attname='relayed' AND NOT attisdropped)
                    AND EXISTS(SELECT 1 FROM seal_delivery.state WHERE id AND version=2)",
                 &[],
             )
@@ -100,14 +123,15 @@ impl Store {
         .await;
         result.unwrap_or(json!({"readable":false,"writable":false}))
     }
-    /// Stores `memo` under `memo_hash` after checking its length, format and hash. `backed` gives
-    /// the block of an indexed event that binds it. A memo already stored is the same one: its
-    /// bytes are fixed by its hash; a provisional one is promoted when `backed` is given.
+    /// Stores `memo` under `memo_hash` after checking its length, format and hash, as `source`
+    /// says. A memo already stored is the same one: its bytes are fixed by its hash; a provisional
+    /// one is promoted when an event binds it, and kept out of the upload quota once this relayer
+    /// relayed it.
     pub async fn put(
         &self,
         memo_hash: B256,
         memo: &[u8],
-        backed: Option<u64>,
+        source: Source,
         now: u64,
     ) -> Result<Stored> {
         check_memo(memo, memo_hash)?;
@@ -137,8 +161,9 @@ impl Store {
             )
             .await?;
         let mut promoted = false;
-        let stored = match (existing, backed) {
-            (Some(row), Some(block)) if row.get::<_, Option<i64>>(0).is_some() => {
+        let mut evicted = 0;
+        let stored = match (existing, source) {
+            (Some(row), Source::Bound(block)) if row.get::<_, Option<i64>>(0).is_some() => {
                 tx.execute(
                     "UPDATE seal_delivery.memos SET expires_at=NULL, block=$2,
                        sequence=nextval('seal_delivery.memo_sequence') WHERE memo_hash=$1",
@@ -148,44 +173,68 @@ impl Store {
                 promoted = true;
                 None
             }
+            (Some(row), Source::Relayed) if row.get::<_, Option<i64>>(0).is_some() => {
+                tx.execute(
+                    "UPDATE seal_delivery.memos SET relayed=true WHERE memo_hash=$1",
+                    &[&hash],
+                )
+                .await?;
+                row.get::<_, Option<i64>>(0)
+            }
             (Some(row), _) => row.get::<_, Option<i64>>(0),
-            (None, backed) => {
+            (None, source) => {
                 let added = MEMO_BYTES as i64 + 256;
+                if source == Source::Uploaded {
+                    // The oldest uploads make room, never a relayed or backed memo.
+                    let waiting: i64 = tx
+                        .query_one(
+                            "SELECT count(*) FROM seal_delivery.memos
+                             WHERE expires_at IS NOT NULL AND NOT relayed",
+                            &[],
+                        )
+                        .await?
+                        .get(0);
+                    if waiting >= MAX_PROVISIONAL {
+                        evicted = tx
+                            .execute(
+                                "DELETE FROM seal_delivery.memos
+                                 WHERE expires_at IS NOT NULL AND NOT relayed AND memo_hash IN (
+                                   SELECT memo_hash FROM seal_delivery.memos
+                                   WHERE expires_at IS NOT NULL AND NOT relayed
+                                   ORDER BY stored_at, memo_hash LIMIT $1)",
+                                &[&(waiting - MAX_PROVISIONAL + 1)],
+                            )
+                            .await?;
+                    }
+                }
+                let freed = i64::try_from(evicted)? * added;
                 ensure!(
                     state
                         .get::<_, i64>(1)
-                        .checked_add(added)
+                        .checked_sub(freed)
+                        .and_then(|n| n.checked_add(added))
                         .is_some_and(|n| n <= state.get::<_, i64>(2)),
                     "Memo storage limit reached"
                 );
-                let expires = match backed {
-                    Some(_) => None,
-                    None => {
-                        let waiting: i64 = tx
-                            .query_one(
-                                "SELECT count(*) FROM seal_delivery.memos WHERE expires_at IS NOT NULL",
-                                &[],
-                            )
-                            .await?
-                            .get(0);
-                        ensure!(waiting < MAX_PROVISIONAL, "Too many unconfirmed memos");
-                        Some(now_db + PROVISIONAL_SECONDS as i64)
+                let (expires, block) = match source {
+                    Source::Bound(block) => (None, Some(i64::try_from(block)?)),
+                    Source::Relayed | Source::Uploaded => {
+                        (Some(now_db + PROVISIONAL_SECONDS as i64), None)
                     }
                 };
-                let block = backed.map(i64::try_from).transpose()?;
                 tx.execute(
-                    "INSERT INTO seal_delivery.memos(memo_hash,memo,stored_at,expires_at,block,sequence)
+                    "INSERT INTO seal_delivery.memos(memo_hash,memo,stored_at,expires_at,block,sequence,relayed)
                      VALUES($1,$2,$3,$4,$5,
-                       CASE WHEN $4::bigint IS NULL THEN nextval('seal_delivery.memo_sequence') END)",
-                    &[&hash, &memo, &now_db, &expires, &block],
+                       CASE WHEN $4::bigint IS NULL THEN nextval('seal_delivery.memo_sequence') END,$6)",
+                    &[&hash, &memo, &now_db, &expires, &block, &(source == Source::Relayed)],
                 )
                 .await?;
                 tx.execute(
-                    "UPDATE seal_delivery.state SET total_bytes=total_bytes+$1 WHERE id",
-                    &[&added],
+                    "UPDATE seal_delivery.state SET total_bytes=GREATEST(total_bytes-$2,0)+$1 WHERE id",
+                    &[&added, &freed],
                 )
                 .await?;
-                promoted = backed.is_some();
+                promoted = block.is_some();
                 expires
             }
         };
@@ -197,22 +246,40 @@ impl Store {
             memo_hash,
             backed: stored.is_none(),
             expires_at: stored.map(|at| at as u64),
+            evicted,
         })
     }
-    /// Promotes the provisional memos these indexed events bind, as `(memoHash, block)`. Returns
-    /// how many were promoted.
+    /// Promotes the provisional memos these indexed events bind, as `(memoHash, block)`, in their
+    /// order. Returns how many were promoted. A restart hands over every memo hash since the pool's
+    /// first block, so the provisional ones are looked up a chunk at a time.
     pub async fn promote(&self, bound: &[(B256, u64)]) -> Result<u64> {
         let mut promoted = 0;
         let client = self.pool.get().await?;
-        for (hash, block) in bound {
-            promoted += client
-                .execute(
-                    "UPDATE seal_delivery.memos SET expires_at=NULL, block=$2,
-                       sequence=nextval('seal_delivery.memo_sequence')
-                     WHERE memo_hash=$1 AND expires_at IS NOT NULL",
-                    &[&hash.as_slice(), &i64::try_from(*block)?],
+        for chunk in bound.chunks(PROMOTE_CHUNK) {
+            let hashes: Vec<&[u8]> = chunk.iter().map(|(hash, _)| hash.as_slice()).collect();
+            let waiting: std::collections::HashSet<Vec<u8>> = client
+                .query(
+                    "SELECT memo_hash FROM seal_delivery.memos
+                     WHERE expires_at IS NOT NULL AND memo_hash=ANY($1)",
+                    &[&hashes],
                 )
-                .await?;
+                .await?
+                .iter()
+                .map(|row| row.get(0))
+                .collect();
+            for (hash, block) in chunk {
+                if !waiting.contains(hash.as_slice()) {
+                    continue;
+                }
+                promoted += client
+                    .execute(
+                        "UPDATE seal_delivery.memos SET expires_at=NULL, block=$2,
+                           sequence=nextval('seal_delivery.memo_sequence')
+                         WHERE memo_hash=$1 AND expires_at IS NOT NULL",
+                        &[&hash.as_slice(), &i64::try_from(*block)?],
+                    )
+                    .await?;
+            }
         }
         if promoted > 0 {
             STORED.send_modify(|count| *count += 1);
@@ -327,17 +394,25 @@ mod tests {
             .unwrap();
         let store = Store { pool };
         let (hash, bytes) = memo(7);
-        let stored = store.put(hash, &bytes, None, 100).await.unwrap();
+        let stored = store
+            .put(hash, &bytes, Source::Uploaded, 100)
+            .await
+            .unwrap();
         assert!(!stored.backed && stored.expires_at == Some(100 + PROVISIONAL_SECONDS));
         assert_eq!(store.get(hash, 101).await.unwrap(), Some(bytes.clone()));
         assert!(store.feed(0, 10).await.unwrap().entries.is_empty());
         // A wrong hash and a wrong format are refused.
-        assert!(store.put(B256::ZERO, &bytes, None, 100).await.is_err());
+        assert!(
+            store
+                .put(B256::ZERO, &bytes, Source::Uploaded, 100)
+                .await
+                .is_err()
+        );
         let mut wrong = bytes.clone();
         wrong[0] = 3;
         assert!(
             store
-                .put(keccak256(&wrong), &wrong, None, 100)
+                .put(keccak256(&wrong), &wrong, Source::Uploaded, 100)
                 .await
                 .is_err()
         );
@@ -347,11 +422,117 @@ mod tests {
         assert_eq!(feed.entries[0].memo_hash, hash);
         // Backed memos never expire; provisional ones do.
         let (other, other_bytes) = memo(8);
-        store.put(other, &other_bytes, None, 100).await.unwrap();
+        store
+            .put(other, &other_bytes, Source::Uploaded, 100)
+            .await
+            .unwrap();
         assert_eq!(store.expire(100 + PROVISIONAL_SECONDS).await.unwrap(), 1);
         assert!(store.get(other, 0).await.unwrap().is_none());
         assert!(store.get(hash, u64::MAX >> 2).await.unwrap().is_some());
-        let again = store.put(hash, &bytes, None, 200).await.unwrap();
+        let again = store
+            .put(hash, &bytes, Source::Uploaded, 200)
+            .await
+            .unwrap();
         assert!(again.backed);
+    }
+
+    /// A memo that is not `memo(byte)`'s: `n` in its bytes.
+    fn junk(n: u64) -> (B256, Vec<u8>) {
+        let mut memo = vec![0; MEMO_BYTES];
+        memo[0] = 2;
+        memo[1..9].copy_from_slice(&n.to_be_bytes());
+        (keccak256(&memo), memo)
+    }
+
+    async fn count(store: &Store, filter: &str) -> i64 {
+        let query = format!("SELECT count(*) FROM seal_delivery.memos WHERE {filter}");
+        store
+            .pool
+            .get()
+            .await
+            .unwrap()
+            .query_one(&query, &[])
+            .await
+            .unwrap()
+            .get(0)
+    }
+
+    #[tokio::test]
+    #[ignore = "Starts a disposable loopback PostgreSQL; set SEAL_TEST_PG_BIN"]
+    async fn junk_uploads_never_refuse_a_relayed_memo_or_the_next_upload() {
+        let database = Database::start();
+        let pool = database.pool();
+        pool.get()
+            .await
+            .unwrap()
+            .batch_execute(SCHEMA)
+            .await
+            .unwrap();
+        let store = Store { pool };
+        // Anyone fills the uploads' room with well-formed memos no event will ever bind (#379).
+        for n in 0..MAX_PROVISIONAL as u64 {
+            let (hash, bytes) = junk(n);
+            let stored = store
+                .put(hash, &bytes, Source::Uploaded, 100 + n)
+                .await
+                .unwrap();
+            assert_eq!(stored.evicted, 0);
+        }
+        // A memo of an action this relayer submitted is stored all the same, and evicts nothing.
+        let (relayed, relayed_bytes) = memo(7);
+        let stored = store
+            .put(relayed, &relayed_bytes, Source::Relayed, 2_000)
+            .await
+            .unwrap();
+        assert!(!stored.backed && stored.evicted == 0);
+        assert_eq!(
+            count(&store, "expires_at IS NOT NULL").await,
+            MAX_PROVISIONAL + 1
+        );
+        // The next upload drops the oldest upload, not the relayed memo.
+        let (upload, upload_bytes) = memo(8);
+        let stored = store
+            .put(upload, &upload_bytes, Source::Uploaded, 2_000)
+            .await
+            .unwrap();
+        assert!(!stored.backed && stored.evicted == 1);
+        assert!(store.get(junk(0).0, 2_000).await.unwrap().is_none());
+        assert!(store.get(junk(1).0, 2_000).await.unwrap().is_some());
+        assert!(store.get(relayed, 2_000).await.unwrap().is_some());
+        // An upload this relayer then relays itself leaves the uploads' room, and is never
+        // dropped for another: the oldest after it goes instead.
+        let (kept, kept_bytes) = junk(1);
+        store
+            .put(kept, &kept_bytes, Source::Relayed, 2_001)
+            .await
+            .unwrap();
+        for (byte, evicted) in [(9, 0), (10, 1)] {
+            let (next, next_bytes) = memo(byte);
+            let stored = store
+                .put(next, &next_bytes, Source::Uploaded, 2_001)
+                .await
+                .unwrap();
+            assert_eq!(stored.evicted, evicted);
+        }
+        assert!(store.get(kept, 2_001).await.unwrap().is_some());
+        assert!(store.get(junk(2).0, 2_001).await.unwrap().is_none());
+        assert_eq!(
+            count(&store, "expires_at IS NOT NULL AND NOT relayed").await,
+            MAX_PROVISIONAL
+        );
+        assert_eq!(count(&store, "relayed").await, 2);
+        // The relayed memos are promoted like any other, and the accounted bytes follow the rows.
+        assert_eq!(store.promote(&[(relayed, 9), (kept, 9)]).await.unwrap(), 2);
+        let rows = count(&store, "true").await;
+        let total: i64 = store
+            .pool
+            .get()
+            .await
+            .unwrap()
+            .query_one("SELECT total_bytes FROM seal_delivery.state WHERE id", &[])
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(total, rows * (MEMO_BYTES as i64 + 256));
     }
 }

@@ -9,10 +9,11 @@ use tokio::time;
 
 use super::direct::log;
 use crate::{
-    storage::delivery::Store,
+    storage::delivery::{Source, Store},
     transport::{
         api::Api,
         archive::{self, Peer},
+        history::History,
         rpc::now,
     },
 };
@@ -44,23 +45,7 @@ pub async fn run(api: Arc<Api>) {
     let mut promoted = 0usize;
     loop {
         tick.tick().await;
-        let (bound, total) = api.history.memos_from(promoted);
-        if bound.is_empty() {
-            promoted = total;
-        } else {
-            match store.promote(&bound).await {
-                Ok(count) => {
-                    promoted = total;
-                    if count > 0 {
-                        log("memos backed", json!({"memos":count}));
-                    }
-                }
-                Err(_) => log(
-                    "memo promotion delayed",
-                    json!({"reason":"database unavailable"}),
-                ),
-            }
-        }
+        promoted = promote(&api.history, &store, promoted).await;
         if ticks.is_multiple_of(EXPIRE_SECONDS / FOLLOW_SECONDS) {
             match store.expire(now()).await {
                 Ok(0) => {}
@@ -87,6 +72,30 @@ pub async fn run(api: Arc<Api>) {
     }
 }
 
+/// Promotes the memos the history bound after the first `promoted`, however far past its pages it
+/// reads. Returns how many the store has taken: where the next pass starts.
+async fn promote(history: &History, store: &Store, promoted: usize) -> usize {
+    let (bound, total) = history.memos_from(promoted);
+    if bound.is_empty() {
+        return total;
+    }
+    match store.promote(&bound).await {
+        Ok(count) => {
+            if count > 0 {
+                log("memos backed", json!({"memos":count}));
+            }
+            total
+        }
+        Err(_) => {
+            log(
+                "memo promotion delayed",
+                json!({"reason":"database unavailable"}),
+            );
+            promoted
+        }
+    }
+}
+
 /// Copies what a peer has, each memo backed by this relayer's own history. Returns how many were
 /// stored.
 async fn copy(
@@ -104,7 +113,7 @@ async fn copy(
         let (keep, next, waiting) = peer.select(&entries, |hash| api.history.memo_block(hash));
         for (entry, block) in keep {
             store
-                .put(entry.memo_hash, &entry.memo, Some(block), now())
+                .put(entry.memo_hash, &entry.memo, Source::Bound(block), now())
                 .await?;
             stored += 1;
         }
@@ -115,4 +124,84 @@ async fn copy(
         }
     }
     Ok(stored)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        domain::{abi::SealPool, relay::MEMO_BYTES},
+        storage::delivery::SCHEMA,
+        tests::{postgres::Database, support},
+        transport::rpc,
+    };
+    use alloy::{
+        primitives::{B256, Bytes, keccak256},
+        sol_types::SolEvent,
+    };
+    use std::sync::atomic::Ordering;
+
+    #[tokio::test]
+    #[ignore = "Starts a disposable loopback PostgreSQL; set SEAL_TEST_PG_BIN"]
+    async fn memos_bound_past_the_history_pages_are_still_backed() {
+        let database = Database::start();
+        let pool = database.pool();
+        pool.get()
+            .await
+            .unwrap()
+            .batch_execute(SCHEMA)
+            .await
+            .unwrap();
+        let store = Store { pool };
+        let mut memo = vec![9; MEMO_BYTES];
+        memo[0] = 2;
+        let hash = keccak256(&memo);
+        assert!(
+            !store
+                .put(hash, &memo, Source::Uploaded, now())
+                .await
+                .unwrap()
+                .backed
+        );
+        // The pages hold one log, so the history stops keeping logs after the first range. The
+        // Transact that binds the memo comes after it (#372).
+        let config = support::config();
+        let (rpc, chain, server) = support::mock().await;
+        let span = rpc::MAX_LOG_SPAN;
+        chain.block_number.store(3 * span, Ordering::SeqCst);
+        let mut data = vec![0u8; 32 * 5];
+        data[32 * 4..].copy_from_slice(hash.as_slice());
+        let log = |block: u64, topic: B256, data: Bytes| {
+            serde_json::json!({
+                "address": config.pool, "blockNumber": format!("{block:#x}"),
+                "blockHash": format!("0x{}", "aa".repeat(32)), "blockTimestamp": "0x384",
+                "transactionHash": B256::with_last_byte(1), "transactionIndex": "0x0",
+                "logIndex": "0x0", "topics": [topic], "data": data, "removed": false,
+            })
+        };
+        chain.payment_logs.lock().unwrap().extend([
+            log(5, B256::with_last_byte(7), Bytes::from_static(&[1])),
+            log(
+                2 * span + 1,
+                SealPool::Transact::SIGNATURE_HASH,
+                data.into(),
+            ),
+        ]);
+        let history = History::new(config.pool, Some(1)).with_max_logs(1);
+        history.refresh(&rpc).await.unwrap();
+        assert_eq!(
+            history.status(),
+            Some(serde_json::json!({"through": span, "delayed": true}))
+        );
+        assert_eq!(promote(&history, &store, 0).await, 1);
+        let feed = store.feed(0, 10).await.unwrap();
+        assert_eq!(feed.entries.len(), 1);
+        assert_eq!(
+            (feed.entries[0].memo_hash, feed.entries[0].block),
+            (hash, (2 * span + 1) as i64)
+        );
+        // Nothing new: the next pass starts where this one ended.
+        assert_eq!(promote(&history, &store, 1).await, 1);
+        server.abort();
+    }
 }
