@@ -4,10 +4,14 @@
   "chainId": 8453,
   "rpcEnvironment": "BASE_MAINNET_RPC",
   "publicRpc": "https://mainnet.base.org",
-  "forkBlock": 71985595,
-  "forkBlockHash": "0xdf6a6b6e878c667ef7ad0c7a7fc0be9a779a592f545bc9868c8fb2dc4c82e80c",
+  "forkBlock": 73330249,
+  "forkBlockHash": "0x3753d32e96bdf982cc6e3674b08e398b6b540f1bef0a3339dd92e40e32f84f92",
   "aavePool": "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5",
   "gasPriceOracle": "0x420000000000000000000000000000000000000F",
+  "authorities": {
+    "poolManager": "0x60e30eB6b7144e04C8D1636790f087D6f9Aa108f",
+    "deployer": "0xDa498a7B790a01628C6b61401118FF25F92Aa1e8"
+  },
   "assets": [
     {
       "symbol": "USDC",

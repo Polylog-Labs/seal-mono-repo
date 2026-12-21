@@ -124,6 +124,7 @@ function example() {
     },
     receipts: {
       ...source,
+      deployer: profile.authorities.deployer,
       chainId: 1,
       transactions,
       contracts,
@@ -131,6 +132,7 @@ function example() {
     },
     release: {
       commit,
+      deployer: profile.authorities.deployer,
       poolManager,
       chainId: 1,
       target: "ethereum",
@@ -169,6 +171,12 @@ test("the role map accounts for every named creation and constructor-created chi
     },
     (c) => {
       c.release.target = "fork-0x01";
+    },
+    (c) => {
+      c.receipts.deployer = ZeroAddress;
+    },
+    (c) => {
+      c.release.deployer = ZeroAddress;
     },
     (c) => {
       c.release.positions -= 1;

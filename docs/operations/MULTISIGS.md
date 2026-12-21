@@ -6,11 +6,23 @@ The pool manager address is immutable. Owners and the threshold can change throu
 
 ## Configured pool manager
 
-The Ethereum profile sets `authorities.poolManager` to **`0x4aD16f55fD27d488e0fF9Eb95Be15F4482d839a9`**. This is the protocol administration role, exposed as `POOL_MANAGER()` by the contracts. This same address receives every protocol fee. Editing the profile sets the authority for future deployments; the pool's manager is immutable after construction.
+The [Ethereum](../../seal-pool/packages/contracts/deployments/profiles/ethereum.json) and [Base](../../seal-pool/packages/contracts/deployments/profiles/base.json) profiles pin the same accounts on both networks.
 
-A read-only Ethereum check at block **26255939** found a **4-of-6 Safe v1.5.0**, with singleton `0xFf51A5898e281Db6DfC7855790607438dF2ca44b` and fallback handler `0x3EfCBb83A4A7AfcB4F68D501E2c2203a38be77f4`. Deployment and monitoring validate the canonical proxy and singleton runtime hashes, require no modules, transaction guard or module guard, and allow either no fallback handler or the pinned 1.5.0 compatibility handler. The 1.5.0 singleton and handler pins come from [Safe's deployment registry](https://github.com/safe-global/safe-deployments/tree/main/src/assets/v1.5.0).
+| Role                                    | Address                                      |
+| --------------------------------------- | -------------------------------------------- |
+| Pool manager and protocol fee recipient | `0x60e30eB6b7144e04C8D1636790f087D6f9Aa108f` |
+| Contract deployer                       | `0xDa498a7B790a01628C6b61401118FF25F92Aa1e8` |
 
-Only the pool manager **address** is configured. The Safe's owners and the exact threshold are read from the Safe; there is no `multisigs.guardian` signer list or fixed 4-of-6 requirement. Authorized signer changes and threshold changes remain valid as long as the Safe still requires at least two signatures.
+Both Safes had the same six owners and a **3-of-6 threshold** at the following blocks. Each Safe has its own nonce and transaction history. Signers must check the chain and the Safe transaction hash separately.
+
+| Chain                                                                               |      Block | Implementation | Singleton                                    |
+| ----------------------------------------------------------------------------------- | ---------: | -------------- | -------------------------------------------- |
+| [Ethereum](https://etherscan.io/address/0x60e30eB6b7144e04C8D1636790f087D6f9Aa108f) | 26,678,783 | Safe 1.5.0     | `0xFf51A5898e281Db6DfC7855790607438dF2ca44b` |
+| [Base](https://basescan.org/address/0x60e30eB6b7144e04C8D1636790f087D6f9Aa108f)     | 73,330,249 | SafeL2 1.5.0   | `0xEdd160fEBBD92E350D4D398fb636302fccd67C7e` |
+
+Both used fallback handler `0x3EfCBb83A4A7AfcB4F68D501E2c2203a38be77f4` and had no modules or guards. The deployment checks verify the proxy and singleton code hashes, version, minimum threshold, modules, guards and fallback handler against the profile. See [Safe’s 1.5.0 registry](https://github.com/safe-global/safe-deployments/tree/main/src/assets/v1.5.0).
+
+Read the owners and threshold from each Safe before activation. An authorized quorum can change them. The deployer can create contracts. Its deployment key alone cannot activate the pool or change the manager.
 
 ## Add, remove or replace signers
 

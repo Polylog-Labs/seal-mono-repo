@@ -119,6 +119,12 @@ export async function deployProductionContracts(
   const { directory, commit, identity, live, budget, limit } = run;
   const deployer = await signer.getAddress();
   assert.notEqual(deployer, poolManager);
+  if (live)
+    assert.equal(
+      deployer,
+      target.deployer,
+      "Signing account differs from the production deployer",
+    );
   assert.ok(budget > 0n && limit > 1n, "Invalid gas budget or price limit");
   const hasRecords = [
     "deployment-candidate.json",

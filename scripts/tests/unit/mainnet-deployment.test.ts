@@ -69,10 +69,12 @@ const release = {
   target: "ethereum",
   chainId: 1,
   poolManager: ethereum.authorities.poolManager,
+  deployer: ethereum.authorities.deployer,
   positions: positions.length,
   launchPositions: positions,
   intentFillFeeBps: 0,
 };
+const receiptRecord = { ...record, deployer: ethereum.authorities.deployer };
 const wallet = {
   ...record,
   local: false,
@@ -94,7 +96,12 @@ before(async () => {
   for (const [name, value] of Object.entries({
     "mainnet-config": wallet,
     "relayer-pins": record,
-    "deployment-receipts": { ...record, transactions, contracts, release },
+    "deployment-receipts": {
+      ...receiptRecord,
+      transactions,
+      contracts,
+      release,
+    },
   }))
     await writeFile(join(directory, name + ".json"), JSON.stringify(value));
 });
@@ -348,7 +355,7 @@ test("each profile step has one receipt and its direct or constructor-created ad
     await writeFile(
       join(copy, "deployment-receipts.json"),
       JSON.stringify({
-        ...record,
+        ...receiptRecord,
         transactions: steps,
         contracts: changed,
         release,
@@ -363,6 +370,11 @@ test("each profile step has one receipt and its direct or constructor-created ad
 
 test("check the deployment profile, target and pool scan start before using an RPC", async () => {
   for (const [config, details, error] of [
+    [
+      wallet,
+      { ...release, deployer: release.poolManager },
+      /Release deployer mismatch/,
+    ],
     [wallet, { ...release, target: "fork-" + blockHash }, /deployment target/],
     [wallet, { ...release, commit: "c".repeat(7) }, /deployment commit/],
     [wallet, { ...release, planSha256: "a".repeat(64) }, /deployment profile/],
@@ -392,7 +404,7 @@ test("check the deployment profile, target and pool scan start before using an R
     await writeFile(
       join(copy, "deployment-receipts.json"),
       JSON.stringify({
-        ...record,
+        ...receiptRecord,
         transactions,
         contracts,
         release: details,
@@ -878,7 +890,7 @@ test("rejects inconsistent position metadata even when the wallet and release re
     await writeFile(
       join(copy, "deployment-receipts.json"),
       JSON.stringify({
-        ...record,
+        ...receiptRecord,
         transactions,
         contracts,
         release: { ...release, launchPositions: changed },

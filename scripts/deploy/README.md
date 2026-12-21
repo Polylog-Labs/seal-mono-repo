@@ -7,7 +7,9 @@ Use the same reviewed commit for preflight, deployment, recovery and finalizatio
 | Base, chain 8453  | [base.ts](base.ts)         | `BASE_MAINNET_RPC` and `BASE_SECONDARY_RPC`         | below 0.01 gwei             |
 | Ethereum, chain 1 | [ethereum.ts](ethereum.ts) | `ETHEREUM_MAINNET_RPC` and `ETHEREUM_SECONDARY_RPC` | below 0.3 gwei              |
 
-The [Base profile](../../seal-pool/packages/contracts/deployments/profiles/base.json) proposes seven positions. ETH, native USDC and wstETH each have idle and Aave positions. WETH has one idle position. ETH lending uses the WETH reserve. Supply the approved Base Safe on **every** Base command with `--pool-manager`. The checker accepts the pinned Safe or SafeL2 1.5.0 implementations with the configured quorum and policy. Verify the owner addresses separately. The [Ethereum profile](../../seal-pool/packages/contracts/deployments/profiles/ethereum.json) fixes the manager and twelve positions.
+The [Base profile](../../seal-pool/packages/contracts/deployments/profiles/base.json) proposes seven positions. ETH, native USDC and wstETH each have idle and Aave positions. WETH has one idle position. ETH lending uses the WETH reserve. The [Ethereum profile](../../seal-pool/packages/contracts/deployments/profiles/ethereum.json) specifies twelve positions.
+
+Both profiles fix the [pool manager Safe](../../docs/operations/MULTISIGS.md) at `0x60e30eB6b7144e04C8D1636790f087D6f9Aa108f` and the live deployer at `0xDa498a7B790a01628C6b61401118FF25F92Aa1e8`. Each network has independent balances, nonces and approvals. Check the Safe owners and threshold separately on each network. A change to either account requires a new plan digest.
 
 The drivers write local records. They never publish a wallet or start a relayer. The hosted mainnet build currently accepts Ethereum only. A Base deployment needs a separately qualified wallet and exit path before activation.
 
@@ -23,27 +25,27 @@ just test-production-deployment base
 just test-production-deployment ethereum
 ```
 
-The build check covers both chains' common creation pins. The last two commands launch their own local Anvil forks and keep all writes on loopback. Pass `--block NUMBER` to select a more recent block. The tests rehearse the gas wait, an interruption, a completed run, replacement blocks, Safe approval, finalization, deposits into both ETH positions and a root commit. The Base test creates a local Safe through the pinned factory. Its address is only for that fork.
+The build check covers both chains' common creation pins. The last two commands launch their own local Anvil forks and keep all writes on loopback. Pass `--block NUMBER` to select a more recent block. The tests rehearse the gas wait, an interruption, a completed run, replacement blocks, Safe approval, finalization, deposits into both ETH positions and a root commit. Both tests use the deployed Safe at the pinned fork block and a local deployment account. They simulate approvals only inside the fork.
 
 ## Check a live plan without signing
 
-Set the primary RPC for each chain to a trusted HTTPS endpoint. Preflight can also use the public endpoint in the profile. Use an independently approved Base manager address for `BASE_SAFE`.
+Set the primary RPC for each chain to a trusted HTTPS endpoint. Preflight can also use the public endpoint in the profile.
 
 ```sh
-node --experimental-strip-types scripts/deploy/base.ts --pool-manager "$BASE_SAFE"
+node --experimental-strip-types scripts/deploy/base.ts
 node --experimental-strip-types scripts/deploy/ethereum.ts
 ```
 
-The default mode makes read-only calls. Compare the commit, chain, manager, creation count, dependencies, positions and `planSha256` with the reviewed release. The Base digest includes the manager and the common creation hashes. Check the [launch requirements](../../docs/operations/MAINNET_RELEASE.md) separately. A successful preflight is insufficient authorization for production.
+The default mode makes read-only calls. Compare the commit, chain, deployer, manager, creation count, dependencies, positions and `planSha256` with the reviewed release. The Base digest includes the manager and the common creation hashes. Check the [launch requirements](../../docs/operations/MAINNET_RELEASE.md) separately. A successful preflight is insufficient authorization for production.
 
 ## Deploy and resume
 
-Choose one network, one dedicated deployment account and one private directory for the entire run. Keep other signers off that account. Back up the directory securely. The journal contains signed transaction bytes. Keep the journal out of Git and away from public artifacts.
+Use a separate private directory for each network. Keep other transactions off the deployment account during the run. Matching CREATE addresses on both chains require the same starting nonce and creation order. Back up the directory securely. The journal contains signed transaction bytes. Keep the journal out of Git and away from public artifacts.
 
 For a separately approved broadcast, supply the account through `SEAL_DEPLOYER_PRIVATE_KEY` in the signing process environment. Use a clean checkout and the reviewed digest for **that network**. The examples use distinct run directories, ETH budgets and plan digests. Run only the approved command.
 
 ```sh
-node --experimental-strip-types scripts/deploy/base.ts --pool-manager "$BASE_SAFE" \
+node --experimental-strip-types scripts/deploy/base.ts \
   --directory "$BASE_RUN" --broadcast --plan-sha256 "$BASE_PLAN" --budget "$BASE_BUDGET_ETH"
 
 node --experimental-strip-types scripts/deploy/ethereum.ts \
@@ -62,9 +64,9 @@ For a manually managed local rehearsal, use a loopback Anvil fork with the match
 Wait for finality. Unset the deployer key. `--verify` checks the original inactive candidate and unsigned batch against the primary RPC, including the Safe hash and nonce. The release comparison uses two independently operated HTTPS archive providers. Set both RPC variables from the table. A source freeze mismatch stops the release comparison and requires reconciliation before signing.
 
 ```sh
-node --experimental-strip-types scripts/deploy/base.ts --pool-manager "$BASE_SAFE" \
+node --experimental-strip-types scripts/deploy/base.ts \
   --directory "$BASE_RUN" --verify
-just check-base-candidate --pool-manager "$BASE_SAFE" \
+just check-base-candidate \
   --candidate "$BASE_RUN/deployment-candidate.json" --launch "$BASE_RUN/safe-launch.json" > before-base.json
 ```
 
@@ -72,14 +74,14 @@ Review the original file and the complete ordered calls with the Safe owners. Co
 
 ```sh
 nonce=$(jq -er '.launch.nonce' before-base.json)
-just check-base-candidate --pool-manager "$BASE_SAFE" \
+just check-base-candidate \
   --candidate "$BASE_RUN/deployment-candidate.json" --launch "$BASE_RUN/safe-launch.json" \
   --activated --nonce "$nonce" > after-base.json
 jq -se '.[0].candidateSha256 == .[1].candidateSha256 and
   .[0].launch.safeTxHash == .[1].launch.safeTxHash and
   .[0].launch.fileSha256 == .[1].launch.fileSha256 and
   .[1].launch.execution != null' before-base.json after-base.json
-node --experimental-strip-types scripts/deploy/base.ts --pool-manager "$BASE_SAFE" \
+node --experimental-strip-types scripts/deploy/base.ts \
   --directory "$BASE_RUN" --finalize --site "$BASE_SITE" --nonce "$nonce"
 ```
 

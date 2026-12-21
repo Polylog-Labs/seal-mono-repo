@@ -21,25 +21,22 @@ import { launchPositions } from "./ethereum-listings.ts";
 
 export type NetworkName = "base" | "ethereum";
 
-export function productionProfile(network: NetworkName, manager?: string) {
+export function productionProfile(network: NetworkName) {
   assert.ok(
     network === "base" || network === "ethereum",
     "Unknown deployment network",
   );
   const isBase = network === "base";
-  if (isBase)
-    assert.ok(manager, "Supply the reviewed Base Safe with --pool-manager");
-  else
-    assert.equal(
-      manager,
-      undefined,
-      "The Ethereum profile fixes its pool manager",
-    );
-  const poolManager = getAddress(
-    isBase ? manager! : ethereum.authorities.poolManager,
-  );
-  assert.notEqual(poolManager, ZeroAddress, "A pool manager Safe is required");
   const profile = isBase ? base : ethereum;
+  const poolManager = getAddress(profile.authorities.poolManager);
+  const deployer = getAddress(profile.authorities.deployer);
+  assert.notEqual(poolManager, ZeroAddress, "A pool manager Safe is required");
+  assert.notEqual(deployer, ZeroAddress, "A production deployer is required");
+  assert.notEqual(
+    deployer,
+    poolManager,
+    "The deployer must differ from the Safe",
+  );
   const chainId = isBase ? (8453 as const) : (1 as const);
   assert.equal(profile.chainId, chainId);
   const weth = getAddress(
@@ -76,6 +73,7 @@ export function productionProfile(network: NetworkName, manager?: string) {
     profile,
     creationCodeHashes: ethereum.deployment.creationCodeHashes,
     poolManager,
+    deployer,
     weth,
     positions,
     dependencies,
@@ -90,7 +88,6 @@ export function productionProfile(network: NetworkName, manager?: string) {
             commit +
               JSON.stringify({
                 base,
-                poolManager,
                 creations: ethereum.deployment.creationCodeHashes,
               }),
           )
