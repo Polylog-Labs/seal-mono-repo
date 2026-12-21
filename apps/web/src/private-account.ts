@@ -31,6 +31,7 @@ import {
   vaultKeysFromPhrase,
 } from "./account-root";
 import { backupLogKey, newBackupLog } from "./account-backup-relayer";
+import { readCreationBlock } from "./account-creation-block";
 import { deriveWrappingKey } from "./account-kdf";
 import {
   ACCOUNT_MISSING,
@@ -802,9 +803,15 @@ async function prepareVault(
 ): Promise<NewVault> {
   const name = (options.name ?? DEFAULT_ACCOUNT_NAME).trim();
   if (!validName(name)) throw new Error("Choose a name of 1–64 characters.");
+  // Fresh words: the block is read before they exist, so nothing of theirs is older. Words the
+  // caller brought (a restore) get none and are read from the deployment.
+  const creationBlock = options.phrase
+    ? undefined
+    : await readCreationBlock(config);
   const phrase = normalizeRootPhrase(options.phrase ?? createRootPhrase());
   const createdAt = Date.now();
   const { root, vault, id } = await rootVault(phrase, name, createdAt);
+  if (creationBlock) vault.creationBlock = creationBlock;
   // Fresh words have received nothing: every payment from the first sync on is news. Words the
   // caller brought may have, so their first sync counts what is there as seen.
   if (!options.phrase) vault.announcedPayments = [];

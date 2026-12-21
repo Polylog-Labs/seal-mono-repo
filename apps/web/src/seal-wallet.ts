@@ -31,6 +31,7 @@ import {
 } from "@seal-pool/sdk/stark";
 import { checkMainnetFee } from "./relay-fee-ceiling";
 import { accountRpc, latestBlock } from "./rpc";
+import type { Provider } from "ethers";
 import { assertUnlocked } from "./storage";
 import { sealWalletStorage } from "./wallet-storage";
 import {
@@ -195,6 +196,43 @@ export function accountStartBlock(
   )
     return undefined;
   return origin.number;
+}
+
+const checkedStarts = new Map<string, Promise<number | undefined>>();
+
+/**
+ * `accountStartBlock`, used only while the chain still holds that block with the hash the account
+ * recorded: a chain that was reset, or an RPC that answered wrongly when the account was made,
+ * reads from the deployment instead. Checked once per page load; a failed read is tried again on
+ * the next wallet and reads from the deployment meanwhile.
+ */
+export async function verifiedStartBlock(
+  config: Config,
+  vault: Pick<Session["vault"], "creationBlock">,
+  provider: Pick<Provider, "getBlock"> = accountRpc(config),
+): Promise<number | undefined> {
+  const start = accountStartBlock(config, vault);
+  const origin = vault.creationBlock;
+  if (start === undefined || !origin) return undefined;
+  const hash = origin.hash.toLowerCase();
+  const key = `${config.chainId}:${config.deploymentId}:${start}:${hash}`;
+  let checked = checkedStarts.get(key);
+  if (!checked) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    checked = Promise.race([
+      provider.getBlock(start),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Timed out")), 5_000);
+      }),
+    ])
+      .finally(() => clearTimeout(timer))
+      .then((block) =>
+        block?.hash?.toLowerCase() === hash ? start : undefined,
+      );
+    checkedStarts.set(key, checked);
+    checked.catch(() => checkedStarts.delete(key));
+  }
+  return checked.catch(() => undefined);
 }
 
 /**
@@ -611,9 +649,10 @@ export async function createSealWallet(
 ) {
   const seal = sealPoolOf(config);
   if (!seal) throw new Error("This network has no hash-based pool yet.");
-  const [helpers, memos] = await Promise.all([
+  const [helpers, memos, startBlock] = await Promise.all([
     loadHelpers(),
     memoStoreFor(config),
+    verifiedStartBlock(config, session.vault),
   ]);
   const storage = await sealWalletStorage(session, {
     chainId: config.chainId,
@@ -637,7 +676,7 @@ export async function createSealWallet(
     prove: browserProve(session, hooks),
     proofsVerifiedByProver: true,
     memos,
-    startBlock: accountStartBlock(config, session.vault),
+    startBlock,
     openMemos: openMemosOffThread,
     // Cancel stops an order waiting for the root it asked for, before it sends anything more.
     signal: hooks.signal,
