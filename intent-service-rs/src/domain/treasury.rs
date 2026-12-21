@@ -788,8 +788,8 @@ pub struct Leg {
 /// One transaction that turns the executor's tokens into ETH.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Batch {
-    /// Allowances to set first, each its own transaction: `U256::MAX` once per token, or zero
-    /// first where a token holds a smaller allowance than the batch needs.
+    /// Set the exact amount for a gas wallet. An operator-selected inventory policy
+    /// uses an unlimited allowance. Reset a nonzero allowance before replacing it.
     pub approvals: Vec<(Address, U256)>,
     pub legs: Vec<Leg>,
     /// WETH the executor holds, pulled into the router and unwrapped with the rest.

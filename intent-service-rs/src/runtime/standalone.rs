@@ -159,7 +159,8 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
             StartupFailure("Worker, deployment and configuration must name the same network.")
         );
         checked(selected_config(config.clone(), &run.deployment, &run.pins))?;
-        run.require_rehearsal_rpc(Rpc::new()?.url())?;
+        let rpc = Rpc::new()?;
+        run.require_rehearsal_rpc(rpc.url())?;
         check_identity(&private_env(env_file)?, &config).context(StartupFailure(
             "The worker keys do not match this network's configuration.",
         ))?;
@@ -171,7 +172,7 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
                     .ok()
                     .filter(|url| !url.is_empty()),
                 env::var(super::solver::KEY).is_ok_and(|key| !key.is_empty()),
-                run.rehearsal(),
+                run.rehearsal().then_some(rpc.url()),
             )?;
         }
         config.validate()?;
@@ -627,7 +628,7 @@ fn production_worker(
     seal: &Value,
     private: Option<String>,
     has_key: bool,
-    rehearsal: bool,
+    rehearsal_rpc: Option<&str>,
 ) -> Result<()> {
     use crate::domain::treasury;
     ensure!(
@@ -648,10 +649,19 @@ fn production_worker(
     if !active && !has_key && private.is_none() && config.solver.is_none() {
         return Ok(());
     }
-    ensure!(
-        !rehearsal || private.is_none(),
-        StartupFailure("Use local solver settings for a rehearsal.")
-    );
+    if let Some(local) = rehearsal_rpc {
+        let saved = config
+            .solver
+            .as_ref()
+            .and_then(|s| s.private_rpc_url.as_deref());
+        ensure!(
+            [private.as_deref(), saved]
+                .into_iter()
+                .flatten()
+                .all(|url| url == local),
+            StartupFailure("Use the selected loopback RPC for rehearsal fills.")
+        );
+    }
     let adapter = serde_json::from_value::<Address>(seal["intentAdapter"].clone()).context(
         StartupFailure("The production run must pin an intent adapter."),
     )?;
@@ -2405,24 +2415,30 @@ mod tests {
             cfg.service_markup_bps = 1_000;
             // Missing or inconsistent inputs fail at the barrier before a database is opened.
             assert!(
-                production_worker(&mut cfg.clone(), &seal, endpoint.clone(), false, false).is_err()
+                production_worker(&mut cfg.clone(), &seal, endpoint.clone(), false, None).is_err()
             );
             assert!(
-                production_worker(&mut cfg.clone(), &seal, endpoint.clone(), true, false).is_err()
+                production_worker(&mut cfg.clone(), &seal, endpoint.clone(), true, None).is_err()
             );
             cfg.code_hashes.insert(contract, "b".into());
             if chain == 1 {
-                assert!(production_worker(&mut cfg.clone(), &seal, None, true, false).is_err());
+                assert!(production_worker(&mut cfg.clone(), &seal, None, true, None).is_err());
                 assert!(
-                    production_worker(&mut cfg.clone(), &seal, endpoint.clone(), true, true)
-                        .is_err()
+                    production_worker(
+                        &mut cfg.clone(),
+                        &seal,
+                        endpoint.clone(),
+                        true,
+                        Some("http://127.0.0.1:8545")
+                    )
+                    .is_err()
                 );
             }
             let mut sim = cfg.clone();
             sim.mode = "simulate".into();
-            production_worker(&mut sim, &seal, None, false, false)?;
+            production_worker(&mut sim, &seal, None, false, None)?;
             assert!(sim.rfq.is_none() && sim.solver.is_none());
-            production_worker(&mut cfg, &seal, endpoint.clone(), true, false)?;
+            production_worker(&mut cfg, &seal, endpoint.clone(), true, None)?;
             assert!(cfg.rfq.is_none());
             let solver = cfg.solver.as_ref().unwrap();
             let venue = treasury::Policy::for_chain(chain);
@@ -2439,9 +2455,16 @@ mod tests {
                 assert!(solver.via.contains(&treasury::BASE_USDC));
                 assert!(!solver.via.contains(&treasury::ETHEREUM_USDC));
             }
+            let local = "http://127.0.0.1:8545";
+            let mut rehearsal = cfg.clone();
+            rehearsal.solver.as_mut().unwrap().private_rpc_url =
+                Some("https://private.example".into());
+            assert!(production_worker(&mut rehearsal, &seal, None, true, Some(local)).is_err());
+            rehearsal.solver.as_mut().unwrap().private_rpc_url = Some(local.into());
+            production_worker(&mut rehearsal, &seal, None, true, Some(local))?;
             for (saved, expected) in [(0, 1_000), (2_000, 2_000)] {
                 cfg.solver.as_mut().unwrap().min_gas_margin_bps = saved;
-                production_worker(&mut cfg, &seal, None, true, false)?;
+                production_worker(&mut cfg, &seal, None, true, None)?;
                 assert_eq!(cfg.solver.as_ref().unwrap().min_gas_margin_bps, expected);
             }
         }

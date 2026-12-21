@@ -260,3 +260,58 @@ fn claimed_amount(
         event.assets.checked_sub(event.fee)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloy::sol_types::SolValue;
+
+    #[test]
+    fn fee_claim_credits_the_paid_assets_after_conversion_and_fees() {
+        let hash = B256::repeat_byte(7);
+        let (pool, reserve, executor) = (
+            Address::with_last_byte(1),
+            Address::with_last_byte(2),
+            Address::with_last_byte(3),
+        );
+        let id = U256::from(8);
+        let payout = |recipient: Address, fee: u64| {
+            let fields = (
+                U256::from(500),
+                U256::from(550),
+                recipient,
+                Address::ZERO,
+                U256::from(fee),
+            );
+            json!({"address":pool,"topics":[Payout::SIGNATURE_HASH,B256::from(id)],
+                   "data":Bytes::from(fields.abi_encode())})
+        };
+        let mut receipt = json!({
+            "transactionHash":hash, "from":reserve, "to":pool, "status":"0x1",
+            "logs":[payout(reserve,0),payout(executor,5)]
+        });
+        let paid = |value: &Value| claimed_amount(value, hash, pool, reserve, executor, id);
+        assert_eq!(paid(&receipt), Some(U256::from(545)));
+        for (field, value) in [
+            ("from", json!(executor)),
+            ("to", json!(reserve)),
+            ("status", json!("0x0")),
+            ("transactionHash", json!(B256::ZERO)),
+        ] {
+            let mut changed = receipt.clone();
+            changed[field] = value;
+            assert_eq!(paid(&changed), None);
+        }
+        receipt["logs"][1]["removed"] = json!(true);
+        assert_eq!(paid(&receipt), None);
+        receipt["logs"][1] = payout(executor, 551);
+        assert_eq!(paid(&receipt), None);
+    }
+
+    #[test]
+    fn gas_costs_must_leave_at_least_four_fifths_of_the_minimum_return() {
+        assert!(worthwhile(U256::from(100), U256::from(20)));
+        assert!(!worthwhile(U256::from(99), U256::from(20)));
+        assert!(!worthwhile(U256::ZERO, U256::ZERO));
+    }
+}
