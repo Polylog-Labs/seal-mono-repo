@@ -4,6 +4,14 @@
 .position-locked .button {
   margin-top: 3px;
 }
+.account-handoff {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 12px;
+  max-width: 440px;
+  margin-inline: auto;
+}
 .position-locked p {
   margin-top: 4px;
 }

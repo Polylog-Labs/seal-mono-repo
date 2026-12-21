@@ -350,15 +350,15 @@ function RecoveryPdfSteps({
           >
             {t("Check recovery file")}
           </button>
-          {skip}
           <button
             type="button"
-            className="text-button account-back"
+            className="button secondary full-width"
             disabled={!!working || session.locked}
             onClick={download}
           >
             <Download size={15} /> {t("Can’t find it? Download again")}
           </button>
+          {skip}
           <button
             type="button"
             className="text-button account-back"

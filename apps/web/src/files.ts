@@ -151,6 +151,12 @@ export async function downloadText(
     }
     throw new Error(en("Couldn’t save the file. Try again."));
   }
+  // Some mobile browsers preview PDFs despite the download attribute.
+  // Keep that preview out of the wallet tab so it doesn't close the account.
+  if (type === "application/pdf") {
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+  }
   start();
   // Chrome on iPhone reads the file only once its download prompt is accepted, which can take a
   // person longer than a second: revoked sooner, the saved file is empty or missing.
