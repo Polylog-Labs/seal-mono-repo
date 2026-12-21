@@ -793,6 +793,8 @@ async function run() {
     return logs.length === poolLogs.length ? { page, logs } : undefined;
   });
   const snapshot = {
+    // The relayer serves every pool log, PayoutDeferred included.
+    includesDeferred: true as const,
     chainId: Number(config.chainId),
     pool: pool.toLowerCase(),
     from: deploymentBlock,
