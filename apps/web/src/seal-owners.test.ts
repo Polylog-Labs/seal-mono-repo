@@ -1,8 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { recordArrivals } from "./seal-owners";
+import { activityAmount } from "./activity-detail";
+import { arrivalAmount, recordArrivals } from "./seal-owners";
 import type { Activity } from "./types";
 
 const vault = (activity: Activity[] = []) => ({ activity });
+
+describe("arrivalAmount", () => {
+  it("is what the payment is worth, not its Aave shares", () => {
+    const aave = { symbol: "USDC", decimals: 6, mode: "aave" as const };
+    // A share has grown to 1.25 USDC: 8 shares are the 10 USDC sent.
+    const rate = { assets: 1_250_000n, shares: 1_000_000_000_000n };
+    expect(arrivalAmount(aave, 8_000_000_000_000n, rate)).toBe("10 USDC");
+    const idle = { symbol: "USDC", decimals: 6, mode: "idle" as const };
+    expect(arrivalAmount(idle, 10_000_000n)).toBe("10 USDC");
+  });
+});
 
 describe("recordArrivals", () => {
   it("records each direct payment once, as received", () => {
@@ -20,6 +32,8 @@ describe("recordArrivals", () => {
         address: 0,
       },
     ]);
+    // Its row and its detail show the amount, though it has no `detail` text.
+    expect(activityAmount(v.activity[0])).toBe("5 USDC");
     // The next sync finds the same note: nothing new.
     expect(recordArrivals(v, arrived, 2000)).toBe(false);
     expect(v.activity).toHaveLength(1);

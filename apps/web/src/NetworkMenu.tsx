@@ -76,8 +76,10 @@ export function NetworkMenu({
     options[(index + options.length) % options.length].focus();
   }
   useEffect(() => {
-    if (!open || phone) return;
-    selected.current?.focus();
+    if (!open) return;
+    selected.current?.focus({ preventScroll: true });
+    // On phones the surrounding dialog handles dismissal and restores focus.
+    if (phone) return;
     const outside = (event: PointerEvent) => {
       if (!root.current?.contains(event.target as Node)) setOpen(false);
     };

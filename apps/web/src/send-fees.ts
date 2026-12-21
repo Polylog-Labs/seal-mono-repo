@@ -5,14 +5,14 @@ import type { AmountRounding } from "./token-amount";
 type Term = ActionReviewDetails["terms"][number];
 
 /**
- * A payment to an address arrives whole: its fees come out of the sender's balance, on top of it.
+ * A payment, to an address or as a link, arrives whole: its fees come out of the sender's balance, on top of it.
  * - The send's own relay fee is a separate fee note (`PositionWallet.transfer` and `directSend`
  *   debit the amount plus the fee; the payment note carries the amount).
- * - A reclaimable payment is final only once its recipient claims it: their app proves a one-note
+ * - A reclaimable payment or a link is final only once its recipient claims it: their app proves a one-note
  *   settlement on their device, and a relayer submits it for a fee taken from the payment
  *   (note-refresh.ts quotes it then, as `settle` with one note). So the payment carries its claim
  *   fee too. The claim is priced when it happens, at that day's gas: the sender pays today's claim
- *   quote plus this margin, in basis points (12000 is 20% more). What the claim doesn't use stays
+ *   quote, the root commit of an early claim included, plus this margin, in basis points (12000 is 20% more). What the claim doesn't use stays
  *   with the recipient; a claim that costs more takes the rest from the payment.
  * A direct payment needs nothing from its recipient, so it has no claim fee.
  */

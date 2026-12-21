@@ -347,7 +347,7 @@ for (const width of [1440, 390]) {
     const rows = page
       .getByRole("region", { name: "Asset balances" })
       .locator("tbody tr");
-    await expect(rows).toHaveCount(2);
+    await expect(rows).toHaveCount(3);
     await expect(page.getByTestId("asset-WBTC")).toHaveCount(0);
     await page.screenshot({
       path: info.outputPath(`overview-loading-${width}.png`),
@@ -388,7 +388,7 @@ for (const width of [1440, 390]) {
       localStorage.setItem(key, JSON.stringify(snapshot));
     });
     await page.reload();
-    await expect(rows).toHaveCount(9);
+    await expect(rows).toHaveCount(10);
     // The Overview's table sizes to its rows: every asset is on the page,
     // none hidden behind an inner scroll.
     const assets = page.getByRole("region", { name: "Asset balances" });

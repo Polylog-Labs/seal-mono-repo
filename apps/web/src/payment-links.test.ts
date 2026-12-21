@@ -1,8 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { LINK_DEFAULT_MINUTES, linkExpiry, linkExpiryError, linkCapError } from "./payment-links";
+import {
+  LINK_DEFAULT_MINUTES,
+  linkExpiry,
+  linkExpiryError,
+  linkCapError,
+} from "./payment-links";
 
 it("limits bearer links per asset", () => {
   expect(linkCapError("ETH", "0.5")).toBeUndefined();
+  expect(linkCapError("ETH", "0.500000000000000001")).toContain("0.5 ETH");
   expect(linkCapError("USDC", "1001")).toContain("1000 USDC");
 });
 

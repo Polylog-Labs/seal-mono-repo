@@ -542,7 +542,7 @@ test("a first visit can try a demo without a wallet or network access", async ({
     /^- group "Your example balance \$31,\d{3}\.\d{2}"$/,
   );
   await expect(page.locator(".balance-card .card-top")).toContainText(
-    "2 assets · Sandbox",
+    "3 assets · Sandbox",
   );
   await page.getByRole("button", { name: "Hide balance" }).click();
   await expect(balance).toHaveAccessibleName("Balance hidden");

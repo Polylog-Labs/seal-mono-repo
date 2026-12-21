@@ -10,6 +10,7 @@ import { units } from "../math";
 export const DEMO_SYMBOLS: readonly TokenSymbol[] = [
   "USDC",
   "USDT",
+  "ETH",
   "WETH",
   "WBTC",
   "wstETH",
@@ -18,19 +19,16 @@ export const DEMO_SYMBOLS: readonly TokenSymbol[] = [
   "PYUSD",
   "XAUT",
 ];
-/**
- * A token the sandbox may be asked about. It lists `DEMO_SYMBOLS` only; ETH (the hash-based pool's
- * own asset) is priced as WETH and never listed.
- */
+/** A token the sandbox lists. */
 export type DemoTokenSymbol = TokenSymbol;
 // Fixed example prices keep sandbox accounting deterministic. Never used by a live account.
 export const DEMO_USD_PRICES: Record<DemoTokenSymbol, bigint> = {
   USDC: 1n,
   USDT: 1n,
-  ETH: 3500n,
-  WETH: 3500n,
+  ETH: 1620n,
+  WETH: 1620n,
   WBTC: 100000n,
-  wstETH: 4200n,
+  wstETH: 1944n,
   DAI: 1n,
   EURC: 1n,
   PYUSD: 1n,
@@ -52,10 +50,26 @@ export function demoPairs(
   chainId: number,
 ): readonly (readonly [DemoTokenSymbol, DemoTokenSymbol])[] {
   const tokens: readonly DemoTokenSymbol[] =
-    chainId === 8453 ? ["USDC", "WETH", "wstETH"] : DEMO_SYMBOLS;
+    chainId === 8453 ? ["USDC", "ETH", "WETH", "wstETH"] : DEMO_SYMBOLS;
   return tokens.flatMap((from, index) =>
-    tokens.slice(index + 1).map((to) => [from, to] as const),
+    tokens
+      .slice(index + 1)
+      // ETH trades through WETH's markets, so the two have no market between them.
+      .filter((to) => !(from === "ETH" && to === "WETH"))
+      .map((to) => [from, to] as const),
   );
+}
+/**
+ * The sandbox's tokens with ETH beside WETH. ETH has no contract: its rate and swap quotes are
+ * WETH's, so it carries WETH's address, which a saved configuration may list only once.
+ */
+export function withDemoEth(config: Config): Config {
+  const weth = config.tokens.findIndex((token) => token.symbol === "WETH");
+  if (weth < 0 || config.tokens.some((token) => token.symbol === "ETH"))
+    return config;
+  const tokens = [...config.tokens];
+  tokens.splice(weth, 0, { ...config.tokens[weth], symbol: "ETH" });
+  return { ...config, tokens };
 }
 export function demoSwapFees(
   token: DemoTokenSymbol,

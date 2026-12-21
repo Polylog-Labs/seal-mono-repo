@@ -24,6 +24,14 @@ import type { Activity } from "./types";
 
 const lower = (value: string) => value.toLowerCase();
 
+/**
+ * An action's amount as its row and its detail show it. A payment that arrived by itself keeps its
+ * text in `amount` (seal-owners.ts); everything else keeps units there and its text in `detail`.
+ */
+export const activityAmount = (
+  item: Pick<Activity, "id" | "amount" | "detail">,
+) => item.detail ?? (item.id.startsWith("arrival:") ? item.amount : "");
+
 /** What one pool event's own logs publish, to match it to this account's records. */
 export interface PoolEventKeys {
   /** Its transaction, lowercase. */
@@ -841,7 +849,7 @@ function receiveDetail(facts: Facts, { format }: DetailContext): Draft {
   const note = activity && idNote(activity.id);
   const amount = (label: string): DetailRow => ({
     label,
-    value: activity?.detail ?? "",
+    value: activity ? activityAmount(activity) : "",
     amount: "nearest",
     token: activity?.token,
     place: "lead",

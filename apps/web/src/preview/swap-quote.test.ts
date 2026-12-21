@@ -9,7 +9,7 @@ import ethereum from "../../public/preview-config.json";
 import base from "../../public/preview-base-config.json";
 import type { Config } from "../types";
 import { quoteSandboxSwap } from "./swap-quote";
-import { demoPairs, demoUnit } from "./markets";
+import { demoPairs, demoUnit, withDemoEth } from "./markets";
 import { applyDemoOperation, initialDemo } from "./demo";
 
 vi.mock("../quote", async (original) => ({
@@ -159,7 +159,7 @@ describe("bounded sandbox quotes", () => {
     ).rejects.toThrow();
   });
 
-  it.each([ethereum, base])(
+  it.each([ethereum, base].map((network) => withDemoEth(network as Config)))(
     "supports every sandbox pair, with protected minimums and demo-only settlement on chain $chainId",
     async (network) => {
       market.mockRejectedValue(new Error("Offline"));

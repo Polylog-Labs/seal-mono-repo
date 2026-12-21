@@ -25,6 +25,8 @@ const usdc = mock.walletDeployment.positions.find(
 )!;
 /** Idle USDC: a share is one unit of the token, so a 0.05 USDC relay fee is 50,000 shares. */
 const RELAY_FEE = 50_000n;
+/** The same transfer when it also commits the pool's root, as a claim soon after sending does. */
+const FRESH_FEE = 60_000n;
 
 /** A relayer (the wire's info and transfer quote) that quotes transfers; nothing is submitted. */
 async function relayer(page: Page) {
@@ -48,7 +50,7 @@ async function relayer(page: Page) {
         feePosition: body.feePosition,
         // As the relayer does: the quote answers whether it prices the inline commit.
         newRoot: Boolean(body.newRoot),
-        fee: String(RELAY_FEE),
+        fee: String(body.newRoot ? FRESH_FEE : RELAY_FEE),
         deadline: String(Math.floor(Date.now() / 1000) + 120),
       },
     });
@@ -56,8 +58,8 @@ async function relayer(page: Page) {
   return asked;
 }
 
-/** An account holding 25 USDC, unlocked on the Transfers page. */
-async function fundedAccount(page: Page) {
+/** A funded USDC account, unlocked on the Transfers page. */
+async function fundedAccount(page: Page, balance = 25) {
   await page.route("**/api/market?kind=prices", (route) =>
     route.fulfill({
       json: { quotes: { USDC: { usd: 1, updatedAt: Date.now() } } },
@@ -69,12 +71,16 @@ async function fundedAccount(page: Page) {
   const asked = await relayer(page);
   await installPool(page, deployment);
   const commitment = await page.evaluate(
-    async ({ config, position }) => {
+    async ({ config, position, shares }) => {
       const path = "/e2e/fixtures/funded-account.ts";
       const { fundedAccountFixture } = await import(/* @vite-ignore */ path);
-      return fundedAccountFixture(config, position, "25000000");
+      return fundedAccountFixture(config, position, shares);
     },
-    { config: { ...deployment, rpcUrl }, position: usdc.id },
+    {
+      config: { ...deployment, rpcUrl },
+      position: usdc.id,
+      shares: String(balance * 1_000_000),
+    },
   );
   // A root holds the note: the fees alone.
   await fundedSealPool(page, deployment, BigInt(commitment), undefined, {
@@ -82,7 +88,9 @@ async function fundedAccount(page: Page) {
   });
   await page.reload();
   await unlockAccount(page, FIXTURE_PASSWORD);
-  await expect(page.getByTestId("private-balance")).toHaveText(/^\$25\.00/);
+  await expect(page.getByTestId("private-balance")).toContainText(
+    `$${balance.toLocaleString("en-US")}.00`,
+  );
   if ((page.viewportSize()?.width ?? 1440) < 760)
     await navigateMobile(page, "Shielded transfers");
   else
@@ -219,16 +227,16 @@ test("a payment arrives whole: the fees, a reclaimable payment's claim fee too, 
   expect(await lines(page)).toEqual([
     "They receive 10 USDC",
     "Relay fee 0.05 USDC",
-    "Their claim fee 0.06 USDC",
-    "Total 10.11 USDC",
-    "Position shares sent 10.06",
+    "Their claim fee 0.072 USDC",
+    "Total 10.122 USDC",
+    "Position shares sent 10.072",
     "Public Only that a private payment happened",
     "Proof Generated on this device",
   ]);
   await expect(terms(page)).toContainText(
     "Their claim fee is today’s quote plus 20%. Any left over is theirs.",
   );
-  // The claim is a relayed transfer in this position, so the send's own quote prices it too.
+  // The claim is a relayed transfer in this position too, quoted with the root it may commit.
   expect(asked).toContainEqual({ operation: "transfer" });
   expect(asked.every(({ operation }) => operation === "transfer")).toBe(true);
   // Nothing to choose: they always get the amount.
@@ -278,9 +286,9 @@ test("a payment arrives whole: the fees, a reclaimable payment's claim fee too, 
   await review(page, to, "25");
   await expect(terms(page)).toContainText("Total", { timeout: 30_000 });
   expect((await lines(page)).slice(0, 4)).toEqual([
-    "They receive 24.89 USDC",
+    "They receive 24.878 USDC",
     "Relay fee 0.05 USDC",
-    "Their claim fee 0.06 USDC",
+    "Their claim fee 0.072 USDC",
     "Total 25 USDC",
   ]);
   await expect(page.getByText("Your whole balance, less fees")).toBeVisible();
@@ -290,8 +298,39 @@ test("a payment arrives whole: the fees, a reclaimable payment's claim fee too, 
   await close(page);
   await review(page, to, "24.95");
   await expect(
-    page.getByText("After fees, you can send at most 24.89 USDC."),
+    page.getByText("After fees, you can send at most 24.878 USDC."),
   ).toBeVisible({ timeout: 30_000 });
+
+  // As a link: whoever opens it receives 10 too, with the same fees on top.
+  await close(page);
+  await card(page).getByRole("button", { name: "As a link" }).click();
+  await card(page).getByLabel("Amount", { exact: true }).fill("10");
+  await card(page)
+    .getByRole("button", { name: /^Review/ })
+    .click();
+  await expect(terms(page)).toContainText("Total", { timeout: 30_000 });
+  expect((await lines(page)).slice(0, 4)).toEqual([
+    "They receive 10 USDC",
+    "Relay fee 0.05 USDC",
+    "Their claim fee 0.072 USDC",
+    "Total 10.122 USDC",
+  ]);
+  await shot(page, `${phone}review-link`, terms(page));
+});
+
+test("the payment link cap includes the claim fee carried by the link", async ({
+  page,
+}) => {
+  await fundedAccount(page, 1010);
+  await card(page).getByRole("button", { name: "As a link" }).click();
+  // A further 0.072 USDC for the claim would put this over the 1,000 USDC cap.
+  await card(page).getByLabel("Amount", { exact: true }).fill("999.95");
+  await card(page)
+    .getByRole("button", { name: /^Review/ })
+    .click();
+  await expect(
+    page.getByText(/A link can hold at most 1000 USDC/),
+  ).toBeVisible();
 });
 
 test("the send card is the only form: a kind is only picked, and Review shows the one picked", async ({
