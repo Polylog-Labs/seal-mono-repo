@@ -35,6 +35,27 @@ impl Tree {
             .unwrap_or(ZEROS[level])
     }
 
+    /// The tree of `leaves`, in order: the tree that inserting each into [`Tree::new`] gives,
+    /// with the same root and paths, built a level at a time from the level below (a missing
+    /// right child is `ZEROS[level]`). It hashes each node once, about `leaves.len()`
+    /// compressions in all, where `insert` rehashes `DEPTH` nodes per leaf: at 2^20 leaves about
+    /// 1 s natively against 34 s for `insert` (#370; `from_leaves_speed` below times both).
+    pub fn from_leaves(leaves: Vec<Digest>) -> Self {
+        assert!((leaves.len() as u64) <= (1u64 << DEPTH), "tree is full");
+        let mut levels = Vec::with_capacity(DEPTH + 1);
+        levels.push(leaves);
+        for zero in &ZEROS[..DEPTH] {
+            let row = levels
+                .last()
+                .expect("the leaves")
+                .chunks(2)
+                .map(|pair: &[Digest]| compress(&pair[0], pair.get(1).unwrap_or(zero)))
+                .collect();
+            levels.push(row);
+        }
+        Self { levels }
+    }
+
     /// Append a leaf; returns its index.
     pub fn insert(&mut self, leaf: Digest) -> u32 {
         let index = self.levels[0].len();
@@ -84,6 +105,7 @@ mod tests {
 
     use super::*;
     use crate::note::random_digest;
+    use rand::RngExt;
 
     #[test]
     fn paths_reach_the_root() {
@@ -100,5 +122,62 @@ mod tests {
                 tree.root()
             );
         }
+    }
+
+    /// `from_leaves` builds the tree `insert` builds, node for node, so every root and path
+    /// is the same: empty, one leaf, each power of two from 2 to 1024 and its neighbours, and
+    /// random sizes. Inserting into either afterwards keeps them equal.
+    #[test]
+    fn from_leaves_is_the_inserted_tree() {
+        let mut rng = crate::tests_rng::seeded(370);
+        let mut sizes = vec![0, 1];
+        for k in 1..=10 {
+            sizes.extend([(1 << k) - 1, 1 << k, (1 << k) + 1]);
+        }
+        sizes.extend((0..12).map(|_| rng.random_range(2..1500)));
+        for n in sizes {
+            let leaves: Vec<Digest> = (0..n).map(|_| random_digest(&mut rng)).collect();
+            let mut inserted = Tree::new();
+            for l in &leaves {
+                inserted.insert(*l);
+            }
+            let mut built = Tree::from_leaves(leaves.clone());
+            assert_eq!(built.levels, inserted.levels, "{n} leaves");
+            assert_eq!(built.len(), n);
+            assert_eq!(built.root(), inserted.root(), "{n} leaves");
+            for (i, l) in leaves.iter().enumerate() {
+                let path = built.path(i as u32);
+                assert_eq!(path, inserted.path(i as u32), "leaf {i} of {n}");
+                if i == 0 || i == n - 1 {
+                    assert_eq!(root_from_path(l, i as u32, &path), built.root());
+                }
+            }
+            let next = random_digest(&mut rng);
+            assert_eq!(built.insert(next), inserted.insert(next));
+            assert_eq!(built.levels, inserted.levels, "{n} leaves, then one more");
+        }
+    }
+
+    /// Times `from_leaves` against `insert` at 2^20 leaves (#370):
+    /// `cargo test --release -p seal-core tree::tests::from_leaves_speed -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a timing, not a check"]
+    fn from_leaves_speed() {
+        let mut rng = crate::tests_rng::seeded(370);
+        let leaves: Vec<Digest> = (0..1 << 20).map(|_| random_digest(&mut rng)).collect();
+        let start = std::time::Instant::now();
+        let built = Tree::from_leaves(leaves.clone());
+        let bulk = start.elapsed();
+        let start = std::time::Instant::now();
+        let mut inserted = Tree::new();
+        for l in &leaves {
+            inserted.insert(*l);
+        }
+        let each = start.elapsed();
+        assert_eq!(built.root(), inserted.root());
+        println!(
+            "{} leaves: from_leaves {bulk:.2?}, insert {each:.2?}",
+            leaves.len()
+        );
     }
 }
