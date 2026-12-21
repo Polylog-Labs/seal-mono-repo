@@ -325,6 +325,10 @@ pub struct Rails {
     /// client's quotes never refuse another's.
     #[serde(default = "default_open_quotes")]
     pub max_open_quotes: usize,
+    /// Deprecated and ignored: quotes hold no notes since #374. Still read, so that a
+    /// configuration written for an earlier release loads after `git pull`; `load` notes it.
+    #[serde(default, skip_serializing)]
+    pub max_quoted_share_bps: Option<u32>,
 }
 
 impl Default for Rails {
@@ -337,6 +341,7 @@ impl Default for Rails {
             max_window_notional: Vec::new(),
             kill_switch_pause_secs: default_kill_pause(),
             max_open_quotes: default_open_quotes(),
+            max_quoted_share_bps: None,
         }
     }
 }
@@ -415,6 +420,12 @@ impl MakerConfig {
             "Sepolia parity is reserved for the built-in maker"
         );
         config.validate()?;
+        if config.rails.max_quoted_share_bps.is_some() {
+            log(
+                "maker setting ignored",
+                json!({"setting":"rails.maxQuotedShareBps","reason":"quotes hold no notes; remove it"}),
+            );
+        }
         Ok(config)
     }
 

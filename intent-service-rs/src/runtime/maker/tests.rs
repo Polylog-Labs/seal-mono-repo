@@ -772,6 +772,30 @@ fn stable_profile_is_bidirectional_bounded_and_paper_first() {
 }
 
 #[tokio::test]
+async fn a_configuration_with_the_retired_quoted_share_still_loads_and_ignores_it() {
+    // A release before #374 accepted `rails.maxQuotedShareBps`: a VPS that pulls this one must
+    // still start with it.
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../config/maker.usdc-usdt.ethereum.json");
+    let mut old: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    old["rails"]["maxQuotedShareBps"] = json!(5000);
+    let dir = env::temp_dir().join(format!("maker-retired-{}", rand::random::<u64>()));
+    fs::create_dir(&dir).unwrap();
+    let saved = dir.join("maker.json");
+    fs::write(&saved, serde_json::to_vec(&old).unwrap()).unwrap();
+    let profile = MakerConfig::load(&saved).unwrap();
+    assert_eq!(profile.rails.max_quoted_share_bps, Some(5000));
+    assert!(serde_json::to_value(&profile.rails).unwrap()["maxQuotedShareBps"].is_null());
+    fs::remove_dir_all(&dir).unwrap();
+    // Ignored: even the smallest share leaves every quote free to be asked for and accepted.
+    let setup = setup(false, |c| c["rails"]["maxQuotedShareBps"] = json!(1)).await;
+    let (first, _, _) = setup.quote("first").await;
+    let (second, _, leg) = setup.quote("second").await;
+    assert_ne!(first.quote_id, second.quote_id);
+    setup.accept("second", &second, &leg).await.unwrap();
+}
+
+#[tokio::test]
 async fn last_look_cannot_consume_the_minimum_edge() {
     let setup = setup(false, |c| {
         c["minEdgeBps"] = json!(20);
