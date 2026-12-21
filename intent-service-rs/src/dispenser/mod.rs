@@ -17,7 +17,6 @@ use anyhow::{Result, ensure};
 use hkdf::Hkdf;
 use sha2::Sha256;
 use std::sync::{Arc, Mutex};
-use zeroize::Zeroizing;
 
 pub(crate) use http::routes;
 
@@ -25,7 +24,10 @@ pub(crate) fn supported(config: &Config) -> bool {
     config.chain_id == 11_155_111
         && !config.pool.is_zero()
         && config.deployment_block.is_some()
-        && config.positions.iter().any(payment::eligible)
+        && config
+            .positions
+            .iter()
+            .any(|p| payment::Asset::of(p).is_some())
 }
 
 pub(crate) struct Dispenser {
@@ -48,13 +50,10 @@ impl Dispenser {
         ensure!(supported(&api.config), "Unsupported testnet deployment");
         let pool = api.config.pool;
         let hkdf = Hkdf::<Sha256>::new(Some(pool.as_slice()), &api.admission_key);
-        let mut storage = Zeroizing::new([0; 32]);
         let mut puzzle_key = [0; 32];
-        hkdf.expand(b"seal.sepolia.dispenser.storage.v1", &mut storage[..])
-            .expect("fixed size");
         hkdf.expand(b"seal.sepolia.dispenser.puzzle.v1", &mut puzzle_key)
             .expect("fixed size");
-        let store = store::Store::open(api.db.clone(), pool, &storage).await?;
+        let store = store::Store::open(api.db.clone(), &api.config, &hkdf).await?;
         store.cleanup(now()).await?;
         Ok(Arc::new(Self {
             store,

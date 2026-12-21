@@ -65,6 +65,14 @@ starts at zero. The same HTTPS proxy must forward this GET and the JSON POST
 routes `/relay/testnet/donate`, `/relay/testnet/challenge` and
 `/relay/testnet/redeem`. Keep request and response bodies out of logs.
 
+The iPhone Settings picker adds an optional `asset` of `USDC` or `USDT` to
+the status query and both challenge and redeem bodies. Check
+`/relay/testnet/status?app=true&asset=USDC` and the USDT equivalent.
+Update the service before distributing a client that sends the filter.
+Without it, existing clients keep the first-available behavior. The service
+identifies the asset from the verified donation and tags older unassigned
+links on startup. A receipt still recovers its original link across filters.
+
 The relayer stores encrypted payment codes and hashed receipts in its existing
 PostgreSQL database under `seal_dispenser`. The encryption key derives from
 the pool and the existing admission key. Preserve that key across restarts.

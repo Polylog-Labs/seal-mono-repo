@@ -43,12 +43,21 @@ async function request(path: string, signal: AbortSignal, data?: object) {
   return response.json();
 }
 
-// The iPhone app also draws on the links kept for it. Nothing is sent from a browser.
-const caller = () => (iPhoneApp() ? { app: true } : {});
+export const claimAssets = ["USDC", "USDT"] as const;
+export type ClaimAsset = (typeof claimAssets)[number];
 
-export async function inventory(signal: AbortSignal): Promise<number> {
+// Omitting the asset keeps the original first-available behavior.
+const caller = (asset?: ClaimAsset) =>
+  iPhoneApp() ? { app: true, asset } : {};
+
+export async function inventory(
+  signal: AbortSignal,
+  asset?: ClaimAsset,
+): Promise<number> {
   const info = await request(
-    iPhoneApp() ? "status?app=true" : "status",
+    iPhoneApp()
+      ? "status?app=true" + (asset ? "&asset=" + asset : "")
+      : "status",
     signal,
   );
   if (
@@ -78,7 +87,7 @@ export function payment(input: string) {
     const p = sepolia.sealPool.positions.find(
       (p) => p.id === file.position.toLowerCase(),
     );
-    if (!p || !["USDC", "USDT"].includes(p.symbol)) return;
+    if (!p || !claimAssets.some((asset) => asset === p.symbol)) return;
     const scale = p.decimals + (p.mode === "aave" ? 6 : 0);
     const digits = file.shares.padStart(scale + 1, "0");
     const fraction = digits.slice(-scale).replace(/0+$/, "");
@@ -111,10 +120,11 @@ function issued(data: { code: string; expires: number }): Payment {
 export async function challenge(
   token: string,
   signal: AbortSignal,
+  asset?: ClaimAsset,
 ): Promise<Challenge | Payment> {
   const data = await request("challenge", signal, {
     token,
-    ...caller(),
+    ...caller(asset),
   });
   if (data.code) return issued(data);
   if (
@@ -133,9 +143,10 @@ export async function redeem(
   until: number,
   nonces: number[],
   signal: AbortSignal,
+  asset?: ClaimAsset,
 ) {
   return issued(
-    await request("redeem", signal, { token, until, nonces, ...caller() }),
+    await request("redeem", signal, { token, until, nonces, ...caller(asset) }),
   );
 }
 

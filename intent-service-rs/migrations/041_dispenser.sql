@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS seal_dispenser.payments (
 );
 -- A link its donor kept for the iPhone app. The public page never counts or issues one.
 ALTER TABLE seal_dispenser.payments ADD COLUMN IF NOT EXISTS app_only boolean NOT NULL DEFAULT false;
+-- Older donations are tagged when the dispenser opens the inventory.
+ALTER TABLE seal_dispenser.payments ADD COLUMN IF NOT EXISTS asset_tag bytea
+  CHECK (octet_length(asset_tag) = 32);
 CREATE INDEX IF NOT EXISTS dispenser_available ON seal_dispenser.payments(pool, expires, commitment)
   WHERE receipt IS NULL AND sealed IS NOT NULL;
 CREATE INDEX IF NOT EXISTS dispenser_cleanup ON seal_dispenser.payments(refund_after);
