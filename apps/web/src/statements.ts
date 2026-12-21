@@ -13,14 +13,17 @@ import {
   verifyStatement,
   type Statement,
   type StatementActivity,
+  type BuildStatementOptions,
   type StatementBuildStep,
   type StatementScope,
   type StarkHelpers,
 } from "@seal-pool/sdk/stark";
+import { GuardedRpcProvider } from "@seal-pool/sdk";
+import { assertUnlocked } from "./storage";
 import { downloadText } from "./files";
-import { plural, t } from "../../shared/i18n/core";
+import { en, plural, t } from "../../shared/i18n/core";
 import { statementScreening } from "./deposit-screening";
-import { accountRpc } from "./rpc";
+import { accountRpc, prunedHistory } from "./rpc";
 import { browserProve, memoStoreFor, poolHistoryFor } from "./seal-wallet";
 import { loadHelpers, type StarkProgress } from "./stark-prover";
 import { sealWalletStorage } from "./wallet-storage";
@@ -44,6 +47,77 @@ export interface MadeStatement {
   activity: StatementActivity;
 }
 
+/** The SDK only requests receipts, senders and timestamps for events already seen in the pool. */
+function missingRecord(error: unknown) {
+  return (
+    error instanceof Error &&
+    /^The RPC doesn’t have (?:transaction 0x[\da-f]{64}|block \d+)$/i.test(error.message)
+  );
+}
+
+function missingHistory(error: unknown) {
+  return (
+    missingRecord(error) ||
+    prunedHistory(error) ||
+    (error instanceof Error && prunedHistory(error.cause))
+  );
+}
+
+/** A public node can serve the head but intermittently miss an older log page or receipt.
+ * Repeat only the read phase, through the same wallet RPC and its chain checks. */
+export async function buildWithHistory(
+  session: Session,
+  wallet: PositionWallet,
+  options: BuildStatementOptions,
+) {
+  const delays = [500, 1200, 2500];
+  for (let attempt = 0; ; attempt++) {
+    assertUnlocked(session);
+    let reading = false;
+    try {
+      return await buildStatement(wallet, {
+        ...options,
+        onProgress(step, done, total) {
+          reading = step === "chain";
+          options.onProgress?.(step, done, total);
+        },
+      });
+    } catch (error) {
+      if (!reading || attempt === delays.length || !missingHistory(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+      // A null receipt or block counts as a successful RPC reply, so the guard hasn't
+      // already tried the other endpoints as it does for a pruned-history error.
+      const { rpc } = wallet.options;
+      if (rpc instanceof GuardedRpcProvider && missingRecord(error)) rpc.retryWithNextEndpoint();
+    }
+  }
+}
+
+/** Only known wallet messages can be shown verbatim. RPC errors can contain private URLs. */
+export function statementFailure(error: unknown, step?: StatementBuildStep) {
+  const message = error instanceof Error ? error.message : "";
+  if (
+    [
+      "This network has no private pool.",
+      "That SEAL address isn’t this account’s",
+      "This private account is locked. Reconnect before continuing.",
+      "A key proof needs an ordinary note in this report. Include a deposit or a claimed payment.",
+      "A key proof does not verify",
+      "A key proof names another nullifier than the note’s",
+    ].includes(message)
+  )
+    return message;
+  if (step === "proving")
+    return en("Couldn’t create the proof on this device. Try a shorter date range.");
+  if (!step || step === "screening")
+    return en("Couldn’t prepare the report. Try again in a moment.");
+  if (missingHistory(error))
+    return en(
+      "Your RPC didn’t return the full history for this report. Try again or choose another RPC in Settings.",
+    );
+  return en("Couldn’t read the chain to make your report. Check your connection, then try again.");
+}
+
 /**
  * Build the open account's statement. Its words never leave this device. The wallet reads the
  * account's state as saved and keeps what it learns in memory only: the app's own wallet stays the
@@ -57,7 +131,7 @@ export async function makeStatement(
   onProof?: StarkProgress,
 ): Promise<MadeStatement> {
   const seal = config.sealPool;
-  if (!seal) throw new Error(t("This network has no private pool."));
+  if (!seal) throw new Error("This network has no private pool.");
   const [helpers, memos, storage] = await Promise.all([
     loadHelpers(),
     memoStoreFor(config),
@@ -85,7 +159,7 @@ export async function makeStatement(
     state: structuredClone(storage.state),
     save: async () => {},
   });
-  return buildStatement(wallet, {
+  return buildWithHistory(session, wallet, {
     ...request,
     address: wallet.paymentAddress(),
     contracts: contractsOf(config),
