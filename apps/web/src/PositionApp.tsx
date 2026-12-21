@@ -278,7 +278,11 @@ import {
   UNDELIVERED,
   walletStage,
 } from "./action-progress";
-import { confirmAction, deliverMemo } from "./payment-delivery";
+import {
+  confirmAction,
+  deliverMemo,
+  walletPaymentUndelivered,
+} from "./payment-delivery";
 import { useRelayStatus } from "./use-relay-status";
 import {
   advanceDeposit,
@@ -404,6 +408,7 @@ import {
   createSealAccount,
   fundsRelay,
   memoStoreFor,
+  memoUndelivered,
   poolHistoryFor,
   type BatchRoute,
 } from "./seal-wallet";
@@ -4639,10 +4644,18 @@ export function PositionApp({
                   return undefined;
                 }
               })();
+              // Sent by the funding wallet while the relayer's memo store couldn't be reached: it
+              // went out without its message, so its recipient needs the file.
+              const undelivered = await walletPaymentUndelivered(
+                () => memoStoreFor(config),
+                sent.file.memo,
+                memoUndelivered,
+              );
               return {
                 hash: sent.transactionHash,
                 link,
                 paymentFile: paymentFileDownload(sent.file),
+                ...(undelivered ? { undelivered: true } : {}),
                 // Queued for a batch: what it carries, recorded once it settles.
                 ...(sent.batch
                   ? {
@@ -4827,10 +4840,18 @@ export function PositionApp({
             ? result.display
             : undefined;
         // The account's sync saw it in the pool. A payment to an address is then delivered: the
-        // memo store must hold its message for the recipient's account to find it.
+        // memo store must hold its message for the recipient's account to find it. One the funding
+        // wallet sent while the store couldn't be reached went out without it.
+        const sentUndelivered =
+          result &&
+          typeof result === "object" &&
+          "undelivered" in result &&
+          result.undelivered === true;
         const undelivered =
           !queued &&
-          (await confirmAction(() => memoStoreFor(config), hash)) === "missing"
+          ((await confirmAction(() => memoStoreFor(config), hash)) ===
+            "missing" ||
+            sentUndelivered)
             ? UNDELIVERED
             : undefined;
         const received =

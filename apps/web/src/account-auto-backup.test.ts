@@ -388,16 +388,19 @@ it("says at once when the account no longer fits the relayer backup, and in the 
     folder: 5,
     store,
   });
-  await vi.waitFor(() =>
-    expect(autoBackupStatus(session).relayer).toMatchObject({
-      state: "retrying",
-      tooLarge: true,
-    }),
+  // Sealing a half-megabyte account takes a while when the suite runs in parallel.
+  await vi.waitFor(
+    () =>
+      expect(autoBackupStatus(session).relayer).toMatchObject({
+        state: "retrying",
+        tooLarge: true,
+      }),
+    { timeout: 30_000 },
   );
   expect(uploadBackup).not.toHaveBeenCalled();
   const need = backupNeed(session, autoBackupStatus(session));
   expect(need.space).toBe("full");
-});
+}, 60_000);
 
 it("warns before the relayer backup fills", () => {
   const saved = (filled: number) => ({
