@@ -1635,7 +1635,7 @@ initcode = 0x61 ‖ uint16(len(args) + 45) ‖ 0x3d81600a3d39f3363d3d373d3d3d363
 address  = CREATE2(factory, salt = 0, keccak256(initcode))
 feeCap(amount) = min(maxFee, ⌊amount · maxFeeBps / 10000⌋)
 ```
-The factory validates the **terms** in `argsOf` before predicting or deploying an address.
+The factory validates the **terms** in `argsOf` before predicting an address or sweeping it.
 The precommitment must be nonzero and canonical (§1.4), `maxFeeBps ≤ 1000` (10%) and
 `rescuer ≠ 0`. The position must match `pool.positionId(token, mode)` and be registered by
 the pool manager (`pool.registered`, §4.9, `PositionNotRegistered`). The registry is add-only.
@@ -1646,8 +1646,19 @@ cap at Aave cannot block a sweep after the sender has funded the address.
 the address received before), then the address deposits its whole balance of the position's
 token (ETH for token 0) less `fee` with `pool.deposit(token, net, precommitment, mode, hint)` and pays
 `fee` to the caller. `fee < amount` and `fee ≤ feeCap(amount)`; ERC-20 approval exactly `net`,
-reset to 0 after; no residue may remain. An ETH address accepts ETH; a deployed ERC-20 address
-refuses ETH, so a mistaken withdrawal fails at its sender.
+reset to 0 after; no residue may remain.
+
+**ETH.** Before its first sweep or rescue an address has no code and accepts ETH from anyone. Once
+deployed, an ETH address accepts ETH from anyone, and an ERC-20 address accepts ETH only from the
+pool. So a mistaken ETH transfer from a wallet or an exchange to a deployed ERC-20 address fails at
+its sender, but a SEAL ETH withdrawal to it succeeds: the ETH stays at the address and the rescuer
+can move it. If the pool still defers a payout to the address (`pool.pending`, collected with
+`claim`), an ETH rescue claims it first.
+
+A deployed address is an ERC-1167 proxy that delegates every call, and a cold delegate call costs
+2,600 gas (EIP-2929), more than the 2,300-gas stipend of Solidity's `transfer` and `send`. So once
+an ETH address has been swept, a stipend payment to it fails at its sender, unless the
+implementation is already warm in that transaction. Senders that forward gas are not affected.
 
 **`rescue(terms, request, signature)`** moves a token sent by mistake: the rescuer's EIP-712
 signature (domain `SEAL Deposit Address`, version `1`, chain id, the address) over
@@ -1656,6 +1667,15 @@ consumed before any token call; deadline. It never moves the bound token (ETH fo
 address), never pays the zero address, the address, the pool, the factory, the implementation
 or the token itself, and the bound balance may not fall. So a correct deposit has one way out,
 the pool, whoever holds any key. Signatures: 65 bytes `r ‖ s ‖ v`, low `s`, `v ∈ {27, 28}`.
+
+Rescue derives the address from `abi.encode(terms)` alone and checks only `rescuer ≠ 0`, then the
+signature. CREATE2 binds every term, so it skips the registry and mode checks of `argsOf`. A
+factory deployed at the same address on another chain gives the same deposit addresses, and
+there the position may not be registered or its token may have no code. Sweeps and predictions
+still refuse such terms (`PositionNotRegistered`), but the rescuer can move anything else sent
+there. The bound token still stays, and a bound token with no code counts as a zero balance. The
+signature's domain uses the chain where the rescue runs. The rescuer key is the one in the terms,
+which the wallet derives with the chain that issued the address (§1.2).
 
 **ECDSA exception** (the second, after §4.8). The rescue's `ecrecover` is allowed only in
 `seal-pool/packages/contracts/src/contracts/seal/deposit-addresses/SealDepositAddress.sol` (the `ECDSA_ALLOWED` list of `scripts/hash-based/audit.sh`, which
@@ -1670,10 +1690,10 @@ The gas figures below average eight runs with a warm pool and factory in
 
 | Flow | Gas |
 |---|---|
-| First sweep, ERC-20 idle (deploys the address) | 235,399 |
-| Later sweep, ERC-20 idle | 157,795 |
-| First sweep, ETH idle | 209,566 |
-| First rescue, ERC-20 (deploys the address) | 135,042 |
+| First sweep, ERC-20 idle (deploys the address) | 235,691 |
+| Later sweep, ERC-20 idle | 158,066 |
+| First sweep, ETH idle | 209,613 |
+| First rescue, ERC-20 (deploys the address) | 131,762 |
 
 The first USDC idle sweep used 266,251 gas on the Ethereum fork at block 26,614,174.
 A sweep appends a leaf like any deposit (§4.7). `commitRoot` is separate.

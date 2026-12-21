@@ -3,7 +3,8 @@ pragma solidity ^0.8.28;
 
 import { console } from "forge-std/Test.sol";
 import { SealPoolBase } from "./SealPoolBase.sol";
-import { SealPool } from "../../src/contracts/seal/pool/SealPool.sol";
+import { SealPool, IWETH } from "../../src/contracts/seal/pool/SealPool.sol";
+import { IAaveV3 } from "../../src/contracts/seal/pool/IAaveV3.sol";
 import { SealDepositAddressFactory } from "../../src/contracts/seal/deposit-addresses/SealDepositAddressFactory.sol";
 import {
     SealDepositAddress,
@@ -31,6 +32,13 @@ contract ReenteringToken is MockERC20 {
 
 /// A contract with no way to take ETH.
 contract NoEth { }
+
+/// Pays with the 2,300-gas stipend of `send` and `transfer` (a value call given no gas).
+contract StipendSender {
+    function pay(address payable to) external payable returns (bool sent) {
+        (sent,) = to.call{ value: msg.value, gas: 0 }("");
+    }
+}
 
 /// Deposit addresses over the mock-verifier pool: the CREATE2 formula, term checks, sweeps of
 /// ERC-20 and ETH into idle notes, the fee caps, and the rescuer's EIP-712 rescue.
@@ -246,7 +254,8 @@ contract SealDepositAddressTest is SealPoolBase {
             factory.quote(earning);
             vm.expectRevert(reason);
             factory.sweep(earning, 0);
-            vm.expectRevert(reason);
+            // Rescue checks only the rescuer's signature (here, none).
+            vm.expectRevert(SealDepositAddress.InvalidSignature.selector);
             factory.rescue(earning, rescueOf(address(stray), recipient, 0, 0), "");
         }
     }
@@ -600,6 +609,185 @@ contract SealDepositAddressTest is SealPoolBase {
         Rescue memory ok = rescueOf(address(0), makeAddr("to"), 0, 0);
         factory.rescue(depositTerms, ok, _sig(digestOf(account, ok)));
         assertEq(SealDepositAddress(payable(account)).rescueNonce(), 1);
+    }
+
+    // --- ETH from the pool, other chains ---
+
+    /// Issue #375: a SEAL ETH withdrawal to a swept token address. The address takes ETH from the
+    /// pool, so the payout is not deferred to `pool.pending(account)`, and the rescuer moves it.
+    function test_eth_withdrawal_to_a_swept_token_address_is_rescued() public {
+        DepositTerms memory depositTerms = termsOf(address(token), 0);
+        address account = factory.addressOf(depositTerms);
+        pay(account, 100e18);
+        sweep(depositTerms, 0);
+        assertGt(account.code.length, 0);
+
+        depositEth(alice, 2 ether);
+        uint256 ethId = idOf(address(0), 0);
+        uint256 supplyBefore = pool.totalShares(ethId);
+        withdraw(ethId, 1 ether, account, relayer, 0);
+        assertEq(pool.totalShares(ethId), supplyBefore - 1 ether);
+        assertEq(pool.pending(account), 0);
+        assertEq(account.balance, 1 ether);
+
+        address to = makeAddr("to");
+        Rescue memory rescueRequest = rescueOf(address(0), to, 0, 0);
+        vm.prank(sweeper);
+        (, uint256 amount) = factory.rescue(depositTerms, rescueRequest, _sig(digestOf(account, rescueRequest)));
+        assertEq(amount, 1 ether);
+        assertEq(to.balance, 1 ether);
+        assertEq(account.balance, 0);
+        // Other senders are still refused at a token address.
+        vm.prank(exchange);
+        (bool success,) = account.call{ value: 1 ether }("");
+        assertFalse(success);
+    }
+
+    /// Issue #375: an ETH rescue first claims a payout the pool deferred to the address, here
+    /// while its code refused ETH, and pays it to the signed destination.
+    function test_eth_rescue_claims_a_deferred_pool_payout() public {
+        DepositTerms memory depositTerms = termsOf(address(token), 0);
+        address account = factory.addressOf(depositTerms);
+        pay(account, 1e18);
+        sweep(depositTerms, 0);
+        depositEth(alice, 2 ether);
+        bytes memory code = account.code;
+        vm.etch(account, hex"60006000fd"); // revert(0, 0)
+        withdraw(idOf(address(0), 0), 1 ether, account, relayer, 0);
+        vm.etch(account, code);
+        assertEq(pool.pending(account), 1 ether);
+        assertEq(account.balance, 0);
+        // Nobody else can claim the credit.
+        vm.prank(sweeper);
+        vm.expectRevert(SealPool.NothingToClaim.selector);
+        pool.claim();
+
+        address to = makeAddr("to");
+        Rescue memory rescueRequest = rescueOf(address(0), to, 0.01 ether, 0);
+        vm.expectEmit(address(pool));
+        emit SealPool.Claimed(account, 1 ether);
+        vm.prank(sweeper);
+        (, uint256 amount) = factory.rescue(depositTerms, rescueRequest, _sig(digestOf(account, rescueRequest)));
+        assertEq(amount, 1 ether);
+        assertEq(pool.pending(account), 0);
+        assertEq(to.balance, 0.99 ether);
+        assertEq(sweeper.balance, 0.01 ether);
+        assertEq(account.balance, 0);
+        // A token rescue leaves a credit alone.
+        assertEq(token.balanceOf(account), 0);
+    }
+
+    /// Issue #376, the bound token's address has no code on the other chain.
+    function testFuzz_same_address_on_another_chain_is_rescued(uint64 otherChain) public {
+        _rescueOnAnotherChain(otherChain, false);
+    }
+
+    /// Issue #376, a token deployed at the same address on both chains.
+    function testFuzz_same_address_on_another_chain_keeps_the_bound_token(uint64 otherChain) public {
+        _rescueOnAnotherChain(otherChain, true);
+    }
+
+    /// The factory at the same address on another chain predicts the same deposit address. There
+    /// the position is not registered: sweep and prediction still refuse the terms, and the rescuer
+    /// moves anything but the bound token.
+    function _rescueOnAnotherChain(uint64 otherChain, bool boundTokenHasCode) internal {
+        address where = makeAddr("factory at the same deployer nonce");
+        uint256 snapshot = vm.snapshotState();
+        _deployFactoryAt(where, pool);
+        DepositTerms memory depositTerms = termsOf(address(token), 0);
+        address home = SealDepositAddressFactory(where).addressOf(depositTerms);
+        vm.revertToState(snapshot);
+
+        // Another chain, whose pool lists ETH only.
+        vm.chainId(otherChain);
+        SealPool other = new SealPool(
+            verifier, hasher, IAaveV3(address(aave)), IWETH(address(weth)), NO_BATCH, consolidationVerifier, manager
+        );
+        list(other, address(0), 0);
+        if (!boundTokenHasCode) vm.etch(address(token), "");
+        _deployFactoryAt(where, other);
+        SealDepositAddressFactory away = SealDepositAddressFactory(where);
+        assertEq(_predictAt(where, depositTerms), home);
+
+        bytes memory notRegistered = abi.encodeWithSelector(
+            SealDepositAddressFactory.PositionNotRegistered.selector, depositTerms.position
+        );
+        vm.expectRevert(notRegistered);
+        away.addressOf(depositTerms);
+
+        // This chain's version of the token, and ETH, sent to the address by mistake.
+        MockERC20 local = new MockERC20();
+        local.mint(home, 1000e18);
+        payEth(home, 1 ether);
+        if (boundTokenHasCode) pay(home, 5e18);
+        vm.expectRevert(notRegistered);
+        away.sweep(depositTerms, 0);
+
+        address to = makeAddr("to");
+        Rescue memory rescueRequest = rescueOf(address(local), to, 0, 0);
+        (address account, uint256 amount) =
+            away.rescue(depositTerms, rescueRequest, _sig(digestOf(home, rescueRequest)));
+        assertEq(account, home);
+        assertEq(amount, 1000e18);
+        assertEq(local.balanceOf(to), 1000e18);
+        rescueRequest = rescueOf(address(0), to, 0, 1);
+        away.rescue(depositTerms, rescueRequest, _sig(digestOf(home, rescueRequest)));
+        assertEq(to.balance, 1 ether);
+
+        // The bound token never leaves by rescue, whether or not it exists here.
+        rescueRequest = rescueOf(address(token), to, 0, 2);
+        bytes memory signature = _sig(digestOf(home, rescueRequest));
+        vm.expectRevert(abi.encodeWithSelector(SealDepositAddress.BoundToken.selector, address(token)));
+        away.rescue(depositTerms, rescueRequest, signature);
+        if (boundTokenHasCode) assertEq(token.balanceOf(home), 5e18);
+        // Every term still binds the address: other terms are another address.
+        depositTerms.rescuer = makeAddr("someone else");
+        assertTrue(_predictAt(where, depositTerms) != home);
+    }
+
+    function test_rescue_needs_a_rescuer() public {
+        DepositTerms memory depositTerms = termsOf(address(token), 0);
+        depositTerms.rescuer = address(0);
+        vm.expectRevert(SealDepositAddressFactory.MissingRescuer.selector);
+        factory.rescue(depositTerms, rescueOf(address(stray), recipient, 0, 0), "");
+    }
+
+    /// After its first sweep an ETH address is a proxy. Its call to the implementation, cold in a new
+    /// transaction, costs more than the 2,300-gas stipend of `send` and `transfer`: such a payment
+    /// fails at its sender (SPEC §4.12). Each call below is its own transaction.
+    /// forge-config: default.isolate = true
+    function test_deployed_eth_address_refuses_stipend_payments() public {
+        DepositTerms memory depositTerms = termsOf(address(0), 0);
+        address account = factory.addressOf(depositTerms);
+        StipendSender sender = new StipendSender();
+        assertTrue(sender.pay{ value: 1 ether }(payable(account)));
+        sweep(depositTerms, 0);
+        assertGt(account.code.length, 0);
+        assertFalse(sender.pay{ value: 1 ether }(payable(account)));
+        assertEq(account.balance, 0);
+        assertEq(address(sender).balance, 1 ether);
+    }
+
+    /// Run the factory's constructor at a fixed address, as one deployer at one nonce would on
+    /// every chain.
+    function _deployFactoryAt(address where, SealPool targetPool) internal {
+        vm.etch(where, abi.encodePacked(type(SealDepositAddressFactory).creationCode, abi.encode(targetPool)));
+        (bool success, bytes memory runtime) = where.call("");
+        assertTrue(success);
+        vm.etch(where, runtime);
+    }
+
+    /// CREATE2 over the proxy with the terms appended, without the factory's checks.
+    function _predictAt(address where, DepositTerms memory depositTerms) internal view returns (address) {
+        bytes memory init = abi.encodePacked(
+            hex"61",
+            uint16(192 + 45),
+            hex"3d81600a3d39f3363d3d373d3d3d363d73",
+            SealDepositAddressFactory(where).implementation(),
+            hex"5af43d82803e903d91602b57fd5bf3",
+            abi.encode(depositTerms)
+        );
+        return address(uint160(uint256(keccak256(abi.encodePacked(hex"ff", where, bytes32(0), keccak256(init))))));
     }
 
     function _sig(bytes32 h) internal pure returns (bytes memory) {
