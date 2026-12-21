@@ -10,10 +10,10 @@
  *   intent the solver fills at once; a limit order is one with `startAmount == endAmount`.
  * - **Cancel**: spend one of the intent's notes (`PositionWallet.cancelIntent`, relayable), then
  *   `refreshIntent` so the hub closes it.
- * - **RFQ**: `rfqReceive(sellPosition, sellShares)` → `rfqQuote` →
- *   `proveRfqLeg(rfqTakerLeg(quote, notes))` → `rfqAccept` → `waitForTrade` until `settled`. The
- *   taker receives at the `credit.rho` owner of its leg's first input, so its words rebuild what it
- *   bought. The hosted maker proves its leg and its relayer settles the pair through
+ * - **RFQ**: `rfqReceive(sellPosition, sellShares, desks)` → `rfqQuote` from each desk with its
+ *   own precommitment → `proveRfqLeg(rfqTakerLeg(quote, notes))` → `rfqAccept` → `waitForTrade`
+ *   until `settled`. Desk `i` pays the taker at index `i` of the `credit.rho` owner of its leg's
+ *   first input, so its words rebuild what it bought and the desks can't link their requests. The hosted maker proves its leg and its relayer settles the pair through
  *   `RfqAdapter.settle`.
  * - **Sponsored deposit**: `depositQuote` → `helpers.depositNote` → `signDeposit` (and
  *   optionally `signDepositPermit`) → `submitDeposit` → `waitForDeposit`.

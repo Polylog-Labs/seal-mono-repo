@@ -1,5 +1,6 @@
-// An RFQ leg receives at the `credit.rho` owner of its first input (SPEC §4.4), as an intent's
-// credit does, so a restore from the 24 words alone finds what the trade bought (§4.14). The leg
+// An RFQ leg receives at the `credit.rho` owner of its first input, at the index of the desk whose
+// quote it takes (SPEC §4.4), so a restore from the 24 words alone finds what the trade bought
+// (§4.14), and the desks asked can't link their requests by the precommitment. The leg
 // is proved by the pinned prover, so its hint is the one the pool would log; the restore is the
 // prover's own `rebuild` over the settlement's logs.
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -7,7 +8,7 @@ import { JsonRpcProvider, ZeroHash, getAddress, toBeHex } from "ethers";
 import { loadNodeProver } from "./testProver.js";
 import { PoolView, type PoolEvent } from "./history.js";
 import { rfqTakerLeg, type RfqQuote } from "./market.js";
-import { rfqTradeHash } from "./rfq.js";
+import { RFQ_DESKS, rfqTradeHash } from "./rfq.js";
 import {
   PositionWallet,
   emptyPositionWalletState,
@@ -141,21 +142,62 @@ function settlement(
   return [...before, ...legs];
 }
 
+/** A quote paying `bought` WETH for `sold` USDC, the taker paid at `receive`. */
+function quoteFor(receive: string, sold: bigint, bought: bigint) {
+  const makerPre = h.requestPre(MAKER, CHAIN, POOL, `0x${"07".repeat(16)}`);
+  const makerNote = h.noteCommitment(USDC.id, sold.toString(), makerPre);
+  const takerNote = h
+    .noteCommitment(WETH.id, bought.toString(), receive)
+    .toLowerCase();
+  const terms = {
+    makerNote,
+    takerNote,
+    deadline: BigInt(NOW + 600),
+    nonce: word(0x99),
+  };
+  const quote: RfqQuote = {
+    quoteId: "q",
+    maker: "desk",
+    adapter: ADAPTER,
+    chainId: CHAIN.toString(),
+    sellPosition: USDC.id,
+    buyPosition: WETH.id,
+    sellShares: sold.toString(),
+    buyShares: bought.toString(),
+    makerPrecommitment: makerPre,
+    takerPrecommitment: receive,
+    nonce: terms.nonce,
+    deadline: terms.deadline.toString(),
+    validUntil: (NOW + 60).toString(),
+    makerNote,
+    takerNote,
+    tradeHash: rfqTradeHash(CHAIN, ADAPTER, terms),
+  };
+  return { quote, makerPre, takerNote };
+}
+
+/** The pinned prover, keeping the last statement it proved. */
+function recording() {
+  const seen: { proved?: TransactResult } = {};
+  const prove = (async (kind: "transact", witness: never) => {
+    const reply = await nodeProve(h)(kind, witness);
+    seen.proved = reply.result as TransactResult;
+    return { ...reply, result: { ...reply.result, root: ROOT } };
+  }) as Prove;
+  return { prove, seen };
+}
+
 describe("an RFQ trade restored from the words", () => {
   it("finds what the taker bought: it was paid to its first input's credit.rho owner", async () => {
     const logs = deposited(1_000_000n);
-    let proved: TransactResult | undefined;
-    const prove = (async (kind: "transact", witness: never) => {
-      const reply = await nodeProve(h)(kind, witness);
-      proved = reply.result as TransactResult;
-      return { ...reply, result: { ...reply.result, root: ROOT } };
-    }) as Prove;
+    const { prove, seen } = recording();
     const { w, state } = walletOver(TAKER, () => logs, prove);
     await w.sync();
 
     const sold = 400_000n;
     const ask = await w.rfqReceive(USDC.id, sold);
     expect(ask.notes).toHaveLength(1);
+    expect(ask.precommitments).toEqual([ask.precommitment]);
     // Nothing is saved: the same words and notes give the same precommitment after a reload.
     expect(state.requests).toEqual([]);
     const reloaded = walletOver(TAKER, () => logs);
@@ -163,42 +205,18 @@ describe("an RFQ trade restored from the words", () => {
     expect(await reloaded.w.rfqReceive(USDC.id, sold)).toEqual(ask);
 
     const bought = 123_456_789n;
-    const makerPre = h.requestPre(MAKER, CHAIN, POOL, `0x${"07".repeat(16)}`);
-    const makerNote = h.noteCommitment(USDC.id, sold.toString(), makerPre);
-    const takerNote = h
-      .noteCommitment(WETH.id, bought.toString(), ask.precommitment)
-      .toLowerCase();
-    const terms = {
-      makerNote,
-      takerNote,
-      deadline: BigInt(NOW + 600),
-      nonce: word(0x99),
-    };
-    const quote: RfqQuote = {
-      quoteId: "q",
-      maker: "desk",
-      adapter: ADAPTER,
-      chainId: CHAIN.toString(),
-      sellPosition: USDC.id,
-      buyPosition: WETH.id,
-      sellShares: sold.toString(),
-      buyShares: bought.toString(),
-      makerPrecommitment: makerPre,
-      takerPrecommitment: ask.precommitment,
-      nonce: terms.nonce,
-      deadline: terms.deadline.toString(),
-      validUntil: (NOW + 60).toString(),
-      makerNote,
-      takerNote,
-      tradeHash: rfqTradeHash(CHAIN, ADAPTER, terms),
-    };
+    const { quote, makerPre, takerNote } = quoteFor(
+      ask.precommitment,
+      sold,
+      bought,
+    );
     // Another precommitment than the first input's owner is refused before any proof.
     await expect(
       w.proveRfqLeg(
         rfqTakerLeg({ ...quote, takerPrecommitment: makerPre }, ask.notes),
       ),
     ).rejects.toThrow("not made for these notes");
-    expect(proved).toBeUndefined();
+    expect(seen.proved).toBeUndefined();
 
     const leg = await w.proveRfqLeg(rfqTakerLeg(quote, ask.notes));
     expect(leg.tradeHash).toBe(quote.tradeHash.toLowerCase());
@@ -206,14 +224,15 @@ describe("an RFQ trade restored from the words", () => {
     // The received note is the words', not the saved state's.
     expect(state.notes).toEqual([]);
     expect(state.legs).toHaveLength(1);
-    // Its first nullifier is the named note's, whose `credit.rho` owner the maker pays.
+    // Its first nullifier is the named note's, whose `credit.rho` owner the maker pays: index 0,
+    // an intent's credit owner.
     const first = w.notes(await w.sync()).find((n) => n.cm === ask.notes[0])!;
-    expect(proved!.nf[0].toLowerCase()).toBe(first.nf);
+    expect(seen.proved!.nf[0].toLowerCase()).toBe(first.nf);
     const blind = h.noteSecret(TAKER, CHAIN, POOL, "credit.rho", first.nf, 0);
     expect(h.precommitment(w.pk, blind).toLowerCase()).toBe(ask.precommitment);
 
     // A device that knows nothing but the words reads the pool's logs after settlement.
-    const after = settlement(logs, proved!, takerNote);
+    const after = settlement(logs, seen.proved!, takerNote);
     const restored = walletOver(TAKER, () => after);
     const balances = await restored.w.balances();
     const of = (id: string) =>
@@ -226,11 +245,65 @@ describe("an RFQ trade restored from the words", () => {
     const legacyPre = h.requestPre(TAKER, CHAIN, POOL, `0x${"08".repeat(16)}`);
     const legacy = settlement(
       logs,
-      proved!,
+      seen.proved!,
       h.noteCommitment(WETH.id, bought.toString(), legacyPre).toLowerCase(),
     );
     const lost = walletOver(TAKER, () => legacy);
     const without = await lost.w.balances();
     expect(without.find((b) => b.position.id === WETH.id)?.shares).toBe(0n);
+  }, 300_000);
+
+  it("gives each desk asked its own precommitment, and finds the trade of any of them", async () => {
+    const logs = deposited(1_000_000n);
+    const { prove, seen } = recording();
+    const { w } = walletOver(TAKER, () => logs, prove);
+    await w.sync();
+
+    const sold = 250_000n;
+    const ask = await w.rfqReceive(USDC.id, sold, 3);
+    // Desk `i` gets index `i` of the first input's `credit.rho` owner: no two desks see one
+    // value, and desk 0's is the one a single desk gets.
+    expect(new Set(ask.precommitments).size).toBe(3);
+    expect(ask.precommitment).toBe(ask.precommitments[0]);
+    expect(ask.precommitments[0]).toBe(
+      (await w.rfqReceive(USDC.id, sold)).precommitment,
+    );
+    const [first] = w.spendable(await w.sync(), USDC.id);
+    ask.precommitments.forEach((pre, desk) =>
+      expect(
+        h
+          .precommitment(
+            w.pk,
+            h.noteSecret(TAKER, CHAIN, POOL, "credit.rho", first.nf, desk),
+          )
+          .toLowerCase(),
+      ).toBe(pre),
+    );
+    // The prover's index bound is the SDK's: a restore tries exactly these.
+    expect(() =>
+      h.noteSecret(TAKER, CHAIN, POOL, "credit.rho", first.nf, RFQ_DESKS - 1),
+    ).not.toThrow();
+    expect(() =>
+      h.noteSecret(TAKER, CHAIN, POOL, "credit.rho", first.nf, RFQ_DESKS),
+    ).toThrow();
+    await expect(w.rfqReceive(USDC.id, sold, RFQ_DESKS + 1)).rejects.toThrow(
+      RangeError,
+    );
+
+    // The third desk's quote wins.
+    const bought = 987_654_321n;
+    const { quote, takerNote } = quoteFor(ask.precommitments[2], sold, bought);
+    const leg = await w.proveRfqLeg(rfqTakerLeg(quote, ask.notes));
+    expect(leg.receives).toBe(takerNote);
+    expect(seen.proved!.nf[0].toLowerCase()).toBe(first.nf);
+
+    const restored = walletOver(TAKER, () =>
+      settlement(logs, seen.proved!, takerNote),
+    );
+    const balances = await restored.w.balances();
+    const of = (id: string) =>
+      balances.find((b) => b.position.id === id)?.shares;
+    expect(of(WETH.id)).toBe(bought);
+    expect(of(USDC.id)).toBe(1_000_000n - sold);
   }, 300_000);
 });

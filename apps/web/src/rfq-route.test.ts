@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getAddress } from "ethers";
+import { RFQ_DESKS } from "@seal-pool/sdk/stark";
 import type { ListedMaker } from "./rfq-route";
 import {
   ASK_AGAIN,
@@ -356,6 +357,8 @@ describe("what a request tells makers", () => {
   it("asks a few makers, picked at random, in their listed order", () => {
     const listed = ["a", "b", "c", "d", "e", "f"];
     expect(RFQ_ASK_MAKERS).toBe(3);
+    // Each maker asked is paid at its own desk index, which a restore from the words tries.
+    expect(RFQ_ASK_MAKERS).toBeLessThanOrEqual(RFQ_DESKS);
     // Fewer than the cap: all of them.
     expect(pickMakers(["a", "b"])).toEqual(["a", "b"]);
     // A fixed draw: swap 0↔5, keep 1, swap 2↔3; the first three are f, b, d.

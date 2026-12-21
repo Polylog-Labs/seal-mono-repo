@@ -527,7 +527,7 @@ secret(kind, nonce, index, n) = elems(R, "seal.secret", "seal.secret|<kind>|<cha
 | `deposit.rho` | deposit | 0 | 7 | `blind` of a deposited note: direct, sponsored (§4.8), or swept from a deposit address (§4.12) |
 | `output.rho` | action | output slot `i` | 7 | `blind` of output `i` when it is a note of the actor's own key: the change, a split's other note, an unused zero-share output (§2.1), a consolidation's output (`i = 0`) |
 | `payment.rho` | action | 0 | 7 | `rho` of a pending payment in output 0 (§1.7) |
-| `credit.rho` | action | 0 | 7 | `blind` of the note credited to the actor by the action: an intent's `receivePrecommitment` (§4.3), a conversion's `ownerPrecommitment` (§4.11), or the note an RFQ counterparty pays (§4.4) |
+| `credit.rho` | action | 0; RFQ desk `i < 8` | 7 | `blind` of the note credited to the actor by the action: an intent's `receivePrecommitment` (§4.3), a conversion's `ownerPrecommitment` (§4.11), or the note RFQ desk `i` pays (§4.4) |
 | `request.rho` | request | 0 | 7 | `blind` of a `pre` handed to a payer |
 
 | Nonce | Spelling | Source |
@@ -1313,17 +1313,18 @@ hint, expiry = deadline)`. Each party supplies its own `memoHash` and `hint`. Bo
 proofs bind the same `tradeHash`, which can be computed before either proof is made.
 
 **Receive precommitment.** A party picks its leg's inputs before it hands out the
-precommitment the counterparty pays, and hands out the `credit.rho` owner of its first input,
-`out(TAG_PRE ‖ pk ‖ secret(credit.rho, a:<nf0>, 0, 7))` with `nf0` that input's nullifier
-(§1.2), as an intent's `receivePrecommitment` (§4.3). Its leg then spends that note as input 0,
-and its hint (op 0x09, §4.13) lets the words rebuild the note it receives (§4.14). The wallet's
-`rfqReceive` picks the inputs and returns the precommitment with them; `proveRfqLeg` refuses a
-precommitment that is not the `credit.rho` owner of its first input. The same inputs give the
-same precommitment, so every maker asked for one trade sees the same value. Makers that compare
-requests can tell they came from one taker, and a maker that was not chosen can test the
-settled trade's `takerNote` against guessed amounts. A party that hands out precommitments before
-it chooses inputs, as the hosted maker does, uses `request.rho` (§1.2). Only its account document
-then holds the note it receives, as for RFQ legs proved by earlier wallet builds.
+precommitment the counterparty pays. It may ask up to `RFQ_DESKS = 8` counterparties (desks) for
+one trade, and hands desk `i` the `credit.rho` owner of index `i` of its first input,
+`out(TAG_PRE ‖ pk ‖ secret(credit.rho, a:<nf0>, i, 7))` with `nf0` that input's nullifier
+(§1.2). Desk 0's is an intent's `receivePrecommitment` (§4.3). Each desk sees its own value, so
+desks that compare requests can't link them by it, and a desk that was not chosen knows no
+precommitment of the settled trade. Its leg then spends that note as input 0, and its hint
+(op 0x09, §4.13) lets the words rebuild the note it receives (§4.14). The wallet's `rfqReceive`
+picks the inputs and returns one precommitment per desk with them; `proveRfqLeg` refuses a
+precommitment that is not one of the `credit.rho` owners of its first input. A party that hands
+out precommitments before it chooses inputs, as the hosted maker does, uses `request.rho` (§1.2).
+Only its account document then holds the note it receives, as for RFQ legs proved by earlier
+wallet builds.
 
 **`settle(makerLeg, takerLeg, terms)`**, open to anyone:
 1. Check `now ≤ deadline` and `makerNote ≠ takerNote`.
@@ -1864,7 +1865,7 @@ change (1) and the relayer's fee note (2), §2.1.
 | 0x05 | refund of pending inputs | change | – | output 1 |
 | 0x06 | intent (§4.3) | change | – | output 1; the fill's credit (`credit.rho`) |
 | 0x08 | conversion (§4.11) | change | – | output 1; the credit (`credit.rho`) |
-| 0x09 | RFQ leg (§4.4) | change | value received | output 1; the counterparty's output 0 (`credit.rho`) |
+| 0x09 | RFQ leg (§4.4) | change | value received | output 1; the counterparty's output 0 (`credit.rho`, a desk's index) |
 | 0x0c | consolidation (§6) | merged value | – | the output |
 
 * An output of the actor's key that the table does not list holds 0 shares (§2.1), with the
@@ -1973,9 +1974,10 @@ account record can provide it. See the [account format and restore procedure](..
      `commitment(out(TAG_PRE ‖ pk ‖ secret(credit.rho, a:<nf0>, 0, 7)), position, shares)`, with
      that event's position and shares.
    * **RFQ** (op 0x09): another `Transact` of the same transaction whose output 0 equals
-     `commitment(pre, position, b)`, with `pre` from `credit.rho` as above, for a candidate
-     position. Its index is that event's `firstIndex`. A leg that received at a `request.rho`
-     precommitment (§4.4) is not rebuilt: its account document holds that note.
+     `commitment(pre, position, b)`, with `pre = out(TAG_PRE ‖ pk ‖ secret(credit.rho, a:<nf0>,
+     i, 7))` for a desk `i < RFQ_DESKS` (§4.4), for a candidate position. Its index is that
+     event's `firstIndex`. A leg that received at a `request.rho` precommitment (§4.4) is not
+     rebuilt: its account document holds that note.
 6. **Spent status.** Check for the note's nullifier (§1.5 and §1.7) in
    `Transact` and `Consolidate` events. Its absence means the note is unspent.
    The owner must also satisfy the spending relation. The wallet separately
@@ -1984,9 +1986,10 @@ account record can provide it. See the [account format and restore procedure](..
    containing the note that is at least seven days old (§1.7).
 
 * **Cost.** One HKDF per action and per deposit, then a few Poseidon1 hashes per candidate
-  position for the hints that open. Measured: `seal-stark recover` over 100,000 other accounts'
-  `Transact` events (a 56 MB logs file) takes 0.85 s and 216 MB on one core of an Apple M4
-  Pro, most of it parsing the JSON.
+  position for the hints that open, and for an RFQ leg's hint up to `RFQ_DESKS` `credit.rho`
+  owners. Measured: `seal-stark recover` over 100,000 other accounts' `Transact` events (a
+  56 MB logs file) takes 0.85 s and 216 MB on one core of an Apple M4 Pro, most of it parsing
+  the JSON.
 * **Additional records.** Payments from other accounts require the openings
   described above. Refunding a payment to another account's key requires the
   recipient public key (§4.13). The chain does not record unsubmitted actions.

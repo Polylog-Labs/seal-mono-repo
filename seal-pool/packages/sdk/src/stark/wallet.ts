@@ -127,7 +127,13 @@ import {
   type BatchTier,
   type BatchWindow,
 } from "./relayEnvelope.js";
-import { rfqLegData, rfqTradeHash, type RfqLeg, type RfqTerms } from "./rfq.js";
+import {
+  RFQ_DESKS,
+  rfqLegData,
+  rfqTradeHash,
+  type RfqLeg,
+  type RfqTerms,
+} from "./rfq.js";
 import type {
   BatchSlotResult,
   ConsolidateResult,
@@ -1980,8 +1986,11 @@ export class PositionWallet {
     }
   }
 
-  /** The secret of `kind` for the action whose first nullifier is `nf0`, and its precommitment. */
-  private creditPre(nf0: string) {
+  /**
+   * The `credit.rho` owner of the action whose first nullifier is `nf0`: index 0 for an intent's
+   * or a conversion's credit, index `i < RFQ_DESKS` for the RFQ desk `i` (§1.2).
+   */
+  private creditPre(nf0: string, index = 0) {
     const { helpers } = this.options;
     return helpers.precommitment(
       this.pk,
@@ -1991,7 +2000,7 @@ export class PositionWallet {
         this.poolAddress,
         "credit.rho",
         nf0,
-        0,
+        index,
       ),
     );
   }
@@ -2739,14 +2748,16 @@ export class PositionWallet {
   // ---------------------------------------------------------- direct and RFQ
 
   /**
-   * The precommitment an RFQ counterparty pays this account (§4.4): the `credit.rho` owner of the
-   * leg's first input, as an intent's `receivePrecommitment`, so the words rebuild the note it
-   * receives (§4.14). It picks the notes a leg paying `shares` of `position` spends, from the last
-   * sync, and names them (`notes`, input 0 first): prove the leg over exactly those
-   * (`rfqTakerLeg(quote, notes)`). Nothing is saved or held until the leg is proved. The same notes
-   * give the same precommitment, so every counterparty asked for one trade sees the same one.
+   * The precommitments RFQ counterparties pay this account (§4.4), one per desk asked: desk `i`'s
+   * is the `credit.rho` owner of index `i` of the leg's first input, so the words rebuild the
+   * note the trade pays (§4.14) and no two desks see the same one. It picks the notes a leg paying
+   * `shares` of `position` spends, from the last sync, and names them (`notes`, input 0 first):
+   * prove the leg over exactly those (`rfqTakerLeg(quote, notes)`). Nothing is saved or held
+   * until the leg is proved. `precommitment` is desk 0's.
    */
-  async rfqReceive(position: string, shares: bigint) {
+  async rfqReceive(position: string, shares: bigint, desks = 1) {
+    if (!Number.isSafeInteger(desks) || desks < 1 || desks > RFQ_DESKS)
+      throw new RangeError(`An RFQ trade asks 1 to ${RFQ_DESKS} desks`);
     const view = await this.view();
     const inputs = this.pick(
       view,
@@ -2755,21 +2766,28 @@ export class PositionWallet {
       shares,
     );
     if (!inputs) throw new NeedsConsolidationError(position);
+    const precommitments = Array.from({ length: desks }, (_, desk) =>
+      lower(this.creditPre(inputs[0].nf, desk)),
+    );
     return {
-      precommitment: lower(this.creditPre(inputs[0].nf)),
+      precommitment: precommitments[0],
+      precommitments,
       viewingPublicKey: this.keys.viewing.publicKey,
       notes: inputs.map((n) => n.cm),
     };
   }
 
   /**
-   * The leg's inputs with the note whose `credit.rho` owner is `receive` first: the `nf[0]` its
-   * precommitment came from (`rfqReceive`). An equal note (one commitment at another leaf) has
-   * another nullifier, so it is swapped for the one that owns `receive` when that one is free.
+   * The leg's inputs with the note one of whose desks' `credit.rho` owners is `receive` first:
+   * the `nf[0]` its precommitment came from (`rfqReceive`). An equal note (one commitment at
+   * another leaf) has another nullifier, so it is swapped for the one that owns `receive` when
+   * that one is free.
    */
   private rfqInputs(free: HeldNote[], picked: HeldNote[], receive: string) {
     const owns = (n: HeldNote) =>
-      lower(this.creditPre(n.nf)) === lower(receive);
+      Array.from({ length: RFQ_DESKS }, (_, desk) => desk).some(
+        (desk) => lower(this.creditPre(n.nf, desk)) === lower(receive),
+      );
     const at = picked.findIndex(owns);
     if (at >= 0) return [picked[at], ...picked.filter((_, i) => i !== at)];
     for (const twin of free) {

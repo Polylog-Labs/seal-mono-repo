@@ -300,11 +300,16 @@ export function useRfqRoute({
           ? previous.display.reference
           : undefined;
       const benchmark = reference ? undefined : marketQuote(config, asked);
-      // The leg's notes are picked now: the maker pays the owner its first note's nullifier
-      // derives (`credit.rho`), so the words rebuild what it buys. Every desk asked sees it.
-      let picked: { precommitment: string; notes: string[] };
+      // The leg's notes are picked now: desk `i` pays the owner of index `i` its first note's
+      // nullifier derives (`credit.rho`), so the words rebuild what it buys and no two desks see
+      // one precommitment.
+      let picked: { precommitments: string[]; notes: string[] };
       try {
-        picked = await wallet.sdk.rfqReceive(asked.sellPosition, sold);
+        picked = await wallet.sdk.rfqReceive(
+          asked.sellPosition,
+          sold,
+          Math.max(desks.length, 1),
+        );
       } catch (error) {
         if (
           error instanceof NeedsConsolidationError ||
@@ -314,9 +319,9 @@ export function useRfqRoute({
         throw error;
       }
       if (serial.current !== generation) return;
-      const requests = desks.map((desk) => ({
+      const requests = desks.map((desk, i) => ({
         desk,
-        receive: picked.precommitment,
+        receive: picked.precommitments[i],
       }));
       let feeRejected = false;
       const replies = await Promise.allSettled(
