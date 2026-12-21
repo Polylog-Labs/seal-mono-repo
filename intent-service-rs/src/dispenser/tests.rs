@@ -52,7 +52,11 @@ fn fixture(c: &Config, time: u64) -> (String, Value, B256) {
     let secret = [F::from_u32(7); 8];
     let note = PendingNote {
         asset: position_id(&p.token.into_array(), p.mode_number()),
-        shares: 10_000_000,
+        shares: if p.mode == "aave" {
+            123_456_789_012_345
+        } else {
+            10_000_000
+        },
         recipient_pk: pk(&secret),
         refund_pk: pk(&[F::ONE; 8]),
         rho: [F::ZERO; 7],

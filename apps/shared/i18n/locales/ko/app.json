@@ -3439,6 +3439,7 @@
   "Test assets require the Sepolia test DEX and its configured guardian.": "테스트 자산에는 Sepolia 테스트 DEX와 설정된 가디언이 필요해요.",
   "Test connection": "연결 테스트",
   "Test it": "테스트하기",
+  "Test payments are offline. Keep this link and try again later.": "지금은 테스트 결제를 이용할 수 없습니다. 이 링크를 보관하고 나중에 다시 시도하세요.",
   "Test relayer": "릴레이어 테스트",
   "Test tokens": "테스트 토큰",
   "Test-token conversion uses fresh public market reference prices. Test tokens have no monetary value.": "테스트 토큰 환산에는 최신 공개 시장 참고 가격을 사용해요. 테스트 토큰에는 금전적 가치가 없어요.",

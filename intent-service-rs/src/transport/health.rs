@@ -198,6 +198,7 @@ async fn compute(api: &Api) -> Value {
         "version": env!("CARGO_PKG_VERSION"),
         "commit": std::env::var("SEAL_COMMIT").ok().filter(|commit| !commit.is_empty()),
         "chainId": config.chain_id,
+        "testnetDispenser": api.dispenser.is_some(),
         "pool": config.pool,
         "mode": config.mode,
         "signingPaused": config.pause_signing,

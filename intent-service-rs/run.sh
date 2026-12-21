@@ -10,6 +10,18 @@ set -eu
 
 env_file=$1
 shift
+# Let the service check the selected deployment after loading its private settings.
+# An explicit --testnet still requires a supported Sepolia deployment.
+case "${1:-}" in
+    reset|--testnet) ;;
+    *)
+        case "${DISPENSER:-1}" in
+            1) set -- --testnet-if-supported "$@" ;;
+            0) ;;
+            *) echo "DISPENSER must be 0 or 1." >&2; exit 1 ;;
+        esac
+        ;;
+esac
 root=$(pwd)
 case "$env_file" in /*) ;; *) env_file="$root/$env_file" ;; esac
 binary="$root/intent-service-rs/target/release/seal-intent-service"

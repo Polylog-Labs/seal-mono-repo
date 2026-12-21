@@ -96,17 +96,21 @@ printf '%s/%s\n' "$3" "$1"
         (&service, &["-o", "build"][..]),
     ];
     for (cwd, skip_builds) in builds {
-        for (target, subsidy, flag) in [
-            ("run", "0", ""),
-            ("run", "1", "--subsidize\n"),
-            ("run-testnet", "0", "--testnet\n"),
-            ("run-testnet", "1", "--testnet\n--subsidize\n"),
+        for (target, subsidy, dispenser, flag) in [
+            ("run", "0", None, "--testnet-if-supported\n"),
+            ("run", "1", None, "--testnet-if-supported\n--subsidize\n"),
+            ("run", "0", Some("0"), ""),
+            ("run", "1", Some("0"), "--subsidize\n"),
+            ("run-testnet", "0", None, "--testnet\n"),
+            ("run-testnet", "1", None, "--testnet\n--subsidize\n"),
         ] {
             let result = Command::new("make")
                 .arg("--no-print-directory")
                 .args(skip_builds)
                 .arg(target)
                 .arg(format!("SUBSIDIZE={subsidy}"))
+                .env_remove("DISPENSER")
+                .args(dispenser.map(|value| format!("DISPENSER={value}")))
                 .current_dir(cwd)
                 .env("SEAL_COMMIT", "old")
                 .env("PRIVATE_FIXTURE", "must not reach the build")

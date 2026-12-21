@@ -3439,6 +3439,7 @@
   "Test assets require the Sepolia test DEX and its configured guardian.": "测试资产需要 Sepolia 测试 DEX 及其配置的守护者。",
   "Test connection": "测试连接",
   "Test it": "测试一下",
+  "Test payments are offline. Keep this link and try again later.": "测试付款暂时不可用。请保留此链接，稍后再试。",
   "Test relayer": "测试中继器",
   "Test tokens": "测试代币",
   "Test-token conversion uses fresh public market reference prices. Test tokens have no monetary value.": "测试代币换算使用最新的公开市场参考价。测试代币没有货币价值。",

@@ -6,6 +6,16 @@ use tokio::{net::TcpListener, process::Command};
 #[tokio::test]
 #[ignore = "requires just build-testnet, Chromium and PostgreSQL"]
 async fn browser_round_trip() {
+    round_trip("idle").await;
+}
+
+#[tokio::test]
+#[ignore = "requires just build-testnet, Chromium and PostgreSQL"]
+async fn browser_aave_donation_for_iphone() {
+    round_trip("aave").await;
+}
+
+async fn round_trip(mode: &str) {
     let deployment: Value = serde_json::from_str(include_str!(
         "../../../../config/sepolia/testnet-config.json"
     ))
@@ -16,7 +26,7 @@ async fn browser_round_trip() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|p| p["mode"] == "idle" && p["symbol"] == "USDC")
+        .find(|p| p["mode"] == mode && p["symbol"] == "USDC")
         .unwrap();
     c.positions[0] = serde_json::from_value(usdc.clone()).unwrap();
     let db = Database::start();
@@ -45,6 +55,7 @@ async fn browser_round_trip() {
         ])
         .env("TEST_DISPENSER_PORT", addr.port().to_string())
         .env("TEST_SYNTHETIC_CODE", code)
+        .env("TEST_PAYMENT_MODE", mode)
         .kill_on_drop(true)
         .status()
         .await

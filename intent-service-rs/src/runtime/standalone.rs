@@ -77,10 +77,34 @@ pub fn requested_subsidy(cli: bool, inherited: Option<&OsStr>) -> Result<bool> {
     }
 }
 
+#[derive(Default, PartialEq)]
+enum DispenserMode {
+    #[default]
+    Off,
+    IfSupported,
+    Required,
+}
+
+impl DispenserMode {
+    fn enabled(&self, config: &Config) -> Result<bool> {
+        if *self == Self::Off {
+            return Ok(false);
+        }
+        let supported = crate::dispenser::supported(config);
+        ensure!(
+            supported || *self != Self::Required,
+            StartupFailure(
+                "The payment dispenser requires a Sepolia pool, a deployment block and USDC or USDT. Check the selected deployment."
+            )
+        );
+        Ok(supported)
+    }
+}
+
 #[derive(Default)]
 pub struct RunOptions {
     subsidize: bool,
-    dispenser: bool,
+    dispenser: DispenserMode,
 }
 
 impl RunOptions {
@@ -88,11 +112,16 @@ impl RunOptions {
         let mut flags = Self::default();
         for arg in args {
             match arg.as_str() {
-                "--testnet" if !flags.dispenser => flags.dispenser = true,
+                "--testnet" if flags.dispenser == DispenserMode::Off => {
+                    flags.dispenser = DispenserMode::Required;
+                }
+                "--testnet-if-supported" if flags.dispenser == DispenserMode::Off => {
+                    flags.dispenser = DispenserMode::IfSupported;
+                }
                 "--subsidize" if !flags.subsidize => flags.subsidize = true,
                 _ => {
                     return Err(anyhow::anyhow!(StartupFailure(
-                        "Use run [--testnet] [--subsidize]"
+                        "Use run [--testnet|--testnet-if-supported] [--subsidize]"
                     )));
                 }
             }
@@ -108,14 +137,7 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
     })?;
     let (saved, selected) = load_selection(&env::current_dir()?)?;
     let mut config = selected.clone();
-    if options.dispenser {
-        ensure!(
-            crate::dispenser::supported(&config),
-            StartupFailure(
-                "The payment dispenser requires a Sepolia pool, a deployment block and USDC or USDT. Check the selected deployment."
-            )
-        );
-    }
+    let dispenser_enabled = options.dispenser.enabled(&config)?;
     if options.subsidize {
         config.subsidize_testnet_gas = true;
         config.validate().context(StartupFailure(
@@ -301,7 +323,7 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
         secret("SEAL_QUOTE_KEY")?,
         secret("SEAL_ADMISSION_KEY")?,
     );
-    if options.dispenser {
+    if dispenser_enabled {
         api.dispenser = Some(crate::dispenser::Dispenser::open(&api).await.context(
             StartupFailure("Could not open the Sepolia payment dispenser."),
         )?);
@@ -485,9 +507,10 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
     // operator learns of a route the proxy misses from this log rather than from users.
     if let Ok(origin) = env::var("SEAL_RELAYER_ORIGIN") {
         let executor = api.config.executor;
+        let dispenser_pool = api.dispenser.as_ref().map(|_| api.config.pool);
         tokio::spawn(async move {
             time::sleep(Duration::from_secs(5)).await;
-            super::public_check::check(&origin, executor).await;
+            super::public_check::check(&origin, executor, dispenser_pool).await;
         });
     }
     let mut abandoned = Vec::new();
@@ -2509,17 +2532,37 @@ mod tests {
     }
 
     #[test]
-    fn dispenser_is_independent_of_subsidy_and_opt_in() {
+    fn dispenser_is_independent_of_subsidy_and_checks_the_selected_deployment() {
         let parse = |args: &[&str]| RunOptions::parse(args.iter().map(|s| s.to_string()), None);
         let default = parse(&[]).unwrap();
-        assert!(!default.dispenser && !default.subsidize);
+        assert!(default.dispenser == DispenserMode::Off && !default.subsidize);
+        let mut config = support::config();
+        config.chain_id = 11_155_111;
+        config.deployment_block = Some(10);
+        config.positions[0].symbol = "USDC".into();
+        config.positions[0].decimals = 6;
+        let auto = parse(&["--testnet-if-supported"]).unwrap();
+        assert!(!auto.subsidize);
+        assert!(auto.dispenser.enabled(&config).unwrap());
+        assert!(!default.dispenser.enabled(&config).unwrap());
+        assert!(parse(&["--testnet", "--testnet-if-supported"]).is_err());
+        assert!(parse(&["--testnet-if-supported", "--testnet"]).is_err());
         let test = parse(&["--testnet"]).unwrap();
-        assert!(test.dispenser && !test.subsidize);
+        assert!(test.dispenser.enabled(&config).unwrap() && !test.subsidize);
+        for chain_id in [1, 8453, 31337] {
+            config.chain_id = chain_id;
+            assert!(!auto.dispenser.enabled(&config).unwrap());
+            assert!(test.dispenser.enabled(&config).is_err());
+        }
+        config.chain_id = 11_155_111;
+        config.deployment_block = None;
+        assert!(!auto.dispenser.enabled(&config).unwrap());
+        assert!(test.dispenser.enabled(&config).is_err());
         let subsidy = parse(&["--subsidize"]).unwrap();
-        assert!(subsidy.subsidize && !subsidy.dispenser);
+        assert!(subsidy.subsidize && subsidy.dispenser == DispenserMode::Off);
         for flags in [["--testnet", "--subsidize"], ["--subsidize", "--testnet"]] {
             let both = parse(&flags).unwrap();
-            assert!(both.subsidize && both.dispenser);
+            assert!(both.subsidize && both.dispenser == DispenserMode::Required);
         }
         assert!(parse(&["--testnet", "--testnet"]).is_err());
         assert!(parse(&["--tesnet"]).is_err());
