@@ -287,6 +287,16 @@ export async function verifyMainnetDeployment(
     "Wrong Ethereum deployment target",
   );
 
+  if (!rehearsal) {
+    const deployer = getAddress(ethereum.authorities.deployer);
+    assert.equal(release.deployer, deployer, "Release deployer mismatch");
+    assert.equal(
+      getAddress(receipts.deployer),
+      deployer,
+      "Receipt deployer mismatch",
+    );
+  }
+
   const checkpoint = wallet.rpcPolicy.checkpoint;
   const poolTx = (receipts.transactions as Creation[]).find(
     (tx) => tx.hash === contracts.get(pool)?.creationTx,

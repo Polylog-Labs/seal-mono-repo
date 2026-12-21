@@ -6,8 +6,8 @@
   },
   "name": "ethereum",
   "enabled": true,
-  "forkBlock": 26492534,
-  "forkBlockHash": "0xe9306f35ec1d2e169a4c94e57c7586fa8eba2d1ddd781cc1d1617185c987dff1",
+  "forkBlock": 26678783,
+  "forkBlockHash": "0xbcaa539fd041531ab21962dab3df7741817068a05e2cf1480843c29583debd8d",
   "rpcEnvironment": "ETHEREUM_MAINNET_RPC",
   "publicRpc": "https://eth-mainnet.public.blastapi.io",
   "aavePool": "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2",
@@ -116,11 +116,8 @@
   "sources": ["https://developers.circle.com/stablecoins/eurc-contract-addresses", "https://github.com/aave-dao/aave-address-book/blob/main/src/AaveV3Ethereum.sol", "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments"],
   "notice": "Ethereum launch listing. Integration references are pinned for deployment verification.",
   "authorities": {
-    "poolManager": "0x4aD16f55fD27d488e0fF9Eb95Be15F4482d839a9"
-  },
-  "multisigs": {
-    "version": "1.4.1",
-    "saltNonce": 1
+    "poolManager": "0x60e30eB6b7144e04C8D1636790f087D6f9Aa108f",
+    "deployer": "0xDa498a7B790a01628C6b61401118FF25F92Aa1e8"
   },
   "verifiers": {
     "withdraw": "0x0000000000000000000000000000000000000000",
@@ -161,8 +158,8 @@
       "SealDepositAddressFactory": "0x1252cc9a10f157df5acad16bad37e89bd682fbffd400857dd0d54e5285c1af3b"
     },
     "codeHashes": {
-      "block": 26492534,
-      "blockHash": "0xe9306f35ec1d2e169a4c94e57c7586fa8eba2d1ddd781cc1d1617185c987dff1",
+      "block": 26678783,
+      "blockHash": "0xbcaa539fd041531ab21962dab3df7741817068a05e2cf1480843c29583debd8d",
       "contracts": {
         "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2": {
           "name": "Aave V3 Pool (proxy)",

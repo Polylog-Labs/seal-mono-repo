@@ -15,12 +15,12 @@ check-ethereum-build: check-production-toolchain check-stark-prover check-genera
     {{node}} scripts/lib/action-gas.ts --check
     {{node}} scripts/release/ethereum-build.ts
 
-# Compare launch contracts and proof inputs with the reviewed Poseidon1 source.
+# Compare the launch inputs with the pinned 0.5.0-rc-0 source.
 [group('release')]
 check-launch-freeze:
     #!/bin/sh
     set -eu
-    source_commit=5dabec6c4a7d3faabfde969382424448d9b930ff
+    source_commit=b6aec9711fde5018591da07ab9a03bfc5bb0cc78
     contracts=seal-pool/packages/contracts
     sdk=seal-pool/packages/sdk/src
     set -- crates vendor releases/prover "$sdk/stark" "$sdk/xwing.ts" "$sdk/mnemonic.ts" \
@@ -38,7 +38,7 @@ check-launch-freeze:
 check-ethereum-candidate *args: check-launch-freeze
     @{{node}} scripts/release/ethereum-candidate.ts "$@"
 
-# Compare the Base candidate using the reviewed --pool-manager address and two finalized RPCs.
+# Compare the Base candidate with the pinned accounts and two finalized RPCs.
 [group('release')]
 check-base-candidate *args: check-launch-freeze
     @{{node}} scripts/release/base-candidate.ts "$@"

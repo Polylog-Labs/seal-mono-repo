@@ -28,7 +28,15 @@ The default prover in `0.4.0-default` uses 16 slots, 22 root queries and 24 bits
 
 Run `just check-ethereum-build` on the candidate. It regenerates the verifier from the committed key, checks the prover, proof prefix and gas catalog, and checks all creation hashes and size limits against the Ethereum profile. Save the report with the full commit ID. This local check needs no RPC or signer.
 
-Run `just check-launch-freeze`. If it reports changes, compare them with `just compare-release-sources "$reviewed" "$candidate"`. Use the matching binaries and key on [Sepolia](SEPOLIA_SANDBOX.md).
+Run `just check-launch-freeze`. The `0.5.0-rc-0` baseline is `b6aec9711fde5018591da07ab9a03bfc5bb0cc78`. It covers the contracts, prover, verifier key and selected SDK sources. The comparison runs locally without an RPC or Safe address.
+
+To reproduce the source comparison from the previous freeze, run
+
+```sh
+just compare-release-sources 5dabec6c4a7d3faabfde969382424448d9b930ff b6aec9711fde5018591da07ab9a03bfc5bb0cc78
+```
+
+If the check reports changes, compare the pinned commit with the proposed release using `just compare-release-sources "$reviewed" "$candidate"`. Review the changes before updating the pin. A matching source tree leaves the gate records above unchanged. Use the matching binaries and key on [Sepolia](SEPOLIA_SANDBOX.md).
 
 ## V1 asset target
 
@@ -38,7 +46,7 @@ Regenerate the launch file and Safe hash for all twelve positions. Discard appro
 
 ## Deploy with deposits closed
 
-Deploy the pool with the Ethereum profile's `authorities.poolManager`. The shared deployer verifies the Safe before sending the first transaction, reads back `POOL_MANAGER()` after creating the pool and leaves every position unlisted. Record the pool address, deployment block, runtime hash and manager readback in the release manifest.
+Use the [pinned deployment accounts](MULTISIGS.md) for Ethereum and Base. The live signer must match `authorities.deployer` and the constructor receives `authorities.poolManager`. The shared deployer verifies the Safe before sending the first transaction, reads back `POOL_MANAGER()` after creating the pool and leaves every position unlisted. Record the pool address, deployment block, runtime hash and manager readback in the release manifest.
 
 Build the reviewed checkout with `just build-contracts`. Set `ETHEREUM_MAINNET_RPC` to the endpoint being rehearsed and run `node --experimental-strip-types scripts/deploy/ethereum.ts`. Preflight checks the Keccak-256 hash of each of the 18 selected creation bytecodes against the Ethereum profile before reading the Safe and external dependencies. The SHA-256 plan identifier binds the Git commit and release profile, including those hashes. The driver uses the verified artifacts for deployment. A changed compiler build requires a new rehearsal and reviewed pins. For a loopback Anvil fork, use chain ID 1, add `--fork --budget <total-ETH> --max-gwei <per-gas-cap> --directory <private-run>`, and repeat the same command to resume. The driver uses Python 3 and the operating system’s advisory lock on the private run directory. An interrupted process releases that lock automatically. Every deployment step writes its signed transaction before submission. A resume rechecks receipts, creation addresses, calldata, and remaining gas budget.
 

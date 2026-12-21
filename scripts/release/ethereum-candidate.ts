@@ -51,6 +51,7 @@ export type Candidate = {
     planSha256: string;
     chainId: number;
     poolManager: string;
+    deployer?: string;
     dependencyCount: number;
     creationCount: number;
     positions: number;
@@ -71,6 +72,18 @@ export function candidateInventory(
     network.planSha256(release.commit),
     "Different deployment plan",
   );
+  if (target === network.network) {
+    assert.equal(
+      release.deployer,
+      network.deployer,
+      "Release deployer mismatch",
+    );
+    assert.equal(
+      getAddress(receipts.deployer),
+      network.deployer,
+      "Receipt deployer mismatch",
+    );
+  }
   assert.equal(release.dependencyCount, dependencies.length);
   assert.equal(
     release.creationCount,
@@ -361,7 +374,6 @@ async function main(name: NetworkName, checking: (step: string) => void) {
       block: { type: "string" },
       activated: { type: "boolean" },
       rehearsal: { type: "boolean" },
-      "pool-manager": { type: "string" },
     },
   });
   assert.ok(values.candidate, "Supply --candidate PATH");
@@ -371,7 +383,7 @@ async function main(name: NetworkName, checking: (step: string) => void) {
   if (rehearsal && values.block !== undefined)
     throw new Error("Rehearsals only check the current head");
   checking("selecting the deployment profile and manager");
-  const network = productionProfile(name, values["pool-manager"]);
+  const network = productionProfile(name);
   checking("reading the original deployment candidate");
   const bytes = await readFile(resolve(values.candidate));
   const candidate: Candidate = JSON.parse(bytes.toString());

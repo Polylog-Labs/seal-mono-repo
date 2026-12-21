@@ -13,6 +13,7 @@ import {
   parseUnits,
   zeroPadValue,
   type JsonRpcProvider,
+  type Signer,
   type TransactionReceipt,
   type TransactionResponse,
 } from "ethers";
@@ -21,6 +22,7 @@ import { listingFile } from "../../lib/ethereum-listings.ts";
 import {
   broadcastCreation,
   checkJournalOrder,
+  deployProductionContracts,
 } from "../../lib/production-deployment.ts";
 import {
   baseFeeReserve,
@@ -39,12 +41,17 @@ import { launchAction } from "../../release/ethereum-activation.ts";
 const address = (nonce: number) =>
   getCreateAddress({ from: ZeroAddress, nonce });
 const ethereum = productionProfile("ethereum");
-const base = productionProfile("base", address(1));
+const base = productionProfile("base");
 
-test("production chains share only the approved deployment inventory", () => {
-  assert.throws(() => productionProfile("base"), /pool-manager/);
-  assert.throws(() => productionProfile("base", ZeroAddress), /Safe/);
-  assert.throws(() => productionProfile("ethereum", address(1)), /fixes/);
+test("production profiles pin both accounts and the common deployment inventory", () => {
+  for (const target of [ethereum, base]) {
+    assert.equal(
+      target.poolManager,
+      "0x60e30eB6b7144e04C8D1636790f087D6f9Aa108f",
+    );
+    assert.equal(target.deployer, "0xDa498a7B790a01628C6b61401118FF25F92Aa1e8");
+    assert.notEqual(target.poolManager, target.deployer);
+  }
   assert.equal(ethereum.chainId, 1);
   assert.equal(base.chainId, 8453);
   assert.equal(ethereum.maxGwei, "0.3");
@@ -70,11 +77,32 @@ test("production chains share only the approved deployment inventory", () => {
   );
   const commit = "a".repeat(40);
   assert.notEqual(base.planSha256(commit), ethereum.planSha256(commit));
-  assert.notEqual(
-    base.planSha256(commit),
-    productionProfile("base", address(2)).planSha256(commit),
-  );
   assert.notEqual(base.planSha256(commit), base.planSha256("b".repeat(40)));
+});
+
+test("live deployments reject the wrong account before any journal or RPC use", async () => {
+  for (const target of [ethereum, base]) {
+    const signer = { getAddress: async () => address(7) } as Signer;
+    await assert.rejects(
+      deployProductionContracts(
+        {} as JsonRpcProvider,
+        signer,
+        "",
+        new Map(),
+        target,
+        {
+          directory: "",
+          commit: "a".repeat(40),
+          identity: target.network,
+          live: true,
+          budget: 1n,
+          limit: 2n,
+          checking: () => assert.fail("reached transaction preparation"),
+        },
+      ),
+      /Signing account differs from the production deployer/,
+    );
+  }
 });
 
 test("the unsigned Safe file is chain-specific and bound to its exact calls, manager and nonce", () => {
@@ -91,7 +119,7 @@ test("the unsigned Safe file is chain-specific and bound to its exact calls, man
   assert.notEqual(plan.hash, launchAction(pool, bytes, 1n, base).hash);
   assert.throws(() => launchAction(pool, bytes, 0n, ethereum));
   assert.throws(() =>
-    launchAction(pool, bytes, 0n, productionProfile("base", address(3))),
+    launchAction(pool, bytes, 0n, { ...base, poolManager: address(3) }),
   );
   file.transactions.pop();
   assert.throws(() =>
@@ -456,10 +484,10 @@ test("each creation checks its canonical block, receipt, deployed code and const
   await assert.rejects(verify(), /block changed/);
 });
 
-test("CLI refuses conflicting modes or an unset manager before any RPC call", () => {
+test("CLI refuses conflicting modes and manager overrides before any RPC call", () => {
   for (const [network, args, reason] of [
-    ["base", [], /--pool-manager/],
-    ["ethereum", ["--pool-manager", address(1)], /fixes its pool manager/],
+    ["base", ["--pool-manager", address(1)], /UNKNOWN_OPTION/],
+    ["ethereum", ["--pool-manager", address(1)], /UNKNOWN_OPTION/],
     ["ethereum", ["--broadcast", "--fork"], /one deployment mode/],
     ["base", ["--broadcast", "--verify"], /one deployment mode/],
     ["ethereum", ["--finalize"], /--site/],

@@ -81,7 +81,6 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
       budget: { type: "string" },
       "max-gwei": { type: "string" },
       "plan-sha256": { type: "string" },
-      "pool-manager": { type: "string" },
       site: { type: "string" },
       nonce: { type: "string" },
       help: { type: "boolean" },
@@ -93,7 +92,6 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
         "node --experimental-strip-types scripts/deploy/" +
           networkName +
           ".ts" +
-          (networkName === "base" ? " --pool-manager ADDRESS" : "") +
           " [--directory PATH]",
         "  Default: verify the release build, network and Safe without sending transactions.",
         "  --fork --budget ETH [--max-gwei GWEI]                  Local Anvil only",
@@ -123,7 +121,7 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
       ? undefined
       : launchNonce(true, "safe-launch.json", values.nonce);
   checking("selecting the network and manager");
-  const network = productionProfile(networkName, values["pool-manager"]);
+  const network = productionProfile(networkName);
   const { endpoint, chainId, positions, poolManager, dependencies, profile } =
     network;
   const directory = resolve(
@@ -173,6 +171,7 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
       target: identity,
       chainId,
       poolManager,
+      ...(live ? { deployer: network.deployer } : {}),
       dependencyCount: dependencies.length,
       creationCount: creationArtifacts.size,
       positions: positions.length,

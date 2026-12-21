@@ -15,9 +15,7 @@ import { parseArgs } from "node:util";
 import { DEPOSIT_ADDRESS_FACTORY, depositAddressOf } from "@seal-pool/sdk";
 import {
   Contract,
-  Interface,
   ZeroAddress,
-  keccak256,
   toQuantity,
   Transaction,
   parseUnits,
@@ -65,51 +63,13 @@ try {
   const account = await signer.getAddress();
   const read = async (file: string) =>
     JSON.parse(await readFile(join(run, file), "utf8"));
-  // Create a real SafeL2 through the canonical proxy factory on the local Base fork.
-  const managerArgs: string[] = [];
-  if (name === "base") {
-    const factoryAddress = "0x14F2982D601c9458F93bd70B218933A6f8165e7b";
-    assert.equal(
-      keccak256(await rpc.getCode(factoryAddress)),
-      "0x967dae4cda22b0c9ef7f31b010bdc1ceb0af9904b0c3dc060b5302e4c18a4529",
-    );
-    const factory = new Contract(
-      factoryAddress,
-      ["function createProxyWithNonce(address,bytes,uint256) returns(address)"],
-      await rpc.getSigner(3),
-    );
-    const setup = new Interface([
-      "function setup(address[],uint256,address,bytes,address,address,uint256,address)",
-    ]);
-    const owners = await Promise.all(
-      [1, 2].map(async (n) => (await rpc.getSigner(n)).getAddress()),
-    );
-    const init = setup.encodeFunctionData("setup", [
-      owners,
-      2,
-      ZeroAddress,
-      "0x",
-      ZeroAddress,
-      ZeroAddress,
-      0,
-      ZeroAddress,
-    ]);
-    const args = [base.deployment.safeL2.address, init, 0];
-    const safe = await factory.createProxyWithNonce.staticCall(...args);
-    assert.equal(
-      (await (await factory.createProxyWithNonce(...args)).wait()).status,
-      1,
-    );
-    managerArgs.push("--pool-manager", safe);
-  }
-  const target = productionProfile(name, managerArgs[1]);
+  const target = productionProfile(name);
   const env = { PATH: process.env.PATH, HOME: home, [rpcVar]: anvil.url };
   const cli = [
     "--experimental-strip-types",
     "scripts/deploy/" + name + ".ts",
     "--directory",
     run,
-    ...managerArgs,
   ];
   const args = [...cli, "--fork", "--budget", "1"];
   const invoke = (args: string[]) =>
@@ -121,6 +81,8 @@ try {
     });
   const preflight = JSON.parse(invoke(cli));
   assert.equal(preflight.chainId, profile.chainId);
+  assert.equal(preflight.poolManager, profile.authorities.poolManager);
+  assert.notEqual(account, target.deployer);
   assert.equal(preflight.creationCount, 18);
   const before = await rpc.getTransactionCount(account);
   const limit = parseUnits(target.maxGwei, "gwei");
@@ -260,7 +222,6 @@ try {
     join(run, "deployment-candidate.json"),
     "--launch",
     join(run, "safe-launch.json"),
-    ...managerArgs,
   ];
   const review = JSON.parse(invoke(compare));
   assert.deepEqual(verification.launch, review.launch);
