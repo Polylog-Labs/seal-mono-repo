@@ -421,7 +421,8 @@ test("every page stretches past its bottom edge and respects Reduce Motion @phon
   for (const name of ["Activity", "Transfers", "Settings"]) {
     await navigateMobile(page, name);
     await expect(main).toHaveAttribute("aria-busy", "false");
-    await stretches();
+    // A page still filling in moves its end: measure once it has settled.
+    await expect(stretches).toPass({ timeout: 15_000 });
   }
   await page.emulateMedia({ reducedMotion: "reduce" });
   await drag("start", -100);
