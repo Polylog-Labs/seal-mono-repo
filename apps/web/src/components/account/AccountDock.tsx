@@ -82,6 +82,7 @@ export function AccountDock({
   access,
   panel,
   lockScreen = false,
+  returnToClaim = false,
   setPanel,
   beforeMerge,
   onOpened,
@@ -91,6 +92,8 @@ export function AccountDock({
   access: AccountAccess;
   panel: AccountPanel | undefined;
   lockScreen?: boolean;
+  /** Return directly to a pending Sepolia payment after creating the account. */
+  returnToClaim?: boolean;
   setPanel: (panel: AccountPanel | undefined) => void;
   /** Clears in-flight reviews before a restore merges into the open account. */
   beforeMerge: () => void;
@@ -161,6 +164,13 @@ export function AccountDock({
   };
   /** The device password's key, while an account is unlocked: new accounts take it, no password. */
   const device = session?.vault.access ? heldDeviceKey() : null;
+  // If the browser really locked while a PDF was open, ask for the
+  // account again instead of leaving a disabled download on screen.
+  const resumeRecovery =
+    !appShell &&
+    access.state === "locked" &&
+    !session &&
+    (panel === "recovery-file" || (panel === "create" && created));
   const needsSession =
     panel === "change-password" ||
     panel === "check-password" ||
@@ -169,7 +179,7 @@ export function AccountDock({
     panel === "recovery-file" ||
     panel === "passkey" ||
     panel === "passkey-offer";
-  if (needsSession && !session?.vault.access) return null;
+  if (needsSession && !session?.vault.access && !resumeRecovery) return null;
   /** Another account is open in this tab: unlocking one of the others switches to it. */
   const switching = session?.vault.access ? session.address : undefined;
   const unlockable = access.accounts.filter(
@@ -232,7 +242,7 @@ export function AccountDock({
       claim={access.claim}
       onUnlocked={async (next, key, unlockedWith) => {
         await opened(next, key, unlockedWith);
-        setPanel(undefined);
+        setPanel(resumeRecovery ? "recovery-file" : undefined);
       }}
       create={() => setPanel("create")}
       restore={(file) => {
@@ -242,6 +252,19 @@ export function AccountDock({
       restoreBackup={() => setPanel("restore-backup")}
     />
   );
+  if (resumeRecovery) {
+    return (
+      <Modal
+        title={t("Unlock your account")}
+        close={close}
+        locked={busy}
+        compact
+        className="account-dock"
+      >
+        {unlock}
+      </Modal>
+    );
+  }
   if (lockScreen && panel === "open") {
     return (
       <section
@@ -315,7 +338,8 @@ export function AccountDock({
           onBusy={setBusy}
           onCreated={async (...args) => {
             await opened(...args);
-            setCreated(true);
+            if (returnToClaim) setPanel(undefined);
+            else setCreated(true);
           }}
           done={finish}
         />

@@ -15,7 +15,9 @@ import {
  */
 
 const otherTab = (page: Page) =>
-  page.getByRole("dialog", { name: "Account open in another tab" });
+  page.locator(".locked-account-card, .account-handoff").filter({
+    has: page.getByRole("button", { name: "Open in this tab" }),
+  });
 
 /** The private address from Overview, where the account's sync shows it is open. */
 async function addressOf(page: Page) {
@@ -28,9 +30,13 @@ async function addressOf(page: Page) {
 
 /** A new tab finds the account open in another: it moves here without the password. */
 async function openHere(page: Page) {
-  await otherTab(page)
-    .getByRole("button", { name: "Open in this tab" })
-    .click();
+  const action = page.getByRole("button", { name: "Open in this tab" });
+  await expect(action).toHaveCount(1);
+  await expect(lockedAccount(page)).toContainText("Open in this tab");
+  await expect(
+    page.getByRole("dialog", { name: "Account open in another tab" }),
+  ).toHaveCount(0);
+  await action.click();
   await expect(otherTab(page)).toHaveCount(0);
   await expect(accountDock(page)).toHaveCount(0);
 }

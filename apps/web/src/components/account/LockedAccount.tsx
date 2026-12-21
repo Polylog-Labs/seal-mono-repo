@@ -22,12 +22,14 @@ export function LockedAccount({
   config,
   access,
   disabled,
+  handoffMessage,
   open,
   openPanel,
 }: {
   config: Config;
   access: AccountAccess;
   disabled: boolean;
+  handoffMessage?: string;
   /** Retries device storage, takes the account from another tab, or opens the account dock. */
   open: () => void;
   openPanel: (panel: AccountPanel) => void;
@@ -96,7 +98,7 @@ export function LockedAccount({
         )}
         <p className="locked-account-note">
           <LockKeyhole size={13} aria-hidden="true" />
-          {t("Your account is encrypted on this device.")}
+          {handoffMessage ?? t("Your account is encrypted on this device.")}
         </p>
       </div>
     </section>

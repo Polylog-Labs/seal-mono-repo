@@ -7897,6 +7897,15 @@ export function PositionApp({
   /** The open account's balances are on screen: as saved, then as synced. */
   const balancesShown = !!session && balancesKnown;
   const phoneOverview = usePhoneLayout() && page === "overview";
+  // A test payment can be claimed before the user saves a recovery file.
+  // Leave the account unverified so deposits still require the real check.
+  const sepoliaClaim =
+    !appShell &&
+    config.chainId === 11155111 &&
+    claim?.link.file.chainId === config.chainId &&
+    claim.link.file.pool.toLowerCase() === config.pool.toLowerCase() &&
+    !claim.error &&
+    Date.now() < (claim.link.expiresAt ?? Infinity);
   const needsRecovery = session?.vault.access && !recoveryKept(session.vault);
   const protectFunds =
     // Avoid flashing an urgent warning on an empty phone account during
@@ -9143,6 +9152,11 @@ export function PositionApp({
     !!feedbackError &&
     (access.state === "in-use-elsewhere" ||
       feedbackError === "This account is open in another tab.");
+  const handoffMessage = otherTab
+    ? feedbackError.includes("saving")
+      ? say(feedbackError)
+      : t("You can continue here. The account will close in the other tab.")
+    : undefined;
   const canDiscard =
     submission?.phase === "proving" || submission?.phase === "ready";
   const cancelProof = () => proofControl.current?.control.cancel();
@@ -9853,6 +9867,7 @@ export function PositionApp({
         <AccountDock
           config={config}
           access={access}
+          returnToClaim={sepoliaClaim}
           lockScreen={phoneLocked}
           unlockOnPage={!signup && !phoneLocked && unlockOnPage}
           panel={
@@ -9910,6 +9925,23 @@ export function PositionApp({
             dismiss={() => setCollectNotice(undefined)}
           />
         )}
+        {handoffMessage &&
+          !unlockOnPage &&
+          !accountPanel &&
+          !access.session && (
+            <aside className="panel account-handoff" role="status">
+              <h2>{t("Account open in another tab")}</h2>
+              <p>{handoffMessage}</p>
+              <button
+                type="button"
+                className="button primary"
+                disabled={accountBusy}
+                onClick={retrySavedAccess}
+              >
+                {t("Open in this tab")}
+              </button>
+            </aside>
+          )}
         {session && <HistoryNotice openSettings={() => navigate("settings")} />}
         {connection && config.sealPool && (
           <DeferredEth
@@ -9995,6 +10027,7 @@ export function PositionApp({
         )}
         {!signup && unlockOnPage && (
           <LockedAccount
+            handoffMessage={handoffMessage}
             config={config}
             access={access}
             disabled={accountBusy}
@@ -10912,18 +10945,13 @@ export function PositionApp({
       {!actionModal &&
         !receiveModal &&
         !inlineSyncError &&
+        !otherTab &&
         (!accountPanel || typeof requestError === "string") &&
         (feedbackError || (busy && progressTitle)) && (
           <Modal
             compact
             stable={false}
-            title={
-              otherTab
-                ? t("Account open in another tab")
-                : feedbackError
-                  ? t("Request status")
-                  : say(progressTitle)
-            }
+            title={feedbackError ? t("Request status") : say(progressTitle)}
             className="position-request-dialog"
             close={() => {
               setProgressTitle("");
@@ -10935,55 +10963,41 @@ export function PositionApp({
               {feedbackError ? (
                 <p
                   className="position-request-copy"
-                  role={
-                    otherTab || isWalletNotice(feedbackError)
-                      ? "status"
-                      : "alert"
-                  }
+                  role={isWalletNotice(feedbackError) ? "status" : "alert"}
                 >
-                  {otherTab && !feedbackError.includes("saving")
-                    ? t(
-                        "You can continue here. The account will close in the other tab.",
-                      )
-                    : say(feedbackError)}
+                  {say(feedbackError)}
                 </p>
               ) : (
                 transactionProgress
               )}
-              {!access.session &&
-                feedbackError &&
-                (otherTab || access.error) && (
-                  <>
-                    <button
-                      className="button primary"
-                      onClick={() => {
-                        setDismissedAccessError(access.error);
-                        retrySavedAccess();
-                      }}
-                    >
-                      {otherTab
-                        ? t("Open in this tab")
-                        : t("Retry saved access")}
-                    </button>
-                    {!otherTab && (
-                      <button
-                        className="button secondary"
-                        onClick={() => {
-                          setDismissedAccessError(access.error);
-                          setAccountPanel("restore");
-                        }}
-                      >
-                        {t("Restore from file")}
-                      </button>
-                    )}
-                  </>
-                )}
+              {!access.session && feedbackError && access.error && (
+                <>
+                  <button
+                    className="button primary"
+                    onClick={() => {
+                      setDismissedAccessError(access.error);
+                      retrySavedAccess();
+                    }}
+                  >
+                    {t("Retry saved access")}
+                  </button>
+                  <button
+                    className="button secondary"
+                    onClick={() => {
+                      setDismissedAccessError(access.error);
+                      setAccountPanel("restore");
+                    }}
+                  >
+                    {t("Restore from file")}
+                  </button>
+                </>
+              )}
             </div>
           </Modal>
         )}
       {claim && !actionModal && !receiveModal && !otherTab && (
         <ClaimLinkPanel
-          recoveryNotice={recoveryNotice}
+          recoveryNotice={!sepoliaClaim && recoveryNotice}
           amount={claim.amount && say(claim.amount)}
           expired={Date.now() >= (claim.link.expiresAt ?? Infinity)}
           hasAccount={access.accounts.length > 0}

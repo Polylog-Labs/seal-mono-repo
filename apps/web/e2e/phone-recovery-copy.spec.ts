@@ -69,7 +69,28 @@ async function finishCheck(page: Page) {
 test("phone: missing the first download leaves a retry and a local code check", async ({
   page,
 }) => {
+  await page.addInitScript(() => {
+    document.addEventListener(
+      "click",
+      (event) => {
+        const link = event.target;
+        if (link instanceof HTMLAnchorElement && link.download.endsWith(".pdf"))
+          document.documentElement.dataset.pdfTarget = [
+            link.target,
+            link.rel,
+          ].join(" ");
+      },
+      true,
+    );
+  });
   const { create } = await toCheckStep(page);
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-pdf-target",
+    "_blank noopener noreferrer",
+  );
+  await expect(
+    create.getByRole("button", { name: /Download again/ }),
+  ).toBeEnabled();
   await expect(create.getByText(/Saved as/)).toHaveCount(0);
   await expect(create.getByText("Saved files are in Downloads.")).toBeVisible();
   const [retry] = await Promise.all([

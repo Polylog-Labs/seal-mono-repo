@@ -318,10 +318,14 @@ test("a second tab takes the account over and keeps the funding wallet usable wh
   // A new tab finds the account open in the first: it moves here without the password.
   const next = await context.newPage();
   await installPool(next, mock);
-  const elsewhere = next.getByRole("dialog", {
-    name: "Account open in another tab",
-  });
-  await expect(elsewhere).toBeVisible();
+  const elsewhere = lockedAccount(next);
+  await expect(elsewhere).toContainText("Open in this tab");
+  await expect(
+    next.getByRole("button", { name: "Open in this tab" }),
+  ).toHaveCount(1);
+  await expect(
+    next.getByRole("dialog", { name: "Account open in another tab" }),
+  ).toHaveCount(0);
   await expect(accountDock(next)).toHaveCount(0);
   await next.screenshot({ path: info.outputPath("tab-handoff.png") });
   let resume!: () => void;
@@ -363,7 +367,7 @@ test("a second tab takes the account over and keeps the funding wallet usable wh
   }
   // The first tab let go instead of both writing the same account.
   await expect(
-    page.getByRole("dialog", { name: "Account open in another tab" }),
+    page.getByRole("button", { name: "Open in this tab" }),
   ).toBeVisible();
   expect(await privateAddress(next)).toBe(address);
   expect(extension.signatures()).toBe(0);
@@ -770,8 +774,8 @@ test("A landing draft opens its form after unlock, once, behind the recovery-fil
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-async function claimLink(page: Page) {
-  await installPool(page, mock);
+async function claimLink(page: Page, deployment = mock) {
+  await installPool(page, deployment);
   // Let the initial page load its modules before following the link in WebKit.
   await expect(page.locator(".account-signup")).toBeVisible();
   const { paymentLinkUrl } = await import("../src/seal-payments");
@@ -779,11 +783,61 @@ async function claimLink(page: Page) {
     "../test-support/payment-recipient"
   );
   const urlText = paymentLinkUrl(
-    examplePaymentFile(mock.chainId, mock.pool, mock.sealPool!.positions[0].id),
+    examplePaymentFile(
+      deployment.chainId,
+      deployment.pool,
+      deployment.sealPool!.positions[0].id,
+    ),
     Date.now() + 86_400_000,
     page.url(),
   );
   return new URL(urlText);
+}
+
+for (const [name, deployment] of [
+  ["Sepolia", mock],
+  ["Ethereum", mainnet],
+] as const) {
+  test(`a phone creating an account to claim on ${name} keeps the right recovery step`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto((await claimLink(page, deployment)).href);
+    const panel = page.getByRole("dialog", { name: "Claim a payment" });
+    await panel
+      .getByRole("button", { name: "Create an account to claim" })
+      .click();
+    const dock = accountDock(page);
+    await dock
+      .getByLabel("Device password", { exact: true })
+      .fill(DEVICE_PASSWORD);
+    await dock
+      .getByLabel("Confirm device password", { exact: true })
+      .fill(DEVICE_PASSWORD);
+    await dock
+      .getByRole("button", { name: "Create account", exact: true })
+      .click();
+    if (name === "Ethereum") {
+      await expect(
+        dock.getByRole("heading", { name: "Save your recovery file" }),
+      ).toBeVisible({ timeout: 30000 });
+      return;
+    }
+    await expect(dock).toHaveCount(0, { timeout: 30000 });
+    await expect(
+      panel.getByRole("button", {
+        name: /^(Claim to my balance|Connect wallet to claim)$/,
+      }),
+    ).toBeVisible();
+    await expect(panel.locator(".recovery-notice")).toHaveCount(0);
+    await expect(page.getByLabel("Setup code", { exact: true })).toHaveCount(0);
+    // Skipping this prompt never marks the recovery file as checked.
+    await panel.getByRole("button", { name: "Back" }).click();
+    await page.getByRole("tab", { name: "Receive", exact: true }).click();
+    await expect(
+      page.locator(".transfer-receive-tab .recovery-notice"),
+    ).toContainText("Save and check");
+  });
 }
 
 test("a transfer review keeps its column height without a resize loop", async ({
