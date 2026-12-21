@@ -15,7 +15,7 @@ use alloy::primitives::B256;
 use axum::{
     Extension, Json, Router,
     body::Bytes,
-    extract::{DefaultBodyLimit, State},
+    extract::{DefaultBodyLimit, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -79,11 +79,20 @@ async fn spent(api: &Api, nullifier: B256) -> anyhow::Result<bool> {
         .await
 }
 
+/// `app` is the iPhone app saying what it is. It is a courtesy, not a credential: it keeps the
+/// app's links off the public page, and a modified client could still ask for one.
+#[derive(Deserialize)]
+struct Caller {
+    #[serde(default)]
+    app: bool,
+}
+
 async fn status(
     State(api): State<Arc<Api>>,
     Extension(service): Extension<Arc<Dispenser>>,
+    Query(Caller { app }): Query<Caller>,
 ) -> Reply {
-    let remaining = service.store.count(now() + CLAIM_WINDOW).await?;
+    let remaining = service.store.count(now() + CLAIM_WINDOW, app).await?;
     Ok(Json(
         json!({ "chainId": api.config.chain_id, "pool": api.config.pool, "remaining": remaining }),
     ))
@@ -93,6 +102,9 @@ async fn status(
 #[serde(deny_unknown_fields)]
 struct Donation {
     code: String,
+    /// Keep the link for the iPhone app.
+    #[serde(default)]
+    app: bool,
 }
 
 async fn donate(
@@ -100,7 +112,7 @@ async fn donate(
     Extension(service): Extension<Arc<Dispenser>>,
     bytes: Bytes,
 ) -> Reply {
-    let Donation { code } = body(&bytes)?;
+    let Donation { code, app } = body(&bytes)?;
     let payment = Payment::decode(&api.config, &code).ok_or(Error(
         StatusCode::BAD_REQUEST,
         "Use a SEAL payment link for Sepolia USDC or USDT on this pool.",
@@ -123,7 +135,7 @@ async fn donate(
     if spent(&api, funded.nullifier).await? {
         return Err(GONE);
     }
-    if !service.store.donate(&funded, &code).await? {
+    if !service.store.donate(&funded, &code, app).await? {
         return Err(Error(
             StatusCode::CONFLICT,
             "This payment has already been donated.",
@@ -136,6 +148,8 @@ async fn donate(
 #[serde(deny_unknown_fields)]
 struct Request {
     token: String,
+    #[serde(default)]
+    app: bool,
 }
 
 #[derive(Deserialize)]
@@ -144,6 +158,8 @@ struct Answer {
     token: String,
     until: u64,
     nonces: Vec<u32>,
+    #[serde(default)]
+    app: bool,
 }
 
 fn issued(ticket: Ticket) -> Json<Value> {
@@ -173,12 +189,12 @@ async fn challenge(
     Extension(service): Extension<Arc<Dispenser>>,
     bytes: Bytes,
 ) -> Reply {
-    let Request { token } = body(&bytes)?;
+    let Request { token, app } = body(&bytes)?;
     let id = work::receipt(&token).ok_or(INVALID)?;
     if let Some(ticket) = recover(&api, &service, &id).await? {
         return Ok(ticket);
     }
-    if service.store.count(now() + CLAIM_WINDOW).await? == 0 {
+    if service.store.count(now() + CLAIM_WINDOW, app).await? == 0 {
         return Err(EMPTY);
     }
     let until = now() * 1000 + work::LIFETIME_MS;
@@ -197,6 +213,7 @@ async fn redeem(
         token,
         until,
         nonces,
+        app,
     } = body(&bytes)?;
     let id = work::receipt(&token).ok_or(INVALID)?;
     if !work::valid(&service.puzzle_key, &id, until, &nonces, now() * 1000) {
@@ -210,7 +227,7 @@ async fn redeem(
         if let Some(ticket) = recover(&api, &service, &id).await? {
             return Ok(ticket);
         }
-        let Some(ticket) = service.store.next(now() + CLAIM_WINDOW).await? else {
+        let Some(ticket) = service.store.next(now() + CLAIM_WINDOW, app).await? else {
             return recover(&api, &service, &id).await?.ok_or(EMPTY);
         };
         if spent(&api, ticket.nullifier).await? {

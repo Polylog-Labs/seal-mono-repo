@@ -188,7 +188,7 @@ async fn verified_payments_and_receipt_recovery() {
     let reply = request(&app, "donate", json!({"invalid":code}), 400).await;
     assert!(!reply.to_string().contains(&code));
 
-    let t = service.store.next(now()).await.unwrap().unwrap();
+    let t = service.store.next(now(), false).await.unwrap().unwrap();
     assert_eq!(t.nullifier, nf);
     let id = work::receipt(&token).unwrap();
     assert!(
@@ -230,7 +230,7 @@ async fn atomic_assignment_retry_and_restart() {
         refund_after: time + 2000,
     };
     let code = "test-only-dispenser-code";
-    assert!(s.donate(&p, code).await.unwrap());
+    assert!(s.donate(&p, code, false).await.unwrap());
     let encrypted: Vec<u8> = api
         .db
         .get()
@@ -254,15 +254,62 @@ async fn atomic_assignment_retry_and_restart() {
     };
     assert_eq!(ticket.code, code);
     p.commitment = B256::with_last_byte(2);
-    assert!(s.donate(&p, "second").await.unwrap());
+    assert!(s.donate(&p, "second", false).await.unwrap());
     assert!(!s.assign(p.commitment, &winner, time).await.unwrap());
-    assert_eq!(s.count(time).await.unwrap(), 1);
-    assert_eq!(s.count(p.expires).await.unwrap(), 0);
+    assert_eq!(s.count(time, false).await.unwrap(), 1);
+    assert_eq!(s.count(p.expires, false).await.unwrap(), 0);
     s.cleanup(p.expires).await.unwrap();
     assert!(matches!(
         s.recover(&winner, time).await.unwrap(),
         Previous::Unavailable
     ));
-    assert!(!s.donate(&p, "edited expiry").await.unwrap());
+    assert!(!s.donate(&p, "edited expiry", false).await.unwrap());
+    server.abort();
+}
+
+#[tokio::test]
+#[ignore = "starts a disposable local PostgreSQL"]
+async fn the_public_page_never_sees_a_link_kept_for_the_app() {
+    let db = Database::start();
+    let c = config();
+    let (rpc, chain, server) = support::mock_for(&c).await;
+    let (code, log, _) = fixture(&c, now());
+    chain.payment_logs.lock().unwrap().push(log);
+    let mut api = Api::new(c, rpc.clone(), db.pool(), [1; 32], [2; 32]);
+    api.history.refresh(&rpc).await.unwrap();
+    let service = Dispenser::open(&api).await.unwrap();
+    api.dispenser = Some(service.clone());
+    let app = api::router(Arc::new(api));
+    request(&app, "donate", json!({"code": code, "app": true}), 200).await;
+
+    let remaining = |reply: Value| reply["remaining"].as_i64().unwrap();
+    assert_eq!(
+        remaining(request(&app, "status", Value::Null, 200).await),
+        0
+    );
+    assert_eq!(
+        remaining(request(&app, "status?app=true", Value::Null, 200).await),
+        1
+    );
+    let token = "cd".repeat(32);
+    request(&app, "challenge", json!({"token": token}), 409).await;
+    request(&app, "challenge", json!({"token": token, "app": true}), 200).await;
+
+    // The app takes its own links first, even when a public one expires sooner.
+    let time = now();
+    let s = &service.store;
+    assert!(s.next(time, false).await.unwrap().is_none());
+    let public = Funded {
+        commitment: B256::with_last_byte(9),
+        nullifier: B256::ZERO,
+        expires: time + 1000,
+        refund_after: time + 2000,
+    };
+    assert!(s.donate(&public, "public", false).await.unwrap());
+    let own = s.next(time, true).await.unwrap().unwrap();
+    assert_eq!(own.code, code);
+    assert_eq!(s.next(time, false).await.unwrap().unwrap().code, "public");
+    assert!(s.assign(own.commitment, &[7; 32], time).await.unwrap());
+    assert_eq!(s.next(time, true).await.unwrap().unwrap().code, "public");
     server.abort();
 }

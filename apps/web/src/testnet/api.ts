@@ -4,6 +4,7 @@ import {
   minBits,
   type Challenge,
 } from "../../../testnet-links/work.ts";
+import { iPhoneApp } from "../platform/shell";
 import { decodePaymentLink, paymentLinkFragment } from "../seal-payments";
 
 // Never accept an endpoint, redirect or wallet URL from a query string, a
@@ -42,8 +43,14 @@ async function request(path: string, signal: AbortSignal, data?: object) {
   return response.json();
 }
 
+// The iPhone app also draws on the links kept for it. Nothing is sent from a browser.
+const caller = () => (iPhoneApp() ? { app: true } : {});
+
 export async function inventory(signal: AbortSignal): Promise<number> {
-  const info = await request("status", signal);
+  const info = await request(
+    iPhoneApp() ? "status?app=true" : "status",
+    signal,
+  );
   if (
     info?.chainId !== sepolia.chainId ||
     info.pool?.toLowerCase() !== pool ||
@@ -105,7 +112,10 @@ export async function challenge(
   token: string,
   signal: AbortSignal,
 ): Promise<Challenge | Payment> {
-  const data = await request("challenge", signal, { token });
+  const data = await request("challenge", signal, {
+    token,
+    ...caller(),
+  });
   if (data.code) return issued(data);
   if (
     !/^[a-f0-9]{64}$/.test(data.seed) ||
@@ -124,10 +134,20 @@ export async function redeem(
   nonces: number[],
   signal: AbortSignal,
 ) {
-  return issued(await request("redeem", signal, { token, until, nonces }));
+  return issued(
+    await request("redeem", signal, { token, until, nonces, ...caller() }),
+  );
 }
 
-export async function donate(code: string, signal: AbortSignal) {
-  const result = await request("donate", signal, { code });
+/** `forApp` keeps the link for the iPhone app: the public page never counts or gives it out. */
+export async function donate(
+  code: string,
+  forApp: boolean,
+  signal: AbortSignal,
+) {
+  const result = await request("donate", signal, {
+    code,
+    ...(forApp && { app: true }),
+  });
   if (!Number.isSafeInteger(result.expires)) throw new Unavailable();
 }
