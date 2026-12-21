@@ -8,7 +8,7 @@ use crate::{
     domain::abi::SealPool,
     transport::{
         api::{Api, fail},
-        rpc::now,
+        rpc::{Head, now},
     },
 };
 use alloy::primitives::B256;
@@ -68,15 +68,25 @@ fn body<T: DeserializeOwned>(bytes: &Bytes) -> Result<T, Error> {
     serde_json::from_slice(bytes).map_err(|_| INVALID)
 }
 
-async fn spent(api: &Api, nullifier: B256) -> anyhow::Result<bool> {
-    let head = api.rpc.head(&api.config).await?;
+async fn spent(api: &Api, nullifier: B256, head: &Head) -> anyhow::Result<bool> {
     api.rpc
         .call(
             api.config.pool,
             SealPool::nullifierSpentCall(nullifier),
-            &head,
+            head,
         )
         .await
+}
+
+async fn available(api: &Api, ticket: &Ticket) -> anyhow::Result<bool> {
+    let head = api.rpc.head(&api.config).await?;
+    if let Some(block) = ticket.source {
+        let live = block.timestamp(&api.rpc, &head).await?.is_some()
+            && !spent(api, ticket.nullifier, &head).await?;
+        api.rpc.canonical(&head).await?;
+        return Ok(live);
+    }
+    Ok(!spent(api, ticket.nullifier, &head).await?)
 }
 
 /// `app` is the iPhone app saying what it is. It is a courtesy, not a credential: it keeps the
@@ -121,23 +131,34 @@ async fn donate(
         StatusCode::BAD_REQUEST,
         "Use a SEAL payment link for Sepolia USDC or USDT on this pool.",
     ))?;
-    let funded = service
-        .transfers
-        .lock()
-        .map_err(|_| UNAVAILABLE)?
-        .find(&api.config, &api.history, payment)
-        .ok_or(Error(
-            StatusCode::TOO_EARLY,
-            "Payment not found in finalized transfers. Wait for confirmation and retry.",
-        ))?;
+    let finalized = service.transfers.lock().map_err(|_| UNAVAILABLE)?.find(
+        &api.config,
+        &api.history,
+        &payment,
+    );
+    let head = api.rpc.head(&api.config).await?;
+    let funded = match finalized {
+        Some(funded) => funded,
+        None => service
+            .recent
+            .find(&api, &payment, &head)
+            .await?
+            .ok_or(Error(
+                StatusCode::TOO_EARLY,
+                "Waiting for the Sepolia transfer. Retry with the same link.",
+            ))?,
+    };
     if funded.expires <= now() + CLAIM_WINDOW {
         return Err(Error(
             StatusCode::GONE,
             "Choose a payment with at least 15 minutes left.",
         ));
     }
-    if spent(&api, funded.nullifier).await? {
+    if spent(&api, funded.nullifier, &head).await? {
         return Err(GONE);
+    }
+    if funded.source.is_some() {
+        api.rpc.canonical(&head).await?;
     }
     if !service.store.donate(&funded, &code, app).await? {
         return Err(Error(
@@ -181,7 +202,7 @@ async fn recover(
         Previous::New => Ok(None),
         Previous::Unavailable => Err(GONE),
         Previous::Assigned(ticket) => {
-            if spent(api, ticket.nullifier).await? {
+            if !available(api, &ticket).await? {
                 service.store.discard(ticket.commitment).await?;
                 return Err(GONE);
             }
@@ -242,7 +263,7 @@ async fn redeem(
         let Some(ticket) = service.store.next(now() + CLAIM_WINDOW, app, asset).await? else {
             return recover(&api, &service, &id).await?.ok_or(EMPTY);
         };
-        if spent(&api, ticket.nullifier).await? {
+        if !available(&api, &ticket).await? {
             service.store.discard(ticket.commitment).await?;
             continue;
         }

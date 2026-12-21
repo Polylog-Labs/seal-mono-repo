@@ -73,14 +73,21 @@ Without it, existing clients keep the first-available behavior. The service
 identifies the asset from the verified donation and tags older unassigned
 links on startup. A receipt still recovers its original link across filters.
 
+The dispenser checks finalized history first. For newly mined links it also
+checks the most recent 512 blocks of Sepolia pool transfers. It verifies
+the funding block and checks that the payment is unspent before storage,
+assignment and receipt recovery. A replaced block invalidates the link.
+Older links may need to wait for history to catch up after a restart.
+This lookup leaves the wallet's finalized history unchanged.
+
 The relayer stores encrypted payment codes and hashed receipts in its existing
 PostgreSQL database under `seal_dispenser`. The encryption key derives from
 the pool and the existing admission key. Preserve that key across restarts.
 If executor lanes have different keys, route these endpoints to one enabled
 lane per pool. Starting another dispenser for that inventory with a different
 key fails. The service clears expired codes every five minutes and removes
-the record after the refund window. Restarting with plain `make run` disables
-all four routes and leaves the saved inventory intact.
+the record after the refund window. Restarting with `make run DISPENSER=0`
+disables all four routes and leaves the saved inventory intact.
 
 ## Quick setup after host installation
 

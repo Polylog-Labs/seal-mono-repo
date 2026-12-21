@@ -54,6 +54,7 @@ pub(super) struct Funded {
     pub nullifier: B256,
     pub expires: u64,
     pub refund_after: u64,
+    pub source: Option<super::recent::Block>,
 }
 
 fn take<const N: usize>(bytes: &mut &[u8]) -> Option<[u8; N]> {
@@ -130,20 +131,38 @@ pub(super) struct Transfers {
 }
 
 impl Transfers {
-    pub fn find(&mut self, config: &Config, history: &History, payment: Payment) -> Option<Funded> {
+    pub fn find(
+        &mut self,
+        config: &Config,
+        history: &History,
+        payment: &Payment,
+    ) -> Option<Funded> {
         self.seen = history.visit_transfers(self.seen, |cm, index, time| {
             self.leaves.entry(cm).or_insert((index, time));
         });
         let (index, posted) = *self.leaves.get(&payment.commitment)?;
+        payment.funded(config, index, posted, None)
+    }
+}
+
+impl Payment {
+    pub fn funded(
+        &self,
+        config: &Config,
+        index: u32,
+        posted: u64,
+        source: Option<super::recent::Block>,
+    ) -> Option<Funded> {
         let scope = scope(config.chain_id, &config.pool.into_array());
         // Expiry in the fragment is advisory. Never serve past the earliest possible refund.
         let refund_after = posted.checked_add(REFUND_DELAY)?;
         Some(Funded {
-            commitment: payment.commitment,
-            asset: payment.asset,
-            nullifier: B256::new(digest_word(&payment.note.nullifier(&scope, index))),
-            expires: payment.expires.min(refund_after),
+            commitment: self.commitment,
+            asset: self.asset,
+            nullifier: B256::new(digest_word(&self.note.nullifier(&scope, index))),
+            expires: self.expires.min(refund_after),
             refund_after,
+            source,
         })
     }
 }

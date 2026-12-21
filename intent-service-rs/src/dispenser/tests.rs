@@ -75,7 +75,7 @@ fn fixture(c: &Config, time: u64) -> (String, Value, B256) {
     }
     .encode_log_data();
     let log = json!({
-        "address": c.pool, "blockNumber": "0xc", "blockHash": B256::ZERO,
+        "address": c.pool, "blockNumber": "0xc", "blockHash": B256::repeat_byte(0xaa),
         "blockTimestamp": format!("{time:#x}"), "transactionHash": B256::with_last_byte(1),
         "transactionIndex": "0x0", "logIndex": "0x0", "removed": false,
         "topics": event.topics(), "data": event.data,
@@ -294,6 +294,7 @@ async fn atomic_assignment_retry_and_restart() {
         nullifier: B256::ZERO,
         expires: time + 1000,
         refund_after: time + 2000,
+        source: None,
     };
     let code = "test-only-dispenser-code";
     assert!(s.donate(&p, code, false).await.unwrap());
@@ -371,6 +372,7 @@ async fn the_public_page_never_sees_a_link_kept_for_the_app() {
         nullifier: B256::ZERO,
         expires: time + 1000,
         refund_after: time + 2000,
+        source: None,
     };
     assert!(s.donate(&public, "public", false).await.unwrap());
     assert_eq!(s.count(time, false, Some(Asset::Usdc)).await.unwrap(), 0);
@@ -398,6 +400,117 @@ async fn the_public_page_never_sees_a_link_kept_for_the_app() {
     assert_eq!(
         s.next(time, true, None).await.unwrap().unwrap().code,
         "public"
+    );
+    server.abort();
+}
+
+#[tokio::test]
+async fn recent_transfers_require_the_first_output_and_a_canonical_block() {
+    let c = config();
+    let (rpc, chain, server) = support::mock_for(&c).await;
+    let (code, mut log, nf) = fixture(&c, now());
+    let db =
+        crate::storage::db::lazy_pool("postgresql://x:y@127.0.0.1:1/test?sslmode=require").unwrap();
+    let api = Api::new(c, rpc.clone(), db, [1; 32], [2; 32]);
+    let recent = super::recent::Recent::default();
+    let payment = Payment::decode(&api.config, &code).unwrap();
+    let time = now() - 100;
+    chain.head_at(12, time);
+    chain.head_at(100, now());
+    let head = rpc.head(&api.config).await.unwrap();
+    let mut change = log.clone();
+    let mut bytes = crate::crypto::decode(change["data"].as_str().unwrap()).unwrap();
+    // A commitment in the change slot is not a link payment.
+    bytes[..64].rotate_left(32);
+    change["data"] = json!(format!("0x{}", hex::encode(bytes)));
+    chain.payment_logs.lock().unwrap().push(change);
+    assert!(recent.find(&api, &payment, &head).await.unwrap().is_none());
+
+    // Even a matching event must agree with the canonical header at its height.
+    log["blockHash"] = json!(B256::repeat_byte(0xbb));
+    chain.payment_logs.lock().unwrap().push(log);
+    chain.head_at(101, now());
+    let head = rpc.head(&api.config).await.unwrap();
+    assert!(recent.find(&api, &payment, &head).await.unwrap().is_none());
+    chain.payment_logs.lock().unwrap()[1]["blockHash"] = json!(B256::with_last_byte(12));
+    chain.head_at(102, now());
+    let head = rpc.head(&api.config).await.unwrap();
+    let found = recent.find(&api, &payment, &head).await.unwrap().unwrap();
+    assert_eq!(found.nullifier, nf);
+    assert_eq!(found.refund_after, time + seal_core::pending::REFUND_DELAY);
+    assert_eq!(found.source.unwrap().number, 12);
+    assert!(api.history.status().unwrap()["through"].is_null());
+    chain.head_at(600, now());
+    let head = rpc.head(&api.config).await.unwrap();
+    assert!(recent.find(&api, &payment, &head).await.unwrap().is_none());
+    server.abort();
+}
+
+#[tokio::test]
+#[ignore = "starts a disposable local PostgreSQL"]
+async fn fresh_link_survives_restart_but_never_serves_a_replaced_block() {
+    let db = Database::start();
+    let c = config();
+    let (rpc, chain, server) = support::mock_for(&c).await;
+    let (code, log, nf) = fixture(&c, now());
+    let mut api = Api::new(c.clone(), rpc.clone(), db.pool(), [1; 32], [2; 32]);
+    api.dispenser = Some(Dispenser::open(&api).await.unwrap());
+    let app = api::router(Arc::new(api));
+    let donation = json!({"code": code, "app": true});
+    request(&app, "donate", donation.clone(), 425).await;
+    chain.payment_logs.lock().unwrap().push(log);
+    chain.head_at(101, now());
+    chain.spent.lock().unwrap().insert(nf);
+    request(&app, "donate", donation.clone(), 410).await;
+    chain.spent.lock().unwrap().clear();
+    request(&app, "donate", donation.clone(), 200).await;
+    request(&app, "donate", donation, 409).await;
+    assert_eq!(
+        request(&app, "status", Value::Null, 200).await["remaining"],
+        0
+    );
+    assert_eq!(
+        request(&app, "status?app=true&asset=USDC", Value::Null, 200).await["remaining"],
+        1
+    );
+    drop(app);
+
+    // Neither the recent cache nor the finalized history is populated on this instance.
+    let mut api = Api::new(c, rpc, db.pool(), [1; 32], [2; 32]);
+    let service = Dispenser::open(&api).await.unwrap();
+    api.dispenser = Some(service.clone());
+    let app = api::router(Arc::new(api));
+    let ticket = service
+        .store
+        .next(now(), true, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ticket.source.unwrap().number, 12);
+    let token = "db".repeat(32);
+    let receipt = json!({"token":token, "app":true});
+    let id = work::receipt(&token).unwrap();
+    assert!(
+        service
+            .store
+            .assign(ticket.commitment, &id, now())
+            .await
+            .unwrap()
+    );
+    let restored = request(&app, "challenge", receipt.clone(), 200).await;
+    assert_eq!(restored["code"], code);
+
+    chain.head_at(12, now() - 1);
+    chain.head_at(102, now());
+    let refused = request(&app, "challenge", receipt, 410).await;
+    assert!(!refused.to_string().contains(&code));
+    assert!(matches!(
+        service.store.recover(&id, now()).await.unwrap(),
+        Previous::Unavailable
+    ));
+    assert_eq!(
+        chain.broadcasts.load(std::sync::atomic::Ordering::SeqCst),
+        0
     );
     server.abort();
 }

@@ -1,5 +1,5 @@
 //! Exercise the production wallet build and worker against the actual HTTP
-//! router and a fresh local Postgres. Only the finalized chain is simulated.
+//! router and a fresh local Postgres. Only the Sepolia RPC is simulated.
 use super::*;
 use tokio::{net::TcpListener, process::Command};
 
@@ -34,7 +34,8 @@ async fn round_trip(mode: &str) {
     let (code, log, _) = fixture(&c, now());
     chain.payment_logs.lock().unwrap().push(log);
     let mut api = Api::new(c, rpc, db.pool(), [3; 32], [4; 32]);
-    api.history.refresh(&api.rpc).await.unwrap();
+    // The dispenser must work even before the first finalized scan after a restart.
+    assert!(api.history.status().unwrap()["through"].is_null());
     api.dispenser = Some(Dispenser::open(&api).await.unwrap());
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();

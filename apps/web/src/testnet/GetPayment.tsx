@@ -96,7 +96,7 @@ export function GetPayment() {
       <p>
         {state.kind === "empty"
           ? t(
-              "Check back after someone donates a payment, or add one yourself.",
+              "This page checks for new payments automatically. Links kept for iPhone only appear in the app.",
             )
           : state.kind === "retry"
             ? t("Retry in this tab to check for a link you already earned.")

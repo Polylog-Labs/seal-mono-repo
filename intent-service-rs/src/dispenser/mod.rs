@@ -3,6 +3,7 @@
 //! can open the dispenser and install its routes.
 mod http;
 mod payment;
+mod recent;
 mod store;
 mod work;
 
@@ -34,6 +35,7 @@ pub(crate) struct Dispenser {
     store: store::Store,
     puzzle_key: [u8; 32],
     transfers: Mutex<payment::Transfers>,
+    recent: recent::Recent,
 }
 
 impl Dispenser {
@@ -59,6 +61,7 @@ impl Dispenser {
             store,
             puzzle_key,
             transfers: Mutex::default(),
+            recent: recent::Recent::default(),
         }))
     }
 }

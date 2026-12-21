@@ -33,6 +33,7 @@ async function run() {
     let status: "ok" | "missing" | "wrong-pool" = "ok";
     let donationStatus = 425;
     let proofs = 0;
+    let hideInventory = false;
     await page.route("**/*", async (route) => {
       const url = new URL(route.request().url());
       if (url.origin === new URL(origin).origin) return route.continue();
@@ -44,6 +45,10 @@ async function run() {
       assert.equal(url.search, "");
       if (url.pathname.endsWith("/status")) {
         assert.equal(route.request().method(), "GET");
+        if (hideInventory)
+          return route.fulfill({
+            json: { chainId: config.chainId, pool: config.pool, remaining: 0 },
+          });
         if (status === "missing") return route.fulfill({ status: 404 });
         if (status === "wrong-pool")
           return route.fulfill({
@@ -114,6 +119,10 @@ async function run() {
       donationStatus = 0;
       await click("Donate link");
       await page.getByText("Payment donated", { exact: true }).waitFor();
+      await page.getByText(/Reserved for iPhone.*Settings/).waitFor();
+      await click("Receive");
+      await page.getByText("No payments available").waitFor();
+      await page.getByText(/Links kept for iPhone/).waitFor();
       assert.equal(donations, 1);
       const statusUrl = local + "/relay/testnet/status";
       const remaining = async (query: string) => {
@@ -128,7 +137,7 @@ async function run() {
       return;
     }
 
-    // A wallet confirmation may precede the relayer's finalized history.
+    // A wallet confirmation may precede the transfer reaching the RPC.
     // Only retry the approved link, while the donor is still waiting.
     const waitForHistory = async () => {
       await consent.check();
@@ -185,13 +194,21 @@ async function run() {
     donationStatus = 425;
     await waitForHistory();
     donationStatus = 0;
-    await page.clock.fastForward(61_000);
+    await page.clock.fastForward(11_000);
+    assert.equal(donations, 7);
+    await page.clock.fastForward(1_100);
     await page.getByText("Payment donated", { exact: true }).waitFor();
     await page.clock.fastForward(61_000);
     assert.equal(donations, 8);
     // The loopback relayer issues real-time puzzle deadlines.
     await page.clock.setSystemTime(new Date());
+    hideInventory = true;
     await click("Receive");
+    await page.getByText("No payments available").waitFor();
+    hideInventory = false;
+    await page.clock.fastForward(15_100);
+    await page.getByText("1 payment available", { exact: true }).waitFor();
+    await page.clock.setSystemTime(new Date());
     await click("Get a payment link");
     await click("Stop");
     await click("Get a payment link");

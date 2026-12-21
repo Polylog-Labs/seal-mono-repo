@@ -112,6 +112,37 @@ export function usePayment(asset?: ClaimAsset) {
     void run();
     return () => attempt.current?.abort();
   }, [asset]);
+  // A donation in another tab can arrive after this view was opened. Refresh only
+  // the inventory, never a receipt, puzzle or assignment, and keep the picker stable.
+  useEffect(() => {
+    if (state.kind !== "empty") return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let checking = false;
+    async function check() {
+      if (document.hidden || checking || signal.aborted) return;
+      checking = true;
+      try {
+        const count = await inventory(signal, asset);
+        if (!signal.aborted && count > 0)
+          set((current) =>
+            current.kind === "empty" ? { kind: "available", count } : current,
+          );
+      } catch {
+        // A transient error should not interrupt a manual check or change the selection.
+      } finally {
+        checking = false;
+      }
+    }
+    const timer = window.setInterval(check, 15_000);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [asset, state.kind]);
+
   return {
     state,
     parts,

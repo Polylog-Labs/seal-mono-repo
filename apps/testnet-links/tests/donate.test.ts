@@ -33,7 +33,7 @@ test("reads links from a text file or a campaign, once each", (t) => {
   assert.deepEqual(codes(inventory), ["three"]);
 });
 
-test("waits for finality, marks app links and never repeats an unclear answer", async (t) => {
+test("waits for the transfer, marks app links and never repeats an unclear answer", async (t) => {
   const replies = [425, 200, 409, 503];
   const bodies: unknown[] = [];
   const server = createServer(async (request, response) => {
@@ -46,7 +46,10 @@ test("waits for finality, marks app links and never repeats an unclear answer", 
   t.after(() => server.close());
   const relayer = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
   let waits = 0;
-  const wait = async () => void waits++;
+  const wait = async (ms: number) => {
+    assert.equal(ms, 12_000);
+    waits++;
+  };
   assert.deepEqual(await donateAll(["a", "b", "c"], true, relayer, wait), {
     added: 1,
     already: 1,
