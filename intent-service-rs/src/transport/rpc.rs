@@ -98,6 +98,32 @@ pub fn quantity(value: &Value) -> Result<U256> {
 pub fn number(value: &Value) -> Result<u64> {
     Ok(quantity(value)?.try_into()?)
 }
+/// What a mined transaction cost its sender, from its receipt: `gasUsed` at its
+/// `effectiveGasPrice`, plus an OP Stack receipt's `l1Fee`. `None` when the receipt lacks
+/// either, or charges an operator fee it does not state the amount of: the caller keeps its
+/// reservation then.
+pub fn receipt_fee(receipt: &Value) -> Option<U256> {
+    let gas = quantity(&receipt["gasUsed"]).ok()?;
+    let price = quantity(&receipt["effectiveGasPrice"]).ok()?;
+    let charged = |field: &str| {
+        receipt
+            .get(field)
+            .filter(|value| !value.is_null())
+            .map(quantity)
+    };
+    for field in ["operatorFeeScalar", "operatorFeeConstant"] {
+        if !charged(field)
+            .transpose()
+            .ok()?
+            .unwrap_or_default()
+            .is_zero()
+        {
+            return None;
+        }
+    }
+    let l1 = charged("l1Fee").transpose().ok()?.unwrap_or_default();
+    gas.checked_mul(price)?.checked_add(l1)
+}
 /// A client of the one configured endpoint. Clones share its connection pool, rate limit, caches
 /// and block watch, so every part of the service draws on one budget of requests.
 #[derive(Clone)]

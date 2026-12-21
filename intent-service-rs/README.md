@@ -14,11 +14,11 @@ deployment's `sealPool` section. Its wire contract is
 
 | Function            | Detail |
 | ------------------- | ------ |
-| Relayed actions     | `withdraw`, `transfer` and `consolidate` (`/relay/quote`, `/relay/submit`, `/relay/status/{id}`). A submission is one sealed frame of 96 KiB (one transact) or 192 KiB (a consolidation and the transact that pays its fee). The service checks each STARK proof natively, binds its context (`relayer`, `fee`, `expiry`, `actionHash = 0`) and scope to the quote, simulates it and sends it. Every direct transaction carries one proof: no `multicall`. A consolidation's transact goes first, the consolidation once that is mined. Transfers and withdrawals may also take the [batch route](#batch-route). |
+| Relayed actions     | `withdraw`, `transfer` and `consolidate` (`/relay/quote`, `/relay/submit`, `/relay/status/{id}`). A submission is one sealed frame of 96 KiB (one transact) or 192 KiB (a consolidation and the transact that pays its fee). The service checks each STARK proof natively, binds its context (`relayer`, `fee`, `expiry`, `actionHash = 0`) and scope to the quote, simulates it and sends it. Every direct transaction carries one proof: no `multicall`. A consolidation's transact goes first, the consolidation once that is included and succeeded, without waiting for its confirmations (on Ethereum, finality comes after the 600-second deadline the two share). Transfers and withdrawals may also take the [batch route](#batch-route). |
 | Fee notes           | A `transfer` or `consolidate` pays the relayer in output 2: the service checks `cmOut[2] = noteCommitment(feePosition, fee, pre)` against the quote's fee note, itself, never by `eth_call`. `pre` is a fresh precommitment of `SEAL_FEE_SPEND_KEY` (8 KoalaBear elements) for each quote. Each fee note the pool records is kept in the fee ledger beside the journal; `seal-intent-service export-fees PATH` writes them for `seal --raw-keys payment import --role fee`. A `withdraw` pays its fee publicly, out of `publicOut`. |
 | Fees                | Kept hot (`src/domain/fee_grid.rs`): at every new block a background task reads the head, its next base fee and tip, and the gas price fees are quoted at (Ethereum mainnet's on a Sepolia test-subsidy relayer), and makes again every price asked in the last 10 minutes (an operation, fee position, `newRoot`, route and tier). A quote request reads no gas price; for a price already made it calls nothing and only issues its own quote of it: a fresh id and fee note, its deadline, its signature. A price is at most one block old, as `networkCost.blockNumber` says; when the background read fails, a request reads a snapshot older than 30 s again itself. |
 | Submitter           | Chain-1 direct spends use a private RPC, with authenticated bundle submission above the size threshold. A loopback chain-1 Anvil rehearsal keeps its signed transactions on the local RPC. Other chains use their configured submitter. [Submission policy](#ethereum-transaction-submission) |
-| Roots               | A proof names the newest committed root when it holds its notes, else the pool's current root, which its transaction commits inline; that quote is asked with `newRoot` and its one fee prices the commit's gas. No keeper, no timer; the only root transactions of the relayer's own commit a batch slot's `newRoot` root. A root neither committed nor current is refused as `simulation_failed` / `UnknownRoot`, and the client proves again. |
+| Roots               | A proof names the newest committed root when it holds its notes, else the pool's current root; that quote is asked with `newRoot` and its one fee prices the root's commit. The relayer sends `commitRoot` first and signs the spend once the pool knows the root, so no spend it signs commits inline. No keeper, no timer; the only root transactions of the relayer's own commit the roots of `newRoot` sends and batch slots, within `rootCommitBudgetWei`. A root neither committed nor current is refused as `simulation_failed` / `UnknownRoot`, and the client proves again; after a commit loses that race, the notes wait an hour before another `newRoot` send. |
 | Memo store          | Keeps each action's 1,502-byte memo by its `memoHash` (`GET`/`PUT /memos/{memoHash}`, `GET /memos/feed`), served to anyone. A memo the service carried in a submission is kept once its transaction is mined; an uploaded one once a mined event binds its hash, provisionally before that. |
 | Pool history        | Keeps every finalized `SealPool` log and serves it at `/history/logs`, so an app on a new device need not read them from its RPC. The first block is the deployment's. |
 | Status              | `GET /relay/health` reports the head, executor, deferred work and the last day's outcomes; `GET /relay/checks` checks the mirrors and any sites set in `SEAL_STATUS_SITES` (none by default). |
@@ -291,8 +291,11 @@ six times a batch's worst-case cost whenever it holds less than one (at most onc
   `relay::check` does, requires the public values the proof carries to be the ones sent, runs
   `seal-stark batch-check` (proof, terms, tag; it prints the two nullifiers), and requires both
   nullifiers unspent and held by no other slot and the root known to the pool, or under a
-  `newRoot` quote the pool's current root. Admission sends no transaction: the engine commits
-  such a root at its next block (see Settling). A refund must be able to settle before
+  `newRoot` quote the pool's current root, while unpaid root commits leave room in
+  `rootCommitBudgetWei`. Admission sends no transaction: the engine commits such a root at its
+  next block (see Settling). A withdrawal paying ETH to an address with code is admitted only if
+  the pool's transfer to it succeeds with the batch's 50,000 gas, else it is `invalid` with
+  `payout_refused`. A refund must be able to settle before
   the deadline, and the deadline must be at least `aggregateTimeoutSeconds` + 48 + 300 seconds
   away (the longest aggregation, four blocks and five minutes in the queue). The answer is 202
   with the slot's status.
@@ -300,7 +303,7 @@ six times a batch's worst-case cost whenever it holds less than one (at most onc
 "reason"?,"transactionHash"?}`; `state` is `queued`, `aggregating`, `settling`, `settled`
   (`transactionHash` is the transaction that settled it, whoever sent it), `skipped` (the pool
   skipped it: `spent`, `expired`, `aave_unavailable`, `refund_early`, `unknown_root`; it was not
-  charged), `released` (`deadline`, `root_changed`, `invalid_proof`, `aggregation_failed`,
+  charged), `released` (`deadline`, `root_changed`, `root_commit_budget`, `invalid_proof`, `aggregation_failed`,
   `payout_failed`, `settlement_failed`, `not_covered`: prove again on the direct route) or
   `expired`. A slot released after its batch was certified (`settlement_failed`, `not_covered`)
   can still be settled by anyone holding that batch until its notes are spent or its deadline
@@ -336,8 +339,10 @@ six times a batch's worst-case cost whenever it holds less than one (at most onc
   neither loses nor repeats it; sent again only if it stays unmined for 60 seconds while the
   executor is free). Such a slot joins no batch until its root is known; one whose root a note
   overtook before the commit landed is released (`root_changed`). The commit is within the
-  executor's gas price cap and its per-transaction and daily budgets, and waits while another
-  executor transaction is unmined. The slot's quote priced it; a slot that never settles leaves
+  executor's gas price cap and its per-transaction and daily budgets and `rootCommitBudgetWei`,
+  and waits while another executor transaction is unmined. Once unpaid commits use up
+  `rootCommitBudgetWei` for the day, admission refuses `newRoot` slots (`service_at_capacity`)
+  and queued ones whose root is not committed are released (`root_commit_budget`). The slot's quote priced it; a slot that never settles leaves
   it unpaid, and the log says so (`batch slot finished` with its `rootCommit`).
   It runs `seal-stark aggregate --slots 16 --key root16.key --threads N --out DIR` at the lowest
   CPU and I/O priority (`nice` 19, `ionice` idle, `oom_score_adj` 1000 on Linux), killed after

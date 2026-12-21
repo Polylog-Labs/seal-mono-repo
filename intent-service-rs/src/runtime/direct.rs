@@ -182,10 +182,48 @@ impl View {
     }
 }
 
-/// Deferral reasons a new block cannot clear: signing stays paused, today's budget stays spent,
+/// Deferral reasons a new block cannot clear: signing stays paused, today's budgets stay spent,
 /// and a balance top-up shows on the periodic balance read. The 15-second tick still revisits
 /// these.
-const BLOCKED_UNTIL_TICK: [&str; 3] = ["signing_paused", "daily_budget", "insufficient_balance"];
+const BLOCKED_UNTIL_TICK: [&str; 4] = [
+    "signing_paused",
+    "daily_budget",
+    "root_commit_budget",
+    "insufficient_balance",
+];
+/// How long a root commit sent ahead of an intent's spend may stay unmined before another is sent:
+/// five blocks. The executor sends nothing else meanwhile, so a second goes out only once the first
+/// was dropped.
+const ROOT_COMMIT_RESEND_SECONDS: u64 = 60;
+/// How long the notes of a `newRoot` intent whose root a note overtook wait before another
+/// `newRoot` spend of them: each costs the relayer a commit no fee pays. The commit that lost the
+/// race committed a later root holding those notes, so their owner can prove against it at once.
+const ROOT_COOLDOWN_SECONDS: u64 = 3600;
+
+/// What today's root commits that no fee has paid for yet cost, as far as is known
+/// (`journal::Charge::cost`): what `rootCommitBudgetWei` bounds.
+pub(crate) fn root_commit_spend(data: &journal::Data, day: u64) -> primitives::U256 {
+    data.charges
+        .values()
+        .filter(|charge| charge.root_commit && charge.day == day)
+        .filter_map(|charge| uint(&charge.cost).ok())
+        .fold(primitives::U256::ZERO, |sum, wei| sum.saturating_add(wei))
+}
+
+/// Gives back what `reserved` held of `day`'s budget beyond `cost`, what a receipt says the
+/// transaction cost: the budget counts what the executor spent, not its signing caps.
+pub(crate) fn release(
+    budgets: &mut BTreeMap<String, String>,
+    day: u64,
+    reserved: primitives::U256,
+    cost: primitives::U256,
+) {
+    let key = day.to_string();
+    if let Some(spent) = budgets.get(&key).and_then(|spent| uint(spent).ok()) {
+        let unused = reserved.saturating_sub(cost);
+        budgets.insert(key, spent.saturating_sub(unused).to_string());
+    }
+}
 
 /// The deferred intents worth evaluating again at a new block, soonest deadline first, so a pair
 /// quote that settles within minutes never waits behind work that can wait. None while the
@@ -210,12 +248,16 @@ fn recheck_order(data: &journal::Data) -> VecDeque<String> {
 }
 
 /// What the executor has in hand, as of the engine's last command: whether a transaction of its
-/// own is unresolved, and what it has spent today against `dailyBudgetWei`.
+/// own is unresolved, what it has spent today against `dailyBudgetWei`, and what root commits no
+/// fee has paid for cost today against `rootCommitBudgetWei`.
 #[derive(Clone, Copy, Default)]
 pub struct Load {
     pub busy: bool,
     pub spent_wei: primitives::U256,
+    pub root_commit_wei: primitives::U256,
 }
+/// The executor's `Load`, shared with the batch route's admission.
+pub type SharedLoad = Arc<std::sync::Mutex<Load>>;
 
 impl Load {
     fn of(data: &journal::Data) -> Self {
@@ -236,6 +278,7 @@ impl Load {
                 .get(&day.to_string())
                 .and_then(|spent| uint(spent).ok())
                 .unwrap_or_default(),
+            root_commit_wei: root_commit_spend(data, day),
         }
     }
 }
@@ -310,10 +353,13 @@ pub enum BatchCommand {
     /// Forgets a mined transaction, so the next can be sent.
     Finish(primitives::B256),
     /// What settled slots leave: their fee notes, by commitment (`FeeKey::ledger_row`s), which
-    /// join the fee ledger, and their memos (hex) by slot, which the memo store keeps.
+    /// join the fee ledger, their memos (hex) by slot, which the memo store keeps, and the root
+    /// commits sent for them, which their fees paid for: those no longer count toward
+    /// `rootCommitBudgetWei`.
     Settled {
         fee_notes: Vec<(String, String)>,
         memos: Vec<(String, String)>,
+        root_commits: Vec<primitives::B256>,
     },
 }
 
@@ -376,6 +422,7 @@ impl Direct {
                 database_ready: false,
                 sponsored: None,
                 batch_topped_up_at: None,
+                root_cooldowns: Default::default(),
                 transfers,
             };
             let mut tick = time::interval(Duration::from_secs(15));
@@ -445,6 +492,7 @@ impl Direct {
                             engine.advance_saved(&id, true).await;
                         }
                         engine.follow_ups().await;
+                        engine.reconcile_charges().await;
                         match engine.recover_gap().await {
                             Ok(()) => last_gap_error = None,
                             Err(error) => {
@@ -559,6 +607,10 @@ impl Direct {
     /// The executor's state as of the engine's last command.
     pub fn load(&self) -> Load {
         *self.load.lock().unwrap()
+    }
+    /// `load`, as a handle that follows each command.
+    pub fn shared_load(&self) -> SharedLoad {
+        self.load.clone()
     }
     /// The executor as `/relay/metrics` reports it.
     pub fn view(&self) -> View {
@@ -720,6 +772,9 @@ struct Engine {
     /// When the executor last topped up the batch signer (`batch::top_up`).
     batch_topped_up_at: Option<u64>,
     transfers: Transfers,
+    /// Until when each tagged nullifier waits before another `newRoot` spend of its note
+    /// (`ROOT_COOLDOWN_SECONDS`).
+    root_cooldowns: BTreeMap<String, u64>,
 }
 impl Engine {
     fn outstanding_wei(&self, exclude: Option<&str>) -> Result<primitives::U256> {
@@ -739,16 +794,33 @@ impl Engine {
     /// nonce, within the transaction and daily budgets, and committed to the journal before it is
     /// broadcast. A call that never reaches the chain leaves a gap the nonce repair fills.
     async fn sponsor(&mut self, call: Sponsored) -> Result<primitives::B256> {
+        self.sponsor_for(call, None).await
+    }
+
+    /// `sponsor`, for intent record `intent` when there is one. Its reservation is charged to the
+    /// day's budget until its receipt replaces it (`reconcile_charges`). A `commitRoot` is also
+    /// held to `rootCommitBudgetWei` at its cost at the current price, until a fee pays for it.
+    async fn sponsor_for(
+        &mut self,
+        call: Sponsored,
+        intent: Option<&str>,
+    ) -> Result<primitives::B256> {
         use alloy::{
             consensus::{SignableTransaction, TxEip1559},
             eips::Encodable2718,
             primitives::{TxKind, U256},
             signers::SignerSync,
         };
+        // A transaction mined since gives its unused reservation back before this one is judged.
+        self.reconcile_charges().await;
         let worker = &self.worker;
         let config = &worker.config;
         let rpc = &worker.rpc;
         let target = call.to;
+        let root_commit = call.to == config.pool
+            && call
+                .input
+                .starts_with(&<crate::domain::abi::SealPool::commitRootCall as alloy::sol_types::SolCall>::SELECTOR);
         ensure!(
             !config.pause_signing && config.mode != "simulate",
             nonce::Delay("signing_paused")
@@ -817,6 +889,23 @@ impl Engine {
             quote::add(daily, cost)? <= uint(&config.daily_budget_wei)?,
             nonce::Delay("daily_budget")
         );
+        // A root commit no fee has paid for yet also draws on its own, smaller budget, at what it
+        // costs at the current price: a caller that never pays can use up only that.
+        let expected = if root_commit {
+            let price = quote::add(priced.next_base_fee, priced.priority)?;
+            let (execution, l1, operator) = rpc
+                .costs_at(config, &priced, price, estimate, config.unsigned_bytes)
+                .await?;
+            let expected = quote::add(quote::add(execution, l1)?, operator)?;
+            ensure!(
+                quote::add(root_commit_spend(&self.journal.data, day), expected)?
+                    <= uint(&config.root_commit_budget_wei)?,
+                nonce::Delay("root_commit_budget")
+            );
+            expected
+        } else {
+            cost
+        };
         let balance = rpc::quantity(
             &rpc.request("eth_getBalance", json!([config.executor, "pending"]))
                 .await?,
@@ -857,6 +946,18 @@ impl Engine {
         });
         next.budgets
             .insert(day.to_string(), quote::add(daily, cost)?.to_string());
+        next.charges.insert(
+            format!("{hash:#x}"),
+            journal::Charge {
+                day,
+                wei: cost.to_string(),
+                cost: expected.to_string(),
+                sent_at: now(),
+                root_commit,
+                mined: false,
+                intent: intent.map(str::to_owned),
+            },
+        );
         self.journal
             .commit(next)
             .context(AdmissionError::StorageUnavailable)?;
@@ -873,6 +974,47 @@ impl Engine {
             json!({"target":target,"valueWei":call.value.to_string(),"transactionHash":hash,"nonce":latest,"gas":gas}),
         );
         Ok(hash)
+    }
+
+    /// Replaces each mined sponsored transaction's reservation in its day's budget with what its
+    /// receipt says it cost (`rpc::receipt_fee`), and forgets the charges no budget needs any more:
+    /// a mined transaction's, unless it is a root commit no fee has paid for yet, which counts until
+    /// its day ends, and an unmined one's a day after it was sent: its nonce went to another
+    /// transaction (`gap`), and its reservation stays. A receipt the RPC cannot serve yet is read
+    /// again at the next tick.
+    async fn reconcile_charges(&mut self) {
+        let today = now() / 86400;
+        let mut next = self.journal.data.clone();
+        for (hash, charge) in next.charges.iter_mut().filter(|(_, charge)| !charge.mined) {
+            let Ok(receipt) = self
+                .worker
+                .rpc
+                .request("eth_getTransactionReceipt", json!([hash]))
+                .await
+            else {
+                continue;
+            };
+            if receipt.is_null() {
+                continue;
+            }
+            charge.mined = true;
+            if let Some(fee) = rpc::receipt_fee(&receipt) {
+                let reserved = uint(&charge.wei).unwrap_or_default();
+                release(&mut next.budgets, charge.day, reserved, fee);
+                charge.wei = fee.min(reserved).to_string();
+                charge.cost = fee.to_string();
+            }
+        }
+        next.charges.retain(|_, charge| {
+            if charge.mined {
+                charge.root_commit && charge.day >= today
+            } else {
+                now() < charge.sent_at.saturating_add(86400)
+            }
+        });
+        if next != self.journal.data && self.journal.commit(next).is_err() {
+            log("recovery storage unavailable", json!({}));
+        }
     }
 
     /// The executor's mined nonce, read only while a signed transaction awaits it.
@@ -1204,6 +1346,22 @@ impl Engine {
                     Some(AdmissionError::SimulationFailed(_))
                 ) && self.journal.data.records.contains_key(id) =>
             {
+                // A `newRoot` intent whose root a note overtook: its notes wait before another
+                // `newRoot` spend of them (`ROOT_COOLDOWN_SECONDS`).
+                if error.downcast_ref::<AdmissionError>()
+                    == Some(&AdmissionError::SimulationFailed("UnknownRoot"))
+                    && entry
+                        .request
+                        .as_ref()
+                        .is_some_and(|request| request["quote"]["newRoot"] == true)
+                {
+                    let time = now();
+                    self.root_cooldowns.retain(|_, until| *until > time);
+                    for nullifier in &entry.nullifiers {
+                        self.root_cooldowns
+                            .insert(nullifier.clone(), time + ROOT_COOLDOWN_SECONDS);
+                    }
+                }
                 return self.finish(id, entry, "simulation_failed").await;
             }
             Err(error)
@@ -1215,7 +1373,7 @@ impl Engine {
             Err(error) => return Err(error),
         };
         ensure!(now() / 86400 == day, "Budget day changed; retry required");
-        let state = decision["state"].as_str().unwrap_or("invalid");
+        let mut state = decision["state"].as_str().unwrap_or("invalid").to_owned();
         if state == "rejected" {
             return match decision["reason"].as_str() {
                 // Match the wall-clock cutoff in submit. A new request that
@@ -1242,6 +1400,18 @@ impl Engine {
         }
         let nullifiers: Vec<String> = serde_json::from_value(decision["nullifiers"].clone())?;
         ensure!(!nullifiers.is_empty(), "Missing nullifiers");
+        if state == "commit_root"
+            && nullifiers.iter().any(|nullifier| {
+                self.root_cooldowns
+                    .get(nullifier)
+                    .is_some_and(|until| *until > now())
+            })
+        {
+            if self.journal.data.records.contains_key(id) {
+                return self.finish(id, entry, "simulation_failed").await;
+            }
+            anyhow::bail!(AdmissionError::SimulationFailed("UnknownRoot"));
+        }
         let conflicts: Vec<_> = self
             .journal
             .data
@@ -1307,6 +1477,15 @@ impl Engine {
                     .await
                     .context(AdmissionError::StorageUnavailable)?;
             }
+        }
+        // A spend proved against the pool's current root waits for that root's own commit.
+        if state == "commit_root" {
+            let reason = self
+                .commit_root_first(id, &decision, entry.deadline)
+                .await?;
+            decision =
+                json!({"state":"deferred","reason":reason,"operation":decision["operation"]});
+            state = "deferred".into();
         }
         let mut next = self.journal.data.clone();
         for (old_id, _) in &conflicts {
@@ -1424,6 +1603,55 @@ impl Engine {
         }
         self.publish().await;
         Ok(())
+    }
+    /// Sends `commitRoot` ahead of intent `id`'s spend, which proves against the pool's current,
+    /// uncommitted root, and returns why the intent waits. Its spend is signed only once the pool
+    /// knows that root (`worker::Prepared::commits_root`): a note landing first then costs the
+    /// relayer this commit, within `rootCommitBudgetWei`, never a reverted spend or a stalled
+    /// nonce, and no spend that commits a root inline is ever signed or broadcast. A commit of this
+    /// intent's still unmined is waited for; one dropped is sent again.
+    async fn commit_root_first(
+        &mut self,
+        id: &str,
+        decision: &Value,
+        deadline: u64,
+    ) -> Result<String> {
+        use alloy::sol_types::SolCall;
+        self.reconcile_charges().await;
+        let time = now();
+        if self.journal.data.charges.values().any(|charge| {
+            charge.intent.as_deref() == Some(id)
+                && !charge.mined
+                && time < charge.sent_at + ROOT_COMMIT_RESEND_SECONDS
+        }) {
+            return Ok("root_commit_pending".into());
+        }
+        // Another lane may hold these notes: it would commit the same root.
+        if self.worker.config.lane_reservations {
+            let keys: Vec<String> = serde_json::from_value(decision["laneKeys"].clone())
+                .context(AdmissionError::Invalid)?;
+            self.reserve_lanes(id, &keys, deadline).await?;
+        }
+        let commit = Sponsored {
+            to: self.worker.config.pool,
+            value: primitives::U256::ZERO,
+            input: crate::domain::abi::SealPool::commitRootCall {}
+                .abi_encode()
+                .into(),
+        };
+        Ok(match self.sponsor_for(commit, Some(id)).await {
+            Ok(hash) => {
+                log(
+                    "root commit sent",
+                    json!({"intent":id,"transactionHash":hash}),
+                );
+                "root_commit_pending"
+            }
+            Err(error) => error
+                .downcast_ref::<nonce::Delay>()
+                .map_or("root_commit_unavailable", |delay| delay.0),
+        }
+        .into())
     }
     async fn finish(&mut self, id: &str, mut record: Record, reason: &str) -> Result<()> {
         let operation = record.operation.clone();
@@ -1586,6 +1814,19 @@ impl Engine {
                 None,
                 None,
             );
+            // Included and succeeded: the consolidation this payment paid for goes now
+            // (`Engine::follow_ups`). It spends other notes, so it waits for no finality, which on
+            // Ethereum comes after the deadline it shares with the quote. A reorg can only cost
+            // the relayer its gas.
+            if result["included"] == true
+                && result["success"] == true
+                && record.follow_up.is_none()
+                && let Some(follow) = signed.get("followUp").filter(|f| f.is_object())
+            {
+                let mut follow = follow.clone();
+                follow["state"] = json!("waiting");
+                record.follow_up = Some(follow);
+            }
         }
         record.hash = Some(result_hash.into());
         // An RPC losing mempool visibility does not undo a prior broadcast.
@@ -1609,6 +1850,16 @@ impl Engine {
             // Keep all candidate bytes for late receipt reconciliation, without
             // reserving gas or blocking inputs for an already finalized nonce.
             record.signed.as_mut().unwrap()["nonceConsumed"] = json!(true);
+        }
+        // The day's budget keeps what the mined transaction, or its cancellation, cost.
+        if matches!(state, "confirmed" | "cancelled")
+            && let (Some(day), Ok(reserved), Some(fee)) = (
+                signed["budgetDay"].as_u64(),
+                uint(signed["cost"].as_str().unwrap_or("")),
+                result["feeWei"].as_str().and_then(|fee| uint(fee).ok()),
+            )
+        {
+            release(&mut next.budgets, day, reserved, fee);
         }
         if state == "cancelled" {
             record.state = "rejected".into();
@@ -1647,11 +1898,26 @@ impl Engine {
             if success && let Some(payloads) = signed["transferPayloads"].as_array() {
                 self.keep_transfer(id, payloads);
             }
-            // The consolidation this payment paid for goes next (`Engine::follow_up`).
-            if success && let Some(follow) = signed.get("followUp").filter(|f| f.is_object()) {
+            // The consolidation this payment paid for goes next (`Engine::follow_ups`), unless it
+            // went once the payment was included.
+            if success
+                && record.follow_up.is_none()
+                && let Some(follow) = signed.get("followUp").filter(|f| f.is_object())
+            {
                 let mut follow = follow.clone();
                 follow["state"] = json!("waiting");
                 record.follow_up = Some(follow);
+            }
+            // The fee paid for the root committed ahead of this spend: it no longer counts toward
+            // `rootCommitBudgetWei`.
+            if success {
+                for charge in next
+                    .charges
+                    .values_mut()
+                    .filter(|charge| charge.intent.as_deref() == Some(id))
+                {
+                    charge.root_commit = false;
+                }
             }
             record.state = if success { "confirmed" } else { "rejected" }.into();
             record.reason = if success {
@@ -1990,6 +2256,7 @@ pub(crate) mod tests {
             database_ready: false,
             sponsored: None,
             batch_topped_up_at: None,
+            root_cooldowns: Default::default(),
             transfers: Transfers::default(),
         };
         (engine, chain, server, root)
@@ -2187,6 +2454,339 @@ pub(crate) mod tests {
         server.abort();
     }
 
+    const OFFLINE: &str = "postgresql://x:y@127.0.0.1:1/test?sslmode=require";
+
+    /// The root the default test submission of `quote` proves against.
+    fn root_of(c: &Config, quote: &crate::domain::quote::Quote) -> primitives::B256 {
+        use crate::domain::relay;
+        let plain = super::super::super::tests::relay_wire::submission(
+            &quote.operation,
+            quote,
+            c.executor,
+            primitives::Address::ZERO,
+        );
+        let frame = plain.frame();
+        let unframed = relay::unframe(&frame).unwrap();
+        let deployment = relay::Deployment {
+            chain_id: c.chain_id,
+            pool: c.pool,
+            relayer: c.executor,
+            convert_adapter: None,
+        };
+        relay::check(&unframed, &deployment, false).unwrap()[0].root()
+    }
+
+    /// A mined receipt of `hash` that used `gas` at one wei: it cost `gas` wei.
+    fn receipt(hash: &str, gas: u64) -> Value {
+        json!({"transactionHash":hash,"blockNumber":"0x64","blockHash":format!("0x{}", "aa".repeat(32)),
+            "status":"0x1","gasUsed":format!("0x{gas:x}"),"effectiveGasPrice":"0x1"})
+    }
+
+    /// A deferred record is kept in the database too; these tests run without one.
+    fn local_only(engine: &mut Engine, id: &str) {
+        let mut next = engine.journal.data.clone();
+        next.records.get_mut(id).unwrap().remote = false;
+        engine.journal.commit(next).unwrap();
+    }
+
+    fn commit_root(engine: &Engine) -> Sponsored {
+        use alloy::sol_types::SolCall;
+        Sponsored {
+            to: engine.worker.config.pool,
+            value: primitives::U256::ZERO,
+            input: crate::domain::abi::SealPool::commitRootCall {}
+                .abi_encode()
+                .into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn unpaid_root_commits_have_their_own_budget_and_cost_what_their_receipts_say() {
+        let (mut engine, chain, server, root) =
+            engine_fixture(support::config(), db::lazy_pool(OFFLINE).unwrap()).await;
+        let day = now() / 86400;
+        let first = engine.sponsor(commit_root(&engine)).await.unwrap();
+        let charge = engine.journal.data.charges[&format!("{first:#x}")].clone();
+        assert!(charge.root_commit && !charge.mined && charge.intent.is_none());
+        let (reserved, expected) = (uint(&charge.wei).unwrap(), uint(&charge.cost).unwrap());
+        // The daily budget holds the signing cap; the root-commit budget what it costs at the
+        // current price.
+        assert!(expected < reserved);
+        assert_eq!(engine.journal.data.budgets[&day.to_string()], charge.wei);
+        assert_eq!(root_commit_spend(&engine.journal.data, day), expected);
+        // Mined: its receipt replaces both (#43).
+        chain.receipts.lock().unwrap().insert(
+            format!("{first:#x}"),
+            receipt(&format!("{first:#x}"), 90_000),
+        );
+        chain.latest_nonce.store(1, Ordering::SeqCst);
+        engine.reconcile_charges().await;
+        let fee = primitives::U256::from(90_000);
+        assert_eq!(
+            engine.journal.data.budgets[&day.to_string()],
+            fee.to_string()
+        );
+        assert_eq!(root_commit_spend(&engine.journal.data, day), fee);
+        // No room for one more: refused before anything is signed.
+        engine.worker.config.root_commit_budget_wei =
+            (fee + expected - primitives::U256::from(1)).to_string();
+        let refused = engine.sponsor(commit_root(&engine)).await.unwrap_err();
+        assert_eq!(
+            refused.downcast_ref::<nonce::Delay>().map(|d| d.0),
+            Some("root_commit_budget")
+        );
+        assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 1);
+        assert_eq!(engine.journal.data.next_nonce, 1);
+        // Other sponsored calls do not draw on it.
+        let other = engine
+            .sponsor(Sponsored {
+                to: engine.worker.config.pool,
+                value: primitives::U256::ZERO,
+                input: vec![1, 2, 3].into(),
+            })
+            .await
+            .unwrap();
+        assert!(!engine.journal.data.charges[&format!("{other:#x}")].root_commit);
+        chain.receipts.lock().unwrap().insert(
+            format!("{other:#x}"),
+            receipt(&format!("{other:#x}"), 50_000),
+        );
+        chain.latest_nonce.store(2, Ordering::SeqCst);
+        // Once settled slots' fees paid for the first, it no longer counts, and another goes.
+        engine
+            .batch(BatchCommand::Settled {
+                fee_notes: vec![],
+                memos: vec![],
+                root_commits: vec![first],
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            root_commit_spend(&engine.journal.data, day),
+            primitives::U256::ZERO
+        );
+        engine.sponsor(commit_root(&engine)).await.unwrap();
+        assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 3);
+        // Mined charges no budget needs are forgotten.
+        assert!(
+            !engine
+                .journal
+                .data
+                .charges
+                .contains_key(&format!("{first:#x}"))
+        );
+        assert!(
+            !engine
+                .journal
+                .data
+                .charges
+                .contains_key(&format!("{other:#x}"))
+        );
+        assert_eq!(
+            engine.journal.data.budgets[&day.to_string()],
+            (fee + primitives::U256::from(50_000) + reserved).to_string()
+        );
+        fs::remove_dir_all(root).unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_new_root_spend_is_signed_only_after_the_relayer_commits_its_root() {
+        let (mut engine, chain, server, root) =
+            engine_fixture(support::config(), db::lazy_pool(OFFLINE).unwrap()).await;
+        let config = engine.worker.config.clone();
+        let day = now() / 86400;
+        let mut quote = support::quote(&config, &engine.worker.rpc, "transfer").await;
+        quote.new_root = true;
+        support::authenticate(&mut quote);
+        chain.root_unknown.store(true, Ordering::SeqCst);
+        *chain.current_root.lock().unwrap() = Some(root_of(&config, &quote));
+        let request = support::payload(&config, &quote);
+        let id = journal::id(request["quote"]["id"].as_str().unwrap()).unwrap();
+        engine.submit(request).await.unwrap();
+        // Accepted, unsigned: the executor's next nonce went to `commitRoot` (#381).
+        let record = &engine.journal.data.records[&id];
+        assert_eq!(record.state, "deferred");
+        assert_eq!(record.reason.as_deref(), Some("root_commit_pending"));
+        assert!(record.signed.is_none());
+        assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 1);
+        let (commit, charge) = engine.journal.data.charges.first_key_value().unwrap();
+        let commit = commit.clone();
+        assert!(charge.root_commit && charge.intent.as_deref() == Some(id.as_str()));
+        // Unmined, it is not sent again.
+        local_only(&mut engine, &id);
+        engine.advance(&id, true).await.unwrap();
+        assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 1);
+        assert!(engine.journal.data.records[&id].signed.is_none());
+        // Mined: the pool knows the root, and the spend is signed against it, at the next nonce.
+        chain
+            .receipts
+            .lock()
+            .unwrap()
+            .insert(commit.clone(), receipt(&commit, 90_000));
+        chain.latest_nonce.store(1, Ordering::SeqCst);
+        chain.root_unknown.store(false, Ordering::SeqCst);
+        local_only(&mut engine, &id);
+        engine.advance(&id, true).await.unwrap();
+        let record = engine.journal.data.records[&id].clone();
+        assert_eq!(record.state, "broadcast");
+        assert_eq!(record.signed.as_ref().unwrap()["nonce"], 1);
+        assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 2);
+        // Confirmed: the fee paid for the commit, and the budget keeps what the receipts say.
+        engine.reconcile_charges().await;
+        let hash = record.hash.clone().unwrap();
+        chain
+            .receipts
+            .lock()
+            .unwrap()
+            .insert(hash.clone(), receipt(&hash, 100_000));
+        engine.advance(&id, true).await.unwrap();
+        assert_eq!(engine.journal.data.records[&id].state, "confirmed");
+        assert_eq!(
+            root_commit_spend(&engine.journal.data, day),
+            primitives::U256::ZERO
+        );
+        assert_eq!(
+            engine.journal.data.budgets[&day.to_string()],
+            (90_000 + 100_000).to_string()
+        );
+        fs::remove_dir_all(root).unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn notes_whose_root_a_note_overtook_wait_before_another_new_root_commit() {
+        let (mut engine, chain, server, root) =
+            engine_fixture(support::config(), db::lazy_pool(OFFLINE).unwrap()).await;
+        let config = engine.worker.config.clone();
+        let new_root = |quote: &mut crate::domain::quote::Quote| {
+            quote.new_root = true;
+            support::authenticate(quote);
+        };
+        let mut quote = support::quote(&config, &engine.worker.rpc, "transfer").await;
+        new_root(&mut quote);
+        chain.root_unknown.store(true, Ordering::SeqCst);
+        *chain.current_root.lock().unwrap() = Some(root_of(&config, &quote));
+        let request = support::payload(&config, &quote);
+        let id = journal::id(request["quote"]["id"].as_str().unwrap()).unwrap();
+        engine.submit(request).await.unwrap();
+        let commit = engine.journal.data.charges.keys().next().unwrap().clone();
+        // A note landed before the commit: it committed a later root, and the proof's is gone.
+        chain
+            .receipts
+            .lock()
+            .unwrap()
+            .insert(commit.clone(), receipt(&commit, 200_000));
+        chain.latest_nonce.store(1, Ordering::SeqCst);
+        *chain.current_root.lock().unwrap() = Some(primitives::B256::repeat_byte(0x77));
+        local_only(&mut engine, &id);
+        engine.advance(&id, true).await.unwrap();
+        let record = &engine.journal.data.records[&id];
+        assert_eq!(record.reason.as_deref(), Some("simulation_failed"));
+        assert!(record.completed_at.is_some());
+        // The same notes under another `newRoot` quote, against the new current root: refused,
+        // with no commit sent.
+        let mut again = support::quote(&config, &engine.worker.rpc, "transfer").await;
+        new_root(&mut again);
+        *chain.current_root.lock().unwrap() = Some(root_of(&config, &again));
+        let refused = engine
+            .submit(support::payload(&config, &again))
+            .await
+            .unwrap_err();
+        assert_eq!(
+            refused.downcast_ref::<AdmissionError>(),
+            Some(&AdmissionError::SimulationFailed("UnknownRoot"))
+        );
+        assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 1);
+        // Proved against a root the pool knows, they are signed at once.
+        chain.root_unknown.store(false, Ordering::SeqCst);
+        let plain = support::quote(&config, &engine.worker.rpc, "transfer").await;
+        let status = engine
+            .submit(support::payload(&config, &plain))
+            .await
+            .unwrap();
+        assert_eq!(status["state"], "broadcast", "{status}");
+        fs::remove_dir_all(root).unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn a_consolidation_goes_once_its_payment_is_included_without_waiting_for_finality() {
+        let (mut engine, chain, server, root) =
+            engine_fixture(support::config(), db::lazy_pool(OFFLINE).unwrap()).await;
+        let quote = support::quote(&engine.worker.config, &engine.worker.rpc, "consolidate").await;
+        let deadline: u64 = quote.deadline.parse().unwrap();
+        let request =
+            serde_json::to_value(support::enqueue(&engine.worker.config, &quote)).unwrap();
+        let id = journal::id(request["quote"]["id"].as_str().unwrap()).unwrap();
+        assert_eq!(engine.submit(request).await.unwrap()["state"], "broadcast");
+        // Ethereum: a receipt is confirmed only once its block is finalized, about 13 minutes
+        // after it, past the 600-second deadline the consolidation shares with the quote (#367).
+        // The wire vectors bind the test chain: the payment is signed again, as on chain 1.
+        engine.worker.config.chain_id = 1;
+        chain.chain_id.store(1, Ordering::SeqCst);
+        {
+            use alloy::{
+                consensus::{SignableTransaction, TxEnvelope},
+                eips::{Decodable2718, Encodable2718},
+                signers::SignerSync,
+            };
+            let mut next = engine.journal.data.clone();
+            let record = next.records.get_mut(&id).unwrap();
+            let signed = record.signed.as_mut().unwrap();
+            let raw = crypto::decode(signed["raw"].as_str().unwrap()).unwrap();
+            let TxEnvelope::Eip1559(tx) = TxEnvelope::decode_2718(&mut raw.as_slice()).unwrap()
+            else {
+                panic!("an EIP-1559 transaction")
+            };
+            let mut tx = tx.strip_signature();
+            tx.chain_id = 1;
+            let signer = engine.worker.signer.as_ref().unwrap();
+            let signature = signer.sign_hash_sync(&tx.signature_hash()).unwrap();
+            let raw = tx.into_signed(signature).encoded_2718();
+            let hash = format!("{:#x}", primitives::keccak256(&raw));
+            signed["raw"] = json!(format!("0x{}", hex::encode(&raw)));
+            signed["hash"] = json!(hash);
+            let mut quote: crate::domain::quote::Quote =
+                serde_json::from_value(signed["quote"].clone()).unwrap();
+            quote.chain_id = "1".into();
+            quote.network_cost.gas_price_source = Some("ethereum-mainnet".into());
+            support::authenticate(&mut quote);
+            signed["quote"] = serde_json::to_value(&quote).unwrap();
+            record.hash = Some(hash);
+            engine.journal.commit(next).unwrap();
+        }
+        chain.confirmed.store(true, Ordering::SeqCst);
+        // The finalized head (block 0x63) lags the payment's block (0x64).
+        *chain.finalized_nonce.lock().unwrap() = Some(0);
+        engine.advance(&id, true).await.unwrap();
+        let record = &engine.journal.data.records[&id];
+        assert_eq!(record.state, "broadcast");
+        assert_eq!(record.follow_up.as_ref().unwrap()["state"], "waiting");
+        // The consolidation goes now, within the deadline.
+        let sent = chain.broadcasts.load(Ordering::SeqCst);
+        chain.latest_nonce.store(1, Ordering::SeqCst);
+        engine.follow_ups().await;
+        assert_eq!(chain.broadcasts.load(Ordering::SeqCst), sent + 1);
+        let follow = engine.journal.data.records[&id].follow_up.clone().unwrap();
+        assert_eq!(follow["state"], "broadcast");
+        assert!(follow["sentAt"].as_u64().unwrap() < deadline);
+        // Finality, later, neither resets nor resends it.
+        *chain.finalized_nonce.lock().unwrap() = None;
+        engine.advance(&id, true).await.unwrap();
+        let record = &engine.journal.data.records[&id];
+        assert_eq!(record.state, "confirmed");
+        assert_eq!(record.follow_up.as_ref().unwrap()["state"], "broadcast");
+        engine.follow_ups().await;
+        assert_eq!(
+            engine.journal.data.records[&id].follow_up.as_ref().unwrap()["state"],
+            "confirmed"
+        );
+        assert_eq!(chain.broadcasts.load(Ordering::SeqCst), sent + 1);
+        fs::remove_dir_all(root).unwrap();
+        server.abort();
+    }
+
     #[tokio::test]
     async fn signed_conflicts_reconcile_finalized_nonces_without_losing_late_receipts() {
         let pool =
@@ -2372,6 +2972,7 @@ pub(crate) mod tests {
             database_ready: false,
             sponsored: None,
             batch_topped_up_at: None,
+            root_cooldowns: Default::default(),
             transfers: Default::default(),
         };
         for invalid in [
@@ -2556,6 +3157,8 @@ pub(crate) mod tests {
         else {
             panic!("not sent")
         };
+        let day = (now() / 86400).to_string();
+        let charged = engine.journal.data.budgets[&day].clone();
         // Its receipt is in the head block: one confirmation of the two asked.
         chain.receipts.lock().unwrap().insert(
             format!("{hash:#x}"),
@@ -2583,6 +3186,9 @@ pub(crate) mod tests {
         assert!(success);
         assert_eq!(input, primitives::keccak256([1u8, 2, 3]));
         assert_eq!(fee_wei, primitives::U256::from(21_000u64 * 1_000_000_000));
+        // The day's budget keeps what its receipt says it cost, not its signing cap (#373).
+        assert_ne!(charged, fee_wei.to_string());
+        assert_eq!(engine.journal.data.budgets[&day], fee_wei.to_string());
         engine.batch(BatchCommand::Finish(hash)).await.unwrap();
 
         // The next one: its nonce is past, and no receipt of it shows. One poll is not enough
@@ -3019,6 +3625,7 @@ mod database_tests {
             database_ready: false,
             sponsored: None,
             batch_topped_up_at: None,
+            root_cooldowns: Default::default(),
             transfers: Default::default(),
         };
         // Above the old one-million budget and within the measured Sepolia envelope.
@@ -3119,6 +3726,7 @@ mod database_tests {
             database_ready: false,
             sponsored: None,
             batch_topped_up_at: None,
+            root_cooldowns: Default::default(),
             transfers: Default::default(),
         };
         let queued = engine.submit(request.clone()).await.unwrap();
@@ -3200,6 +3808,7 @@ mod database_tests {
                 database_ready: false,
                 sponsored: None,
                 batch_topped_up_at: None,
+                root_cooldowns: Default::default(),
                 transfers: Default::default(),
             };
             let queued = engine.submit(request).await.unwrap();
@@ -3325,6 +3934,7 @@ mod database_tests {
             database_ready: false,
             sponsored: None,
             batch_topped_up_at: None,
+            root_cooldowns: Default::default(),
             transfers: Default::default(),
         };
         let result = engine.submit(request.clone()).await.unwrap();

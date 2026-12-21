@@ -64,6 +64,31 @@ impl Record {
         self.needs_recovery() || self.pending_follow_up()
     }
 }
+/// An executor transaction outside the intent records (`Engine::sponsor`): what it was charged
+/// against the day's budget at its signing cap, until its receipt says what it cost.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Charge {
+    /// The UTC day (`time / 86400`) whose budget it was charged to.
+    pub day: u64,
+    /// What it holds of that budget, in wei: its cost at the signing cap until it is mined, then
+    /// what its receipt says it cost.
+    pub wei: String,
+    /// What it costs at the price it was sent at until it is mined, then what it cost: what a root
+    /// commit counts toward `rootCommitBudgetWei`.
+    pub cost: String,
+    pub sent_at: u64,
+    /// A `commitRoot` no fee has paid for yet: it counts toward `rootCommitBudgetWei` for its day.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub root_commit: bool,
+    /// Its receipt was read and `wei` is what it cost.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mined: bool,
+    /// The intent record a root commit was sent ahead of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intent: Option<String>,
+}
+
 /// A sponsored RFQ waiting for inclusion, already charged against the executor budget.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct RfqBundle {
@@ -91,6 +116,10 @@ pub struct Data {
     /// nonce, hash, cost and every earlier fee of the same nonce, saved before it is broadcast.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch: Option<Value>,
+    /// Sponsored transactions by hash, until their receipts reconcile `budgets`; root commits stay
+    /// until their day ends.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub charges: BTreeMap<String, Charge>,
 }
 impl Data {
     /// These operations have their own completion paths on the original deployment.
@@ -285,6 +314,7 @@ impl Journal {
                     records: BTreeMap::new(),
                     fee_notes: BTreeMap::new(),
                     batch: None,
+                    charges: BTreeMap::new(),
                 },
             },
             path,

@@ -248,7 +248,7 @@ pub(crate) struct MockChain {
     /// Transaction and block selector from the latest gas estimate.
     pub(crate) estimate_params: Mutex<Value>,
     /// Gas cap of the latest simulation `eth_call`.
-    pub(super) simulation_gas: AtomicU64,
+    pub(crate) simulation_gas: AtomicU64,
     /// The latest block's number; zero answers 100.
     pub(crate) block_number: AtomicU64,
     /// Requests for a given block to refuse first, as a load-balanced backend that has not seen
@@ -701,6 +701,8 @@ async fn mock_rpc(State(state): State<Arc<MockChain>>, Json(q): Json<Value>) -> 
             ))
         }
         "eth_getTransactionByHash" => Value::Null,
+        // A local rehearsal node: chain 1 sends stay on this RPC (`submitter`).
+        "web3_clientVersion" => json!("anvil/mock"),
         "eth_getLogs" => {
             let block = |key: &str| rpc::number(&p[0][key]).unwrap();
             let (from, to) = (block("fromBlock"), block("toBlock"));

@@ -79,10 +79,19 @@ impl Engine {
                 }
                 Ok(BatchSent::Idle)
             }
-            BatchCommand::Settled { fee_notes, memos } => {
-                if !fee_notes.is_empty() {
-                    let mut next = self.journal.data.clone();
-                    next.fee_notes.extend(fee_notes);
+            BatchCommand::Settled {
+                fee_notes,
+                memos,
+                root_commits,
+            } => {
+                let mut next = self.journal.data.clone();
+                next.fee_notes.extend(fee_notes);
+                for hash in root_commits {
+                    if let Some(charge) = next.charges.get_mut(&format!("{hash:#x}")) {
+                        charge.root_commit = false;
+                    }
+                }
+                if next != self.journal.data {
                     self.journal
                         .commit(next)
                         .context(AdmissionError::StorageUnavailable)?;
@@ -199,9 +208,14 @@ impl Engine {
         Ok((raw, hash))
     }
 
-    /// Commits `saved` as the batch transaction, charging `extra` to today's budget.
-    fn batch_commit(&mut self, saved: Value, extra: U256) -> Result<()> {
-        let day = (now() / 86400).to_string();
+    /// Commits `saved` as the batch transaction, charging `extra` to today's budget. Its receipt
+    /// replaces what it was charged (`batch_poll`) when all of it was charged to one day.
+    fn batch_commit(&mut self, mut saved: Value, extra: U256) -> Result<()> {
+        let today = now() / 86400;
+        if saved["budgetDay"].as_u64() != Some(today) {
+            saved["budgetDay"] = Value::Null;
+        }
+        let day = today.to_string();
         let mut next = self.journal.data.clone();
         let daily = uint(next.budgets.get(&day).map(String::as_str).unwrap_or("0"))?;
         next.budgets
@@ -237,7 +251,7 @@ impl Engine {
         let signed_at = now();
         let saved = json!({"raw":raw,"hash":hash,"nonce":latest,"cost":cost.to_string(),
             "signedAt":signed_at,"gas":call.gas,"maxFee":call.max_fee.to_string(),
-            "priority":call.priority.to_string(),"previousRaw":[]});
+            "priority":call.priority.to_string(),"previousRaw":[],"budgetDay":signed_at / 86400});
         self.batch_commit(saved, cost)?;
         let _ = submitter::send(&self.worker.config, &self.worker.rpc, &raw).await;
         log(
@@ -356,6 +370,7 @@ impl Engine {
         candidates.push(raw.clone());
         let head = rpc::number(&rpc.request("eth_blockNumber", json!([])).await?)?;
         let mut result = None;
+        let mut receipt_cost = None;
         let mut unconfirmed = false;
         for candidate in &candidates {
             let bytes = crate::crypto::decode(candidate)?;
@@ -378,6 +393,7 @@ impl Engine {
                 json!({"transactionHash":hash,"block":block,"head":head}),
             );
             let price = rpc::quantity(&receipt["effectiveGasPrice"]).unwrap_or(U256::ZERO);
+            receipt_cost = rpc::receipt_fee(&receipt);
             result = Some(
                 json!({"hash":hash,"success":rpc::number(&receipt["status"])? == 1,
                 "gasUsed":gas_used,"logs":receipt["logs"],"input":keccak256(tx.input()),
@@ -414,6 +430,15 @@ impl Engine {
         }
         if next != saved {
             let mut data = self.journal.data.clone();
+            // Mined: the day's budget keeps what it cost, not what it was charged.
+            if let (Some(day), Some(fee)) = (saved["budgetDay"].as_u64(), receipt_cost) {
+                super::release(
+                    &mut data.budgets,
+                    day,
+                    uint(saved["cost"].as_str().unwrap_or(""))?,
+                    fee,
+                );
+            }
             data.batch = Some(next.clone());
             self.journal
                 .commit(data)

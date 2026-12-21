@@ -99,6 +99,7 @@ pub async fn evaluate_direct(
         Evaluated::Ready(prepared) => prepared,
         Evaluated::Decided(decision) => return Ok(decision),
     };
+    let commits_root = prepared.commits_root;
     let mut decision = Box::pin(sign_call(
         config,
         rpc,
@@ -117,6 +118,15 @@ pub async fn evaluate_direct(
         signer,
     ))
     .await?;
+    // A transaction that commits the root inline reverts for good once any note lands first, and
+    // nothing in its bytes can be saved. The engine sends `commitRoot` on its own instead and
+    // signs this spend once the pool knows its root (`Engine::commit_root_first`).
+    if commits_root && decision["state"] == "signed" {
+        decision = json!({"state":"commit_root","cost":decision["cost"],"operation":prepared.quote.operation});
+        if config.lane_reservations {
+            decision["laneKeys"] = json!(prepared.lane_keys);
+        }
+    }
     decision["nullifiers"] = json!(prepared.nullifiers);
     if decision["state"] == "signed" {
         if config.lane_reservations {
@@ -152,9 +162,11 @@ pub struct Prepared {
     pub fee_commitment: Option<[u8; 32]>,
     /// The memos of the submission's actions, in hex: the memo store keeps them once mined.
     pub memos: Vec<String>,
-    /// A consolidation's calldata, sent once the transact that pays for it is mined.
+    /// A consolidation's calldata, sent once the transact that pays for it is included.
     pub follow_up: Option<Bytes>,
     pub follow_up_memo: Option<String>,
+    /// The first action proves against the pool's current root, not yet committed (`newRoot`).
+    pub commits_root: bool,
 }
 impl Prepared {
     /// The fee note's ledger row (`FeeKey::ledger_row`), as the journal keeps it.
@@ -240,9 +252,10 @@ fn calldata(action: &relay::Checked) -> Bytes {
 /// Opens, checks and simulates one relayed submission: everything `evaluate_direct` does before
 /// it signs. The proofs are verified natively (`seal_core::verify`) and every action's context
 /// and scope are checked against the quote (`relay::check`). Each proves against a committed root,
-/// or against the pool's current root, which the transaction commits inline: only under a quote
-/// that priced that commit (`newRoot`), and a consolidation's pair names one root. Any other root
-/// is refused as the contract would (`UnknownRoot`), so the client proves again.
+/// or against the pool's current root: only under a quote that priced its commit (`newRoot`), and
+/// a consolidation's pair names one root. Such a root is simulated committed inline, but the
+/// engine commits it first and signs once the pool knows it (`Prepared::commits_root`). Any other
+/// root is refused as the contract would (`UnknownRoot`), so the client proves again.
 pub async fn prepare_direct(
     config: &Config,
     rpc: &Rpc,
@@ -394,6 +407,7 @@ pub async fn prepare_direct(
             .map(|action| format!("0x{}", hex::encode(action.memo().1))),
         memos: memos.into_iter().take(1).collect(),
         follow_up,
+        commits_root: commits,
     })))
 }
 
@@ -655,9 +669,12 @@ pub(crate) async fn transaction_receipt(
                     .await?["number"],
             )? >= block;
         }
-        return Ok(Some(
-            json!({"state":if confirmed {"confirmed"} else {"broadcast"},"hash":hash,"success":success==1,"included":canonical["hash"] == receipt["blockHash"]}),
-        ));
+        let mut status = json!({"state":if confirmed {"confirmed"} else {"broadcast"},"hash":hash,"success":success==1,"included":canonical["hash"] == receipt["blockHash"]});
+        // What it cost: the journal replaces the reservation with this once it is confirmed.
+        if let Some(fee) = rpc::receipt_fee(&receipt) {
+            status["feeWei"] = json!(fee.to_string());
+        }
+        return Ok(Some(status));
     }
     Ok(None)
 }

@@ -205,6 +205,11 @@ pub struct FeeNote {
 pub const ROOT_FEE_UNPAID: &str =
     "This proof commits the pool's root inline: ask for its quote with newRoot";
 
+/// Why a batch slot paying ETH to an address with code is refused: the batch forwards 50,000 gas
+/// with the payout, and a recipient that needs more would find it waiting in the pool for a
+/// `claim` from that address.
+pub const ETH_PAYOUT_REFUSED: &str = "This recipient cannot take an ETH payout within the batch's 50,000 gas: withdraw to it directly, or to an address without code";
+
 /// A signed quote. Withdrawals and conversions pay `fee` in token units out of the payout;
 /// `transfer` and `consolidate` pay it as a private note of `fee` shares (`feeNote`).
 #[derive(Clone, Debug, Deserialize, Serialize)]

@@ -37,6 +37,47 @@ pub(crate) fn gas_ceiling(config: &Config, to: Address, input: &[u8]) -> u64 {
     }
 }
 
+/// The gas a batch forwards with each ETH payout (`SealPool.BATCH_PAY_GAS`). A payout the
+/// recipient refuses within it waits in the pool's `pending` until the recipient calls `claim`.
+pub const BATCH_PAY_GAS: u64 = 50_000;
+
+/// Whether a batch's ETH payout to `recipient` arrives rather than waiting in `pending` for a
+/// `claim` a payment splitter, a forwarder or a delegated account may never make: a recipient
+/// without code takes any, and one with code (a contract, or an EIP-7702 account) only if the
+/// pool's transfer of one wei to it succeeds with `BATCH_PAY_GAS`. `Err` when that cannot be
+/// read.
+pub(crate) async fn eth_payout_arrives(
+    config: &Config,
+    rpc: &Rpc,
+    head: &Head,
+    recipient: Address,
+) -> Result<bool> {
+    let code = rpc
+        .request("eth_getCode", json!([recipient, head.at()]))
+        .await?;
+    if code.as_str().context("Invalid code")? == "0x" {
+        return Ok(true);
+    }
+    // The pool's own transfer, with the gas it forwards and a plain transaction's on top.
+    let transfer = json!({
+        "from":config.pool,"to":recipient,"value":"0x1","data":"0x",
+        "gas":format!("0x{:x}", 21_000 + BATCH_PAY_GAS),
+    });
+    match rpc.request("eth_call", json!([transfer, head.at()])).await {
+        Ok(_) => Ok(true),
+        // A revert, or a node that reports running out of gas as an error of its own.
+        Err(error)
+            if error.is::<SimulationRevert>()
+                || error
+                    .downcast_ref::<rpc::RpcError>()
+                    .is_some_and(|error| error.kind == "rejected") =>
+        {
+            Ok(false)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 pub(super) fn gas_limit(config: &Config, to: Address, input: &[u8], estimate: u64) -> Result<u64> {
     let ceiling = gas_ceiling(config, to, input);
     ensure!(
@@ -86,7 +127,9 @@ pub trait Host {
     async fn value(&self, slot: &Slot) -> Result<U256>;
     async fn simulate(&self, to: Address, data: &Bytes) -> Result<Simulated>;
     /// Whether the token a slot pays out in would take the transfer to its recipient: a refused
-    /// ERC-20 transfer reverts the whole batch (an ETH payout that fails is credited instead).
+    /// ERC-20 transfer reverts the whole batch, and an ETH payout the recipient's code refuses
+    /// within `BATCH_PAY_GAS` waits in `pending` for a claim it may never make
+    /// (`eth_payout_arrives`).
     async fn pays(&self, slot: &Slot) -> Result<bool>;
     /// Whether the batch signer may send a transaction now: signing on, its key loaded.
     fn ready(&self) -> bool;
@@ -269,10 +312,11 @@ impl Host for Live {
         else {
             return Ok(false);
         };
-        if position.token.is_zero() {
-            return Ok(true);
-        }
         let head = self.head().await?;
+        // Checked again here: an account may have delegated to heavier code since admission.
+        if position.token.is_zero() {
+            return eth_payout_arrives(&self.config, &self.rpc, &head, slot.side.recipient).await;
+        }
         let tx = json!({"from":self.config.pool,"to":position.token,"data":payout_probe(slot)});
         match self.rpc.request("eth_call", json!([tx, head.at()])).await {
             Ok(answer) => {

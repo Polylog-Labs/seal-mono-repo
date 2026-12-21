@@ -1111,6 +1111,11 @@ struct Chain {
     commits_mined: usize,
     /// A note lands before each commit, which then commits a later root.
     commit_loses: bool,
+    /// How many root commits the executor's `rootCommitBudgetWei` pays for today: past it,
+    /// `commit_root` refuses (`root_commit_budget`).
+    commit_budget: Option<usize>,
+    /// Root commits the executor was told settled slots paid for.
+    paid_commits: Vec<B256>,
     /// What every slot's fee was worth when its transactions were signed, less what they spent:
     /// never below zero while the batch is safe.
     spent_wei: U256,
@@ -1331,12 +1336,17 @@ impl Host for Fake {
                 }
                 BatchSent::Idle
             }
-            BatchCommand::Settled { fee_notes, memos } => {
+            BatchCommand::Settled {
+                fee_notes,
+                memos,
+                root_commits,
+            } => {
                 if chain.record_fails {
                     chain.record_fails = false;
                     anyhow::bail!("journal unavailable");
                 }
                 chain.settled.push((fee_notes, memos));
+                chain.paid_commits.extend(root_commits);
                 BatchSent::Idle
             }
         })
@@ -1411,6 +1421,12 @@ impl Host for Fake {
         anyhow::ensure!(
             chain.commits_mined == chain.commits.len(),
             nonce::Delay("executor_busy")
+        );
+        anyhow::ensure!(
+            chain
+                .commit_budget
+                .is_none_or(|budget| chain.commits.len() < budget),
+            nonce::Delay("root_commit_budget")
         );
         let hash = keccak256(format!("commit{}", chain.commits.len()));
         chain.commits.push(hash);
@@ -2311,6 +2327,62 @@ async fn a_newroot_slot_joins_no_batch_until_its_root_is_known() {
     }
     assert_eq!(r.status(0).await, (Status::Settled, None));
     assert_eq!(r.chain().commits.len(), 1);
+    // Their fees paid for it: it no longer counts toward `rootCommitBudgetWei`.
+    let chain = r.chain();
+    assert_eq!(chain.paid_commits, chain.commits);
+}
+
+/// Red-team regression (#373): one `newRoot` slot per fresh root, each made current and
+/// uncommitted by a dust deposit. A lone slot never pays for a batch, yet its root is committed.
+/// Once today's unpaid commits use up `rootCommitBudgetWei`, later slots are released at once
+/// rather than queued, each costing a commit, until they expire.
+#[tokio::test]
+async fn lone_newroot_slots_stop_costing_commits_once_the_root_commit_budget_is_spent() {
+    let mut r = committing(1, 1, 2 * GWEI).await;
+    r.chain().commit_budget = Some(2);
+    let c = r.fake.config.clone();
+    let rounds = 5usize;
+    for round in 0..rounds {
+        if round > 0 {
+            let root = B256::repeat_byte(0x40 + round as u8);
+            {
+                let mut chain = r.chain();
+                chain.current = root;
+                chain.unknown.push(root);
+            }
+            let now = r.chain().now;
+            let mut slot = slot_record(&c, round);
+            slot.root = root;
+            slot.commit = true;
+            slot.admitted_at = now;
+            slot.side.expiry = now + 3600;
+            r.store.admit(&slot, b"proof", b"memo").await.unwrap();
+            let value = quoted_value(&c, U256::from(2 * GWEI));
+            r.chain().values.insert(slot.id.clone(), value);
+            r.slots.push(slot.id.clone());
+        }
+        r.tick().await;
+        r.chain().now += 12;
+        r.tick().await;
+        if round < 2 {
+            assert_eq!(
+                r.chain().commits.len(),
+                round + 1,
+                "one commit per lone slot"
+            );
+            r.chain().now += 3700;
+            r.tick().await;
+            assert_eq!(r.status(round).await.0, Status::Expired);
+        } else {
+            assert_eq!(
+                r.status(round).await,
+                (Status::Released, Some("root_commit_budget".into()))
+            );
+        }
+    }
+    assert_eq!(r.chain().commits.len(), 2);
+    assert_eq!(r.sent(), 0);
+    assert!(r.chain().paid_commits.is_empty());
 }
 
 #[tokio::test]
@@ -2605,6 +2677,41 @@ async fn the_route_is_off_where_blocks_are_not_ethereums() {
 }
 
 #[tokio::test]
+async fn an_eth_payout_arrives_where_the_recipient_takes_it_within_the_batch_gas() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let c = config();
+    let (rpc, chain, _server) = support::mock_for(&c).await;
+    let head = rpc.head(&c).await.unwrap();
+    // Without code, any payout arrives: nothing is simulated.
+    let plain = Address::with_last_byte(0xb0);
+    chain.empty_accounts.lock().unwrap().push(plain.to_string());
+    chain.revert.store(true, SeqCst);
+    assert!(
+        super::host::eth_payout_arrives(&c, &rpc, &head, plain)
+            .await
+            .unwrap()
+    );
+    // With code (a contract, or a delegated account), only if the pool's transfer succeeds with
+    // the gas a batch forwards.
+    let splitter = Address::with_last_byte(0xb1);
+    assert!(
+        !super::host::eth_payout_arrives(&c, &rpc, &head, splitter)
+            .await
+            .unwrap()
+    );
+    chain.revert.store(false, SeqCst);
+    assert!(
+        super::host::eth_payout_arrives(&c, &rpc, &head, splitter)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        chain.simulation_gas.load(SeqCst),
+        21_000 + super::host::BATCH_PAY_GAS
+    );
+}
+
+#[tokio::test]
 async fn a_slot_whose_deadline_leaves_no_time_in_the_queue_is_refused() {
     let mut a = admitting(nullifiers_of("transfer")).await;
     let q = batch_quote(&a, "transfer").await;
@@ -2618,7 +2725,7 @@ async fn a_slot_whose_deadline_leaves_no_time_in_the_queue_is_refused() {
 
 #[tokio::test]
 async fn a_newroot_slot_is_queued_without_any_transaction_sent_and_wakes_the_engine() {
-    let a = admitting(nullifiers_of("transfer")).await;
+    let mut a = admitting(nullifiers_of("transfer")).await;
     a.chain
         .root_unknown
         .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -2649,6 +2756,18 @@ async fn a_newroot_slot_is_queued_without_any_transaction_sent_and_wakes_the_eng
     .await
     .unwrap();
     let (enqueue, raw) = submission(&a, &q, |_| {});
+    // Root commits no fee paid for have used up today's `rootCommitBudgetWei`: refused, and
+    // nothing is queued (#373).
+    let load = Arc::new(std::sync::Mutex::new(crate::runtime::direct::Load {
+        root_commit_wei: crate::config::uint(&a.config.root_commit_budget_wei).unwrap(),
+        ..Default::default()
+    }));
+    a.admission.load = Some(load.clone());
+    assert_eq!(
+        refusal(a.admission.admit(&enqueue, &raw).await.unwrap_err()),
+        AdmissionError::Capacity
+    );
+    load.lock().unwrap().root_commit_wei = U256::ZERO;
     let status = a.admission.admit(&enqueue, &raw).await.unwrap();
     assert_eq!(status["state"], "queued");
     let id = crate::storage::journal::id(&q.id).unwrap();

@@ -304,6 +304,7 @@ pub async fn start(
     let store = store::Store::postgres(db, config);
     let statuses = Statuses::default();
     let signer = direct.batch_address();
+    let load = direct.shared_load();
     let engine = engine::Engine::new(
         host::Live {
             config: config.clone(),
@@ -315,7 +316,7 @@ pub async fn start(
     );
     engine.load().await?;
     let report = engine.report.clone();
-    let admission = admission::Admission::new(
+    let mut admission = admission::Admission::new(
         config.clone(),
         rpc.clone(),
         quote_key,
@@ -324,6 +325,7 @@ pub async fn start(
         store,
         statuses.clone(),
     );
+    admission.load = Some(load);
     let wake = admission.wake.clone();
     let mut blocks = rpc.blocks();
     tokio::spawn(async move {
