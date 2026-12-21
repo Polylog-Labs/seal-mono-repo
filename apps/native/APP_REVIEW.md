@@ -110,18 +110,29 @@ After processing, answer the encryption questions and add the build to an
 [internal TestFlight group](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/).
 Select the verified build on the iOS version page for review.
 
-For Mac, use the approved signing workflow with the same production UI and run
-`npm run check:apple -- --signed "$EXPORTED_APP_PATH"`. The signed checks also verify
-code signing, the application identifier and debug entitlements. Verify the actual team,
-certificate, profile, device support and distribution channel separately.
+For Mac, an App Store or TestFlight upload needs an Apple Distribution certificate, a Mac
+Installer Distribution certificate and a Mac App Store profile for `com.polyloglabs.seal`.
+Install both certificates in a keychain, then build, sign, check and package the app.
+
+```sh
+export MAC_APP_IDENTITY="Apple Distribution: …"
+export MAC_INSTALLER_IDENTITY="3rd Party Mac Developer Installer: …"
+export MAC_PROVISION_PROFILE=/private/path/SEAL.provisionprofile
+npm run build:app-store:mac:sepolia
+```
+
+This writes `target/mac-app-store/SEAL.pkg` and uploads nothing. For Ethereum mainnet use
+`npm run build:app-store:mac`. The signed checks verify code signing, the application
+identifier, App Sandbox with the rights the app uses, and debug entitlements. Verify the
+actual team, device support and distribution channel separately.
 
 - [ ] Validate the exported iOS archive in Xcode and install the distribution candidate
   through TestFlight. Test upgrading an existing test installation and a clean install.
 - [ ] On macOS, verify the signed application identifier, Touch ID enrollment and camera
   entitlement. For direct distribution, sign with Developer ID and hardened runtime, notarize,
-  staple and verify a fresh download with Gatekeeper. A Mac App Store release requires
-  separate sandbox, entitlement and App Store validation. Check the supported Mac architecture
-  and the update path before distribution.
+  staple and verify a fresh download with Gatekeeper. Both channels run in App Sandbox. In the
+  signed app, save a recovery file over an existing one, open a payment file from Finder and
+  share a payment. Check the supported Mac architecture and the update path before distribution.
 
 ## Hands-on checks
 

@@ -4,11 +4,13 @@ use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
     NSApplication, NSModalResponseCancel, NSModalResponseOK, NSSavePanel, NSWindow,
 };
-use objc2_foundation::NSString;
+use objc2_foundation::{
+    NSFileManager, NSSearchPathDirectory, NSSearchPathDomainMask, NSString, NSURL,
+};
 use std::cell::Cell;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// An export can finish after switching apps, when AppKit clears mainWindow.
 pub(super) fn export_window(mtm: MainThreadMarker) -> Option<Retained<NSWindow>> {
@@ -82,11 +84,38 @@ pub(super) fn try_save<F: FnOnce(ShareOutcome) + Send + 'static>(
     Ok(())
 }
 
+/// A private folder on the destination's volume, from the system. App Sandbox grants
+/// access to the file the user named and to nothing beside it.
+struct Staging(PathBuf);
+
+impl Staging {
+    fn new(destination: &Path) -> io::Result<Self> {
+        let destination = NSURL::from_file_path(destination).ok_or(io::ErrorKind::InvalidInput)?;
+        NSFileManager::defaultManager()
+            .URLForDirectory_inDomain_appropriateForURL_create_error(
+                NSSearchPathDirectory::ItemReplacementDirectory,
+                NSSearchPathDomainMask::UserDomainMask,
+                Some(&destination),
+                true,
+            )
+            .map_err(|error| io::Error::other(error.localizedDescription().to_string()))?
+            .to_file_path()
+            .map(Self)
+            .ok_or_else(|| io::ErrorKind::InvalidInput.into())
+    }
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 /// The save panel handles confirmation for an existing name. Commit only a
 /// complete file, with owner-only access, on the selected volume.
 fn save(mut source: File, destination: &Path) -> io::Result<()> {
-    let folder = destination.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let mut out = tempfile::NamedTempFile::new_in(folder)?;
+    let staging = Staging::new(destination)?;
+    let mut out = tempfile::NamedTempFile::new_in(&staging.0)?;
     if io::copy(&mut source, &mut out)? == 0 {
         return Err(io::ErrorKind::UnexpectedEof.into());
     }

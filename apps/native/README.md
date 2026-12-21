@@ -116,8 +116,7 @@ repository root. This Cargo workspace pins Rust 1.94.1 and the macOS, iOS and si
 targets. The deployment targets are macOS 13 and iOS 17. All commands below run in `apps/native`.
 
 ```sh
-npm run build:ui                           # bundle Sepolia UI, no signing needed
-npx tauri build --bundles app --no-sign --features smoke -- --locked
+npm run build:mac                          # Sepolia UI, signed locally for App Sandbox
 npm run smoke:mac
 npm run check:apple -- target/release/bundle/macos/SEAL.app
 npm run build:ios:sim                     # simulator with local signing, bundled UI
@@ -188,6 +187,7 @@ The local Mac and simulator commands above enable the `smoke` feature on Sepolia
 The device and production builds omit the script and its command. Mainnet builds with
 this feature fail at compile time. In a smoke build, `SEAL_APP_SMOKE=1` opens a private
 web view and a separate temporary account-copy directory.
+The Mac build runs in App Sandbox, as it does from the App Store.
 The run checks Web Crypto, storage, workers, rendering, host integration, a disposable download,
 and account-copy I/O. It proves synthetic transfers, withdrawals and combines natively and
 verifies the results with the browser verifier. No unlock or real funds are required.

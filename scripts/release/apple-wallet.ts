@@ -102,7 +102,7 @@ export async function checkAppleWallet(
     assert.equal(
       build.target,
       "mainnet",
-      "Expected a mainnet build. For the iOS testnet release, use --sepolia",
+      "Expected a mainnet build. For the testnet release, use --sepolia",
     );
   if (mode === "sepolia")
     assert.equal(build.target, "testnet", "Expected a Sepolia release");
