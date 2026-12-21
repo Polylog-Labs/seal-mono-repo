@@ -143,6 +143,44 @@ directory under `.local/` with a copy of `testnet-config.json`. In that copy,
 set `relayerUrl` to the origin, enable `relayerDiscoverKey` and remove
 `relayerSubmissionKey` and `relayers`.
 
+## Test Aave on Ethereum and Base forks
+
+Run the [Solidity tests](../../seal-pool/packages/contracts/test/fork/AaveProductionFork.t.sol)
+on both networks or select one network and pass additional Forge flags.
+
+```sh
+just test-aave-forks
+just test-aave-forks ethereum -vv
+just test-aave-forks base -vv --match-test 'WithoutRelayer'
+```
+
+The [deployment profiles](../../seal-pool/packages/contracts/deployments/profiles/)
+supply the default blocks and public RPCs. Set `ETHEREUM_MAINNET_RPC` and
+`BASE_MAINNET_RPC` to use your own archive endpoints. To repeat a run at other
+heights, set `SEAL_AAVE_ETHEREUM_BLOCK` and `SEAL_AAVE_BASE_BLOCK` to decimal
+block numbers. Use `-vv` to see the blocks and payouts in token base units.
+
+Forge creates the hash-checked production contracts on disposable forks. The
+tests simulate owner approvals and submit the listing batch through the
+configured Ethereum Safe. Base has no configured manager, so the test creates
+a 2-of-2 SafeL2 on the fork. No transactions are broadcast.
+
+The suite funds test accounts with Forge and uses the fork's actual reserves,
+tokens and Uniswap V3 pools. It checks every listed position, conversions,
+private transfers and change, swaps, limit orders and RFQ settlement. Forge
+advances time at the rates available on the fork. These payouts illustrate
+simulated conditions only.
+
+The direct exit tests send funds to a different address without a relayer.
+They cover spending against the current tree in one transaction, rebuilding
+a proof after another deposit, and committing a root in advance so a prepared
+exit stays usable as the tree changes.
+
+This opt-in command enables Forge FFI to run the locally built `seal-stark`
+CLI. The tests rebuild the commitment tree from pool events and generate
+fresh proofs without a relayer or indexer. The runner removes its temporary
+notes and event files on exit.
+
 ## Integration and release runs
 
 [Integration tests](integration/) include local fork, relayer recovery and wallet exercises.
