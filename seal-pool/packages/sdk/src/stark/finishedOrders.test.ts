@@ -2,6 +2,7 @@
 import { expect, it, vi } from "vitest";
 import { JsonRpcProvider, toBeHex } from "ethers";
 import { PoolView, type PoolEvent } from "./history.js";
+import type { InFlightRecord } from "./inFlight.js";
 import { loadNodeProver } from "./testProver.js";
 import {
   PositionWallet,
@@ -104,8 +105,14 @@ it("drops the proof of a filled, cancelled or expired order and keeps an open on
     "filled",
     "cancelled",
     "expired",
-    "cancelled",
+    // Asked for, but nothing spent its note: a solver can still fill it.
+    "open",
   ]);
+  // Its cancellation landed after the app closed: only the in-flight record says so.
+  state.inFlight = [
+    { state: "mined", nullifiers: [hex(0x1002)] } as InFlightRecord,
+  ];
+  expect(wallet.intentsAt(view)[1].status).toBe("cancelled");
   expect(save).toHaveBeenCalledTimes(1);
   await wallet.sync();
   expect(save).toHaveBeenCalledTimes(1);

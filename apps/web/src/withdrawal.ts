@@ -6,6 +6,7 @@ import {
   type readPayoutPreview,
 } from "@seal-pool/sdk/stark";
 import { en } from "../../shared/i18n/core";
+import { payoutDeferred } from "./deferred-payout";
 import { reviewAmount } from "./order-terms";
 import type { AmountRounding } from "./token-amount";
 
@@ -72,6 +73,16 @@ export function withdrawalRequest(
   };
 }
 
+export const WITHDRAWAL_DEFERRED = en(
+  "The receiving address refused the ETH, so the pool holds it for that address. Connect that address as your funding wallet to claim it.",
+);
+/** The receipt of such a withdrawal: title, amount label, description. */
+export const DEFERRED_RESULT: [string, string, string] = [
+  en("Withdrawal not received"),
+  en("Held for the recipient"),
+  WITHDRAWAL_DEFERRED,
+];
+
 /** Credit the receipt with what the pool actually paid. Aave may have
  * accrued yield since review. The history was already read by the wallet. */
 export function settledWithdrawal(
@@ -94,6 +105,7 @@ export function settledWithdrawal(
       return {
         assets: BigInt(log.assets),
         net: BigInt(log.assets) - BigInt(log.fee),
+        deferred: payoutDeferred(log, logs[i + 1]),
       };
   }
 }

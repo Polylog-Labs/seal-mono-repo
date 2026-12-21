@@ -312,6 +312,8 @@ import {
 } from "./overview-status";
 import { PrivacySummary } from "./components/PrivacySummary";
 import { useBootHold } from "./boot-hold";
+import { DeferredEth } from "./components/DeferredEth";
+import { batchPayoutDeferred } from "./deferred-payout";
 import { HistoryNotice } from "./components/HistoryNotice";
 import {
   ArrowRight,
@@ -548,7 +550,9 @@ import {
 import { aaveExitProblem } from "./aave-exit";
 import { preferEarning } from "./aave-payout";
 import {
+  DEFERRED_RESULT,
   settledWithdrawal,
+  WITHDRAWAL_DEFERRED,
   withdrawalAmount,
   withdrawalRequest,
 } from "./withdrawal";
@@ -4353,7 +4357,9 @@ export function PositionApp({
               return {
                 hash: sent.transactionHash,
                 entryAmount: paid?.assets,
-                received: paid && tokens(paid.net, "down"),
+                ...(paid?.deferred
+                  ? { result: DEFERRED_RESULT }
+                  : { received: paid && tokens(paid.net, "down") }),
               };
             },
           });
@@ -5005,6 +5011,7 @@ export function PositionApp({
             undelivered ||
             notice ||
             queued ||
+            outcome === DEFERRED_RESULT ||
             balancePending
               ? 0
               : undefined,
@@ -6439,7 +6446,12 @@ export function PositionApp({
     render((n) => n + 1);
     if (!label) return;
     playPaymentSound();
-    setCollectNotice(batchSettledNotice(label.title, label.amount));
+    setCollectNotice(
+      record &&
+        batchPayoutDeferred(wallet?.view?.logs ?? [], hash, record.nullifiers)
+        ? WITHDRAWAL_DEFERRED
+        : batchSettledNotice(label.title, label.amount),
+    );
     if (wallet) void showBalances(wallet, session).catch(() => {});
     const memo = record?.request?.memo;
     if (
@@ -6659,7 +6671,12 @@ export function PositionApp({
               },
             };
             await saveVault(session).catch(() => {});
-            return { hash: out.transactionHash, received: paid && actual };
+            return {
+              hash: out.transactionHash,
+              ...(paid?.deferred
+                ? { result: DEFERRED_RESULT }
+                : { received: paid && actual }),
+            };
           },
         });
       },
@@ -9892,6 +9909,31 @@ export function PositionApp({
           />
         )}
         {session && <HistoryNotice openSettings={() => navigate("settings")} />}
+        {connection && config.sealPool && (
+          <DeferredEth
+            key={`${config.sealPool.pool}:${connection.address}`}
+            signer={connection.signer}
+            address={connection.address}
+            pool={config.sealPool.pool}
+            busy={busy}
+            claim={() =>
+              void run(
+                async () => {
+                  const tx = await (
+                    await signer()
+                  ).sendTransaction({
+                    to: config.sealPool!.pool,
+                    data: SEAL_POOL.encodeFunctionData("claim"),
+                  });
+                  await tx.wait();
+                },
+                false,
+                en("Claiming ETH"),
+                { needsNotes: false },
+              )
+            }
+          />
+        )}
         {protectFunds && !phoneOverview && recoveryNotice}
         {detailToken && (
           <AssetPage

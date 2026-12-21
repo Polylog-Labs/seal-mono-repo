@@ -2,7 +2,11 @@
  * sees the same reads for every account, regardless of the amount being valued. */
 import { en } from "../../shared/i18n/core";
 import type { BlockTag, Provider } from "ethers";
-import { AAVE_VIRTUAL_SHARES, readPositionTotals } from "@seal-pool/sdk/stark";
+import {
+  AAVE_VIRTUAL_SHARES,
+  checkAaveRate,
+  readPositionTotals,
+} from "@seal-pool/sdk/stark";
 
 export const VIRTUAL_SHARES = AAVE_VIRTUAL_SHARES;
 
@@ -69,6 +73,13 @@ export function poolPreviewRedeem(t: VaultTotals, shares: bigint) {
   if (shares > t.poolShares)
     throw new SharesOutOfRangeError(shares, t.poolShares);
   return shares === 0n ? 0n : convertToAssets(t, shares, "floor");
+}
+
+/** Check the rate whenever a typed amount determines how many shares to spend. */
+async function sharePrice(source: VaultSource, position: string, at?: At) {
+  const t = await vaultTotals(source, position, at?.blockTag);
+  if (virtual(t) === AAVE_VIRTUAL_SHARES) checkAaveRate(t);
+  return t;
 }
 
 type VaultSource =
@@ -142,10 +153,7 @@ export async function previewDeposit(
   assets: bigint,
   at?: At,
 ): Promise<bigint> {
-  return vaultPreviewDeposit(
-    await vaultTotals(source, position, at?.blockTag),
-    assets,
-  );
+  return vaultPreviewDeposit(await sharePrice(source, position, at), assets);
 }
 /** The vault's `previewWithdraw(assets)`, computed here. */
 export async function previewWithdraw(
@@ -154,8 +162,5 @@ export async function previewWithdraw(
   assets: bigint,
   at?: At,
 ): Promise<bigint> {
-  return vaultPreviewWithdraw(
-    await vaultTotals(source, position, at?.blockTag),
-    assets,
-  );
+  return vaultPreviewWithdraw(await sharePrice(source, position, at), assets);
 }

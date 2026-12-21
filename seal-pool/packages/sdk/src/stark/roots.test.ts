@@ -193,8 +193,8 @@ describe("the root a proof names", () => {
     expect(prove).toHaveBeenCalledTimes(2);
     expect(submit).toHaveBeenCalledTimes(2);
     expect(out.root).toEqual({ root: currentOf(65), leaves: 65, fresh: true });
-    // The refused proof's record is gone; only the one sent is kept.
-    expect(w.inFlight()).toHaveLength(1);
+    // The refused proof can still land, so its record stays. Both hold the same note once.
+    expect(w.inFlight()).toHaveLength(2);
   });
 
   it("asks the relayer again with the inline commit priced in when the notes are new", async () => {

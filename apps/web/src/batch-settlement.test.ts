@@ -158,6 +158,10 @@ describe("a batched action's wait", () => {
       );
       expect(shown.sendNow).toBe(true);
       expect(shown.dismiss).toBe(true);
+      // Only the relayer says it was skipped or released: its proof is valid until the deadline.
+      expect(/could still settle/.test(shown.text.join(" "))).toBe(
+        wait !== "expired",
+      );
     }
     // Unknown to the relayer: it may still settle, so it isn't cleared.
     expect(view("unknown")).toMatchObject({ sendNow: true, dismiss: false });

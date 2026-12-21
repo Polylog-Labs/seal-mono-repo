@@ -3,6 +3,7 @@
  * Errors stay English (`en`) and are shown with `say`.
  */
 import {
+  FalseRateError,
   InsufficientSharesError,
   NeedsConsolidationError,
 } from "@seal-pool/sdk/stark";
@@ -38,6 +39,10 @@ export class FundsTooLowError extends Error {
 
 /** What the pool's own failures say to a person; undefined for any other error. */
 export function sealErrorText(error: unknown): string | undefined {
+  if (error instanceof FalseRateError)
+    return en(
+      "Your RPC reports an Aave balance that can’t be right. Choose another RPC in Settings, then try again.",
+    );
   if (error instanceof FundsTooLowError) return error.message;
   // Shares mean nothing to a person: never shown as a count.
   if (error instanceof InsufficientSharesError) return INSUFFICIENT_SHARES;

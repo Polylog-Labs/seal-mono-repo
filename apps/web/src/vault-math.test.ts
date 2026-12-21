@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AbiCoder, getAddress, id, toBeHex, type Provider } from "ethers";
+import { FalseRateError } from "@seal-pool/sdk/stark";
 import {
   SharesOutOfRangeError,
   VIRTUAL_SHARES,
@@ -148,7 +149,10 @@ describe("the public totals a preview reads", () => {
     poolShares: 4_900_000_000_000_000n,
     virtualShares: VIRTUAL_SHARES,
   };
-  function node(getBlockNumber = async () => 91) {
+  function node(
+    getBlockNumber = async () => 91,
+    totalAssets = totals.totalAssets,
+  ) {
     const calls: { to: string; data: string; blockTag?: unknown }[] = [];
     const provider = {
       getBlockNumber,
@@ -160,7 +164,7 @@ describe("the public totals a preview reads", () => {
         if (tx.data.startsWith(selector("aTokenOf(address)")))
           return coder.encode(["address"], [TOKEN]);
         if (tx.data.startsWith(selector("balanceOf(address)")))
-          return word(totals.totalAssets);
+          return word(totalAssets);
         throw new Error(`unexpected call ${tx.data}`);
       },
     } as unknown as Provider;
@@ -199,6 +203,21 @@ describe("the public totals a preview reads", () => {
     expect(
       calls.find((call) => call.to === POOL)!.data.toLowerCase(),
     ).toContain(VAULT.slice(2).toLowerCase());
+  });
+
+  it("refuses to turn an amount into shares at a rate below the launch rate", async () => {
+    const price = (totalAssets: bigint) => {
+      const { provider } = node(undefined, totalAssets);
+      return Promise.all([
+        previewDeposit({ provider, pool: POOL }, VAULT, 100_000_000n),
+        previewWithdraw({ provider, pool: POOL }, VAULT, 100_000_000n),
+      ]);
+    };
+    // 4,900 tokens of launch shares. Aave may round a little of that away, never 2% of it.
+    await expect(price(4_900_000_000n)).resolves.toBeDefined();
+    await expect(price(4_899_999_000n)).resolves.toBeDefined();
+    await expect(price(4_800_000_000n)).rejects.toThrow(FalseRateError);
+    await expect(price(98_000_000n)).rejects.toThrow(FalseRateError);
   });
 
   it("reads again for another block, and refuses more shares than the pool holds", async () => {

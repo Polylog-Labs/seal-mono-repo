@@ -529,6 +529,14 @@ it("shows only settled maker legs and deducts change from the payment, including
   expect(
     makerActivity(history, state, notes).balances.get(idle.id)?.reserved,
   ).toBe(0n);
+  state.intents.push({
+    nullifiers: [change.nf],
+    expiresAt: head.timestamp + 1,
+    cancelled: "pending",
+  } as (typeof state.intents)[number]);
+  expect(
+    makerActivity(history, state, notes).balances.get(idle.id)?.reserved,
+  ).toBe(30n);
 });
 
 describe("public pool stats", () => {

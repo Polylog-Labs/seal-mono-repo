@@ -68,6 +68,7 @@ import {
   inFlightView,
   isFinalInFlight,
   reconcileInFlightRecords,
+  SENT_GRACE_SECONDS,
   reservedByInFlight,
   holdsNotes,
   inFlightOwnNotes,
@@ -214,7 +215,7 @@ export interface IntentRecord {
   nullifiers: string[];
   receivePre: string;
   expiresAt: number;
-  /** The transaction that cancelled it, or "pending" while its cancellation is on its way. */
+  /** The transaction that cancelled it. Older wallets saved "pending" before asking for it. */
   cancelled?: string;
 }
 export interface LegRecord {
@@ -1038,8 +1039,7 @@ export class PositionWallet {
     const now = view.time;
     const nfs = new Set<string>();
     for (const i of this.state.intents)
-      if (!i.cancelled && i.expiresAt >= now)
-        i.nullifiers.forEach((n) => nfs.add(n));
+      if (i.expiresAt >= now) i.nullifiers.forEach((n) => nfs.add(n));
     for (const l of this.state.legs)
       if (l.deadline >= now) l.nullifiers.forEach((n) => nfs.add(n));
     const inFlight = reservedByInFlight(this.state.inFlight, BigInt(now));
@@ -1136,12 +1136,17 @@ export class PositionWallet {
   inFlightFunds(view: PoolView): InFlightFunds[] {
     const chainTime = BigInt(view.time);
     const own = this.notes(view).filter((n) => this.ownNote(n));
+    // Two proofs over one note (a refused one and its retry) hold it once.
+    const counted = new Set<string>();
     const out: InFlightFunds[] = [];
     for (const record of this.state.inFlight) {
       if (!holdsNotes(record, chainTime)) continue;
       const nullifiers = new Set(record.nullifiers.map(lower));
-      const inputs = own.filter((n) => nullifiers.has(n.nf));
+      const inputs = own.filter(
+        (n) => nullifiers.has(n.nf) && !counted.has(n.nf),
+      );
       if (!inputs.length) continue;
+      inputs.forEach((n) => counted.add(n.nf));
       const change = inFlightOwnNotes(record).filter(
         (n) =>
           BigInt(n.position) === BigInt(inputs[0].position) &&
@@ -1655,28 +1660,15 @@ export class PositionWallet {
     }
     let transactionHash: string | undefined;
     if (options.relay) {
-      let sent;
-      try {
-        sent = await options.relay.submit(
-          relayOperation(options.operation),
-          options.proof,
-          options.memo,
-          paying,
-          options.conversionPrecommitment,
-        );
-      } catch (error) {
-        // Refused before anything was signed: the wallet proves it again, or the error is final.
-        if (
-          staleRoot(error) ||
-          (newPayment &&
-            error instanceof RelayerError &&
-            error.httpStatus === 422 &&
-            (error.message === "invalid_intent" ||
-              error.message === "simulation_failed"))
-        )
-          await this.dropInFlight(id);
-        throw error;
-      }
+      // Whatever it answers, the relayer now holds a proof that can land until its deadline. A
+      // refusal keeps the record, its payment and its notes, as a lost connection does.
+      const sent = await options.relay.submit(
+        relayOperation(options.operation),
+        options.proof,
+        options.memo,
+        paying,
+        options.conversionPrecommitment,
+      );
       transactionHash = transactionHashOf(sent?.transactionHash);
       if (transactionHash)
         await this.markInFlight(id, "broadcast", { transactionHash });
@@ -2685,15 +2677,24 @@ export class PositionWallet {
 
   /** Order status at the same pool view as notes and balances. No chain or memo reads. */
   intentsAt(view: PoolView) {
+    // An open order's notes are reserved, so only its cancellation spends them in a record of ours.
+    const own = new Set(
+      this.state.inFlight.flatMap((r) =>
+        r.state === "mined" ? r.nullifiers : [],
+      ),
+    );
     return this.state.intents.map((i) => {
-      const filled = i.nullifiers.some((n) => view.isSpent(n)) && !i.cancelled;
-      const status: "open" | "cancelled" | "filled" | "expired" = i.cancelled
-        ? "cancelled"
-        : filled
-          ? "filled"
-          : i.expiresAt < view.time
-            ? "expired"
-            : "open";
+      const spent = i.nullifiers.some((n) => view.isSpent(n));
+      const cancelled =
+        (i.cancelled !== undefined && i.cancelled !== "pending") ||
+        i.nullifiers.some((n) => own.has(n));
+      const status: "open" | "cancelled" | "filled" | "expired" = spent
+        ? cancelled
+          ? "cancelled"
+          : "filled"
+        : i.expiresAt < view.time
+          ? "expired"
+          : "open";
       return { ...i, status };
     });
   }
@@ -2715,25 +2716,19 @@ export class PositionWallet {
         throw new Error(
           "The intent's notes are spent: it was filled or cancelled",
         );
-      record.cancelled = "pending";
-      try {
-        relay = await this.relayFor(view, [note], relay);
-        const out = await this.spend({
-          view,
-          inputs: [note],
-          operation: "split",
-          signer,
-          relay,
-          witness: { hintOp: "split" },
-        });
-        record.cancelled = out.transactionHash ?? "pending";
-        await this.save();
-        return out;
-      } catch (error) {
-        record.cancelled = undefined;
-        await this.save();
-        throw error;
-      }
+      relay = await this.relayFor(view, [note], relay);
+      const out = await this.spend({
+        view,
+        inputs: [note],
+        operation: "split",
+        signer,
+        relay,
+        witness: { hintOp: "split" },
+      });
+      // Saved only now. An interrupted cancellation is read from its in-flight record instead.
+      record.cancelled = out.transactionHash;
+      await this.save();
+      return out;
     });
   }
 
@@ -3061,7 +3056,9 @@ export class PositionWallet {
       if (!memo || !matchesPaymentMemo(memo, note, pre))
         throw new Error("The payment's memo does not open to this note");
     }
-    this.addNote(note);
+    // The commitment doesn't cover a link's key, so a wrong one must not shut out the right link.
+    if (!this.addNote(note) && note.sk)
+      this.state.notes = this.state.notes.map((n) => (n.cm === cm ? note : n));
     this.state.announced = this.state.announced.filter((a) => a.cm !== cm);
     await this.save();
     const view = await this.sync();
@@ -3358,7 +3355,8 @@ export class PositionWallet {
       if (!cm) continue;
       if (
         record.route !== "batch" &&
-        (record.state === "expired" || record.state === "replaced")
+        (record.state === "expired" || record.state === "replaced") &&
+        BigInt(view.time) > record.deadline + SENT_GRACE_SECONDS
       ) {
         failed.add(cm);
         continue;

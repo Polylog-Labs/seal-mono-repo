@@ -37,7 +37,7 @@ export interface OlderActivity {
 /**
  * Without an account sync to reuse, read the latest pool events through the
  * user's own RPC: backwards from the head in ranges under 2,000 blocks, only the
- * three event kinds, stopping at the feed's limit. Then one small read a minute
+ * activity events, stopping at the feed's limit. Then one small read a minute
  * for new blocks. Block times are estimated from the head, not fetched per event.
  */
 function useOwnRead(

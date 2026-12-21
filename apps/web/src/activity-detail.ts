@@ -55,6 +55,8 @@ export interface PoolEventKeys {
     asset: string;
     assets: bigint;
     fee: bigint;
+    /** The recipient refused the ETH: the pool held it to be claimed. */
+    deferred?: true;
   }[];
   conversion?: { source: string; destination: string };
 }
@@ -909,7 +911,9 @@ function withdrawDetail(facts: Facts, { format }: DetailContext): Draft {
   return {
     title: en("Withdrawal"),
     summary: en("Public: the amount and the receiving address are on chain."),
-    status: flightStatus(facts),
+    status: exit?.deferred
+      ? { label: en("Refused by the recipient"), tone: "ended" }
+      : flightStatus(facts),
     rows: [
       {
         label: en("Withdrawn"),

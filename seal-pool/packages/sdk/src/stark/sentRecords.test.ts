@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { JsonRpcProvider, toBeHex } from "ethers";
 import { encodeSealAddress } from "./address.js";
 import { PoolView, type PoolEvent } from "./history.js";
+import { SENT_GRACE_SECONDS } from "./inFlight.js";
 import { memoHash, wordKeys } from "./memo.js";
 import { RelayerError, type PositionActionRelay } from "./relay.js";
 import { loadNodeProver } from "./testProver.js";
@@ -291,24 +292,57 @@ describe("a payment's sender record", () => {
     expect(wallet.inFlight()).toEqual([]);
   });
 
-  it("drops a payment refused on admission and keeps one with an unknown outcome", async () => {
-    for (const [error, kept] of [
-      [new RelayerError(422, "invalid_intent"), 0],
-      [new Error("connection lost"), 1],
-    ] as const) {
-      const { wallet, relay, saved } = account();
-      const submit = relay(() => {
+  it.each([
+    new RelayerError(422, "invalid_intent"),
+    new RelayerError(422, "simulation_failed"),
+    new RelayerError(422, "simulation_failed", "UnknownRoot"),
+    new Error("connection lost"),
+  ])(
+    "survives a relayer that fails with %s, then settles it",
+    async (error) => {
+      const { wallet, relay, land, saved } = account();
+      let settle = () => {};
+      const submit = relay((proof, memo) => {
+        settle = () => land(proof, memo);
         throw error;
       });
       await expect(
         wallet.transfer(undefined, USDC.id, 40n, to, submit),
       ).rejects.toThrow(error);
-      expect(saved().sent).toHaveLength(kept);
-      expect(wallet.inFlight()).toHaveLength(kept);
-    }
+      expect(saved().sent).toHaveLength(1);
+      // Its notes stay held, so paying again can't pay twice.
+      await expect(
+        wallet.transfer(undefined, USDC.id, 40n, to, relay(land)),
+      ).rejects.toThrow();
+
+      settle();
+      await wallet.sync();
+      expect(saved().sent).toMatchObject([{ kind: "pending", tx: TX }]);
+      expect(await wallet.payments()).toMatchObject([
+        { direction: "outgoing" },
+      ]);
+    },
+  );
+
+  it("outlives its deadline by a day, in case the RPC missed the log", async () => {
+    const { wallet, relay, land, chain, saved } = account();
+    let settle = () => {};
+    const submit = relay((proof, memo) => {
+      settle = () => land(proof, memo);
+      chain.time = 6_000;
+    });
+    await expect(
+      wallet.transfer(undefined, USDC.id, 40n, to, submit),
+    ).rejects.toThrow("expired");
+    expect(saved().sent).toHaveLength(1);
+
+    settle();
+    await wallet.sync();
+    expect(wallet.inFlight()[0].state).toBe("mined");
+    expect(saved().sent).toMatchObject([{ kind: "pending", tx: TX }]);
   });
 
-  it("is dropped when the action expires without landing", async () => {
+  it("is dropped a day after the action expired without landing", async () => {
     const { wallet, relay, chain, saved } = account();
     const submit = relay(() => {
       chain.time = 6_000;
@@ -316,7 +350,11 @@ describe("a payment's sender record", () => {
     await expect(
       wallet.transfer(undefined, USDC.id, 40n, to, submit),
     ).rejects.toThrow("expired");
-    expect(wallet.state.sent).toEqual([]);
+    chain.time = 5_000 + Number(SENT_GRACE_SECONDS);
+    await wallet.sync();
+    expect(saved().sent).toHaveLength(1);
+    chain.time++;
+    await wallet.sync();
     expect(saved().sent).toEqual([]);
   });
 
@@ -337,16 +375,19 @@ describe("a payment's sender record", () => {
     ).rejects.toThrow("lost contact");
     expect(again.state.sent).toHaveLength(1);
   });
+});
 
-  it("is dropped with a proof the relayer refused before signing", async () => {
-    const { wallet, relay } = account();
-    const submit = relay(() => {
-      throw new RelayerError(422, "simulation_failed", "UnknownRoot");
-    });
-    await expect(
-      wallet.transfer(undefined, USDC.id, 40n, to, submit),
-    ).rejects.toThrow();
-    expect(wallet.inFlight()).toEqual([]);
-    expect(wallet.state.sent).toEqual([]);
-  });
+it("a link whose key was altered doesn't shut out the genuine one", async () => {
+  const { wallet, relay, land } = account();
+  const { file } = await wallet.transfer(
+    undefined,
+    USDC.id,
+    40n,
+    "link",
+    relay(land),
+  );
+  const { wallet: holder } = account();
+  await holder.importPayment({ ...file, linkSk: [8, 7, 6, 5, 4, 3, 2, 1] });
+  await holder.importPayment(file);
+  expect(holder.state.notes.map((n) => n.sk)).toEqual([file.linkSk]);
 });

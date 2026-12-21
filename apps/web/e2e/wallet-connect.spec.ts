@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "./fixtures/test";
 import mock from "../test-support/fork-deployment.ts";
+import { SEAL_POOL } from "@seal-pool/sdk/stark";
 import { servePool } from "./fixtures/seal-pool";
 
 const ADDRESS = "0x04e700000000000000000000000000000000c8c6";
@@ -17,7 +18,13 @@ async function wallets(page: Page, names: [string, string][], delay = 600) {
         ...(name === "Brave Wallet" ? { isBraveWallet: true } : {}),
         on() {},
         removeListener() {},
-        async request({ method }: { method: string }) {
+        async request({
+          method,
+          params,
+        }: {
+          method: string;
+          params?: unknown[];
+        }) {
           const granted = (window as any).__granted ?? {};
           if (method === "eth_accounts") return granted[name] ? [address] : [];
           if (method === "eth_requestAccounts") {
@@ -28,6 +35,8 @@ async function wallets(page: Page, names: [string, string][], delay = 600) {
           }
           if (method === "eth_chainId") return "0xaa36a7";
           if (method === "net_version") return "11155111";
+          if ((window as any).claimRpc)
+            return (window as any).claimRpc(method, params);
           throw new Error(`Unsupported ${method}`);
         },
       });
@@ -68,6 +77,56 @@ async function wallets(page: Page, names: [string, string][], delay = 600) {
     { names, delay, address: ADDRESS },
   );
 }
+
+test("a connected wallet can request its deferred ETH and retry after declining", async ({
+  page,
+}) => {
+  const pool = mock.sealPool.pool.toLowerCase();
+  const pending = SEAL_POOL.encodeFunctionData("pending", [ADDRESS]);
+  const sent: { from: string; to: string; data: string }[] = [];
+  await page.exposeFunction(
+    "claimRpc",
+    (
+      method: string,
+      [call]: { from: string; to: string; data: string }[] = [],
+    ) => {
+      if (
+        method === "eth_call" &&
+        call.to?.toLowerCase() === pool &&
+        call.data === pending
+      )
+        return SEAL_POOL.encodeFunctionResult("pending", [
+          125_000_000_000_000_000n,
+        ]);
+      if (method === "eth_blockNumber") return "0x1";
+      if (method === "eth_estimateGas") return "0x10000";
+      if (method === "eth_sendTransaction") {
+        sent.push(call);
+        throw new Error("User rejected the request");
+      }
+      throw new Error(`Unexpected wallet call ${method}`);
+    },
+  );
+  await wallets(page, [["MetaMask", "io.metamask"]], 0);
+  await servePool(page, mock);
+  await page.goto("/?page=notes");
+  const notice = page.getByRole("status", { name: "ETH to claim" });
+  await expect(notice).toHaveCount(0);
+  await page
+    .getByRole("banner")
+    .getByRole("button", { name: "Connect wallet" })
+    .click();
+  await expect(notice).toContainText("0.125 ETH");
+  const claim = notice.getByRole("button", { name: "Claim ETH" });
+  await claim.click();
+  await expect.poll(() => sent.length).toBe(1);
+  expect(sent[0]).toMatchObject({
+    from: ADDRESS,
+    to: pool,
+    data: SEAL_POOL.encodeFunctionData("claim"),
+  });
+  await expect(claim).toBeEnabled();
+});
 
 test("several browser wallets (Brave): Connect asks which one, then connects it", async ({
   page,

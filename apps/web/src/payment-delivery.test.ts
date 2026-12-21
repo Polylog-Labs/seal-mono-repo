@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   memoryMemoStore,
+  RelayerError,
   type MemoStore,
   type PositionActionRelay,
 } from "@seal-pool/sdk/stark";
@@ -144,6 +145,20 @@ describe("a relayed submission on the action's steps", () => {
     );
     await expect(submit(followed)).rejects.toBe(refusal);
     expect(readActionProgress()?.failed?.text).toBe("The quote has expired");
+  });
+
+  it("says a refused proof could still settle, and leaves a stale root to the wallet", async () => {
+    const refused = (reason?: string) =>
+      submit(
+        followedRelay(
+          relay(() =>
+            Promise.reject(new RelayerError(422, "simulation_failed", reason)),
+          ),
+          ID,
+        ),
+      );
+    await expect(refused()).rejects.toThrow("could still settle it");
+    await expect(refused("UnknownRoot")).rejects.toBeInstanceOf(RelayerError);
   });
 
   it("counts a gateway's 502, 503 and 504 as no answer", () => {

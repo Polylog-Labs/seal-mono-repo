@@ -71,10 +71,14 @@ export type PoolEvent =
       recipient: string;
       relayer: string;
       fee: string;
-    });
+    })
+  /** ETH its recipient refused: the pool holds it until `payee` claims it. */
+  | (At & { event: "PayoutDeferred"; payee: string; amount: string });
 
 /** What a store keeps: the decoded logs through block `through`, whose hash is `hash`. */
 export interface PoolHistorySnapshot {
+  /** Omitted by older writers that dropped PayoutDeferred events. */
+  includesDeferred?: true;
   chainId: number;
   pool: string;
   from: number;
@@ -184,6 +188,13 @@ export function decodePoolLog(log: Log): PoolEvent | undefined {
         recipient: lower(a.recipient),
         relayer: lower(a.relayer),
         fee: a.fee.toString(),
+      };
+    case "PayoutDeferred":
+      return {
+        ...at,
+        event: "PayoutDeferred",
+        payee: lower(a.payee),
+        amount: a.amount.toString(),
       };
     default:
       return undefined;
@@ -361,7 +372,9 @@ export class PoolHistory {
       kept &&
       (kept.chainId !== chainId ||
         lower(kept.pool) !== lower(pool) ||
-        kept.from !== deploymentBlock)
+        kept.from !== deploymentBlock ||
+        (!kept.includesDeferred &&
+          kept.logs.some((log) => log.event === "Payout")))
     )
       kept = undefined;
     if (kept) {
@@ -396,6 +409,7 @@ export class PoolHistory {
       const block = await provider.getBlock(keepThrough);
       if (block?.hash)
         await this.store.replace({
+          includesDeferred: true,
           chainId,
           pool: lower(pool),
           from: deploymentBlock,
