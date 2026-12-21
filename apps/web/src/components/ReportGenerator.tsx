@@ -6,6 +6,7 @@ import {
   makeStatement,
   reportSummary,
   statementFileName,
+  statementFailure,
   type MadeStatement,
 } from "../statements";
 import { statementScreening } from "../deposit-screening";
@@ -25,13 +26,6 @@ const CHOICES: readonly (readonly [Choice, string, string])[] = [
 
 const toSeconds = (date: string, end = false) =>
   Math.floor(Date.parse(`${date}T${end ? "23:59:59" : "00:00:00"}Z`) / 1000);
-
-/** What went wrong, in plain words: our own messages as they are, anything else in general. */
-function plain(failure: unknown) {
-  if (failure instanceof Error && /private pool|SEAL address|key proof/.test(failure.message))
-    return failure.message;
-  return en("Couldn’t read the chain to make your report. Check your connection, then try again.");
-}
 
 /**
  * The report is generated locally. On mobile and in the installed apps the
@@ -94,19 +88,23 @@ export function ReportGenerator({ config, session }: { config: Config; session: 
     } else scope = { kind: "all" as const };
     setMade(undefined);
     setStep({ step: "chain" });
+    let stage: StatementBuildStep | undefined;
     try {
       const statement = await makeStatement(
         config,
         session,
         { scope, audience, reference },
-        (s, done, total) => setStep({ step: s, done, total }),
+        (step, done, total) => {
+          stage = step;
+          setStep({ step, done, total });
+        },
       );
       // A slow proof can finish after navigation, an account switch or a lock.
       if (!form.current) return;
       setMade(statement);
       if (!previewFirst) await savePdf(statement);
     } catch (failure) {
-      setError(plain(failure));
+      setError(statementFailure(failure, stage));
     } finally {
       setStep(undefined);
     }
