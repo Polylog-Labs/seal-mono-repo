@@ -1,7 +1,9 @@
-import { type IntentTerms } from "@seal-pool/sdk/stark";
+import {
+  emptyPositionWalletState,
+  type IntentTerms,
+} from "@seal-pool/sdk/stark";
 import { toBeHex } from "ethers";
 import { orderRecord } from "./order-record";
-import { fixtureNotes } from "./native-notes";
 import { loadHelpers } from "../../src/stark-prover";
 import { vaultWords, saveVault } from "../../src/storage";
 import type { Activity, Config } from "../../src/types";
@@ -85,20 +87,26 @@ export async function swapActivityAccountFixture(
       swapTo: open.buys as Activity["token"],
     }),
   );
-  const state = await fixtureNotes(config, session, [
-    { position: filled.buyPosition, shares: bought },
-  ]);
+  // This fixture has no action proof. Use a recoverable deposit for the fill
+  // so sync finds the credit without also recording a direct payment.
+  const chainId = BigInt(config.chainId);
+  const state = emptyPositionWalletState(chainId, config.pool);
   const helpers = await loadHelpers();
-  const received = state.notes[0];
-  const pre = helpers.precommitment(
-    helpers.accountPk(vaultWords(session.vault)),
-    received.blind!,
+  const { pre, depositHint } = helpers.depositNote(
+    vaultWords(session.vault),
+    chainId,
+    config.pool,
   );
+  if (!pre || !depositHint) throw new Error("Missing swap credit details");
   const filledTerms = { ...terms(filled, 1), receivePrecommitment: pre };
   const sold = orderRecord(config, filled.id, filledTerms);
   sold.nullifiers = [toBeHex(1, 32)];
   state.intents = [sold, record(open, 2)];
+  session.vault.sealWallet = state;
   await saveVault(session);
   account.close();
-  return received.cm;
+  return {
+    commitment: helpers.noteCommitment(filled.buyPosition, bought, pre),
+    depositHint,
+  };
 }

@@ -25,12 +25,14 @@ test("landing scrolls through the account, trading, privacy and recovery guides 
     "href",
     "https://app.sealpool.app/",
   );
-  await expect(
-    page.getByRole("link", { name: /Try the sandbox/ }).first(),
-  ).toHaveAttribute(
-    "href",
-    "https://app.sealpool.app/sandbox?network=ethereum",
-  );
+  for (const section of ["#how-it-works", ".closing-section"]) {
+    await expect(
+      page.locator(section).getByRole("link", { name: /Try the sandbox/ }),
+    ).toHaveAttribute(
+      "href",
+      "https://app.sealpool.app/sandbox?network=ethereum",
+    );
+  }
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 844 });
     for (const section of sections) {
@@ -48,8 +50,9 @@ test("landing scrolls through the account, trading, privacy and recovery guides 
     "deposits are public.",
   );
   await expect(page.locator("#recovery")).toContainText(/encrypted/i);
-  await expect(page.locator(".closing-section")).toContainText(
-    "mainnet is not live yet.",
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute(
+    "content",
+    /Testnet only; mainnet is not live\./,
   );
   // Some sections span several screens. Reveal each lazy image as a visitor scrolls.
   for (const image of await page.locator('img[loading="lazy"]').all()) {
