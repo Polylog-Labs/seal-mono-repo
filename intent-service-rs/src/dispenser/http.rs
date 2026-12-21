@@ -1,6 +1,6 @@
 use super::{
     Dispenser,
-    payment::Payment,
+    payment::{Asset, Payment},
     store::{Previous, Ticket},
     work,
 };
@@ -85,14 +85,18 @@ async fn spent(api: &Api, nullifier: B256) -> anyhow::Result<bool> {
 struct Caller {
     #[serde(default)]
     app: bool,
+    asset: Option<Asset>,
 }
 
 async fn status(
     State(api): State<Arc<Api>>,
     Extension(service): Extension<Arc<Dispenser>>,
-    Query(Caller { app }): Query<Caller>,
+    Query(Caller { app, asset }): Query<Caller>,
 ) -> Reply {
-    let remaining = service.store.count(now() + CLAIM_WINDOW, app).await?;
+    let remaining = service
+        .store
+        .count(now() + CLAIM_WINDOW, app, asset)
+        .await?;
     Ok(Json(
         json!({ "chainId": api.config.chain_id, "pool": api.config.pool, "remaining": remaining }),
     ))
@@ -150,6 +154,7 @@ struct Request {
     token: String,
     #[serde(default)]
     app: bool,
+    asset: Option<Asset>,
 }
 
 #[derive(Deserialize)]
@@ -160,6 +165,7 @@ struct Answer {
     nonces: Vec<u32>,
     #[serde(default)]
     app: bool,
+    asset: Option<Asset>,
 }
 
 fn issued(ticket: Ticket) -> Json<Value> {
@@ -189,12 +195,17 @@ async fn challenge(
     Extension(service): Extension<Arc<Dispenser>>,
     bytes: Bytes,
 ) -> Reply {
-    let Request { token, app } = body(&bytes)?;
+    let Request { token, app, asset } = body(&bytes)?;
     let id = work::receipt(&token).ok_or(INVALID)?;
     if let Some(ticket) = recover(&api, &service, &id).await? {
         return Ok(ticket);
     }
-    if service.store.count(now() + CLAIM_WINDOW, app).await? == 0 {
+    if service
+        .store
+        .count(now() + CLAIM_WINDOW, app, asset)
+        .await?
+        == 0
+    {
         return Err(EMPTY);
     }
     let until = now() * 1000 + work::LIFETIME_MS;
@@ -214,6 +225,7 @@ async fn redeem(
         until,
         nonces,
         app,
+        asset,
     } = body(&bytes)?;
     let id = work::receipt(&token).ok_or(INVALID)?;
     if !work::valid(&service.puzzle_key, &id, until, &nonces, now() * 1000) {
@@ -227,7 +239,7 @@ async fn redeem(
         if let Some(ticket) = recover(&api, &service, &id).await? {
             return Ok(ticket);
         }
-        let Some(ticket) = service.store.next(now() + CLAIM_WINDOW, app).await? else {
+        let Some(ticket) = service.store.next(now() + CLAIM_WINDOW, app, asset).await? else {
             return recover(&api, &service, &id).await?.ok_or(EMPTY);
         };
         if spent(&api, ticket.nullifier).await? {

@@ -1,6 +1,10 @@
 //! The encrypted inventory belongs to one pool. Keep spent/expired commitments
 //! through the refund window so editing the fragment expiry cannot relist one.
-use super::{payment::Funded, work::Receipt};
+use super::{
+    payment::{Asset, Funded, Payment},
+    work::Receipt,
+};
+use crate::config::Config;
 use alloy::primitives::{Address, B256};
 use anyhow::{Result, anyhow, ensure};
 use chacha20poly1305::{
@@ -8,14 +12,18 @@ use chacha20poly1305::{
     aead::{Aead, Payload},
 };
 use deadpool_postgres::Pool;
+use hkdf::Hkdf;
 use rand::{RngCore, rngs::OsRng};
 use sha2::{Digest, Sha256};
-use tokio_postgres::{Row, error::SqlState};
+use tokio_postgres::{Client, Row, error::SqlState};
+use zeroize::Zeroizing;
 
 pub(super) struct Store {
     db: Pool,
     pool: Address,
     cipher: ChaCha20Poly1305,
+    usdc: [u8; 32],
+    usdt: [u8; 32],
 }
 
 pub(super) enum Previous {
@@ -43,14 +51,26 @@ fn context(pool: Address, cm: B256, nf: B256, expires: u64) -> Vec<u8> {
 }
 
 impl Store {
-    pub async fn open(db: Pool, pool: Address, key: &[u8; 32]) -> Result<Self> {
+    pub async fn open(db: Pool, config: &Config, hkdf: &Hkdf<Sha256>) -> Result<Self> {
+        let pool = config.pool;
+        let mut key = Zeroizing::new([0; 32]);
+        hkdf.expand(b"seal.sepolia.dispenser.storage.v1", &mut key[..])
+            .expect("fixed size");
+        // Only equality within this pool is needed for filtering. Keep the symbol
+        // out of the table and leave the existing encrypted links unchanged.
+        let mut usdc = [0; 32];
+        let mut usdt = [0; 32];
+        hkdf.expand(b"seal.sepolia.dispenser.asset.v1.USDC", &mut usdc)
+            .expect("fixed size");
+        hkdf.expand(b"seal.sepolia.dispenser.asset.v1.USDT", &mut usdt)
+            .expect("fixed size");
         let client = db.get().await?;
         client
             .batch_execute(include_str!("../../migrations/041_dispenser.sql"))
             .await?;
         // Different executor lanes can use different relayer keys. Don't mix
         // unreadable tickets, even if both lanes start on an empty inventory.
-        let key_id = Sha256::digest(key);
+        let key_id = Sha256::digest(&key[..]);
         client
             .execute(
                 "INSERT INTO seal_dispenser.inventories(pool, key_id) VALUES ($1, $2)
@@ -68,11 +88,58 @@ impl Store {
                 .is_some(),
             "Dispenser inventory belongs to a different relayer key"
         );
-        Ok(Self {
+        let store = Self {
             db,
             pool,
-            cipher: ChaCha20Poly1305::new(key.into()),
-        })
+            cipher: ChaCha20Poly1305::new((&*key).into()),
+            usdc,
+            usdt,
+        };
+        store.tag_existing(&client, config).await?;
+        Ok(store)
+    }
+
+    // Upgrade unassigned links from the previous format, including links
+    // reserved for the app. A recovery by receipt never needs a tag.
+    async fn tag_existing(&self, client: &Client, config: &Config) -> Result<()> {
+        loop {
+            let rows = client
+                .query(
+                    "SELECT commitment, nullifier, expires, sealed FROM seal_dispenser.payments
+                 WHERE pool = $1 AND asset_tag IS NULL AND receipt IS NULL AND sealed IS NOT NULL
+                   AND expires > EXTRACT(EPOCH FROM NOW()) LIMIT 128",
+                    &[&self.pool.as_slice()],
+                )
+                .await?;
+            if rows.is_empty() {
+                break;
+            }
+            for row in rows {
+                let ticket = self.decode(row)?;
+                let payment = Payment::decode(config, &ticket.code)
+                    .filter(|p| p.commitment == ticket.commitment)
+                    .ok_or_else(|| anyhow!("Cannot identify the asset of a stored test payment"))?;
+                client
+                    .execute(
+                        "UPDATE seal_dispenser.payments SET asset_tag = $3
+                     WHERE pool = $1 AND commitment = $2 AND asset_tag IS NULL",
+                        &[
+                            &self.pool.as_slice(),
+                            &ticket.commitment.as_slice(),
+                            &self.tag(payment.asset),
+                        ],
+                    )
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    fn tag(&self, asset: Asset) -> &[u8] {
+        match asset {
+            Asset::Usdc => &self.usdc,
+            Asset::Usdt => &self.usdt,
+        }
     }
 
     pub async fn cleanup(&self, now: u64) -> Result<()> {
@@ -114,10 +181,10 @@ impl Store {
             .map_err(|_| anyhow!("Could not store payment"))?;
         let sealed = [nonce.as_slice(), &cipher].concat();
         Ok(self.db.get().await?.execute(
-            "INSERT INTO seal_dispenser.payments (pool, commitment, nullifier, expires, refund_after, sealed, app_only)
-             VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (pool, commitment) DO NOTHING",
+            "INSERT INTO seal_dispenser.payments (pool, commitment, nullifier, expires, refund_after, sealed, app_only, asset_tag)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (pool, commitment) DO NOTHING",
             &[&self.pool.as_slice(), &payment.commitment.as_slice(), &payment.nullifier.as_slice(),
-              &(payment.expires as i64), &(payment.refund_after as i64), &sealed, &app_only],
+              &(payment.expires as i64), &(payment.refund_after as i64), &sealed, &app_only, &self.tag(payment.asset)],
         ).await? == 1)
     }
 
@@ -144,7 +211,7 @@ impl Store {
 
     /// What this caller can receive: the app draws on every link, the public page only on
     /// those not kept for the app.
-    pub async fn count(&self, cutoff: u64, app: bool) -> Result<i64> {
+    pub async fn count(&self, cutoff: u64, app: bool, asset: Option<Asset>) -> Result<i64> {
         Ok(self
             .db
             .get()
@@ -152,8 +219,13 @@ impl Store {
             .query_one(
                 "SELECT count(*) FROM seal_dispenser.payments
              WHERE pool = $1 AND receipt IS NULL AND sealed IS NOT NULL AND expires > $2
-               AND ($3 OR NOT app_only)",
-                &[&self.pool.as_slice(), &(cutoff as i64), &app],
+               AND ($3 OR NOT app_only) AND ($4::bytea IS NULL OR asset_tag = $4)",
+                &[
+                    &self.pool.as_slice(),
+                    &(cutoff as i64),
+                    &app,
+                    &asset.map(|a| self.tag(a)),
+                ],
             )
             .await?
             .get(0))
@@ -179,16 +251,26 @@ impl Store {
     }
 
     /// The app's own links go first, so the public ones last longer for everyone else.
-    pub async fn next(&self, cutoff: u64, app: bool) -> Result<Option<Ticket>> {
+    pub async fn next(
+        &self,
+        cutoff: u64,
+        app: bool,
+        asset: Option<Asset>,
+    ) -> Result<Option<Ticket>> {
         self.db
             .get()
             .await?
             .query_opt(
                 "SELECT commitment, nullifier, expires, sealed FROM seal_dispenser.payments
              WHERE pool = $1 AND receipt IS NULL AND sealed IS NOT NULL AND expires > $2
-               AND ($3 OR NOT app_only)
+               AND ($3 OR NOT app_only) AND ($4::bytea IS NULL OR asset_tag = $4)
              ORDER BY app_only DESC, expires, commitment LIMIT 1",
-                &[&self.pool.as_slice(), &(cutoff as i64), &app],
+                &[
+                    &self.pool.as_slice(),
+                    &(cutoff as i64),
+                    &app,
+                    &asset.map(|a| self.tag(a)),
+                ],
             )
             .await?
             .map(|row| self.decode(row))

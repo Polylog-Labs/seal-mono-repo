@@ -14,24 +14,43 @@ use seal_core::{
     pending::{PendingNote, REFUND_DELAY, RHO_LEN},
     statement::scope,
 };
+use serde::Deserialize;
 use std::collections::HashMap;
 use zeroize::Zeroizing;
 
-pub(super) fn eligible(position: &PoolPosition) -> bool {
-    matches!(position.symbol.as_str(), "USDC" | "USDT")
-        && matches!(position.mode.as_str(), "idle" | "aave")
-        && position.decimals == 6
-        && !position.token.is_zero()
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub(super) enum Asset {
+    Usdc,
+    Usdt,
+}
+
+impl Asset {
+    pub fn of(position: &PoolPosition) -> Option<Self> {
+        if !matches!(position.mode.as_str(), "idle" | "aave")
+            || position.decimals != 6
+            || position.token.is_zero()
+        {
+            return None;
+        }
+        match position.symbol.as_str() {
+            "USDC" => Some(Self::Usdc),
+            "USDT" => Some(Self::Usdt),
+            _ => None,
+        }
+    }
 }
 
 pub(super) struct Payment {
     pub commitment: B256,
+    pub asset: Asset,
     note: PendingNote,
     expires: u64,
 }
 
 pub(super) struct Funded {
     pub commitment: B256,
+    pub asset: Asset,
     pub nullifier: B256,
     pub expires: u64,
     pub refund_after: u64,
@@ -54,10 +73,8 @@ impl Payment {
             return None;
         }
         let id = B256::new(take(&mut bytes)?);
-        let position = config
-            .positions
-            .iter()
-            .find(|p| p.id == id && eligible(p))?;
+        let position = config.positions.iter().find(|p| p.id == id)?;
+        let asset = Asset::of(position)?;
         let shares = u128::from_be_bytes(take(&mut bytes)?);
         // The wallet permits up to 1,000 test units. Aave has six extra share decimals.
         let unit = if position.mode == "aave" {
@@ -97,6 +114,7 @@ impl Payment {
         };
         (digest_word(&note.commitment()) == commitment.0).then_some(Self {
             commitment,
+            asset,
             note,
             expires,
         })
@@ -122,6 +140,7 @@ impl Transfers {
         let refund_after = posted.checked_add(REFUND_DELAY)?;
         Some(Funded {
             commitment: payment.commitment,
+            asset: payment.asset,
             nullifier: B256::new(digest_word(&payment.note.nullifier(&scope, index))),
             expires: payment.expires.min(refund_after),
             refund_after,

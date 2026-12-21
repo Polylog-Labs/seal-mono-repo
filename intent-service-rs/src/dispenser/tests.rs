@@ -2,7 +2,7 @@ mod browser;
 
 use super::{
     Dispenser,
-    payment::{Funded, Payment},
+    payment::{Asset, Funded, Payment},
     store::Previous,
     supported, work,
 };
@@ -181,6 +181,49 @@ async fn verified_payments_and_receipt_recovery() {
         request(&app, "status", Value::Null, 200).await["remaining"],
         1
     );
+    // A donation from an older deployment has no selection tag. Restarting
+    // should make it selectable without reissuing or changing its receipt.
+    api.db
+        .get()
+        .await
+        .unwrap()
+        .execute("UPDATE seal_dispenser.payments SET asset_tag = NULL", &[])
+        .await
+        .unwrap();
+    let upgraded = Dispenser::open(&api).await.unwrap();
+    assert_eq!(
+        upgraded
+            .store
+            .count(now(), true, Some(Asset::Usdc))
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        request(&app, "status?app=true&asset=USDT", Value::Null, 200).await["remaining"],
+        0
+    );
+    request(
+        &app,
+        "challenge",
+        json!({"token": token, "app": true, "asset": "USDT"}),
+        409,
+    )
+    .await;
+    request(
+        &app,
+        "challenge",
+        json!({"token": token, "app": true, "asset": "ETH"}),
+        400,
+    )
+    .await;
+    request(
+        &app,
+        "challenge",
+        json!({"token": token, "app": true, "asset": "USDC"}),
+        200,
+    )
+    .await;
     let challenge = request(&app, "challenge", receipt.clone(), 200).await;
     assert_eq!(challenge["bits"], work::BITS);
     let invalid = json!({"token": token, "until": challenge["until"], "nonces": vec![0;32]});
@@ -188,7 +231,12 @@ async fn verified_payments_and_receipt_recovery() {
     let reply = request(&app, "donate", json!({"invalid":code}), 400).await;
     assert!(!reply.to_string().contains(&code));
 
-    let t = service.store.next(now(), false).await.unwrap().unwrap();
+    let t = service
+        .store
+        .next(now(), false, None)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(t.nullifier, nf);
     let id = work::receipt(&token).unwrap();
     assert!(
@@ -200,6 +248,15 @@ async fn verified_payments_and_receipt_recovery() {
     );
     let restored = request(&app, "challenge", receipt.clone(), 200).await;
     assert_eq!(restored["code"], code);
+    // Changing a preference cannot consume a second link for the same receipt.
+    let recovered = request(
+        &app,
+        "challenge",
+        json!({"token": token, "app": true, "asset": "USDT"}),
+        200,
+    )
+    .await;
+    assert_eq!(recovered["code"], code);
     chain.spent.lock().unwrap().insert(nf);
     request(&app, "challenge", receipt, 410).await;
     assert_eq!(
@@ -218,12 +275,17 @@ async fn atomic_assignment_retry_and_restart() {
     let service = Dispenser::open(&api).await.unwrap();
     let s = &service.store;
     assert!(
-        super::store::Store::open(api.db.clone(), api.config.pool, &[18; 32])
-            .await
-            .is_err()
+        super::store::Store::open(
+            api.db.clone(),
+            &api.config,
+            &hkdf::Hkdf::new(None, &[18; 32])
+        )
+        .await
+        .is_err()
     );
     let time = now();
     let mut p = Funded {
+        asset: Asset::Usdc,
         commitment: B256::with_last_byte(1),
         nullifier: B256::ZERO,
         expires: time + 1000,
@@ -256,8 +318,8 @@ async fn atomic_assignment_retry_and_restart() {
     p.commitment = B256::with_last_byte(2);
     assert!(s.donate(&p, "second", false).await.unwrap());
     assert!(!s.assign(p.commitment, &winner, time).await.unwrap());
-    assert_eq!(s.count(time, false).await.unwrap(), 1);
-    assert_eq!(s.count(p.expires, false).await.unwrap(), 0);
+    assert_eq!(s.count(time, false, None).await.unwrap(), 1);
+    assert_eq!(s.count(p.expires, false, None).await.unwrap(), 0);
     s.cleanup(p.expires).await.unwrap();
     assert!(matches!(
         s.recover(&winner, time).await.unwrap(),
@@ -298,18 +360,40 @@ async fn the_public_page_never_sees_a_link_kept_for_the_app() {
     // The app takes its own links first, even when a public one expires sooner.
     let time = now();
     let s = &service.store;
-    assert!(s.next(time, false).await.unwrap().is_none());
+    assert!(s.next(time, false, None).await.unwrap().is_none());
     let public = Funded {
+        asset: Asset::Usdt,
         commitment: B256::with_last_byte(9),
         nullifier: B256::ZERO,
         expires: time + 1000,
         refund_after: time + 2000,
     };
     assert!(s.donate(&public, "public", false).await.unwrap());
-    let own = s.next(time, true).await.unwrap().unwrap();
+    assert_eq!(s.count(time, false, Some(Asset::Usdc)).await.unwrap(), 0);
+    assert_eq!(s.count(time, true, Some(Asset::Usdc)).await.unwrap(), 1);
+    assert_eq!(s.count(time, true, Some(Asset::Usdt)).await.unwrap(), 1);
+    let chosen = s
+        .next(time, true, Some(Asset::Usdt))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(chosen.code, "public");
+    assert!(
+        s.next(time, false, Some(Asset::Usdc))
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let own = s.next(time, true, None).await.unwrap().unwrap();
     assert_eq!(own.code, code);
-    assert_eq!(s.next(time, false).await.unwrap().unwrap().code, "public");
+    assert_eq!(
+        s.next(time, false, None).await.unwrap().unwrap().code,
+        "public"
+    );
     assert!(s.assign(own.commitment, &[7; 32], time).await.unwrap());
-    assert_eq!(s.next(time, true).await.unwrap().unwrap().code, "public");
+    assert_eq!(
+        s.next(time, true, None).await.unwrap().unwrap().code,
+        "public"
+    );
     server.abort();
 }

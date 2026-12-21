@@ -32,6 +32,11 @@ Test tokens have no real value.
 The iPhone app offers **Get test tokens** on an empty Overview and in Settings.
 It uses the same puzzle and relayer, and takes links kept for the app before
 public ones. The public page never counts or gives out a kept link.
+In Sepolia Settings choose **USDC** or **USDT** to request a payment in that
+asset. **Either** and the compact Overview offer take the first eligible link.
+Both idle and Aave payments qualify. If a link was already assigned, the app
+recovers it first and shows its actual asset before you claim it.
+
 To keep a link for the app, tick **Keep this link for the iPhone app** under
 **Donate**. To give many at once, put one link per line in a private file, or
 use a campaign's `inventory.sqlite`:

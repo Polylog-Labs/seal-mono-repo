@@ -7,6 +7,7 @@ import {
   inventory,
   receiptKey,
   redeem,
+  type ClaimAsset,
   type Payment,
 } from "./api";
 
@@ -53,7 +54,7 @@ function solve(
   return solution.finally(() => worker.terminate());
 }
 
-export function usePayment() {
+export function usePayment(asset?: ClaimAsset) {
   const [state, set] = useState<State>({ kind: "checking" });
   const attempt = useRef<AbortController | null>(null);
 
@@ -69,7 +70,7 @@ export function usePayment() {
     try {
       if (start || receipts().getItem(receiptKey)) {
         const token = receipt();
-        const result = await challenge(token, signal);
+        const result = await challenge(token, signal, asset);
         if (signal.aborted) return;
         if ("code" in result) {
           show({ kind: "ready", payment: result });
@@ -82,12 +83,18 @@ export function usePayment() {
           const nonces = await solve(result, signal, progress);
           signal.throwIfAborted();
           show({ kind: "issuing" });
-          const payment = await redeem(token, result.until, nonces, signal);
+          const payment = await redeem(
+            token,
+            result.until,
+            nonces,
+            signal,
+            asset,
+          );
           show({ kind: "ready", payment });
           return signal.aborted ? undefined : payment;
         }
       }
-      const count = await inventory(signal);
+      const count = await inventory(signal, asset);
       show(count === 0 ? { kind: "empty" } : { kind: "available", count });
     } catch (error) {
       if (signal.aborted) return;
@@ -104,7 +111,7 @@ export function usePayment() {
   useEffect(() => {
     void run();
     return () => attempt.current?.abort();
-  }, []);
+  }, [asset]);
   return {
     state,
     parts,

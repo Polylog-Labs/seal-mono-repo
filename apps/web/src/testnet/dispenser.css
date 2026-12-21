@@ -115,6 +115,15 @@
   background: var(--blue-soft);
 }
 
+.test-payment-assets {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.test-payment-assets button {
+  padding-inline: 2px;
+  overflow-wrap: anywhere;
+}
+
 .test-payment-panel {
   display: grid;
   gap: 16px;
