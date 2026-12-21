@@ -254,6 +254,7 @@ impl<H: Host> Engine<H> {
         }
         let work = match self.store.open_batch().await? {
             Some(batch) => self.advance(batch).await,
+            None if crate::runtime::priority::waiting() => Ok(()),
             None => self.queue().await,
         };
         if let Err(error) = self.publish().await {
@@ -638,6 +639,8 @@ impl<H: Host> Engine<H> {
                             .await;
                     }
                     if batch.calls.is_empty() {
+                        if crate::runtime::priority::waiting() { return Ok(()); }
+                        let _lease = crate::runtime::priority::enter()?;
                         let started = self.host.now();
                         self.aggregating_since.store(started, Ordering::Relaxed);
                         let result = self.aggregate_keeping_up(&batch.slots, &slots).await;

@@ -913,7 +913,7 @@ impl Solver {
 
     async fn tick(&mut self) -> Result<()> {
         let head = self.rpc.head(&self.config).await?;
-        if !self.settled(&head).await? {
+        if !self.settled(&head).await? || super::priority::waiting() {
             return Ok(());
         }
         // Nothing is filled while gas costs more than the solver may pay: said once.
@@ -1524,6 +1524,7 @@ impl Solver {
         cap: u64,
         head: &Head,
     ) -> Result<Option<Sent>> {
+        let _lease = super::priority::enter()?;
         let operator = self.signer.address();
         let Some(estimate) = self.simulate(to, &data, cap, head).await? else {
             return Ok(None);
@@ -1554,6 +1555,7 @@ impl Solver {
             Delay("operator_balance")
         );
         let (max_fee, priority): (u128, u128) = (max_fee.try_into()?, priority.try_into()?);
+        ensure!(!super::priority::waiting(), Delay("production_busy"));
         let tx = TxEip1559 {
             chain_id: self.config.chain_id,
             nonce,

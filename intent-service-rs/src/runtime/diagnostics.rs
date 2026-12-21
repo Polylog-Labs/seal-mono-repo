@@ -14,6 +14,7 @@ const REASONS: &[&str] = &[
     "gas_limit",
     "executor_nonce_gap",
     "signing_paused",
+    "production_busy",
     "not_profitable_or_pricing_unavailable",
     "insufficient_balance",
     "daily_budget",

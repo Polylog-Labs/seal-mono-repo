@@ -473,6 +473,10 @@ async fn sign_call(
     if add(cost, uint(&budget.daily_spent_wei)?)? > uint(&config.daily_budget_wei)? {
         return Ok(deferred("daily_budget"));
     }
+    // A production request may have arrived while this Sepolia intent was in simulation.
+    if super::priority::waiting() {
+        return Ok(deferred("production_busy"));
+    }
     let nonce = latest;
     let signed: Result<Vec<u8>> = async {
         ensure!(nonce < u64::MAX, "Nonce overflow");

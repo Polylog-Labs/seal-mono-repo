@@ -105,6 +105,7 @@ impl DispenserMode {
 pub struct RunOptions {
     subsidize: bool,
     dispenser: DispenserMode,
+    pub(crate) worker: Option<super::networks::Worker>,
 }
 
 impl RunOptions {
@@ -147,6 +148,21 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
     // Quotes price measured gas where this checkout has measurements; never saved with the
     // operator's settings.
     config.load_measured_gas()?;
+    let supervisor = if let Some(worker) = &options.worker {
+        let run = Run::selected(&env::current_dir()?)?;
+        ensure!(run.deployment["chainId"] == worker.chain && config.chain_id == worker.chain,
+            StartupFailure("Worker, deployment and configuration must name the same network."));
+        run.require_rehearsal_rpc(Rpc::new()?.url())?;
+        check_identity(&private_env(env_file)?, &config).context(StartupFailure(
+            "The worker keys do not match this network's configuration."
+        ))?;
+        if matches!(worker.chain, 1 | 8453) && config.treasury.is_none() {
+            config.treasury = Some(crate::domain::treasury::Policy::gas_wallet(&config)?);
+        }
+        config.validate()?;
+        let Some(control) = worker.ready(&config).await? else { return Ok(()); };
+        Some(control)
+    } else { None };
     // Each pricing and limit setting, and whether it is this release's default or the operator's.
     super::diagnostics::settings(&config)?;
     let backup_max_bytes = super::backup::max_bytes()?;
@@ -192,10 +208,10 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
     // rate limit, with signing and submission ahead of background reads.
     let rpc = Rpc::new().context(StartupFailure("Invalid or missing SEAL_RPC_URL."))?;
     super::diagnostics::configure(&config, rpc.url());
-    if config.chain_id == 1 {
+    if matches!(config.chain_id, 1 | 8453) {
         let run = Run::selected(&env::current_dir()?)?;
         run.require_rehearsal_rpc(rpc.url())?;
-        if let Ok(endpoint) = env::var("SEAL_SOLVER_PRIVATE_RPC_URL")
+        if config.chain_id == 1 && let Ok(endpoint) = env::var("SEAL_SOLVER_PRIVATE_RPC_URL")
             && !endpoint.is_empty()
         {
             ensure!(
@@ -435,7 +451,10 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
     // atomic rename, and the next start recovers from it.
     let (stop, stopping) = watch::channel(false);
     tokio::spawn(async move {
-        shutdown().await;
+        tokio::select! {
+            _ = shutdown() => {}
+            _ = super::networks::stopped(supervisor) => {}
+        }
         direct::log(
             "shutdown",
             json!({"stage":"requested","boundSeconds":2 * DRAIN_SECONDS}),
@@ -873,7 +892,7 @@ fn env_text(keys: BTreeMap<String, String>) -> Result<String> {
     Ok(text)
 }
 
-/// A deployed Sepolia run: the files `init` binds a new configuration to, and `run` checks a
+/// A deployed Ethereum, Base or Sepolia run: the files `init` binds a new configuration to, and `run` checks a
 /// saved one against.
 struct Run {
     deployment: Value,
@@ -918,9 +937,9 @@ impl Run {
             catalog,
             "Cannot read the selected deployment catalog and runtime pins.",
         )?;
-        let chain = if mainnet { 1 } else { 11155111 };
         ensure!(
-            deployment["chainId"] == chain,
+            matches!((mainnet, deployment["chainId"].as_u64()),
+                (true, Some(1 | 8453)) | (false, Some(11155111))),
             "Deployment catalog and chain disagree"
         );
         let pins = read(
@@ -937,8 +956,8 @@ impl Run {
     /// A live deployment of the hash-based pool whose contracts each carry a runtime pin.
     fn rehearsal(&self) -> bool {
         self.deployment["local"] == true
-            && self.deployment["chainId"] == 1
-            && self.deployment["fork"]["chainId"] == 1
+            && matches!(self.deployment["chainId"].as_u64(), Some(1 | 8453))
+            && self.deployment["fork"]["chainId"] == self.deployment["chainId"]
     }
 
     async fn check_fork(&self, rpc: &Rpc) -> Result<()> {
@@ -987,10 +1006,10 @@ impl Run {
         ensure!(
             deployment["version"] == 1
                 && pins["version"] == 1
-                && matches!(deployment["chainId"].as_u64(), Some(1 | 11155111))
+                && matches!(deployment["chainId"].as_u64(), Some(1 | 8453 | 11155111))
                 && seal["chainId"] == deployment["chainId"]
                 && (deployment["local"] == false || self.rehearsal()),
-            "Select a verified Ethereum or Sepolia deployment"
+            "Select a verified Ethereum, Base or Sepolia deployment"
         );
         ensure!(
             pins["chainId"] == deployment["chainId"] && pins["pool"] == seal["pool"],
@@ -1012,7 +1031,7 @@ impl Run {
                 && hash[2..].bytes().any(|c| c != b'0'),
             "Invalid deployment runtime pin"
         );
-        if deployment["chainId"] == 1 {
+        if matches!(deployment["chainId"].as_u64(), Some(1 | 8453)) {
             let wallet_pool: Address = serde_json::from_value(deployment["pool"].clone())?;
             ensure!(wallet_pool == self.pool()?, "Wallet pool mismatch");
             let relayer: BTreeMap<Address, String> =
@@ -1148,7 +1167,7 @@ impl Run {
     }
 }
 
-/// The run's hash-based pool: the `sealPool` section of its `testnet-config.json`, as
+/// The run’s hash-based pool in its mainnet or testnet catalog, as
 /// `deploySealPool` writes it.
 fn seal_pool(deployment: &Value) -> Result<&Value> {
     deployment
@@ -1158,9 +1177,18 @@ fn seal_pool(deployment: &Value) -> Result<&Value> {
 }
 
 /// Resolve the candidate feed policy by token address. The fresh executor starts in simulation.
-fn ethereum_feed_defaults(config: &mut Value) -> Result<()> {
-    let policy: Value =
-        serde_json::from_str(include_str!("../../../config/relay-oracles.ethereum.json"))?;
+fn production_feed_defaults(config: &mut Value) -> Result<()> {
+    let policy: Value = serde_json::from_str(match config["chainId"].as_u64() {
+        Some(1) => include_str!("../../../config/relay-oracles.ethereum.json"),
+        Some(8453) => include_str!("../../../config/relay-oracles.base.json"),
+        _ => anyhow::bail!("No production feed policy for this chain"),
+    })?;
+    ensure!(policy["chainId"].as_str() == Some(config["chainId"].to_string().as_str()), "Wrong fee policy network");
+    if config["chainId"] == 8453 {
+        for field in ["gasPriceOracle", "sequencerUptimeFeed"] {
+            config[field] = policy["networkFees"][field].clone();
+        }
+    }
     let feed = |value: &Value| {
         json!({
             "address": value["address"], "decimals": value["decimals"], "maxAgeSeconds": value["maxAgeSeconds"]
@@ -1177,16 +1205,16 @@ fn ethereum_feed_defaults(config: &mut Value) -> Result<()> {
         }
         let listing = prices
             .get(&token.parse::<Address>()?)
-            .context("Missing Ethereum asset feed policy")?;
+            .context("Missing production asset feed policy")?;
         ensure!(
             asset["decimals"] == listing["decimals"],
-            "Ethereum asset decimals differ from feed policy"
+            "Production asset decimals differ from feed policy"
         );
         let price = &listing["usd"];
         asset["usd"] = if let Some(path) = price.as_array() {
             Value::Array(path.iter().map(feed).collect())
         } else {
-            ensure!(price.is_object(), "Missing Ethereum asset price");
+            ensure!(price.is_object(), "Missing production asset price");
             json!([feed(price)])
         };
     }
@@ -1258,6 +1286,9 @@ fn load_selection(root: &Path) -> Result<(Config, Config)> {
 pub(super) fn select_saved(root: &Path, raw: Value) -> Result<(Config, Config)> {
     if raw["chainId"] == 11155111 {
         let run = Run::selected(root)?;
+        ensure!(run.deployment["chainId"] == raw["chainId"], StartupFailure(
+            "Sepolia needs its own deployment directory."
+        ));
         let old: Option<Address> = serde_json::from_value(raw["pool"].clone()).ok();
         if old != Some(run.pool()?) {
             let selected = run.moved(&raw).context(StartupFailure(
@@ -1278,7 +1309,7 @@ fn select_config(root: &Path, mut config: Config) -> Result<Config> {
     config.apply_quote_policy();
     config.apply_sepolia_policy();
     config.validate()?;
-    if config.chain_id == 1
+    if matches!(config.chain_id, 1 | 8453)
         && (env::var_os("SEAL_DEPLOYMENT_RUN").is_some() || LAUNCHER_RUN.get().is_some())
     {
         let run = Run::selected(root)?;
@@ -1804,8 +1835,8 @@ async fn apply_schemas() -> Result<()> {
         .await?;
     Ok(())
 }
-pub fn initialize(root: &Path) -> Result<()> {
-    initialize_at(root, &root.join(".env"), false)
+pub fn initialize(root: &Path, env_file: &Path) -> Result<()> {
+    initialize_at(root, env_file, false)
 }
 
 fn initialize_at(root: &Path, env_file: &Path, resume: bool) -> Result<()> {
@@ -1892,8 +1923,8 @@ fn initialize_at(root: &Path, env_file: &Path, resume: bool) -> Result<()> {
         config[field] = value;
     }
     run.bind(&mut config)?;
-    if deployment["chainId"] == 1 {
-        ethereum_feed_defaults(&mut config)?;
+    if matches!(deployment["chainId"].as_u64(), Some(1 | 8453)) {
+        production_feed_defaults(&mut config)?;
     }
     selected_config(
         serde_json::from_value(config.clone())?,
@@ -1936,7 +1967,7 @@ fn initialize_at(root: &Path, env_file: &Path, resume: bool) -> Result<()> {
                 .unwrap_or_else(|_| deployment["relayerUrl"].as_str().unwrap_or("").into()),
         ),
     ]));
-    if deployment["chainId"] == 1 {
+    if matches!(deployment["chainId"].as_u64(), Some(1 | 8453)) || env::var_os("SEAL_TESTNET_RUN").is_some() || env::var_os("SEAL_DEPLOYMENT_RUN").is_some() {
         keys.insert(
             "SEAL_DEPLOYMENT_RUN".into(),
             Run::directory(root)
@@ -2041,6 +2072,25 @@ pub(super) fn staged(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
     written.map(|()| temporary)
 }
 
+fn check_identity(keys: &BTreeMap<String, String>, config: &Config) -> Result<()> {
+        let key = |name: &str| keys.get(name).context("Required private key missing");
+        for name in ["SEAL_QUOTE_KEY", "SEAL_ADMISSION_KEY", "SEAL_JOURNAL_KEY"] {
+            crypto::fixed::<32>(key(name)?)?;
+        }
+        let executor = key("SEAL_EXECUTOR_PRIVATE_KEY")?.parse::<Secp256k1Signer>()?;
+        ensure!(
+            executor.address() == config.executor,
+            "Executor key mismatch"
+        );
+        ensure!(
+            seed_publics(keys)? == [config.submission_key.clone()],
+            "Encryption key mismatch"
+        );
+        crate::domain::stark::FeeKey::parse(key("SEAL_FEE_SPEND_KEY")?)
+            .context("Invalid fee spending key")?;
+        Ok(())
+}
+
 fn setup_step<T>(result: Result<T>, message: &str) -> Result<T> {
     result.map_err(|error| {
         // Never print a provider/database error chain: it can contain credentials.
@@ -2138,24 +2188,7 @@ pub async fn setup(root: &Path, env_file: &Path, execute: bool) -> Result<()> {
         "check SEAL_RELAYER_CONFIG and its deployment settings",
     )?;
     let keys = private_env(&env_file)?;
-    let identity_check = (|| -> Result<()> {
-        let key = |name: &str| keys.get(name).context("Required private key missing");
-        for name in ["SEAL_QUOTE_KEY", "SEAL_ADMISSION_KEY", "SEAL_JOURNAL_KEY"] {
-            crypto::fixed::<32>(key(name)?)?;
-        }
-        let executor = key("SEAL_EXECUTOR_PRIVATE_KEY")?.parse::<Secp256k1Signer>()?;
-        ensure!(
-            executor.address() == config.executor,
-            "Executor key mismatch"
-        );
-        ensure!(
-            seed_publics(&keys)? == [config.submission_key.clone()],
-            "Encryption key mismatch"
-        );
-        crate::domain::stark::FeeKey::parse(key("SEAL_FEE_SPEND_KEY")?)
-            .context("Invalid fee spending key")?;
-        Ok(())
-    })();
+    let identity_check = check_identity(&keys, &config);
     setup_step(
         identity_check,
         "private keys do not match the existing deployment identity; restore the matching environment",

@@ -774,7 +774,7 @@ pub async fn upgrade_for_run(root: &Path, env_file: &Path) -> Result<()> {
 
 /// Reports, and with `execute` drops the data and returns the backup directory.
 async fn reset(instance: Instance, options: Options) -> Result<Option<PathBuf>> {
-    let mainnet = instance.saved.chain_id == 1;
+    let mainnet = matches!(instance.saved.chain_id, 1 | 8453);
     let mut blockers = Vec::new();
     // Both held until the end, by a dry run too: no service can start on what this command uses.
     let lock = standalone::executor_lock(&instance.saved)?;
@@ -825,7 +825,7 @@ async fn reset(instance: Instance, options: Options) -> Result<Option<PathBuf>> 
     ensure!(
         !mainnet || options.mainnet,
         StartupFailure(
-            "This service is on Ethereum mainnet. reset --execute also needs --mainnet. This run dropped and replaced nothing."
+            "This service is on a production network. reset --execute also needs --mainnet. This run dropped and replaced nothing."
         )
     );
     let answer = match options.pool {

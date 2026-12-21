@@ -1,7 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { parseXWingPublicKey } from "@seal-pool/sdk";
 import * as utils from "ethers";
-import { ethereumRelayOracles } from "../lib/ethereum-relay-oracles.ts";
+import { baseRelayOracles, ethereumRelayOracles } from "../lib/ethereum-relay-oracles.ts";
 import { sealPositionId, type SealPosition } from "../lib/seal-deployment.ts";
 import { pathToFileURL } from "node:url";
 
@@ -94,11 +94,11 @@ export function relayerConfig(
   }
   parseXWingPublicKey(keys.submissionKey, "0x");
   const sepolia = deployment.chainId === 11155111;
-  const ethereum =
-    deployment.chainId === 1 ? ethereumRelayOracles() : undefined;
+  const base = deployment.chainId === 8453 ? baseRelayOracles() : undefined;
+  const oracles = deployment.chainId === 1 ? ethereumRelayOracles() : base;
   const local = [31337, 31338, 31339].includes(deployment.chainId);
-  if (ethereum && !ethereum.assets[seal.weth.toLowerCase()]?.nativeWrapped)
-    throw new Error("Ethereum WETH differs from relay fee policy");
+  if (oracles && !oracles.assets[seal.weth.toLowerCase()]?.nativeWrapped)
+    throw new Error("WETH differs from relay fee policy");
   const ids = new Set<string>();
   const tokens = new Map<string, SealPosition>();
   const positions: SealPosition[] = seal.positions.map(
@@ -144,8 +144,8 @@ export function relayerConfig(
   for (const [key, position] of tokens) {
     const native = BigInt(position.token) === 0n;
     const underlying = native ? seal.weth : position.token;
-    const policy = ethereum?.assets[underlying.toLowerCase()];
-    if (ethereum && !policy) continue;
+    const policy = oracles?.assets[underlying.toLowerCase()];
+    if (oracles && !policy) continue;
     const nativeWrapped =
       native || underlying.toLowerCase() === seal.weth.toLowerCase();
     if (
@@ -213,13 +213,9 @@ export function relayerConfig(
     trustedProxies: [],
     pauseSigning: false,
     assets,
-    nativeUsd: ethereum?.nativeUsd ?? [],
-    gasPriceOracle:
-      deployment.chainId === 8453
-        ? "0x420000000000000000000000000000000000000F"
-        : null,
-    // Set the chain's verified feed before enabling Base, including simulations.
-    sequencerUptimeFeed: null,
+    nativeUsd: oracles?.nativeUsd ?? [],
+    gasPriceOracle: base?.gasPriceOracle ?? null,
+    sequencerUptimeFeed: base?.sequencerUptimeFeed ?? null,
     // The consolidation that claims fee notes is a proof like a transfer's.
     overrides: { feeClaimGas: gas.transfer },
     actionGas: gas,
@@ -243,7 +239,7 @@ if (
   for (const position of config.positions)
     if (!(position.token.toLowerCase() in config.assets))
       console.log(
-        `Self-paid only: ${position.symbol} ${position.id} has no Ethereum fee policy.`,
+        `Self-paid only: ${position.symbol} ${position.id} has no fee policy for this network.`,
       );
   await writeFile(outputPath, JSON.stringify(config, null, 2) + "\n", {
     flag: "wx",

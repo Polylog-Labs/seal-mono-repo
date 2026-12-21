@@ -14,7 +14,7 @@ use super::super::{
     },
 };
 use super::{
-    gap, nonce,
+    gap, nonce, priority,
     worker::{self, Worker},
 };
 use alloy::primitives::{self, utils};
@@ -96,10 +96,13 @@ fn summarize(data: &journal::Data, since: u64) {
 }
 
 pub(crate) const SUMMARY_SECONDS: u64 = 300;
+// The queue owns the priority lease until execution returns, even after HTTP cancellation.
+type Queued<T, R> = (T, oneshot::Sender<Result<R>>, Option<std::fs::File>);
+
 pub struct Direct {
-    sender: mpsc::Sender<(Value, oneshot::Sender<Result<Value>>)>,
-    sponsored: mpsc::Sender<(Sponsored, oneshot::Sender<Result<primitives::B256>>)>,
-    batch: mpsc::Sender<(BatchCommand, oneshot::Sender<Result<BatchSent>>)>,
+    sender: mpsc::Sender<Queued<Value, Value>>,
+    sponsored: mpsc::Sender<Queued<Sponsored, primitives::B256>>,
+    batch: mpsc::Sender<Queued<BatchCommand, BatchSent>>,
     statuses: Arc<RwLock<BTreeMap<String, Value>>>,
     load: Arc<std::sync::Mutex<Load>>,
     view: Arc<std::sync::Mutex<View>>,
@@ -330,7 +333,7 @@ impl Direct {
         outcomes
     }
     pub fn start(worker: Worker, journal: Journal) -> (Arc<Self>, JoinHandle<()>) {
-        let (sender, mut receiver) = mpsc::channel::<(Value, oneshot::Sender<Result<Value>>)>(32);
+        let (sender, mut receiver) = mpsc::channel::<Queued<Value, Value>>(32);
         let (sponsored, mut sponsored_calls) = mpsc::channel(8);
         let (batch, mut batch_commands) = mpsc::channel(8);
         let statuses = Arc::new(RwLock::new(
@@ -406,9 +409,13 @@ impl Direct {
             }
             record_fee_notes(&engine, &ledger, &mut recorded);
             loop {
+                // Only fresh work waits. Keep polling blocks, receipts, signed replacements
+                // and cancellations while the production queues drain.
+                let waiting = priority::waiting();
                 tokio::select! {
-                    command = receiver.recv() => {
-                        let Some((request, response)) = command else { break };
+                    _ = time::sleep(Duration::from_millis(75)), if waiting => continue,
+                    command = receiver.recv(), if !waiting => {
+                        let Some((request, response, _lease)) = command else { break };
                         let id = request["quote"]["id"].as_str().and_then(|s| journal::id(s).ok());
                         let result = engine.submit(request).await;
                         if result.is_err() && let Some(id) = id && !engine.journal.data.records.contains_key(&id) {
@@ -428,12 +435,12 @@ impl Direct {
                         engine.publish().await;
                         let _ = response.send(result);
                     }
-                    call = sponsored_calls.recv() => {
-                        let Some((call, response)) = call else { break };
+                    call = sponsored_calls.recv(), if !waiting => {
+                        let Some((call, response, _lease)) = call else { break };
                         let _ = response.send(engine.sponsor(call).await);
                     }
                     command = batch_commands.recv() => {
-                        let Some((command, response)) = command else { break };
+                        let Some((command, response, _lease)) = command else { break };
                         let _ = response.send(engine.batch(command).await);
                     }
                     _ = tick.tick() => {
@@ -483,7 +490,7 @@ impl Direct {
                             log("recovery storage unavailable", json!({}));
                         }
                     }
-                    _ = future::ready(()), if deferred_scan.active() => {
+                    _ = future::ready(()), if !waiting && deferred_scan.active() => {
                         deferred_scan.step(&mut engine).await;
                     }
                     changed = blocks.changed(), if watching => {
@@ -494,7 +501,7 @@ impl Direct {
                             recheck = engine.on_block(&view).await;
                         }
                     }
-                    _ = future::ready(()), if !recheck.is_empty() => {
+                    _ = future::ready(()), if !waiting && !recheck.is_empty() => {
                         let id = recheck.pop_front().unwrap();
                         engine.advance_saved(&id, true).await;
                         // A signed intent holds the next nonce: the others would defer on it.
@@ -513,6 +520,7 @@ impl Direct {
     }
     pub async fn submit(&self, request: Value) -> Result<Value> {
         let (sender, receiver) = oneshot::channel();
+        let lease = priority::enter()?;
         let permit = self
             .sender
             .try_reserve()
@@ -530,7 +538,7 @@ impl Direct {
                 json!({"state":"unknown", "progress":p})
             });
         }
-        permit.send((request, sender));
+        permit.send((request, sender, lease));
         // The worker owns this work. HTTP cancellation must never cancel persistence after signing.
         receiver.await?
     }
@@ -539,7 +547,7 @@ impl Direct {
     pub async fn sponsor(&self, call: Sponsored) -> Result<primitives::B256> {
         let (sender, receiver) = oneshot::channel();
         self.sponsored
-            .try_send((call, sender))
+            .try_send((call, sender, priority::enter()?))
             .map_err(|_| anyhow::anyhow!(AdmissionError::Capacity))?;
         receiver.await?
     }
@@ -547,8 +555,12 @@ impl Direct {
     /// `nonce::Delay` while the executor has another transaction unmined or a limit stops it.
     pub async fn batch(&self, command: BatchCommand) -> Result<BatchSent> {
         let (sender, receiver) = oneshot::channel();
+        let lease = match command {
+            BatchCommand::Send(_) => priority::enter()?,
+            _ => None,
+        };
         self.batch
-            .try_send((command, sender))
+            .try_send((command, sender, lease))
             .map_err(|_| anyhow::anyhow!(AdmissionError::Capacity))?;
         receiver.await?
     }
@@ -749,6 +761,7 @@ impl Engine {
         let config = &worker.config;
         let rpc = &worker.rpc;
         let target = call.to;
+        ensure!(!priority::waiting(), nonce::Delay("executor_busy"));
         ensure!(
             !config.pause_signing && config.mode != "simulate",
             nonce::Delay("signing_paused")
@@ -836,6 +849,7 @@ impl Engine {
             input: call.input,
             ..Default::default()
         };
+        ensure!(!priority::waiting(), nonce::Delay("executor_busy"));
         let signature = signer.sign_hash_sync(&tx.signature_hash())?;
         let signed = tx.into_signed(signature);
         let bytes = signed.encoded_2718();
@@ -1460,6 +1474,10 @@ impl Engine {
                 return self.finish(id, entry, "expired").await;
             }
             if evaluate {
+                if priority::waiting() {
+                    return Ok(());
+                }
+                let _lease = priority::enter()?;
                 self.evaluate(id, entry).await?;
             }
             entry = self.journal.data.records[id].clone();

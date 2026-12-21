@@ -1,9 +1,18 @@
-import policy from "../../config/relay-oracles.ethereum.json" with { type: "json" };
+import base from "../../config/relay-oracles.base.json" with { type: "json" };
+import ethereum from "../../config/relay-oracles.ethereum.json" with { type: "json" };
 
 type Feed = { address: string; decimals: number; maxAgeSeconds: number };
 
-/** Ethereum fee assets are identified by underlying address. A fork may age its frozen rounds. */
 export function ethereumRelayOracles(forkMaxAgeSeconds?: number) {
+  return relayOracles(ethereum, forkMaxAgeSeconds);
+}
+
+export function baseRelayOracles() {
+  return { ...relayOracles(base), ...base.networkFees };
+}
+
+/** Fee assets are identified by underlying address. A fork may age its frozen rounds. */
+function relayOracles(policy: typeof ethereum | typeof base, forkMaxAgeSeconds?: number) {
   const feed = ({ address, decimals, maxAgeSeconds }: Feed) => ({
     address,
     decimals,

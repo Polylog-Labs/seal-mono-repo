@@ -232,6 +232,7 @@ impl Engine {
         let (cost, _) = self
             .batch_budget(call.gas, call.max_fee, U256::ZERO)
             .await?;
+        ensure!(!super::priority::waiting(), nonce::Delay("executor_busy"));
         let (raw, hash) = self.batch_sign(&call, latest)?;
         let raw = format!("0x{}", hex::encode(&raw));
         let signed_at = now();
