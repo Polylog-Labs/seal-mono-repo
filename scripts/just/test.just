@@ -320,6 +320,40 @@ review-v1-root *counts:
 test-seal-fork *args: build-sdk build-contracts
     {{node}} scripts/tests/integration/seal-pool-fork.ts "$@"
 
+# Run both production profiles with fresh proofs and the actual Safe, Aave and Uniswap contracts.
+[group('fork')]
+test-aave-forks network="both" *args: build-contracts build-stark-cli
+    #!/usr/bin/env bash
+    set -euo pipefail
+    umask 077
+    case "$1" in
+      both) networks=(ethereum base) ;;
+      ethereum|base) networks=("$1") ;;
+      *) echo "Expected ethereum, base or both" >&2; exit 2 ;;
+    esac
+    shift
+    mkdir -p .local/hash-based
+    work=$(mktemp -d "$PWD/.local/hash-based/aave-forks.XXXXXXXX")
+    trap 'rm -rf "$work"' EXIT
+    export SEAL_AAVE_WORK="$work"
+    prover_dir=$(cd crates && cd "${CARGO_TARGET_DIR:-target}/release" && pwd)
+    ln -s "$prover_dir/seal-stark" "$work/seal-stark"
+    # Use the deployer's pinned artifacts, including the right optimizer profile for each creation.
+    {{node}} --input-type=module <<'JS'
+    import { writeFileSync } from "node:fs";
+    import { readEthereumCreations } from "./scripts/lib/ethereum-creations.ts";
+    for (const [name, { bytecode }] of await readEthereumCreations(process.cwd()))
+      writeFileSync(process.env.SEAL_AAVE_WORK + "/" + name, bytecode.object);
+    JS
+    cd seal-pool/packages/contracts
+    status=0
+    for network in "${networks[@]}"; do
+      echo "Running Aave fork tests on $network"
+      SEAL_AAVE_CHAIN="$network" forge test --ffi --isolate --threads 1 \
+        --match-path test/fork/AaveProductionFork.t.sol "$@" || status=1
+    done
+    exit "$status"
+
 # Exercise the production CLI on an isolated Ethereum or Base fork, including recovery and activation.
 [group('fork')]
 test-production-deployment network *args: build-sdk build-contracts
