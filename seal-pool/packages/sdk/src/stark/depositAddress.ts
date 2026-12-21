@@ -13,6 +13,11 @@
  *   the note (§4.13);
  * - its rescuer, a secp256k1 key `int(HKDF(D, "seal.deposit-address",
  *   "rescuer|<chain>|<factory>|d:<hex n>", 64)) mod (N − 1) + 1`, outside the pool and the proofs.
+ *
+ * `<chain>` is always the chain that issued the address. The address itself depends on no chain, so
+ * a factory at the same address on another chain has the same one, and a newer factory's `rescue`
+ * runs there too. That rescue is signed for the chain it runs on (`depositRescueDomain`) with the
+ * rescuer key of the issuing chain.
  */
 import { hkdf } from "@noble/hashes/hkdf.js";
 import { sha256 } from "@noble/hashes/sha2.js";
@@ -217,6 +222,22 @@ export function depositAddressOf(options: {
   return predictAddress(options, depositAddressArgs(options.terms));
 }
 
+/**
+ * The address the factory's `rescue` acts on for `terms`: the CREATE2 address of `abi.encode(terms)`,
+ * as `rescue` derives it. It equals `depositAddressOf` for the terms a factory issues now, and also
+ * takes the Aave terms of older factories, which `depositAddressOf` refuses. It reads no registry and
+ * names no chain, so it holds wherever the factory has this address.
+ */
+export function depositRescueAddressOf(options: {
+  factory: string;
+  terms: DepositTerms;
+  /** Defaults to the factory's first CREATE. */
+  implementation?: string;
+}) {
+  validateStoredTerms(options.terms);
+  return predictAddress(options, encodeTerms(options.terms));
+}
+
 /** The largest fee one sweep of `amount` may pay. */
 export function depositFeeCap(amount: bigint, fees: DepositAddressFees) {
   const rate = (amount * BigInt(fees.maxFeeBps)) / 10_000n;
@@ -355,6 +376,10 @@ export const depositRescueDigest = (
     DEPOSIT_RESCUE_TYPES,
     request,
   );
+/**
+ * The rescuer's signature over `request`. `chainId` is the chain the rescue runs on, which may not be
+ * the chain that issued the address; `privateKey` is still the rescuer the issuing chain derived.
+ */
 export function signDepositRescue(
   privateKey: string,
   chainId: bigint,

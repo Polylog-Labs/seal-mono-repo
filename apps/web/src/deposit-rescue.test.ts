@@ -1,0 +1,257 @@
+import { describe, expect, it } from "vitest";
+import {
+  AbiCoder,
+  getAddress,
+  getBytes,
+  keccak256,
+  recoverAddress,
+  toBeHex,
+  verifyTypedData,
+} from "ethers";
+import {
+  DEPOSIT_ADDRESS,
+  DEPOSIT_ADDRESS_FACTORY,
+  DEPOSIT_RESCUE_TYPES,
+  depositAddressRescuer,
+  depositRescueDigest,
+  depositRescueDomain,
+  positionId,
+  recoverDepositAddress,
+} from "@seal-pool/sdk";
+import {
+  RescueNotFoundError,
+  findRescueAddress,
+  prepareRescue,
+  rescueRevert,
+  type RescueReader,
+} from "./deposit-rescue";
+
+/** The network that issued the address, and one where the same address got funds. */
+const home = 11_155_111n;
+const away = 42_161n;
+const factory = getAddress(toBeHex(0xfac7, 20));
+const usdc = getAddress(toBeHex(0x05dc, 20));
+const other = getAddress(toBeHex(0x0bad, 20));
+const to = getAddress(toBeHex(0x7e57, 20));
+const depositKey = new Uint8Array(32).fill(7);
+const derive = (chainId: bigint) => (index: number) =>
+  recoverDepositAddress({
+    helpers: {
+      accountPk: () => toBeHex(11, 32),
+      noteSecret: (_words, _chain, _pool, _kind, nonce) =>
+        Array.from(getBytes(nonce)),
+      precommitment: (_pk, blind) => keccak256(Uint8Array.from(blind)),
+    },
+    words: "test words",
+    depositKey,
+    recoveryKey: new Uint8Array(32).fill(9),
+    chainId,
+    pool: getAddress(toBeHex(0x9001, 20)),
+    factory,
+    position: positionId(usdc, "idle"),
+    index,
+    fees: { maxFee: 3_000_000n, maxFeeBps: 200 },
+  });
+const deposit = derive(home)(3);
+const nonceBytes = getBytes(`0x${deposit.nonce}`);
+
+/** A network as the rescue reads it: the factory's code, the address's, and the simulated rescue. */
+function network(
+  chainId: bigint,
+  options: {
+    factory?: boolean;
+    deployed?: boolean;
+    nonce?: bigint;
+    refuse?: string;
+    account?: string;
+  } = {},
+) {
+  const calls: { to: string; data: string }[] = [];
+  const reader = {
+    getNetwork: async () => ({ chainId }),
+    getBlock: async () => ({ number: 7, timestamp: 1_900_000_000 }),
+    getCode: async (address: string) =>
+      getAddress(address) === factory
+        ? options.factory === false
+          ? "0x"
+          : "0x6080"
+        : options.deployed
+          ? "0x3d"
+          : "0x",
+    call: async ({ to, data }: { to: string; data: string }) => {
+      calls.push({ to: getAddress(to), data });
+      if (data.startsWith(DEPOSIT_ADDRESS.getFunction("rescueNonce")!.selector))
+        return AbiCoder.defaultAbiCoder().encode(
+          ["uint256"],
+          [options.nonce ?? 0n],
+        );
+      if (options.refuse)
+        throw Object.assign(new Error("execution reverted"), {
+          code: "CALL_EXCEPTION",
+          data: options.refuse,
+        });
+      return DEPOSIT_ADDRESS_FACTORY.encodeFunctionResult("rescue", [
+        options.account ?? deposit.address,
+        5n,
+      ]);
+    },
+  };
+  return { reader: reader as unknown as RescueReader, calls };
+}
+const rescue = (reader: RescueReader, chainId: bigint, token = other) =>
+  prepareRescue({
+    reader,
+    chainId,
+    home,
+    homeName: "Sepolia",
+    factory,
+    deposit,
+    token,
+    to,
+  });
+const signed = (data: string) => {
+  const [terms, request, signature] =
+    DEPOSIT_ADDRESS_FACTORY.decodeFunctionData("rescue", data);
+  return {
+    rescuer: terms.rescuer as string,
+    request: request.toObject() as Parameters<typeof depositRescueDigest>[2],
+    signature: signature as string,
+  };
+};
+const notRegistered = DEPOSIT_ADDRESS_FACTORY.encodeErrorResult(
+  "PositionNotRegistered",
+  [deposit.terms.position],
+);
+
+describe("finding the address to recover from", () => {
+  const derivers = (chainId: bigint) => [
+    { factory, derive: async (index: number) => derive(chainId)(index) },
+  ];
+
+  it("computes it from the terms alone, whichever network the funds reached", async () => {
+    const found = await findRescueAddress(derivers(home), deposit.address, 0);
+    expect(found.factory).toBe(factory);
+    expect(found.deposit.address).toBe(deposit.address);
+    expect(found.deposit.terms.rescuer).toBe(deposit.terms.rescuer);
+  });
+
+  it("derives with the issuing network: the other network's derivation never reaches it", async () => {
+    await expect(
+      findRescueAddress(derivers(away), deposit.address, 0),
+    ).rejects.toBeInstanceOf(RescueNotFoundError);
+  });
+});
+
+describe("a rescue", () => {
+  it("on another network signs for that network with the issuing network's rescuer key", async () => {
+    const { reader, calls } = network(away, { deployed: true, nonce: 2n });
+    const plan = await rescue(reader, away);
+    expect(plan).toMatchObject({
+      source: deposit.address,
+      token: other,
+      to,
+      amount: 5n,
+      nonce: 2n,
+      chainId: away,
+      factory,
+    });
+    const { rescuer, request, signature } = signed(plan.data);
+    expect(rescuer).toBe(deposit.terms.rescuer);
+    expect(request).toEqual(plan.request);
+    expect(
+      verifyTypedData(
+        depositRescueDomain(away, deposit.address),
+        DEPOSIT_RESCUE_TYPES,
+        request,
+        signature,
+      ),
+    ).toBe(deposit.terms.rescuer);
+    // Not valid on the issuing network: the domain names the chain.
+    expect(
+      recoverAddress(
+        depositRescueDigest(home, deposit.address, request),
+        signature,
+      ),
+    ).not.toBe(deposit.terms.rescuer);
+    // The key is the issuing network's: derived for the other network it is someone else.
+    expect(
+      depositAddressRescuer(depositKey, home, factory, nonceBytes).address,
+    ).toBe(deposit.terms.rescuer);
+    expect(
+      depositAddressRescuer(depositKey, away, factory, nonceBytes).address,
+    ).not.toBe(deposit.terms.rescuer);
+    // Simulated where it runs, and the factory is never asked for the address (`addressOf` reverts
+    // where the position isn't registered).
+    expect(calls.at(-1)).toEqual({ to: factory, data: plan.data });
+    const addressOf =
+      DEPOSIT_ADDRESS_FACTORY.getFunction("addressOf")!.selector;
+    expect(calls.some((call) => call.data.startsWith(addressOf))).toBe(false);
+  });
+
+  it("on the issuing network signs for it", async () => {
+    const plan = await rescue(network(home).reader, home);
+    expect(plan.chainId).toBe(home);
+    expect(plan.nonce).toBe(0n);
+    const { request, signature } = signed(plan.data);
+    expect(
+      recoverAddress(
+        depositRescueDigest(home, deposit.address, request),
+        signature,
+      ),
+    ).toBe(deposit.terms.rescuer);
+  });
+
+  it("says an older factory's address can't be recovered on another network", async () => {
+    await expect(
+      rescue(network(away, { refuse: notRegistered }).reader, away),
+    ).rejects.toThrow(
+      "This address comes from an older deposit-address contract, which recovers funds only on Sepolia. Funds sent to it on chain 42161 can’t be recovered on-chain.",
+    );
+    // At home the same refusal isn't put down to the factory's age.
+    await expect(
+      rescue(network(home, { refuse: notRegistered }).reader, home),
+    ).rejects.toThrow(
+      "The network refuses this recovery: PositionNotRegistered.",
+    );
+  });
+
+  it("says when the other network has no factory at the address", async () => {
+    await expect(
+      rescue(network(away, { factory: false }).reader, away),
+    ).rejects.toThrow(
+      `No deposit-address contract is at ${factory} on chain 42161, so funds sent to this address there can’t be recovered on-chain.`,
+    );
+  });
+
+  it("keeps the asset the address was issued for, on any network", async () => {
+    const { reader, calls } = network(away);
+    await expect(rescue(reader, away, usdc)).rejects.toThrow(
+      "On chain 42161 the asset this address was issued for can’t be recovered on-chain. Only other tokens can.",
+    );
+    await expect(rescue(network(home).reader, home, usdc)).rejects.toThrow(
+      "Use Sweep for the asset assigned to this deposit address.",
+    );
+    expect(calls).toEqual([]);
+  });
+
+  it("checks the network, the balance and the address the factory acts on", async () => {
+    await expect(rescue(network(1n).reader, away)).rejects.toThrow(
+      "Could not verify the recovery network.",
+    );
+    const empty = DEPOSIT_ADDRESS.encodeErrorResult("NothingToRescue", []);
+    await expect(
+      rescue(network(away, { refuse: empty }).reader, away),
+    ).rejects.toThrow("This deposit address holds none of the selected asset.");
+    await expect(
+      rescue(network(away, { account: to }).reader, away),
+    ).rejects.toThrow("The factory derives a different deposit address.");
+  });
+
+  it("reads the revert wherever the provider nested it", () => {
+    expect(rescueRevert({ info: { error: { data: notRegistered } } })).toBe(
+      "PositionNotRegistered",
+    );
+    expect(rescueRevert({ error: { data: "0x12345678" } })).toBeUndefined();
+    expect(rescueRevert(new Error("offline"))).toBeUndefined();
+  });
+});
