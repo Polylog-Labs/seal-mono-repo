@@ -11,7 +11,11 @@ import {
   forgetBackupSecret,
   onBackupKeysChanged,
 } from "../../account-backup-keys";
-import { kickAutoBackup, useAutoBackupStatus } from "../../account-auto-backup";
+import {
+  BACKUP_FULL_WARNING,
+  kickAutoBackup,
+  useAutoBackupStatus,
+} from "../../account-auto-backup";
 import {
   backupFolder,
   chooseBackupFolder,
@@ -35,9 +39,6 @@ export async function relayerBackupBlocked(session: Session) {
     );
   return undefined;
 }
-
-/** From this much of the fixed backup size, Settings says so. */
-export const BACKUP_FULL_WARNING = 0.7;
 
 const age = (state: Exclude<BackupState, { kind: "none" }>) =>
   say(backupAge(state.savedAt));

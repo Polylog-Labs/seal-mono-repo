@@ -1,6 +1,10 @@
 import { readAccountStorage } from "./account-storage";
 import { expect, it, vi, afterEach } from "vitest";
 import { paymentAddress } from "./files";
+import { id as keccakId } from "ethers";
+import { STACK, mergeDocuments } from "./account-document";
+import { encode } from "./account-codec";
+import { emptyPositionWalletState } from "@seal-pool/sdk/stark";
 import {
   mergeContacts,
   recentRecipients,
@@ -12,6 +16,7 @@ import {
   decryptVault,
   encryptVault,
   mergeAccountVault,
+  mergeAppRecords,
   saveVault,
 } from "./storage";
 import type { AccountVault, Activity, Session } from "./types";
@@ -153,4 +158,74 @@ it("encrypts one complete account document for local storage and a second device
   expect(merged.contacts).toEqual(vault.contacts);
   expect(merged.activity).toEqual(vault.activity);
   expect(merged.balanceCache).toBeUndefined(); // Restored cached balances cannot authorize a spend.
+});
+
+/** A valid contact without deriving an address: an earlier version's address, kept as saved. */
+const saved = (n: number, updatedAt = 1, removed = false) => {
+  const address = "0x" + n.toString(16).padStart(2496, "0");
+  return {
+    id: keccakId(`11155111:${address}`),
+    chainId: 11155111,
+    address,
+    name: "c" + n,
+    createdAt: 1,
+    updatedAt,
+    ...(removed ? { deletedAt: updatedAt } : {}),
+  };
+};
+const book = (from: number, count: number, updatedAt = 1, removed = false) =>
+  Array.from({ length: count }, (_, i) =>
+    saved(from + i, updatedAt + i, removed),
+  );
+
+it("merges two address books past 1,000 contacts instead of refusing the restore (#377)", () => {
+  const copy = (contacts: unknown[]) => ({
+    stack: STACK as typeof STACK,
+    exportedAt: 1,
+    pools: [
+      {
+        chainId: "11155111",
+        pool: "0x00000000000000000000000000000000000000a1",
+        state: emptyPositionWalletState(
+          11155111n,
+          "0x00000000000000000000000000000000000000a1",
+        ),
+        app: encode({ contacts }),
+      },
+    ],
+  });
+  const a = book(1, 600, 1);
+  const b = book(10_000, 600, 1_000);
+  // Before: "The merged address book exceeds 1,000 contacts."
+  const document = mergeDocuments(copy(a), copy(b), mergeAppRecords);
+  expect(document.pools).toHaveLength(1);
+  const merged = mergeContacts(a, b);
+  expect(merged).toHaveLength(1000);
+  expect(mergeContacts(b, a)).toEqual(merged);
+  expect(validateContacts(merged)).toEqual(merged);
+  // The ones changed longest ago go.
+  expect(merged.map((c) => c.name)).not.toContain("c1");
+  expect(merged.map((c) => c.name)).toContain("c600");
+});
+
+it("drops the oldest removals before any kept contact", () => {
+  const kept = book(1, 600, 1);
+  const removals = book(20_000, 600, 5_000, true);
+  const merged = mergeContacts(kept, removals);
+  expect(merged).toHaveLength(1000);
+  expect(merged.filter((c) => c.deletedAt === undefined)).toHaveLength(600);
+  const left = merged.filter((c) => c.deletedAt !== undefined);
+  expect(Math.min(...left.map((c) => c.updatedAt))).toBe(5_200);
+});
+
+it("adds a contact past 1,000 records only in a removal's place", async () => {
+  const address = await recipient();
+  const full = book(1, 1000, 1);
+  expect(() =>
+    upsertContact(full, address, 11155111, "One more", 9_000),
+  ).toThrow("The address book holds 1,000 contacts.");
+  const room = removeContact(full, full[0].id, 9_000);
+  const added = upsertContact(room, address, 11155111, "One more", 9_001);
+  expect(added).toHaveLength(1000);
+  expect(added.filter((c) => c.deletedAt === undefined)).toHaveLength(1000);
 });

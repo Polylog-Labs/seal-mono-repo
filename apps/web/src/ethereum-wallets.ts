@@ -52,6 +52,11 @@ export interface EthereumWalletRecord {
 const KINDS: readonly string[] = ["derived", "phrase", "key"];
 /** More than anyone keeps; a bound on what a copy can make a device hold. */
 const MOST = 200;
+/**
+ * Merges never drop a kept wallet (its secret may be in no other place), so a list past MOST holds
+ * kept wallets only (`mergeEthereumWallets`). Above what MAX_ACCOUNT_BYTES can hold of them.
+ */
+const MOST_KEPT = 100_000;
 const MAX_INDEX = 1_000_000;
 const KEY = /^0x[0-9a-f]{64}$/;
 const ethereumPath = (index: number) => `m/44'/60'/0'/0/${index}`;
@@ -138,15 +143,18 @@ export function readEthereumWallets(
   value: unknown,
 ): EthereumWalletRecord[] | undefined {
   if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.length > MOST) damaged();
+  if (!Array.isArray(value) || value.length > MOST_KEPT) damaged();
   const seen = new Set<string>();
-  return value.map((item) => {
+  const records = value.map((item) => {
     const record = readRecord(item);
     const key = record.address.toLowerCase();
     if (seen.has(key)) damaged();
     seen.add(key);
     return record;
   });
+  if (records.length > MOST && records.some((r) => r.removedAt !== undefined))
+    damaged();
+  return records;
 }
 
 function readRecord(value: unknown): EthereumWalletRecord {
@@ -237,13 +245,31 @@ export function mergeEthereumWallets(
     const held = byAddress.get(key);
     byAddress.set(key, held && prefer(held, record) ? held : record);
   }
-  return [...byAddress.values()]
+  return withinLimit([...byAddress.values()])
     .sort(
       (a, b) =>
         a.addedAt - b.addedAt ||
         a.address.toLowerCase().localeCompare(b.address.toLowerCase()),
     )
     .map((record) => structuredClone(record));
+}
+
+/**
+ * At most MOST records, as `readEthereumWallets` reads them, so any two copies merge: the removals
+ * removed longest ago go first. A kept wallet never goes. A removal that goes may let an older copy
+ * bring its wallet back.
+ */
+function withinLimit(records: EthereumWalletRecord[]) {
+  const removals = records
+    .filter((record) => record.removedAt !== undefined)
+    .sort(
+      (a, b) =>
+        b.removedAt! - a.removedAt! ||
+        a.address.toLowerCase().localeCompare(b.address.toLowerCase()),
+    );
+  const kept = records.filter((record) => record.removedAt === undefined);
+  // Past MOST only when the kept wallets alone pass it: then no removal stays.
+  return [...kept, ...removals.slice(0, Math.max(0, MOST - kept.length))];
 }
 
 /** Whether `a` wins over `b`: a total order, so the join is the same either way round. */

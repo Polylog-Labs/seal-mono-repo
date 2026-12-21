@@ -24,7 +24,7 @@ import { downloadText } from "./files";
 import { en, plural, t } from "../../shared/i18n/core";
 import { statementScreening } from "./deposit-screening";
 import { accountRpc, prunedHistory } from "./rpc";
-import { browserProve, memoStoreFor, poolHistoryFor } from "./seal-wallet";
+import { browserProve, poolHistoryFor, walletMemoStore } from "./seal-wallet";
 import { loadHelpers, type StarkProgress } from "./stark-prover";
 import { sealWalletStorage } from "./wallet-storage";
 import type { Config, DeploymentCatalog, Session } from "./types";
@@ -132,11 +132,11 @@ export async function makeStatement(
 ): Promise<MadeStatement> {
   const seal = config.sealPool;
   if (!seal) throw new Error("This network has no private pool.");
-  const [helpers, memos, storage] = await Promise.all([
+  const [helpers, storage] = await Promise.all([
     loadHelpers(),
-    memoStoreFor(config),
     sealWalletStorage(session, { chainId: config.chainId, pool: seal.pool }),
   ]);
+  const memos = walletMemoStore(config);
   const wallet = new PositionWallet({
     chainId: BigInt(config.chainId),
     pool: seal.pool,

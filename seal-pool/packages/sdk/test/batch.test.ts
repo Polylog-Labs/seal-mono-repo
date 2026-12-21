@@ -337,14 +337,18 @@ describe("following or resending an existing withdrawal", () => {
     const relay = relayOf("batch", 5n);
     const save = w.options.save;
     const stopped = new Error("wallet closed after save");
+    let open = true;
     w.options.save = async (state) => {
-      await save(state);
+      if (open) await save(state);
+      open = false;
       throw stopped;
     };
     await expect(
       w.withdraw(undefined, USDC.id, 40n, RECIPIENT, 0n, relay),
     ).rejects.toBe(stopped);
     expect(relay.submit).not.toHaveBeenCalled();
+    // Nothing was sent, so this wallet doesn't hold the proof as in flight (#383).
+    expect(w.inFlight()).toEqual([]);
     const reopened = new PositionWallet({
       ...w.options,
       save,

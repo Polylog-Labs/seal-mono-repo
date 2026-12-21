@@ -135,6 +135,37 @@ export function memoStoreFor(config: Config): Promise<MemoStore | undefined> {
   return found;
 }
 
+/** How long a wallet's memo store waits, after the relayer couldn't be reached, to ask again. */
+const MEMO_STORE_RETRY_MS = 15_000;
+
+/**
+ * The memo store a wallet keeps for its lifetime, for its `memos` option. It asks `memoStoreFor`
+ * at its reads and writes, at most every MEMO_STORE_RETRY_MS while the relayer can't be reached,
+ * so one failed relayer info read when the wallet was built never leaves it without a store: a
+ * read that can't reach the store fails (the scan reads it again later), and so does a payment's
+ * memo upload, which then sends nothing. None where the deployment names no relayer.
+ */
+export function walletMemoStore(config: Config): MemoStore | undefined {
+  if (!config.sealPool || !config.relayerUrl) return undefined;
+  let failedAt = Number.NEGATIVE_INFINITY;
+  const store = async () => {
+    if (Date.now() - failedAt >= MEMO_STORE_RETRY_MS) {
+      const found = await memoStoreFor(config);
+      if (found) return found;
+      failedAt = Date.now();
+    }
+    throw new Error(
+      en(
+        "The relayer’s message store can’t be reached. Try again in a moment.",
+      ),
+    );
+  };
+  return {
+    get: async (memoHash) => (await store()).get(memoHash),
+    put: async (memo) => (await store()).put(memo),
+  };
+}
+
 /**
  * One reviewed fee quote covers one proof. Extra consolidation fees require their own review.
  * `newRoot`: the notes the action spends are newer than every committed root, so its transaction
@@ -549,10 +580,10 @@ export async function createSealWallet(
 ) {
   const seal = sealPoolOf(config);
   if (!seal) throw new Error("This network has no hash-based pool yet.");
-  const [helpers, memos] = await Promise.all([
-    loadHelpers(),
-    memoStoreFor(config),
-  ]);
+  const helpers = await loadHelpers();
+  // Asked at each memo read and write: a relayer down while the wallet is built is asked again.
+  const memos = walletMemoStore(config);
+  void memoStoreFor(config);
   const storage = await sealWalletStorage(session, {
     chainId: config.chainId,
     pool: seal.pool,

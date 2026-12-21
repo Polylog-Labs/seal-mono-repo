@@ -61,7 +61,12 @@ export type RelayerStatus =
       /** How much of the backup's fixed size the last copy filled, 0 to 1. */
       filled?: number;
     }
-  | { state: "retrying"; message: string };
+  | {
+      state: "retrying";
+      message: string;
+      /** The account no longer fits the backup's fixed size (`BackupTooLargeError`). */
+      tooLarge?: true;
+    };
 export type FolderStatus =
   | { state: "off" }
   | { state: "needs-permission"; name: string }
@@ -72,6 +77,9 @@ export interface AutoBackupStatus {
   relayer: RelayerStatus;
   folder: FolderStatus;
 }
+
+/** From this much of the fixed backup size, Settings and the bell say so. */
+export const BACKUP_FULL_WARNING = 0.7;
 
 const OFF: AutoBackupStatus = {
   relayer: { state: "off" },
@@ -86,13 +94,16 @@ function setStatus(session: Session, patch: Partial<AutoBackupStatus>) {
   });
   for (const listener of listeners) listener();
 }
+/** What automatic backup of `session` is doing now. */
+export const autoBackupStatus = (session: Session | null | undefined) =>
+  session ? (statuses.get(session.address) ?? OFF) : OFF;
 export function useAutoBackupStatus(session: Session | null | undefined) {
   return useSyncExternalStore(
     (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    () => (session ? (statuses.get(session.address) ?? OFF) : OFF),
+    () => autoBackupStatus(session),
   );
 }
 
@@ -292,7 +303,13 @@ export function startAutoBackup(
       const wait = RETRY[Math.min(failures.relayer++, RETRY.length - 1)];
       retryAt = Date.now() + wait;
       setStatus(session, {
-        relayer: { state: "retrying", message: errorMessage(error) },
+        relayer: {
+          state: "retrying",
+          message: errorMessage(error),
+          ...(error instanceof BackupTooLargeError
+            ? { tooLarge: true as const }
+            : {}),
+        },
       });
       busy.relayer = false;
       if (!(error instanceof BackupTooLargeError)) schedule("relayer", wait);

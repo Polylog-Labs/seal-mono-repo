@@ -139,6 +139,7 @@ import type {
   TransactWitness,
 } from "./types.js";
 import { abortable, pause } from "./wait.js";
+import { spendingKeyPk } from "./poseidon1.js";
 
 /** A pool log that can carry a memo. */
 type MemoLog = Extract<PoolEvent, { event: "Transact" | "Consolidate" }>;
@@ -1604,8 +1605,8 @@ export class PositionWallet {
       ...options.commitments,
     ].map(lower);
     const id = inFlightId(nullifiers, commitments);
-    const newPayment =
-      options.sent && !this.state.inFlight.some((r) => r.id === id);
+    const prior = this.state.inFlight.find((r) => r.id === id);
+    const before = prior && structuredClone(prior);
     const now = Date.now();
     upsertInFlight(this.state.inFlight, {
       id,
@@ -1653,9 +1654,9 @@ export class PositionWallet {
       }
       await this.markInFlight(id, "submitted");
     } catch (error) {
-      // Nothing has left for the signer or relay yet. Undo this attempt in memory
-      // even if the store is still unavailable. Preserve any earlier submission.
-      if (newPayment) await this.dropInFlight(id).catch(() => {});
+      // Nothing has left for the signer or relay yet. Undo this attempt in memory, whatever its
+      // operation, even if the store is still unavailable. Preserve any earlier submission.
+      await this.undoAttempt(id, before).catch(() => {});
       throw error;
     }
     let transactionHash: string | undefined;
@@ -3032,6 +3033,13 @@ export class PositionWallet {
         throw new Error("The payment is addressed to another account");
       if (file.kind === "link" && !file.linkSk)
         throw new Error("The link's key is missing");
+      // The commitment doesn't cover a link's key: only a key of the note's `recipientPk` claims it.
+      if (
+        file.kind === "link" &&
+        lower(spendingKeyPk(elementsOf(file.linkSk, 8, "link key"))) !==
+          lower(p.recipientPk)
+      )
+        throw new Error("The link's key doesn't open its payment");
       pre = helpers.pendPre(p.recipientPk, p.refundPk, p.rho);
       note = {
         position,
@@ -3235,6 +3243,15 @@ export class PositionWallet {
       view = out.view;
       return { ...out, proof: out.result, consolidations: [] };
     });
+  }
+
+  /** An attempt that sent nothing: a new record is forgotten, an earlier one put back as it was. */
+  private async undoAttempt(id: string, before: InFlightRecord | undefined) {
+    if (!before) return this.dropInFlight(id);
+    this.state.inFlight = this.state.inFlight.map((r) =>
+      r.id === id ? before : r,
+    );
+    await this.save();
   }
 
   /** Forgets a record nothing was sent for: its proof was refused before it was signed. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { HDNodeWallet } from "ethers";
+import { HDNodeWallet, getAddress } from "ethers";
 import {
   bip85Phrase,
   derivedWallet,
@@ -225,6 +225,41 @@ describe("the account's records", () => {
     // A removal is never dated before the add it removes.
     expect(withoutWallet([phrase], FIRST, 4)[0].removedAt).toBe(6);
     expect(mergeEthereumWallets(undefined, undefined)).toBeUndefined();
+  });
+});
+
+describe("merging copies past what a copy holds (#377)", () => {
+  const removal = (n: number): EthereumWalletRecord => ({
+    address: getAddress("0x" + n.toString(16).padStart(40, "0")),
+    kind: "key",
+    addedAt: 1,
+    removedAt: 10 + n,
+  });
+  const key = (n: number) => "0x" + n.toString(16).padStart(64, "0");
+
+  it("drops the oldest removals, so the result reads back, and never a kept wallet", () => {
+    const a = Array.from({ length: 150 }, (_, i) => removal(1 + i));
+    const b = Array.from({ length: 150 }, (_, i) => removal(1000 + i));
+    const kept = importedKey(FIRST_KEY, 2);
+    const merged = mergeEthereumWallets([...a, kept], b)!;
+    expect(merged).toHaveLength(200);
+    // Before: 301 records, which readEthereumWallets calls damaged.
+    expect(readEthereumWallets(merged)).toEqual(merged);
+    expect(keptWallets(merged)).toEqual([kept]);
+    expect(mergeEthereumWallets(b, [...a, kept])).toEqual(merged);
+    const left = merged.flatMap((r) => (r.removedAt ? [r.removedAt] : []));
+    expect(Math.min(...left)).toBe(112);
+  });
+
+  it("keeps every kept wallet past 200, and then no removal", () => {
+    const kept = Array.from({ length: 201 }, (_, i) =>
+      importedKey(key(i + 1), 2),
+    );
+    const merged = mergeEthereumWallets(kept, [removal(1)])!;
+    expect(keptWallets(merged)).toHaveLength(201);
+    expect(merged).toHaveLength(201);
+    expect(readEthereumWallets(merged)).toEqual(merged);
+    expect(() => readEthereumWallets([...kept, removal(1)])).toThrow("damaged");
   });
 });
 

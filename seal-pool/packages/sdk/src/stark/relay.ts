@@ -701,7 +701,14 @@ function checkQuote(
     (route === "batch" ? !isBatchTier(quote.tier) : quote.tier !== undefined)
   )
     throw new Error("The relayer quoted another action");
+  // The id is saved with the action in flight, which the account document reads back.
+  if (!isQuoteId(quote.id))
+    throw new Error("The relayer's quote has no valid id");
 }
+
+/** A quote's id: 1 to 200 printable ASCII characters, as the account document keeps it. */
+export const isQuoteId = (id: unknown): id is string =>
+  typeof id === "string" && /^[\x21-\x7e]{1,200}$/.test(id);
 
 /**
  * A relayer over HTTP. `quote` asks for one action's fee, with the inline commit of the pool's

@@ -531,7 +531,8 @@ it("restores a pending wallet send without restarting its hold or reopening a mi
     {
       ...pending,
       state: "mined",
-      updatedAt: pending.updatedAt + 1,
+      // Ended now: a record that ended a month ago isn't saved (account-compaction.ts).
+      updatedAt: Date.now(),
       transactionHash: hash,
     },
   ];

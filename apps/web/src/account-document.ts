@@ -25,6 +25,7 @@ import {
   intentFromWire,
   intentToWire,
   mergeInFlight,
+  spendingKeyPk,
   type AnnouncedPayment,
   type InFlightRecord,
   type IntentRecord,
@@ -153,6 +154,17 @@ function readNote(value: unknown): StoredNote {
     source: source as StoredNote["source"],
   });
   if (!note.blind && !note.pending) damaged("note opening");
+  // A payment link's key that isn't its note's `recipientPk`'s can't claim it, and the commitment
+  // doesn't cover it: it is left out, so a merge keeps another copy's right key and importing the
+  // link again restores it.
+  if (
+    note.sk &&
+    note.pending &&
+    spendingKeyPk(note.sk) !== note.pending.recipientPk
+  ) {
+    const { sk: _wrong, ...rest } = note;
+    return rest;
+  }
   return note;
 }
 

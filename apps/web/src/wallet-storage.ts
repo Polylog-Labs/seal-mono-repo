@@ -17,14 +17,18 @@
  */
 import {
   emptyPositionWalletState,
+  isFinalInFlight,
+  type InFlightOperation,
   type PositionWalletState,
 } from "@seal-pool/sdk/stark";
 import { rebasePoolState } from "./account-document";
 import {
+  AccountNearlyFullError,
   assertUnlocked,
   saveVault,
   setAsideSessionPool,
   vaultWords,
+  withinHeadroom,
 } from "./storage";
 import type { Session } from "./types";
 
@@ -47,6 +51,8 @@ export function walletStorage<T>(
   read: () => T | undefined,
   write: (state: T) => void,
   rebase: (current: T | undefined, base: T | undefined, next: T) => T,
+  /** Throws to refuse a save before anything is written; `base` is the wallet's last save. */
+  admit?: (base: T | undefined, next: T) => void,
 ): WalletStorage<T> {
   let seen = version(session, slot);
   // The wallet edits its state in place, and the slot's state is only ever replaced: none of the
@@ -61,6 +67,7 @@ export function walletStorage<T>(
     state,
     save: async (next) => {
       assertUnlocked(session);
+      admit?.(base, next);
       if (version(session, slot) !== seen) alone = false;
       write(alone ? next : rebase(read(), base, next));
       base = structuredClone(next);
@@ -77,6 +84,48 @@ export interface SealWalletStorage extends WalletStorage<PositionWalletState> {
   words: string;
   /** The state the wallet starts from: the saved one, or an empty one for this pool. */
   state: PositionWalletState;
+}
+
+/** What may wait for room: payments, splits and conversions. Cancels, withdrawals, claims and
+ * consolidations always save. */
+const OPTIONAL: readonly InFlightOperation[] = [
+  "transfer",
+  "direct",
+  "split",
+  "convert",
+];
+const lower = (text: string) => text.toLowerCase();
+
+/**
+ * Whether `next` adds, since the wallet's last save `base`, something a saved vault within its
+ * headroom (`ACCOUNT_HEADROOM_BYTES`) doesn't take: an order, an RFQ precommitment, or an open
+ * payment, split or conversion that spends no order's note (that is an order's cancellation).
+ */
+export function addsOptional(
+  base: PositionWalletState | undefined,
+  next: PositionWalletState,
+) {
+  const ids = (records: { id: string }[] | undefined) =>
+    new Set((records ?? []).map((r) => lower(r.id)));
+  const actions = ids(base?.inFlight);
+  const orders = ids(base?.intents);
+  const requests = new Set((base?.requests ?? []).map((r) => lower(r.nonce)));
+  const orderNotes = new Set(
+    next.intents.flatMap((intent) => intent.nullifiers.map(lower)),
+  );
+  return (
+    next.intents.some((intent) => !orders.has(lower(intent.id))) ||
+    next.requests.some(
+      (r) => r.purpose === "rfq" && !requests.has(lower(r.nonce)),
+    ) ||
+    next.inFlight.some(
+      (record) =>
+        !actions.has(lower(record.id)) &&
+        !isFinalInFlight(record.state) &&
+        OPTIONAL.includes(record.operation) &&
+        !record.nullifiers.some((nf) => orderNotes.has(lower(nf))),
+    )
+  );
 }
 
 /**
@@ -98,6 +147,10 @@ export async function sealWalletStorage(
       session.vault.sealWallet = state;
     },
     rebasePoolState,
+    (base, next) => {
+      if (withinHeadroom(session) && addsOptional(base, next))
+        throw new AccountNearlyFullError();
+    },
   );
   return {
     ...storage,
