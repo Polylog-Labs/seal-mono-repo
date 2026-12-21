@@ -18,7 +18,7 @@ The address receives an ordinary transfer from the SEAL pool, whichever balance 
 
 - **Aave balance.** The pool redeems your shares at Aave into its own address, checks that the exact amount arrived and sends it to you in the same transaction. Aave's own `Withdraw` event names the pool as both the user and the receiver.
 - **Idle balance.** The pool sends the tokens it holds.
-- **ETH.** ETH is paid as ETH. If the address can't take ETH, the pool holds the amount for that address and the receipt says so. Connect that address as your funding wallet and choose **Claim ETH**, or call the pool's `claim` from it. Only that address can collect it.
+- **ETH.** ETH is paid as ETH. If the address can't take ETH, the pool holds the amount for that address and the receipt says so. Connect that address as your funding wallet and choose **Claim ETH**, or call the pool's `claim` from it. If the address can't send a transaction, such as a contract, anyone can call the pool's `claimFor` with it to send the ETH there with the transaction's full gas. The ETH goes only to that address.
 
 ### What this shows
 

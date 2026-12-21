@@ -42,7 +42,7 @@ payments and does not cover token code or reserve upgrades.
 * **Transitions** (`Step.lean`): one `Step` constructor per external function, which are
   `registerPosition`, `deposit`, `commitRoot`, `transact`, `transactForAction`, `consolidate`,
   `settleVerified` and `claim`, plus `donate` and `accrue` for balances raised from outside. A call
-  that reverts is no step.
+  that reverts is no step. `claimFor` has no step of its own (see [Abstractions](#abstractions)).
   * Adapters are callers: an adapter's transaction is a sequence of these steps with the
     adapter as `msg.sender`.
   * `Reachable` is the closure from the constructor's state, with nondecreasing time.
@@ -131,6 +131,9 @@ The model assumes the following about the world outside the pool:
 * A batch pays each settled slot's fee separately in the model. The contract groups
   fees by token and relayer. See [batch payments](#batch-payments) for the comparison.
 * Gas and the root proof of a batch are not modelled.
+* `claimFor(payee)` is not modelled. It makes the state change of `claim` called by `payee`: it
+  clears `payee`'s credits and pays them to `payee`, or reverts. A `Step.claimFor` and its
+  preservation proofs are open.
 
 ### Conditions for a direct exit
 

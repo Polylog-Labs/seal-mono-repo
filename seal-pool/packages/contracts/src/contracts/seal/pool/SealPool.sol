@@ -127,7 +127,7 @@ contract SealPool {
     mapping(uint256 => uint256) public totalShares;
     /// Verified aToken for each reserve, cached when the position is listed.
     mapping(address => address) public aTokenOf;
-    /// ETH payouts whose push failed, claimable by the payee.
+    /// ETH payouts whose push failed, claimable by the payee or pushed to it by anyone (`claimFor`).
     mapping(address => uint256) public pending;
     /// Listing is permanent so existing notes remain spendable and withdrawable.
     mapping(uint256 => bool) public registered;
@@ -980,6 +980,26 @@ contract SealPool {
         // Record only successful payments, before releasing the claim lock.
         // forge-lint: disable-next-line
         emit Claimed(msg.sender, amount);
+    }
+
+    /// @notice Push all deferred ETH payments owed to `payee` to it, forwarding all gas. Anyone may
+    /// call this for a payee that cannot call `claim` itself. Only `payee` is paid; if it rejects the
+    /// payment, the call reverts and the credit stays.
+    function claimFor(
+        // No zero-address check: only `payee`'s own credit is paid, and only to `payee`.
+        // forge-lint: disable-next-line
+        address payee
+    ) external nonReentrant {
+        uint256 amount = pending[payee];
+        if (amount == 0) revert NothingToClaim();
+        pending[payee] = 0;
+        // The credit is cleared before the call and the lock stays held until the claim completes.
+        // forge-lint: disable-next-line
+        (bool success,) = payee.call{value: amount}("");
+        if (!success) revert TransferFailed();
+        // Record only successful payments, before releasing the claim lock.
+        // forge-lint: disable-next-line
+        emit Claimed(payee, amount);
     }
 
     // --- Views ---
