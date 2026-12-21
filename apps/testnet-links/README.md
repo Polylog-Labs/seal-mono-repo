@@ -14,19 +14,23 @@ Test tokens have no real value.
   this Sepolia pool before sending the payment code. If it reports that test
   payments are offline, keep the same link and retry once service resumes.
   Never paste a wallet backup or a private key.
-  The relayer can take several minutes to see a confirmed payment in its
-  finalized history. After you choose **Donate link**, keep the tab open.
-  If the relayer is still waiting for the transfer, the page retries once a
-  minute for up to 30 minutes. Choose **Stop**, uncheck consent, edit the
-  link or leave Donate to cancel retries.
-- **Receive** runs a short puzzle locally when you choose **Get a payment link**.
+  Once the payment is mined, the relayer can verify it directly against
+  Sepolia while its finalized history catches up. If the transfer is still
+  missing, the page retries every 12 seconds for up to 30 minutes while the
+  tab stays open. Choose **Stop**, uncheck consent, edit the link or leave
+  Donate to cancel retries. An ambiguous network error requires a manual retry
+  with the same link.
+- **Receive** checks for new public links every 15 seconds while visible
+  and empty. It runs a short puzzle locally when you choose **Get a payment link**.
   The tab keeps a random receipt in session storage. If the response gets lost,
   refresh the same tab to recover the assignment. **Forget link** removes the
   receipt and does not put the link back in circulation.
 - Choose **Open in SEAL** to review and claim the payment in the wallet.
   Act promptly. The donor, relayer and anyone with a copy can use the link.
-  The relayer checks for a finalized, unspent transfer and requires more than
-  15 minutes to remain when assigning it. Availability ends at the earlier of
+  The relayer checks that the transfer is on Sepolia and unspent. It checks
+  the funding block again before issuing or recovering a recent link. A chain
+  reorganization can invalidate a recent payment. The relayer requires more
+  than 15 minutes to remain when assigning it. Availability ends at the earlier of
   the link expiry and the seven-day refund window.
 
 ### Links for the iPhone app
@@ -47,7 +51,7 @@ use a campaign's `inventory.sqlite`:
 node --experimental-strip-types apps/testnet-links/server/donate.ts LINKS_FILE --iphone
 ```
 
-The command waits for finalized transfers and is safe to repeat. Don't also
+The command waits for the transfer to appear and is safe to repeat. Don't also
 serve the same inventory to testers. The app identifies itself with a request
 field, not a credential, so a modified client could still ask for a kept link.
 A donated link can't move between the two lists. Links last at most

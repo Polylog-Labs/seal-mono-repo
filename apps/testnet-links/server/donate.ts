@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import config from "../../../config/sepolia/testnet-config.json" with { type: "json" };
 
-const minute = 60_000;
+const retryDelay = 12_000;
 
 /** The links' codes, once each. A campaign's issued links stay out. */
 export function codes(path: string): string[] {
@@ -36,7 +36,7 @@ export function codes(path: string): string[] {
   return [...new Set(found)];
 }
 
-/** Donate each link once. Retry only while the relayer waits for finality. */
+/** Donate each link once. Retry only while the relayer waits for the transfer. */
 export async function donateAll(
   links: string[],
   app: boolean,
@@ -55,9 +55,9 @@ export async function donateAll(
       }).catch(() => undefined);
       if (response?.status === 404)
         throw new Error("The relayer runs without the test payment dispenser.");
-      // 425: not in finalized history yet, and nothing was stored.
-      if (response?.status === 425 && attempt < 30) {
-        await wait(minute);
+      // 425: transfer not visible yet. Nothing was stored.
+      if (response?.status === 425 && attempt < 150) {
+        await wait(retryDelay);
         continue;
       }
       if (response?.ok) result.added++;

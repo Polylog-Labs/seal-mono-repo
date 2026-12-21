@@ -2,6 +2,7 @@
 //! through the refund window so editing the fragment expiry cannot relist one.
 use super::{
     payment::{Asset, Funded, Payment},
+    recent::Block,
     work::Receipt,
 };
 use crate::config::Config;
@@ -37,17 +38,23 @@ pub(super) struct Ticket {
     pub nullifier: B256,
     pub expires: u64,
     pub code: String,
+    pub source: Option<Block>,
 }
 
 // Bind each encrypted code to the record checked before assignment.
-fn context(pool: Address, cm: B256, nf: B256, expires: u64) -> Vec<u8> {
-    [
+fn context(pool: Address, cm: B256, nf: B256, expires: u64, source: Option<Block>) -> Vec<u8> {
+    let mut aad = [
         pool.as_slice(),
         cm.as_slice(),
         nf.as_slice(),
         &expires.to_be_bytes(),
     ]
-    .concat()
+    .concat();
+    if let Some(source) = source {
+        aad.extend_from_slice(&source.number.to_be_bytes());
+        aad.extend_from_slice(source.hash.as_slice());
+    }
+    aad
 }
 
 impl Store {
@@ -105,7 +112,7 @@ impl Store {
         loop {
             let rows = client
                 .query(
-                    "SELECT commitment, nullifier, expires, sealed FROM seal_dispenser.payments
+                    "SELECT commitment, nullifier, expires, funding_block, funding_hash, sealed FROM seal_dispenser.payments
                  WHERE pool = $1 AND asset_tag IS NULL AND receipt IS NULL AND sealed IS NOT NULL
                    AND expires > EXTRACT(EPOCH FROM NOW()) LIMIT 128",
                     &[&self.pool.as_slice()],
@@ -168,6 +175,7 @@ impl Store {
             payment.commitment,
             payment.nullifier,
             payment.expires,
+            payment.source,
         );
         let cipher = self
             .cipher
@@ -180,11 +188,16 @@ impl Store {
             )
             .map_err(|_| anyhow!("Could not store payment"))?;
         let sealed = [nonce.as_slice(), &cipher].concat();
+        let height = payment
+            .source
+            .map(|b| i64::try_from(b.number))
+            .transpose()?;
+        let hash = payment.source.as_ref().map(|b| b.hash.as_slice());
         Ok(self.db.get().await?.execute(
-            "INSERT INTO seal_dispenser.payments (pool, commitment, nullifier, expires, refund_after, sealed, app_only, asset_tag)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (pool, commitment) DO NOTHING",
+            "INSERT INTO seal_dispenser.payments (pool, commitment, nullifier, expires, refund_after, sealed, app_only, asset_tag, funding_block, funding_hash)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (pool, commitment) DO NOTHING",
             &[&self.pool.as_slice(), &payment.commitment.as_slice(), &payment.nullifier.as_slice(),
-              &(payment.expires as i64), &(payment.refund_after as i64), &sealed, &app_only, &self.tag(payment.asset)],
+              &(payment.expires as i64), &(payment.refund_after as i64), &sealed, &app_only, &self.tag(payment.asset), &height, &hash],
         ).await? == 1)
     }
 
@@ -196,7 +209,18 @@ impl Store {
         let (nonce, msg) = sealed
             .split_first_chunk::<12>()
             .ok_or_else(|| anyhow!("Bad payment"))?;
-        let aad = context(self.pool, commitment, nullifier, expires);
+        let source = match (
+            row.try_get::<_, Option<i64>>("funding_block")?,
+            row.try_get::<_, Option<&[u8]>>("funding_hash")?,
+        ) {
+            (None, None) => None,
+            (Some(number), Some(hash)) => Some(Block {
+                number: u64::try_from(number)?,
+                hash: B256::try_from(hash)?,
+            }),
+            _ => return Err(anyhow!("Incomplete funding record")),
+        };
+        let aad = context(self.pool, commitment, nullifier, expires, source);
         let code = self
             .cipher
             .decrypt(nonce.into(), Payload { msg, aad: &aad })
@@ -206,6 +230,7 @@ impl Store {
             nullifier,
             expires,
             code: String::from_utf8(code)?,
+            source,
         })
     }
 
@@ -237,7 +262,7 @@ impl Store {
             .get()
             .await?
             .query_opt(
-                "SELECT commitment, nullifier, expires, sealed,
+                "SELECT commitment, nullifier, expires, funding_block, funding_hash, sealed,
                     sealed IS NOT NULL AND expires > $3 AS available
              FROM seal_dispenser.payments WHERE pool = $1 AND receipt = $2",
                 &[&self.pool.as_slice(), &id.as_slice(), &(now as i64)],
@@ -261,7 +286,7 @@ impl Store {
             .get()
             .await?
             .query_opt(
-                "SELECT commitment, nullifier, expires, sealed FROM seal_dispenser.payments
+                "SELECT commitment, nullifier, expires, funding_block, funding_hash, sealed FROM seal_dispenser.payments
              WHERE pool = $1 AND receipt IS NULL AND sealed IS NOT NULL AND expires > $2
                AND ($3 OR NOT app_only) AND ($4::bytea IS NULL OR asset_tag = $4)
              ORDER BY app_only DESC, expires, commitment LIMIT 1",

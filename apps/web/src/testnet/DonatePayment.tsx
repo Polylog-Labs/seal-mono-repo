@@ -6,6 +6,7 @@ import { PaymentDetails } from "./PaymentDetails";
 
 const example = "https://app.sealpool.app/#claim=…";
 const minute = 60_000;
+const retryDelay = 12_000;
 const claimWindow = 15 * minute;
 
 function reason(status: number | "offline") {
@@ -18,7 +19,7 @@ function reason(status: number | "offline") {
       );
     case 425:
       return t(
-        "The relayer couldn’t find this transfer in Sepolia’s finalized history. Check the link and try again.",
+        "The relayer couldn’t find this transfer on Sepolia. Check the link and try again.",
       );
     case 409:
       return t("This payment has already been donated.");
@@ -88,10 +89,10 @@ export function DonatePayment() {
       // Only 425 guarantees the relayer is still waiting for the transfer
       // and has not stored the donation. Never replay an ambiguous request.
       const deadline = Math.min(until, link.expiresAt - claimWindow);
-      if (status !== 425 || Date.now() + minute >= deadline)
+      if (status !== 425 || Date.now() + retryDelay >= deadline)
         return show(status);
       show("waiting");
-      const timer = window.setTimeout(() => void submit(until), minute);
+      const timer = window.setTimeout(() => void submit(until), retryDelay);
       signal.onabort = () => window.clearTimeout(timer);
     }
   }
@@ -103,7 +104,13 @@ export function DonatePayment() {
           <CheckCircle2 className="test-payment-good" />
           {t("Payment donated")}
         </h2>
-        <p>{t("Someone can now receive your link. Don’t share it again.")}</p>
+        <p>
+          {forApp
+            ? t(
+                "Reserved for iPhone. In SEAL on Sepolia, open Settings → Get test tokens. This link won’t appear on the website.",
+              )
+            : t("Someone can now receive your link. Don’t share it again.")}
+        </p>
         <button className="button secondary full" onClick={() => show("idle")}>
           {t("Donate another payment")}
         </button>
@@ -156,6 +163,7 @@ export function DonatePayment() {
             />
             <span>{t("Keep this link for the iPhone app")}</span>
           </label>
+          {forApp && <p>{t("Only the iPhone app will offer this link.")}</p>}
           <label className="test-payment-consent">
             <input
               type="checkbox"
@@ -176,7 +184,7 @@ export function DonatePayment() {
         <>
           <p role="status">
             {t(
-              "Waiting for the relayer to see this transfer in Sepolia’s finalized history. Keep this tab open to retry every minute for up to 30 minutes.",
+              "Waiting for the relayer to see this Sepolia transfer. Keep this tab open to retry every 12 seconds for up to 30 minutes.",
             )}
           </p>
           <div className="test-payment-actions">
