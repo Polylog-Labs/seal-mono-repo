@@ -170,7 +170,7 @@ theorem step_spec {dep : Deployment D} {env : Env} {s s' : State D} {c : Call D}
   | settleVerified _ _ _ _ hs =>
     obtain ⟨r, i, m, -⟩ := settle_spec hs
     exact ⟨fun _ h => by rw [r]; exact h, i, m⟩
-  | claim => exact ⟨fun _ h => h, id, fun _ h => h⟩
+  | claim | claimFor => exact ⟨fun _ h => h, id, fun _ h => h⟩
   | donate => exact ⟨fun _ h => h, id, fun _ h => h⟩
   | accrue => exact ⟨fun _ h => h, id, fun _ h => h⟩
 
@@ -195,7 +195,7 @@ theorem nullifiersOnce (dep : Deployment D) : Goal_nullifiersOnce dep :=
   fun _ _ h => (nfInv_reachable h).1
 
 /-- **Goal 4.** Every payment goes to a recipient or relayer bound into an accepted statement's
-`ctx` (the relayer receives exactly the fee), or is the caller's own credit. -/
+`ctx` (the relayer receives exactly the fee), or delivers a credit to its owner. -/
 theorem payoutsBound (dep : Deployment D) : Goal_payoutsBound dep := by
   intro env s c s' h
   cases h with
@@ -213,7 +213,7 @@ theorem payoutsBound (dep : Deployment D) : Goal_payoutsBound dep := by
     obtain ⟨-, -, -, new, hn, hp⟩ := settle_spec hs
     exact ⟨new, hn, fun p hp' => by
       obtain ⟨sl, hsl, hc, hpd, -⟩ := hp p hp'; exact ⟨sl, hsl, hc, hpd⟩⟩
-  | claim => exact ⟨_, rfl, by simp [PaymentBound]⟩
+  | claim | claimFor => exact ⟨_, rfl, by simp [PaymentBound]⟩
   | donate => exact ⟨[], by simp, by simp⟩
   | accrue => exact ⟨[], by simp, by simp⟩
 

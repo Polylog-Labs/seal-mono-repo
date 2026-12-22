@@ -158,7 +158,7 @@ def owed (dep : Deployment D) (env : Env) (s : State D) (c : Call D) : List Tran
     | some (_, _, rows) => grouped empty rows
     | none => []
   | .registerPosition .. | .deposit .. | .commitRoot | .consolidate .. |
-    .claim | .donate .. | .accrue .. => []
+    .claim | .claimFor _ | .donate .. | .accrue .. => []
 
 omit [DecidableEq D] in
 private theorem claim (s : State D) (caller a : Addr) :
@@ -195,6 +195,7 @@ theorem step {c : Call D} (ok : Step dep env s c s') (a : Addr) :
     omega
   | claim =>
     exact claim s env.sender a
+  | @claimFor payee => exact claim s payee a
   | consolidate cons =>
     obtain ⟨_, _, _, _, _, _, _, _, ins⟩ := cons
     unfold insertLeaves at ins
@@ -255,5 +256,20 @@ theorem History.collect {t : Nat} {due : List Transfer} (run : History dep t s d
   rintro next same ⟨last, again⟩
   cases again with
   | claim positive _ _ => exact positive (same.symm ▸ zero)
+
+/-- Any caller can complete delivery to an accepting payee. Neither claim route can
+collect the same credit again without a new payment. -/
+theorem History.collectFor {t : Nat} {due : List Transfer} (run : History dep t s due)
+    (later : t ≤ env.now) {payee : Addr} (credit : pendingOf s payee ≠ 0)
+    (accepts : env.pushFails payee = false) :
+    ∃ paid, Step dep env s (.claimFor payee) paid ∧ sent paid payee = total 0 payee due ∧
+      pendingOf paid payee = 0 ∧
+      (∀ next : Env, next.sender = payee → ¬∃ last, Step dep next paid .claim last) ∧
+      (∀ next : Env, ¬∃ last, Step dep next paid (.claimFor payee) last) := by
+  obtain ⟨paid, ok, exactAmount, zero, once⟩ :=
+    run.collect (env := { env with sender := payee }) later credit accepts
+  refine ⟨paid, claimFor_iff.mpr ok, exactAmount, zero, once, ?_⟩
+  rintro next ⟨last, again⟩
+  exact once { next with sender := payee } rfl ⟨last, claimFor_iff.mp again⟩
 
 end SealPool.Credits

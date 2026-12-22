@@ -131,6 +131,18 @@ private theorem batch {slots : List (Slot D)} (ht : t < 2 ^ 160)
   | skip _ _ _ ih => exact ih
   | settle _ _ hs hp _ ih => exact ih.trans (settlement ht hs hp)
 
+omit [DecidableEq D] in
+private theorem after_claim (s : State D) (payee : Addr) :
+    accounted t (deliverCredit s payee) = accounted t s := by
+  unfold deliverCredit
+  by_cases eth : t = 0
+  · subst t
+    have credits := IdleBacking.partition_credits s.pending payee
+    simp at credits
+    simp [accounted, delivered, pendingTotal, pendingOf]
+    omega
+  · simp [accounted, delivered, eth]
+
 /-- A local identity, even without assuming the starting state is reachable. -/
 theorem step {c : Call D} (ht : t < 2 ^ 160) (ok : Step dep env s c s') :
     accounted t s' = accounted t s + funding t c := by
@@ -162,14 +174,8 @@ theorem step {c : Call D} (ht : t < 2 ^ 160) (ok : Step dep env s c s') :
       subst ins; rfl
     · simp at ins
   | settleVerified _ _ _ _ ok => exact batch ht ok
-  | claim =>
-    by_cases eth : t = 0
-    · subst t
-      have credits := IdleBacking.partition_credits s.pending env.sender
-      simp at credits
-      simp [accounted, delivered, pendingTotal, pendingOf, funding]
-      omega
-    · simp [accounted, delivered, funding, eth]
+  | claim => exact after_claim s _
+  | claimFor => exact after_claim s _
   | @accrue token amount =>
     by_cases eq : t = token
     · subst t

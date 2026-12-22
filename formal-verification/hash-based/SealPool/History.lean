@@ -405,7 +405,7 @@ private theorem deposit {n : Note D} (time : n.time = now) (size : n.shares ≤ 
 
 private theorem step {c : Call D} (h : Step dep env s c s') : Growth dep env.now s s' := by
   cases h with
-  | registerPosition | claim | donate | accrue =>
+  | registerPosition | claim | claimFor | donate | accrue =>
     exact ⟨⟨List.prefix_refl _, List.prefix_refl _, List.prefix_refl _, fun _ _ => rfl⟩, fun _ h =>
       ⟨h.leaves, h.bounded, h.known, h.recorded, h.accounted⟩⟩
   | @deposit token amount pre mode hint _ _ _ _ _ _ _ size _ =>

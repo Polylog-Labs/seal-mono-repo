@@ -115,11 +115,13 @@ def PaymentBound (dep : Deployment D) (env : Env) (s : State D) :
   | .transactForAction st a _, p =>
     st.ctx = dep.ctxHash { a with recipient := env.sender } ∧ PaidTo env { a with recipient := env.sender } p
   | .settleVerified slots, p => ∃ sl ∈ slots, sl.st.ctx = dep.ctxHash sl.side.ctx ∧ PaidTo env sl.side.ctx p
+  | .claimFor payee, p => p.payee = payee ∧ p.amount = pendingOf s payee
   | .claim, p => p.payee = env.sender ∧ p.amount = pendingOf s env.sender
   | _, _ => False
 
 /-- **Goal 4, payouts.** Every payment goes to a party, and a fee in an amount, bound into an
-accepted statement's `ctx`. With `CtxBinding` these are the parties the prover chose. -/
+accepted statement's `ctx`, or delivers a credit to its owner.
+With `CtxBinding` these are the parties the prover chose. -/
 def Goal_payoutsBound (dep : Deployment D) : Prop :=
   ∀ env s c s', Step dep env s c s' →
     ∃ new, s'.payments = s.payments ++ new ∧ ∀ p ∈ new, PaymentBound dep env s c p

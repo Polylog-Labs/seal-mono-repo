@@ -41,7 +41,7 @@ payments and does not cover token code or reserve upgrades.
   (`accepted`), and every payment (`payments`).
 * **Transitions** (`Step.lean`): one `Step` constructor per external function, which are
   `registerPosition`, `deposit`, `commitRoot`, `transact`, `transactForAction`, `consolidate`,
-  `settleVerified` and `claim`, plus `donate` and `accrue` for balances raised from outside. A call
+  `settleVerified`, `claim` and `claimFor`, plus `donate` and `accrue` for balances raised from outside. A call
   that reverts is no step.
   * Adapters are callers: an adapter's transaction is a sequence of these steps with the
     adapter as `msg.sender`.
@@ -70,7 +70,7 @@ payments and does not cover token code or reserve upgrades.
 | §2.2 public values, `ctx` | `TxStmt`, `CtxArgs`, `Deployment.ctxHash`; premise K240 is `CtxBinding` |
 | §2.3 relation R | `Input.Valid`, `RTransact` |
 | §4.1 `transact`, `transactForAction` | `TxStep`, `settleTx`, `payout`, `redeem`, `pay`, `relayerOr`, `Step.transact`, `Step.transactForAction` |
-| §4.2 ETH in Aave mode, `claim` | `pay` (a failed push is credited), `Step.claim`, `pendingOf` |
+| §4.2 ETH in Aave mode, deferred credits | `pay`, `Step.claim`, `Step.claimFor`, `pendingOf` |
 | §4.3 intents and Dutch auctions | `Intent.Order.Admitted`, `Intent.Auction.amountAt`, `Intent.Opens`, `Intent.Settles`, `Intent.Fill`; `Intent.filled` |
 | §4.4 private RFQ | `Rfq.Checks`, `Rfq.Settle`; `Rfq.settled`, `Rfq.bound`, `Rfq.final` |
 | §4.9 fill fee | `Intent.owed`, `Intent.FeeStep`, `Intent.FeeHistory`; `Intent.fee_cap`, `Intent.fee_rise_delayed` |
@@ -141,8 +141,8 @@ and a nonzero recipient. The call sequence assumes a root the pool can commit an
 use. A real exit also requires an honest prover for the deployed keys, a verifier
 that accepts the resulting proof, a gas-paying account, inclusion by the deadline
 and an asset that transfers the exact amount. The note must stay live through
-execution. A recipient that rejects ETH must later be able to call `claim` and
-receive ETH.
+execution. A recipient that rejects ETH must later accept ETH when it calls
+`claim` or someone submits `claimFor` on its behalf.
 
 [`directAaveWithdrawal`](SealPool/DirectExit.lean) constructs the same two calls
 for an ordinary Aave note. The position must be enabled and the reserve must
@@ -305,6 +305,13 @@ rows. A claim adds nothing to this side. The same address can receive both parts
 `Credits.reachable` covers every reachable state. If a caller with a nonzero credit
 accepts ETH, `Credits.History.collect` constructs a claim that completes delivery
 and rules out another immediate claim by the same address.
+
+For any submitter, `claimFor_iff` equates a push to the payee's own claim
+with the same payment outcome. `claimForReady` delivers the entire credit
+to an accepting payee and preserves every other credit. `claimForRejected`
+excludes a successful step if the payee rejects ETH. After delivery,
+`Credits.History.collectFor` rules out both an immediate claim by the payee
+and another push to that payee from any caller.
 
 The model includes successful calls. It assumes the payment outcomes supplied by
 the environment. It does not verify external code, atomic rollback in the EVM,

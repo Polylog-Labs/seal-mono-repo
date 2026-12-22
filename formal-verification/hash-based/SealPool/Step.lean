@@ -70,6 +70,7 @@ inductive Call (D : Type) where
   root proof over the rows verified. -/
   | settleVerified (slots : List (Slot D))
   | claim
+  | claimFor (payee : Addr)
   /-- Anyone sends tokens to the pool (a donation, or ETH forced in). -/
   | donate (token amount : Nat)
   /-- Aave interest raises the pool's aToken balance. -/
@@ -239,6 +240,14 @@ def depositShares (s : State D) (token amount mode : Nat) : Nat :=
   if mode = 0 then amount
   else amount * (s.totalShares (positionId token mode) + VIRTUAL_SHARES) / (s.aBal token + 1)
 
+/-- A successful claim pays the full credit to its owner and removes just that
+owner's entries. The submitter does not enter the accounting. -/
+def deliverCredit (s : State D) (payee : Addr) : State D :=
+  { s with
+    pending := s.pending.filter (·.1 ≠ payee)
+    bal := upd s.bal 0 (s.bal 0 - pendingOf s payee)
+    payments := s.payments ++ [⟨0, payee, pendingOf s payee, false⟩] }
+
 /-- One successful call. -/
 inductive Step (dep : Deployment D) (env : Env) : State D → Call D → State D → Prop
   /-- `registerPosition(token, mode)` (§4.9): manager only, add-only. -/
@@ -288,15 +297,29 @@ inductive Step (dep : Deployment D) (env : Env) : State D → Call D → State D
   | claim {s} :
       pendingOf s env.sender ≠ 0 → env.pushFails env.sender = false →
       pendingOf s env.sender ≤ s.bal 0 →
-      Step dep env s .claim
-        { s with
-          pending := s.pending.filter (·.1 ≠ env.sender)
-          bal := upd s.bal 0 (s.bal 0 - pendingOf s env.sender)
-          payments := s.payments ++ [⟨0, env.sender, pendingOf s env.sender, false⟩] }
+      Step dep env s .claim (deliverCredit s env.sender)
+  /-- Anyone can submit the claim. Only the payee receives the credit. -/
+  | claimFor {s payee} :
+      pendingOf s payee ≠ 0 → env.pushFails payee = false →
+      pendingOf s payee ≤ s.bal 0 →
+      Step dep env s (.claimFor payee) (deliverCredit s payee)
   | donate {s token amount} :
       Step dep env s (.donate token amount) { s with bal := upd s.bal token (s.bal token + amount) }
   | accrue {s token amount} :
       Step dep env s (.accrue token amount) { s with aBal := upd s.aBal token (s.aBal token + amount) }
+
+/-- For every submitter and payment outcome, a push has exactly the same
+successful transitions as a claim by the payee. -/
+theorem claimFor_iff {dep : Deployment D} {env : Env} {s paid : State D} {payee : Addr} :
+    Step dep env s (.claimFor payee) paid ↔
+      Step dep { env with sender := payee } s .claim paid := by
+  constructor
+  · intro h
+    cases h with
+    | claimFor positive accepts covered => exact .claim positive accepts covered
+  · intro h
+    cases h with
+    | claim positive accepts covered => exact .claimFor positive accepts covered
 
 /-- The states a deployment reaches, with the time of the last transaction (time never goes
 back). -/

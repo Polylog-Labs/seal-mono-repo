@@ -66,6 +66,10 @@ incremental root calculation against the full tree and pool transition.
 #print axioms SealPool.Credits.History.exactly
 #print axioms SealPool.Credits.reachable
 #print axioms SealPool.Credits.History.collect
+#print axioms SealPool.claimFor_iff
+#print axioms SealPool.claimForReady
+#print axioms SealPool.claimForRejected
+#print axioms SealPool.Credits.History.collectFor
 #print axioms SealPool.Example.nonvacuous
 #print axioms SealPool.Example.oneClaimed
 #print axioms SealPool.Example.refundAtDeadline

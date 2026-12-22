@@ -157,7 +157,7 @@ or increases it. This compares prices only, independently of note ownership. -/
 theorem step {c : Call D} (aave : modeOf id = 1) (h : Step dep env s c s') :
     aaveAssets s id shares ≤ aaveAssets s' id shares := by
   cases h with
-  | registerPosition | commitRoot | claim | donate => exact Nat.le_refl _
+  | registerPosition | commitRoot | claim | claimFor | donate => exact Nat.le_refl _
   | @deposit token amount pre mode hint h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉ =>
     exact after_deposit (hint := hint) aave (.deposit h₁ h₂ h₃ h₄ h₅ h₆ h₇ h₈ h₉)
   | transact _ tx => exact after_tx aave tx
