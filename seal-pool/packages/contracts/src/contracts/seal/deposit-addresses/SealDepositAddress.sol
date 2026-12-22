@@ -229,25 +229,29 @@ contract SealDepositAddress {
         if (request.nonce != rescueNonce) revert InvalidNonce();
         if (_recover(rescueDigest(request), signature) != config.rescuer) revert InvalidSignature();
         _validateRescueDestination(request.token, request.to, boundToken);
-        if (request.token == address(0)) _claimPoolCredit();
-
+        bool collectCredit;
+        (amount, collectCredit) = _rescueQuote(request);
         uint256 boundBefore = _balance(boundToken);
-        amount = _balance(request.token);
-        if (amount == 0) revert NothingToRescue();
-        if (request.fee >= amount) revert FeeNotBelowAmount(request.fee, amount);
+
         ++rescueNonce;
+        if (collectCredit) {
+            // The proxy lock stays held. A failed claim or payout also rolls back the nonce.
+            // forge-lint: disable-next-line
+            pool.claim();
+        }
         // The submitter is paid first. Both payments revert if the bound balance falls.
         if (request.fee != 0) _pay(request.token, payee, request.fee);
         _pay(request.token, request.to, amount - request.fee);
         if (_balance(boundToken) < boundBefore) revert BoundBalanceChanged();
     }
 
-    /// A pool payout this address refused is a credit only it can claim. Claim it into the balance.
-    function _claimPoolCredit() private {
-        if (pool.pending(address(this)) == 0) return;
-        // onlyFactory holds the proxy lock through the claim, which pays only this address.
-        // forge-lint: disable-next-line
-        pool.claim();
+    /// Count a deferred ETH payout once, whether it is still pending or already in the balance.
+    function _rescueQuote(Rescue calldata request) private view returns (uint256 amount, bool collectCredit) {
+        uint256 credit = request.token == address(0) ? pool.pending(address(this)) : 0;
+        amount = _balance(request.token) + credit;
+        if (amount == 0) revert NothingToRescue();
+        if (request.fee >= amount) revert FeeNotBelowAmount(request.fee, amount);
+        collectCredit = credit != 0;
     }
 
     function _validateRescueDestination(address token, address to, address boundToken) private view {

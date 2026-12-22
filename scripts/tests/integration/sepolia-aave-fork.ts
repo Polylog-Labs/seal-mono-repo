@@ -8,6 +8,7 @@
  *     the corresponding Sepolia oracle prices it (`onchain-prices.ts`).
  *  3. After 30 days all positions are worth their deposit plus the rate's interest.
  *  4. Alice withdraws each, interest included, to fresh addresses.
+ *  5. She sweeps the USDC into an idle note, then recovers a pool ETH payment to that address.
  * The run directory (`.local/sepolia-fork/run`) holds the connection files the deploy wrote,
  * which the relayer's `make run-testnet` reads with `SEAL_TESTNET_RUN`. `--keep` leaves Anvil running.
  *
@@ -33,10 +34,16 @@ import {
   toQuantity,
 } from "ethers";
 import {
+  DEPOSIT_ADDRESS_ABI,
   PositionWallet,
+  deriveDepositAddress,
+  encodeDepositRescue,
+  encodeDepositSweep,
   memoryMemoStore,
   nodeProve,
   positionId,
+  signDepositRescue,
+  wordKeys,
   type StarkHelpers,
 } from "@seal-pool/sdk/stark";
 import {
@@ -390,8 +397,24 @@ try {
   }
 
   console.log("\n== 4. withdrawals with interest");
+  const usdc = deposits.find((d) => d.symbol === "USDC")!;
+  const keys = wordKeys(ALICE);
+  const factory = seal.depositAddressFactory;
+  const idleUSDC = positionId(usdc.token, "idle");
+  const account = deriveDepositAddress({
+    helpers: prover,
+    words: ALICE,
+    depositKey: keys.depositAddressKey,
+    recoveryKey: keys.recoveryKey,
+    chainId: BigInt(CHAIN_ID),
+    pool: seal.pool,
+    factory,
+    position: idleUSDC,
+    index: 0,
+    fees: { maxFee: 1_000_000n, maxFeeBps: 50 },
+  });
   for (const d of deposits) {
-    const to = Wallet.createRandom().address;
+    const to = d === usdc ? account.address : Wallet.createRandom().address;
     await wallet.withdraw(signer, d.id, held.get(d.id)!, to, d.amount + 1n);
     const received = d.native
       ? await rpc.getBalance(to)
@@ -401,6 +424,58 @@ try {
       `   ${d.symbol}: ${formatUnits(received, d.decimals)} received for ${formatUnits(d.amount, d.decimals)} deposited`,
     );
   }
+  console.log(
+    "\n== 5. ETH withdrawal to a deployed USDC address and signed rescue",
+  );
+  const token = new Contract(usdc.token, ERC20, rpc);
+  const sweptAssets = await token.balanceOf(account.address);
+  const submitter = await rpc.getSigner(deployer);
+  const submit = async (data: string) => {
+    const receipt = await (
+      await submitter.sendTransaction({ to: factory, data })
+    ).wait();
+    assert.ok(receipt && receipt.status === 1);
+    return receipt;
+  };
+  await submit(encodeDepositSweep(account.terms, 0n));
+  assert.equal(await token.balanceOf(account.address), 0n);
+  const proxy = new Contract(account.address, DEPOSIT_ADDRESS_ABI, rpc);
+  assert.equal(await proxy.rescueNonce(), 0n);
+  const eth = positionId(ZeroAddress, "idle");
+  const amount = parseEther("0.01");
+  const { shares } = await wallet.deposit(signer, eth, amount, amount);
+  await wallet.withdraw(signer, eth, shares, account.address, amount);
+  assert.equal(await rpc.getBalance(account.address), amount);
+  const request = {
+    token: ZeroAddress,
+    to: Wallet.createRandom().address,
+    fee: amount / 100n,
+    nonce: 0n,
+    deadline: BigInt((await rpc.getBlock("latest"))!.timestamp) + 600n,
+  };
+  const signature = signDepositRescue(
+    account.rescuer.privateKey,
+    BigInt(CHAIN_ID),
+    account.address,
+    request,
+  );
+  const balance = await rpc.getBalance(deployer);
+  const rescue = await submit(
+    encodeDepositRescue(account.terms, request, signature),
+  );
+  assert.equal(
+    (await rpc.getBalance(deployer)) + rescue.fee,
+    balance + request.fee,
+  );
+  assert.equal(await rpc.getBalance(request.to), amount - request.fee);
+  assert.equal(await rpc.getBalance(account.address), 0n);
+  assert.equal(await proxy.rescueNonce(), 1n);
+  const swept = (await wallet.balances()).find(
+    (b) => b.position.id === idleUSDC,
+  );
+  assert.equal(swept?.shares, sweptAssets);
+  console.log("   Recipient paid, nonce consumed and USDC note recovered.");
+
   console.log(`\nRun files: ${run}`);
   if (values.keep) {
     keep = true;
