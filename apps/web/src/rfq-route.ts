@@ -30,8 +30,9 @@ export const RFQ_LEG_TIMEOUT_MS = 120_000;
 /**
  * How many makers one request goes to, at most. Each maker asked learns the pair and size, so a
  * request goes to a few of the makers that quote the sale, picked at random afresh each time,
- * never to every listed maker at once. Each gets its own receive precommitment, so at most the
- * SDK's `RFQ_DESKS`.
+ * never to every listed maker at once. Each gets its own receive precommitment. The words rebuild
+ * only `RFQ_DESKS - 1` of them per note sold (the SDK's `rfqReceive`), so fewer makers leave more
+ * asks before one is saved in the account instead.
  */
 export const RFQ_ASK_MAKERS = 3;
 /** Significant figures a requested size keeps (`rfqSizeBucket`). */
@@ -491,6 +492,7 @@ export const ASK_AGAIN: ReadonlySet<DarkPoolMiss> = new Set([
   "unreachable",
   "fee",
   "price",
+  "notes",
   "failed",
   "used",
 ]);

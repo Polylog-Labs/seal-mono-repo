@@ -4,9 +4,14 @@ import {
   depositAddressImplementation,
   positionId,
 } from "@seal-pool/sdk/stark";
-import { ZeroAddress, getAddress } from "ethers";
 import {
-  BATCH_ETH_PAYEE_GAS,
+  BrowserProvider,
+  Network,
+  ZeroAddress,
+  getAddress,
+  type TransactionRequest,
+} from "ethers";
+import {
   EthPayoutRefused,
   ethPayoutCheck,
   lookalike,
@@ -107,7 +112,10 @@ describe("an ETH withdrawal's recipient", () => {
   const FACTORY = "0x00000000000000000000000000000000000000fa";
   const POOL = "0x00000000000000000000000000000000000000a1";
   const USDC = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238";
+  const UNCHECKED =
+    "Couldn’t check that this address accepts ETH from a batch, so only the direct route is offered. If it is a contract that refuses ETH, the pool keeps the ETH for it, and only that contract can claim it.";
   const payout = {
+    chainId: 1,
     pool: POOL,
     amount: 10n ** 18n,
     depositAddressFactories: [FACTORY],
@@ -124,14 +132,30 @@ describe("an ETH withdrawal's recipient", () => {
         rescuer: `0x${"03".repeat(20)}`,
       },
     ).slice(2)}`;
-  const node = (code: string, call: (tx: unknown) => Promise<string>) => ({
+  const node = (
+    code: string,
+    call: (tx: TransactionRequest) => Promise<string>,
+    chainId = 1n,
+  ) => ({
+    getNetwork: vi.fn(async () => new Network("", chainId)),
     getCode: vi.fn(async () => code),
     call: vi.fn(call),
   });
   const accepts = async () => "0x";
-  const refuses = async () => {
-    throw new Error("execution reverted (no data present)");
-  };
+  /** An `eth_call` the wallet's node answers with `error`, as ethers reports it. */
+  const fails =
+    (error: { code: number; message: string; data?: unknown }) =>
+    async (tx: TransactionRequest) =>
+      new BrowserProvider(
+        {
+          request: async ({ method }: { method: string }) => {
+            if (method === "eth_chainId") return "0x1";
+            throw error;
+          },
+        },
+        "any",
+      ).call(tx);
+  const refuses = fails({ code: 3, message: "execution reverted", data: "0x" });
 
   it("refuses one to a SEAL deposit address bound to a token, which can't take or claim ETH (#375)", async () => {
     const usdc = node(depositAddress(USDC), accepts);
@@ -187,13 +211,22 @@ describe("an ETH withdrawal's recipient", () => {
       from: POOL,
       to: getAddress(A),
       value: 10n ** 18n,
-      gasLimit: 21_000n + BATCH_ETH_PAYEE_GAS,
+      // The gas the relayer's own check gives it.
+      gasLimit: 71_000n,
     });
-    expect(BATCH_ETH_PAYEE_GAS).toBe(52_300n);
 
-    // A heavy fallback, or a delegated account's.
-    for (const code of ["0x6080604052", `0xef0100${"44".repeat(20)}`]) {
-      const heavy = await ethPayoutCheck(A, payout, node(code, refuses));
+    // A heavy fallback, a delegated account's, and a refusal a wallet wraps in its own error.
+    const wrapped = fails({
+      code: -32603,
+      message: "Internal JSON-RPC error.",
+      data: { code: -32000, message: "out of gas" },
+    });
+    for (const [code, call] of [
+      ["0x6080604052", refuses],
+      [`0xef0100${"44".repeat(20)}`, refuses],
+      ["0x6080604052", wrapped],
+    ] as const) {
+      const heavy = await ethPayoutCheck(A, payout, node(code, call));
       expect(heavy.batch).toBe(false);
       expect(heavy.warnings).toEqual([
         {
@@ -205,27 +238,44 @@ describe("an ETH withdrawal's recipient", () => {
     }
   });
 
-  it("asks again with one wei when the pool holds less ETH than the payout", async () => {
-    const short = node("0x6080604052", async (tx) => {
-      if ((tx as { value: bigint }).value > 1n)
-        throw new Error("insufficient funds for gas * price + value");
-      return "0x";
+  it.each([
+    // The pool holds less ETH than the payout, as with an Aave position's.
+    { code: -32000, message: "insufficient funds for gas * price + value" },
+    { code: -32005, message: "Too many requests" },
+  ])(
+    "offers only the direct route when the node can't run the call ($message)",
+    async (error) => {
+      const call = vi.fn(fails(error));
+      const check = await ethPayoutCheck(A, payout, node("0x6080604052", call));
+      expect(check).toEqual({
+        batch: false,
+        warnings: [{ level: "caution", message: UNCHECKED }],
+      });
+      expect(call).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("asks nothing of a funding wallet on another chain, and offers only the direct route", async () => {
+    // A contract here can have no code there.
+    const elsewhere = node("0x", accepts, 8453n);
+    expect(await ethPayoutCheck(A, payout, elsewhere)).toEqual({
+      batch: false,
+      warnings: [{ level: "caution", message: UNCHECKED }],
     });
-    expect(await ethPayoutCheck(A, payout, short)).toEqual({
-      batch: true,
-      warnings: [],
-    });
-    expect(short.call).toHaveBeenCalledTimes(2);
+    expect(elsewhere.getCode).not.toHaveBeenCalled();
   });
 
   it("doesn't offer a batch it couldn't check, and checks nothing without the funding wallet's node", async () => {
     const down = {
+      ...node("0x", accepts),
       getCode: async () => {
         throw new Error("network");
       },
-      call: accepts,
     };
-    expect((await ethPayoutCheck(A, payout, down)).batch).toBe(false);
+    expect(await ethPayoutCheck(A, payout, down)).toEqual({
+      batch: false,
+      warnings: [{ level: "caution", message: UNCHECKED }],
+    });
     expect(await ethPayoutCheck(A, payout)).toEqual({
       batch: true,
       warnings: [],

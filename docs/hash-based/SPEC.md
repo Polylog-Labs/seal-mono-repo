@@ -527,7 +527,7 @@ secret(kind, nonce, index, n) = elems(R, "seal.secret", "seal.secret|<kind>|<cha
 | `deposit.rho` | deposit | 0 | 7 | `blind` of a deposited note: direct, sponsored (§4.8), or swept from a deposit address (§4.12) |
 | `output.rho` | action | output slot `i` | 7 | `blind` of output `i` when it is a note of the actor's own key: the change, a split's other note, an unused zero-share output (§2.1), a consolidation's output (`i = 0`) |
 | `payment.rho` | action | 0 | 7 | `rho` of a pending payment in output 0 (§1.7) |
-| `credit.rho` | action | 0; RFQ desk `i < 8` | 7 | `blind` of the note credited to the actor by the action: an intent's `receivePrecommitment` (§4.3), a conversion's `ownerPrecommitment` (§4.11), or the note RFQ desk `i` pays (§4.4) |
+| `credit.rho` | action | 0; RFQ `1 ≤ i < 8` | 7 | `blind` of the note credited to the actor by the action: an intent's `receivePrecommitment` (§4.3), a conversion's `ownerPrecommitment` (§4.11), or the note an RFQ counterparty pays (§4.4) |
 | `request.rho` | request | 0 | 7 | `blind` of a `pre` handed to a payer |
 
 | Nonce | Spelling | Source |
@@ -1313,18 +1313,25 @@ hint, expiry = deadline)`. Each party supplies its own `memoHash` and `hint`. Bo
 proofs bind the same `tradeHash`, which can be computed before either proof is made.
 
 **Receive precommitment.** A party picks its leg's inputs before it hands out the
-precommitment the counterparty pays. It may ask up to `RFQ_DESKS = 8` counterparties (desks) for
-one trade, and hands desk `i` the `credit.rho` owner of index `i` of its first input,
-`out(TAG_PRE ‖ pk ‖ secret(credit.rho, a:<nf0>, i, 7))` with `nf0` that input's nullifier
-(§1.2). Desk 0's is an intent's `receivePrecommitment` (§4.3). Each desk sees its own value, so
-desks that compare requests can't link them by it, and a desk that was not chosen knows no
-precommitment of the settled trade. Its leg then spends that note as input 0, and its hint
-(op 0x09, §4.13) lets the words rebuild the note it receives (§4.14). The wallet's `rfqReceive`
-picks the inputs and returns one precommitment per desk with them; `proveRfqLeg` refuses a
-precommitment that is not one of the `credit.rho` owners of its first input. A party that hands
-out precommitments before it chooses inputs, as the hosted maker does, uses `request.rho` (§1.2).
-Only its account document then holds the note it receives, as for RFQ legs proved by earlier
-wallet builds.
+precommitment the counterparty pays. That precommitment is a `credit.rho` owner of its first
+input, `out(TAG_PRE ‖ pk ‖ secret(credit.rho, a:<nf0>, i, 7))` with `nf0` that input's nullifier
+(§1.2) and `1 ≤ i < RFQ_DESKS = 8`. Its leg then spends that note as input 0, and its hint
+(op 0x09, §4.13) lets the words rebuild the note it receives (§4.14). Index 0 is never handed
+out: it is the `receivePrecommitment` of an intent over the same note (§4.3), which is public.
+
+A precommitment is handed out once. Two requests that carried the same value could be linked by
+it, also by two counterparties (desks) that compare them. The wallet's `rfqReceive` picks the
+inputs, asks 1 to 7 desks for one trade, and gives each an index of that first input it has not
+given out before. It records the index in the account document first
+(`docs/protocol/ACCOUNT_STATE.md`), so a reload doesn't give it out again. Two copies of an
+account that have not merged since can each give out the same index.
+
+Once a note's seven indices are given out, each further desk gets a `request.rho` precommitment
+(§1.2) with a random nonce. The words don't rebuild a note paid to one: `proveRfqLeg` saves it in
+the account document, and a restore needs a copy of that document made since. `proveRfqLeg`
+refuses a precommitment that is neither one of these requests nor a `credit.rho` owner of its
+leg's inputs. A party that hands out precommitments before it chooses inputs, as the hosted maker
+and the command-line wallet do, uses `request.rho` too, as earlier wallet builds did.
 
 **`settle(makerLeg, takerLeg, terms)`**, open to anyone:
 1. Check `now ≤ deadline` and `makerNote ≠ takerNote`.
@@ -1975,7 +1982,7 @@ account record can provide it. See the [account format and restore procedure](..
      that event's position and shares.
    * **RFQ** (op 0x09): another `Transact` of the same transaction whose output 0 equals
      `commitment(pre, position, b)`, with `pre = out(TAG_PRE ‖ pk ‖ secret(credit.rho, a:<nf0>,
-     i, 7))` for a desk `i < RFQ_DESKS` (§4.4), for a candidate position. Its index is that
+     i, 7))` for an index `i < RFQ_DESKS` (§4.4), for a candidate position. Its index is that
      event's `firstIndex`. A leg that received at a `request.rho` precommitment (§4.4) is not
      rebuilt: its account document holds that note.
 6. **Spent status.** Check for the note's nullifier (§1.5 and §1.7) in
@@ -2688,7 +2695,7 @@ strings, `chainId` a `bigint`:
 | Export | Value |
 |---|---|
 | `accountPk(words)` | `pk` of the account |
-| `noteSecret(words, chainId, pool, kind, nonce, index)` | `secret(kind, nonce, index, 7)`: a `blind`, or a pending payment's `rho` (`payment.rho`). `nonce` is 16 bytes for `deposit.rho` and `request.rho`, else `nf[0]`; `index` is the output slot of `output.rho`, else 0 |
+| `noteSecret(words, chainId, pool, kind, nonce, index)` | `secret(kind, nonce, index, 7)`: a `blind`, or a pending payment's `rho` (`payment.rho`). `nonce` is 16 bytes for `deposit.rho` and `request.rho`, else `nf[0]`; `index` is the output slot of `output.rho`, the RFQ index of `credit.rho` (below 8, §4.4), else 0 |
 | `requestPre(words, chainId, pool, nonce)` | the `pre` handed to a payer for request `q:<nonce>` (`request.rho`) |
 | `precommitment(pk, blind)` | `pre` (§1.4) |
 | `pendPre(recipientPk, refundPk, rho)` | `pendPre` (§1.7) |

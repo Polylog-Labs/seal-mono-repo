@@ -188,9 +188,11 @@ export interface StoredNote {
   source: "received" | "direct" | "rfq" | "link";
 }
 /**
- * A precommitment the account handed out (seal-cli's `Request`). Builds before #369 also handed one
- * out for each RFQ quote (`purpose: "rfq"`); those are still read. An RFQ leg now receives at the
- * `credit.rho` owner of its first input (`rfqReceive`), which the words rebuild.
+ * A precommitment the account handed out (seal-cli's `Request`). For an RFQ (`purpose: "rfq"`) it
+ * is one of two things. With `until`, or from seal-cli or a build before #369, a precommitment a
+ * desk was given, whose note the words can't rebuild. Without `until`, from `rfqReceive`, the
+ * mark that a `credit.rho` index was given out: `rfqIndexNonce` names the note and the index, and
+ * `pre` is only that nonce's, which no desk was given.
  */
 export interface PaymentRequest {
   /** The 16-byte request nonce, 0x hex: `request.rho` derives from it. */
@@ -496,6 +498,15 @@ export function staleRoot(error: unknown): boolean {
 }
 
 const lower = (s: string) => s.toLowerCase();
+/** The `credit.rho` indices RFQ desks are given: 0 is an intent's or a conversion's credit. */
+const RFQ_INDICES = Array.from({ length: RFQ_DESKS - 1 }, (_, i) => i + 1);
+/**
+ * The request nonce that marks `credit.rho` index `index` of the action over `nf0` as given to a
+ * desk (`rfqReceive`): the first 15 bytes of `nf0`, then the index. An ordinary request record,
+ * so every build reads it, and two copies of the account merge theirs by nonce.
+ */
+const rfqIndexNonce = (nf0: string, index: number) =>
+  `${lower(nf0).slice(0, 32)}${index.toString(16).padStart(2, "0")}`;
 const sumShares = (notes: readonly { shares: bigint }[]) =>
   notes.reduce((s, n) => s + n.shares, 0n);
 const zeroBlind = () => [0, 0, 0, 0, 0, 0, 0];
@@ -1988,7 +1999,7 @@ export class PositionWallet {
 
   /**
    * The `credit.rho` owner of the action whose first nullifier is `nf0`: index 0 for an intent's
-   * or a conversion's credit, index `i < RFQ_DESKS` for the RFQ desk `i` (§1.2).
+   * or a conversion's credit, indices 1 to `RFQ_DESKS - 1` for RFQ desks (§1.2).
    */
   private creditPre(nf0: string, index = 0) {
     const { helpers } = this.options;
@@ -2748,16 +2759,19 @@ export class PositionWallet {
   // ---------------------------------------------------------- direct and RFQ
 
   /**
-   * The precommitments RFQ counterparties pay this account (§4.4), one per desk asked: desk `i`'s
-   * is the `credit.rho` owner of index `i` of the leg's first input, so the words rebuild the
-   * note the trade pays (§4.14) and no two desks see the same one. It picks the notes a leg paying
-   * `shares` of `position` spends, from the last sync, and names them (`notes`, input 0 first):
-   * prove the leg over exactly those (`rfqTakerLeg(quote, notes)`). Nothing is saved or held
-   * until the leg is proved. `precommitment` is desk 0's.
+   * The precommitments RFQ counterparties pay this account (§4.4), one per desk asked, never one
+   * given out before. Each is the `credit.rho` owner of an unused index of the leg's first input,
+   * so the words rebuild the note the trade pays (§4.14). Index 0 is an intent's, which is public,
+   * so no desk gets it. Once a note's indices are used up, a desk gets a `request.rho` one instead:
+   * only the account document holds the note that pays (`proveRfqLeg` saves it). What was given
+   * out is saved in `requests` before this returns. It picks the notes a leg paying `shares` of
+   * `position` spends, from the last sync, and names them (`notes`, input 0 first): prove the leg
+   * over exactly those (`rfqTakerLeg(quote, notes)`). They are not held until the leg is proved.
+   * `precommitment` is the first desk's.
    */
   async rfqReceive(position: string, shares: bigint, desks = 1) {
-    if (!Number.isSafeInteger(desks) || desks < 1 || desks > RFQ_DESKS)
-      throw new RangeError(`An RFQ trade asks 1 to ${RFQ_DESKS} desks`);
+    if (!Number.isSafeInteger(desks) || desks < 1 || desks >= RFQ_DESKS)
+      throw new RangeError(`An RFQ trade asks 1 to ${RFQ_DESKS - 1} desks`);
     const view = await this.view();
     const inputs = this.pick(
       view,
@@ -2766,15 +2780,43 @@ export class PositionWallet {
       shares,
     );
     if (!inputs) throw new NeedsConsolidationError(position);
-    const precommitments = Array.from({ length: desks }, (_, desk) =>
-      lower(this.creditPre(inputs[0].nf, desk)),
-    );
+    // No await until every record is in: two asks at once must not take the same index.
+    const { nf } = inputs[0];
+    const used = new Set(this.state.requests.map((r) => lower(r.nonce)));
+    const free = RFQ_INDICES.filter((i) => !used.has(rfqIndexNonce(nf, i)));
+    const precommitments = Array.from({ length: desks }, (_, desk) => {
+      const index = free[desk];
+      if (index === undefined)
+        return this.rfqRequest(hexlify(randomBytes(16)), view.time + 3600);
+      this.rfqRequest(rfqIndexNonce(nf, index));
+      return lower(this.creditPre(nf, index));
+    });
+    await this.save();
     return {
       precommitment: precommitments[0],
       precommitments,
       viewingPublicKey: this.keys.viewing.publicKey,
       notes: inputs.map((n) => n.cm),
     };
+  }
+
+  /** Records an RFQ request in the account document, unsaved, and returns its precommitment. */
+  private rfqRequest(nonce: string, until?: number) {
+    const pre = lower(
+      this.options.helpers.requestPre(
+        this.words,
+        this.chainId,
+        this.poolAddress,
+        nonce,
+      ),
+    );
+    this.state.requests.push({
+      nonce,
+      pre,
+      purpose: "rfq",
+      ...(until === undefined ? {} : { until }),
+    });
+    return pre;
   }
 
   /**
@@ -2785,8 +2827,8 @@ export class PositionWallet {
    */
   private rfqInputs(free: HeldNote[], picked: HeldNote[], receive: string) {
     const owns = (n: HeldNote) =>
-      Array.from({ length: RFQ_DESKS }, (_, desk) => desk).some(
-        (desk) => lower(this.creditPre(n.nf, desk)) === lower(receive),
+      RFQ_INDICES.some(
+        (i) => lower(this.creditPre(n.nf, i)) === lower(receive),
       );
     const at = picked.findIndex(owns);
     if (at >= 0) return [picked[at], ...picked.filter((_, i) => i !== at)];
@@ -2877,8 +2919,9 @@ export class PositionWallet {
    * Proves one leg of an RFQ trade (§4.4): output 0 pays the counterparty `pay.shares` of the
    * spent position to its precommitment, and the counterparty's leg pays this account
    * `receive.shares` to the precommitment `rfqReceive` made for the leg's first input. Both legs
-   * bind the trade hash; the leg's notes stay reserved until the deadline. The note it receives is
-   * rebuilt from the words once the trade settles, so it is not saved.
+   * bind the trade hash; the leg's notes stay reserved until the deadline. The words rebuild the
+   * note it receives once the trade settles, so it is saved only when `rfqReceive` gave out a
+   * `request.rho` precommitment.
    */
   async proveRfqLeg(request: PositionRfqLegRequest) {
     return this.exclusive(async () => {
@@ -2914,11 +2957,14 @@ export class PositionWallet {
         ? namedNotes(notes, request.notes)
         : this.pick(view, request.pay.position, notes, request.pay.shares);
       if (!picked) throw new NeedsConsolidationError(request.pay.position);
-      const inputs = this.rfqInputs(
-        notes,
-        picked,
-        request.receive.precommitment,
+      const ask = this.state.requests.find(
+        (r) =>
+          r.purpose === "rfq" &&
+          lower(r.pre) === lower(request.receive.precommitment),
       );
+      const inputs = ask
+        ? picked
+        : this.rfqInputs(notes, picked, request.receive.precommitment);
       const out = await this.spend({
         view,
         inputs,
@@ -2945,6 +2991,15 @@ export class PositionWallet {
         memoHash: r.memoHash,
         hint: r.hint,
       };
+      if (ask)
+        this.addNote(
+          this.requestNote(
+            ask,
+            request.receive.position,
+            request.receive.shares,
+            "rfq",
+          ),
+        );
       this.state.legs.push({
         tradeHash,
         deadline: request.deadline,

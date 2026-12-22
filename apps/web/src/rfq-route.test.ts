@@ -442,6 +442,8 @@ describe("the quote list", () => {
     expect(ASK_AGAIN.has("large")).toBe(false);
     expect(ASK_AGAIN.has("unanswered")).toBe(true);
     expect(ASK_AGAIN.has("networkFee")).toBe(true);
+    // Combining notes, as its text says, can.
+    expect(ASK_AGAIN.has("notes")).toBe(true);
     expect(darkPoolText("networkFee")).toContain("network fee");
   });
 });

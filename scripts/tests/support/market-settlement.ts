@@ -128,7 +128,7 @@ export async function marketSettlement({
     precommitment: takerAsk.precommitments[1],
   };
 
-  // Resumed: nothing was saved, the words derive the same precommitment from the same note.
+  // Resumed: the words derive the same precommitment from the same note.
   const offer = {
     role: "maker",
     nonce,

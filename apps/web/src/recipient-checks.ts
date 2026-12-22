@@ -159,21 +159,35 @@ export async function rememberRecipient(
 
 /** What an ETH withdrawal pays, and from where: what `ethPayoutCheck` needs. */
 export interface EthPayout {
+  /** The pool's chain. The funding wallet may be on another, whose node can't tell. */
+  chainId: number;
   /** The pool, which sends the ETH. */
   pool: string;
-  /** The wei it pays the recipient (any amount the pool holds tells the same). */
+  /** The wei it pays the recipient. */
   amount: bigint;
   /** The deployment's deposit-address factories, the current one and any it replaced. */
   depositAddressFactories: readonly string[];
 }
 
 /**
- * The gas a batch gives an ETH payee: the pool's `BATCH_PAY_GAS`, and the stipend of a call
- * with value. A payee that needs more refuses the payout, which the pool holds for it to claim.
+ * The gas a batch gives an ETH payee: the pool's `BATCH_PAY_GAS`. A payee that needs more refuses
+ * the payout, which the pool holds for it to claim.
  */
-export const BATCH_ETH_PAYEE_GAS = 50_000n + 2_300n;
+const BATCH_ETH_PAYEE_GAS = 50_000n;
 /** A transaction's own gas, before its call: an `eth_call` gives the payee what is left. */
 const TRANSACTION_GAS = 21_000n;
+
+/**
+ * Whether an `eth_call` failed because the payee reverted or ran out of gas. ethers reports every
+ * failed `eth_call` as a missing revert, so only the node's own error (`info.error`) tells it from
+ * a node that couldn't run the call.
+ */
+const payeeRefused = (error: unknown) =>
+  /revert|out ?of ?gas/i.test(
+    JSON.stringify(
+      (error as { info?: { error?: unknown } } | undefined)?.info?.error ?? "",
+    ),
+  );
 
 /** An ETH withdrawal's recipient can't take ETH from the pool: no review is shown. */
 export class EthPayoutRefused extends Error {}
@@ -185,14 +199,16 @@ export class EthPayoutRefused extends Error {}
  * - A SEAL deposit address of this deployment bound to a token refuses ETH and can't claim (#375):
  *   throws `EthPayoutRefused`.
  * - A batch payout gives the payee only `BATCH_ETH_PAYEE_GAS` (#382): `batch` is true only for
- *   an address without code, or one whose `eth_call` from the pool with that gas went through.
+ *   an address without code, or one whose `eth_call` from the pool with that gas went through, as
+ *   the relayer checks it (`eth_payout_arrives` in intent-service-rs/src/batch/host.rs).
  * Like the contract warning, it asks only the funding wallet's provider; without one it is
- * skipped and `batch` stays true.
+ * skipped and `batch` stays true. When that wallet is on another chain, its node fails or the pool
+ * holds less ETH than the payout (an Aave position's), only the direct route is offered.
  */
 export async function ethPayoutCheck(
   address: string,
   payout: EthPayout,
-  provider?: Pick<Provider, "getCode" | "call">,
+  provider?: Pick<Provider, "getNetwork" | "getCode" | "call">,
 ): Promise<{ batch: boolean; warnings: RecipientWarning[] }> {
   if (!provider) return { batch: true, warnings: [] };
   const target = getAddress(address);
@@ -202,13 +218,15 @@ export async function ethPayoutCheck(
       {
         level: "caution" as const,
         message: en(
-          "Couldn’t check that this address accepts ETH from a batch, so only the direct route is offered.",
+          "Couldn’t check that this address accepts ETH from a batch, so only the direct route is offered. If it is a contract that refuses ETH, the pool keeps the ETH for it, and only that contract can claim it.",
         ),
       },
     ],
   };
   let code: string;
   try {
+    if ((await provider.getNetwork()).chainId !== BigInt(payout.chainId))
+      return unchecked;
     code = await provider.getCode(target);
   } catch {
     return unchecked;
@@ -226,36 +244,27 @@ export async function ethPayoutCheck(
         ),
       );
   }
-  const send = (value: bigint) =>
-    provider.call({
+  try {
+    await provider.call({
       from: payout.pool,
       to: target,
-      value,
+      value: payout.amount,
       gasLimit: TRANSACTION_GAS + BATCH_ETH_PAYEE_GAS,
     });
-  try {
-    await send(payout.amount);
     return { batch: true, warnings: [] };
   } catch (error) {
-    // The pool may hold less ETH than this payout (an Aave position's): a wei tells the same.
-    if (!/insufficient funds/i.test(String((error as Error)?.message)))
-      return {
-        batch: false,
-        warnings: [
-          {
-            level: "caution",
-            message: en(
-              "This address didn’t accept ETH with the 50,000 gas a batch gives it, so only the direct route is offered.",
-            ),
-          },
-        ],
-      };
-  }
-  try {
-    await send(1n);
-    return { batch: true, warnings: [] };
-  } catch {
-    return unchecked;
+    if (!payeeRefused(error)) return unchecked;
+    return {
+      batch: false,
+      warnings: [
+        {
+          level: "caution",
+          message: en(
+            "This address didn’t accept ETH with the 50,000 gas a batch gives it, so only the direct route is offered.",
+          ),
+        },
+      ],
+    };
   }
 }
 
@@ -270,7 +279,7 @@ export async function recipientCheck(
   session: Session | null | undefined,
   kind: RecipientKind,
   address: string,
-  provider?: Pick<Provider, "getCode" | "call">,
+  provider?: Pick<Provider, "getNetwork" | "getCode" | "call">,
   own?: string,
   /** More warnings to show with these, such as what a withdrawal links (`exitWarnings`). */
   extra: readonly RecipientWarning[] = [],

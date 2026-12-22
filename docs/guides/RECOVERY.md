@@ -27,12 +27,13 @@ The blockchain itself holds a small encrypted note (a hint) with every action yo
 
 - every deposit, including sponsored ones;
 - the change and outputs of every action you made: withdrawals, transfers, direct payments, splits, swaps, conversions, intent fills;
-- notes the app received in private quote trades (a maker's or the command-line wallet's come from its own database or account export);
+- notes the app received in most private quote trades (see below for the others);
 - payment links you sent that nobody claimed.
 
 Some things come only from your encrypted backup (see [Automatic Backup](BACKUP.md)), or for payments from their delivery messages, because the chain doesn't hold them in a form your words can open:
 
 - payments other people sent you;
+- notes from some private quote trades: those made with earlier versions of the app, and those where you had already asked for several quotes with the same balance (a maker's or the command-line wallet's come from its own database or account export);
 - taking back a transfer you sent to someone else, before they claim it;
 - open orders and proofs that never reached the chain.
 

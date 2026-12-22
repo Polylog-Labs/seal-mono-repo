@@ -300,9 +300,8 @@ export function useRfqRoute({
           ? previous.display.reference
           : undefined;
       const benchmark = reference ? undefined : marketQuote(config, asked);
-      // The leg's notes are picked now: desk `i` pays the owner of index `i` its first note's
-      // nullifier derives (`credit.rho`), so the words rebuild what it buys and no two desks see
-      // one precommitment.
+      // The leg's notes are picked now, since the precommitments derive from them. Each desk gets
+      // one no desk was given before, saved in the account first.
       let picked: { precommitments: string[]; notes: string[] };
       try {
         picked = await wallet.sdk.rfqReceive(

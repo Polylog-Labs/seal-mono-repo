@@ -4234,8 +4234,9 @@ export function PositionApp({
             [],
             isEth(source) && deployment
               ? {
+                  chainId: config.chainId,
                   pool: config.pool,
-                  amount: direct.assets,
+                  amount: direct.net,
                   depositAddressFactories: [
                     deployment.depositAddressFactory,
                     deployment.previousDepositAddressFactory,
