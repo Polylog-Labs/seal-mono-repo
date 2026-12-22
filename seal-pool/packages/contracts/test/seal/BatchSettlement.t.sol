@@ -531,15 +531,19 @@ contract BatchSettlementTest is SealPoolBase {
         list(pool, address(0), 1);
         vm.prank(alice);
         (, uint256 shares) = pool.deposit{ value: E }(address(0), E, digest(nonce++), 1, bytes32(0));
+        uint256 aaveEth = idOf(address(0), 1);
         (uint256[76][] memory publicValues, SealPool.BatchSlot[] memory slots) =
-            build(one(row(idOf(address(0), 1), shares, fresh(1), fresh(2), E / 100)));
+            build(one(row(aaveEth, shares, fresh(1), fresh(2), E / 100)));
         uint256 idle = address(pool).balance;
+        assertEq(pool.totalShares(aaveEth), shares);
+        aave.observeSupply(aaveEth);
         settle(publicValues, slots);
+        assertEq(aave.supplyAtWithdrawal(0), 0);
         assertEq(fresh(1).balance, E - E / 100);
         assertEq(fresh(2).balance, E / 100);
         assertEq(address(pool).balance, idle);
         assertEq(weth.balanceOf(address(pool)), 0);
-        assertEq(pool.totalShares(idOf(address(0), 1)), 0);
+        assertEq(pool.totalShares(aaveEth), 0);
     }
 
     /// Reverts are functions of the calldata alone: a row that breaks one reverts the batch even

@@ -51,6 +51,8 @@ contract AavePayeeTest is SealPoolBase {
     }
 
     function test_positive_legs_cannot_pay_the_pool_or_the_aToken() public {
+        // Even when only the fee destination is invalid, the first withdrawal must not start.
+        vm.expectCall(address(aave), abi.encodeWithSelector(IAaveV3.withdraw.selector), 0);
         for (uint256 i; i < 4; ++i) {
             address invalid = i % 2 == 0 ? address(pool) : address(aToken);
             TransactPV.Ctx memory context = spendContext(i < 2 ? invalid : recipient, i < 2 ? relayer : invalid, 1);
