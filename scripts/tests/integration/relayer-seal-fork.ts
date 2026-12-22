@@ -14,8 +14,9 @@
  *     scan finds it in the relayer's memo store, and he claims it through the relayer.
  *     A root is committed over the payment first, so the claim is measured without the commit.
  *  4. Alice withdraws two notes' worth of ETH to an address through the relayer (public fee).
- *     Then Bob withdraws his fresh note at once: the wallet asks the quote with `newRoot`, proves
- *     against the pool's current root and the transaction commits it inline, paying one fee.
+ *     Then Bob withdraws his fresh note at once: the wallet asks the quote with `newRoot` and
+ *     proves against the pool's current root; the relayer commits that root first and sends the
+ *     withdrawal once the pool knows it, paying one fee.
  *  5. Alice merges eight notes through the relayer: the transact that pays its fee note, then the
  *     consolidation, each its own transaction.
  *  5b. Dave converts two idle ETH notes to Aave and two Aave notes back to idle, paying each
@@ -251,7 +252,7 @@ async function run() {
     const quote = await client.quote(operation, position, { newRoot });
     quotes.push(quote);
     console.log(
-      `   quote ${operation}: fee ${quote.fee}${quote.feeNote ? " (fee note)" : " (public)"}${quote.newRoot ? ", commits the root inline" : ""}`,
+      `   quote ${operation}: fee ${quote.fee}${quote.feeNote ? " (fee note)" : " (public)"}${quote.newRoot ? ", prices its root's commit" : ""}`,
     );
     return {
       ...client.relay(quote),
@@ -506,10 +507,11 @@ async function run() {
   assert.equal(await shares(bob, ETH), pay - BigInt(claimQuote.fee!.shares));
 
   say(
-    "3b. Bob withdraws his fresh note at once: its transaction commits the root inline",
+    "3b. Bob withdraws his fresh note at once: the relayer commits its root, then sends it",
   );
   const bobTo = "0x00000000000000000000000000000000000b0b02";
   const bobBefore = await rpc.getBalance(bobTo);
+  const freshFrom = await rpc.getBlockNumber();
   await bob.withdraw(
     undefined,
     ETH,
@@ -521,9 +523,34 @@ async function run() {
   const freshQuote = quotes.at(-1)!;
   assert.equal(freshQuote.newRoot, true, "the wallet asked the commit's quote");
   const bobOut = await relayed(freshQuote);
+  // The relayer signs no spend that commits a root inline (#381): its executor sends `commitRoot`
+  // first, and the withdrawal once the pool knows the root.
   assert.ok(
-    commitsInline(bobOut.receipts[0]),
-    "the withdrawal commits its root",
+    !commitsInline(bobOut.receipts[0]),
+    "the withdrawal commits no root",
+  );
+  const freshCommits = await rpc.getLogs({
+    address: pool,
+    topics: [SEAL_POOL.getEvent("RootCommitted")!.topicHash],
+    fromBlock: freshFrom + 1,
+    toBlock: bobOut.receipts[0].blockNumber,
+  });
+  assert.equal(freshCommits.length, 1, "one root commit for the withdrawal");
+  const freshCommit = (await rpc.getTransaction(
+    freshCommits[0].transactionHash,
+  ))!;
+  assert.equal(
+    getAddress(freshCommit.from),
+    executor,
+    "the relayer committed it",
+  );
+  assert.equal(
+    SEAL_POOL.parseTransaction({ data: freshCommit.data })!.name,
+    "commitRoot",
+  );
+  assert.ok(
+    freshCommits[0].blockNumber < bobOut.receipts[0].blockNumber,
+    "the root is committed before the withdrawal is sent",
   );
   // One public fee, which priced the commit.
   const payout = bobOut.receipts[0].logs
