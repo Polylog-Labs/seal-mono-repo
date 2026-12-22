@@ -227,6 +227,25 @@ impl Policy {
             },
         )
     }
+
+    /// `amount`, or less when an earlier attempt already approved enough for a swap. Quotes and
+    /// caps move every pass: paying for a reset and a new approval each time one failed would
+    /// spend the gas this wallet is short of.
+    pub(crate) fn within_allowance(
+        &self,
+        amount: U256,
+        allowance: U256,
+        decimals: u8,
+        price: U256,
+    ) -> Result<U256> {
+        if self.gas_wallet.is_none()
+            || allowance >= amount
+            || usd(allowance, decimals, price)? < dollars(self.min_swap_usd)
+        {
+            return Ok(amount);
+        }
+        Ok(allowance)
+    }
 }
 
 impl Batch {

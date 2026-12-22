@@ -69,6 +69,8 @@ const CLAIM_RETRY_SECONDS: u64 = 600;
 /// notes, peaks at about 660 MiB; this leaves room for the witness and the rest of the host. A
 /// host with less waits, and the notes stay safe in the pool.
 const CLAIM_MEMORY_BYTES: u64 = 800 << 20;
+/// The fee account's directory, beside the journal.
+const FEE_ACCOUNT: &str = "fee-account";
 
 /// The memory Linux says it can give a new program without swapping (`MemAvailable`). `None` on
 /// other systems, which are not checked.
@@ -295,13 +297,23 @@ impl Treasury {
                 .await
                 .unwrap_or_default()
                 .min(earned);
+            let earned = balance;
             let price = match policy.tokens.get(&token) {
                 Some(entry) => self.rpc.price(&entry.usd, head).await.ok(),
                 None => None,
             };
+            let mut allowance = U256::ZERO;
+            if !balance.is_zero() {
+                let spender = policy.router;
+                allowance = self
+                    .rpc
+                    .call(token, allowanceCall { owner, spender }, head)
+                    .await?;
+            }
             if policy.gas_wallet.is_some() {
                 if token == policy.weth {
-                    balance = balance.min(remaining);
+                    balance =
+                        policy.within_allowance(balance.min(remaining), allowance, 18, eth_usd)?;
                     remaining -= balance;
                 } else if let Some(entry) = policy.tokens.get(&token) {
                     let Some(price) = price else {
@@ -312,8 +324,9 @@ impl Treasury {
                         });
                         continue;
                     };
-                    balance =
+                    let amount =
                         policy.swap_amount(balance, remaining, entry.decimals, price, eth_usd)?;
+                    balance = policy.within_allowance(amount, allowance, entry.decimals, price)?;
                 }
             }
             // A gas wallet funds the solver's ETH, but never sweeps its ERC-20 balances.
@@ -328,17 +341,12 @@ impl Treasury {
             let mut holding = Holding {
                 token,
                 balance,
+                earned,
+                allowance,
                 filler,
                 price,
                 ..Default::default()
             };
-            if !balance.is_zero() {
-                let spender = policy.router;
-                holding.allowance = self
-                    .rpc
-                    .call(token, allowanceCall { owner, spender }, head)
-                    .await?;
-            }
             if let Some(entry) = policy.tokens.get(&token)
                 && let Some(price) = holding.price.filter(|_| !balance.is_zero())
             {
@@ -451,6 +459,16 @@ impl Treasury {
         let head = self.rpc.head(&self.context.config).await?;
         if let Some(pending) = self.context.direct.view().earnings.pending {
             self.reconcile(&pending).await?;
+        }
+        match self.recover_claims().await {
+            Ok(()) => {
+                self.said.remove("claims");
+            }
+            // The claim's record stays, so the next pass looks again.
+            Err(error) => {
+                let reason = error.downcast_ref::<Delay>().map_or("unavailable", |d| d.0);
+                self.say("claims", "fee_claims_unrecovered", reason, json!({}));
+            }
         }
         let snapshot = self.snapshot(&head).await?;
         let plan = treasury::plan(&snapshot, &self.context.policy)?;
@@ -945,12 +963,14 @@ impl Treasury {
         if now() < self.claim_at + policy.claim_interval_hours * 3600 {
             return Ok(0);
         }
+        // Whatever ends this attempt, the next one waits: each reads every fee note with `seal`.
+        self.retry_claim_later();
         let key = self.context.reserve_key.clone().ok_or("no_reserve")?;
         let cli = Cli::new(&self.context, &key)?;
         self.valued_at = now();
         let values = self.value_fee_notes(&cli, head).await;
         let priced = values.iter().map(|(p, v, _)| (*p, *v)).collect::<Vec<_>>();
-        let mut positions = treasury::claimable(&priced, &policy);
+        let positions = treasury::claimable(&priced, &policy);
         if positions.is_empty() {
             return Ok(0);
         }
@@ -959,27 +979,20 @@ impl Treasury {
             return Err("low_memory");
         }
         if policy.gas_wallet.is_some() {
-            // One position at a time limits claim costs and leaves a single receipt
-            // to credit if a later proof cannot finish. Use a fresh gas sample.
-            let head = self
-                .rpc
-                .head(&self.context.config)
-                .await
-                .map_err(|_| "unavailable")?;
-            if head.max_fee > uint(&policy.max_fee_per_gas_wei).map_err(|_| "invalid")? {
-                return Err("gas_price");
-            }
-            let mut selected = None;
-            for (id, value, notes) in values {
-                if positions.contains(&id) && self.prepare_claim(&head, value, notes).await? {
-                    selected = Some(id);
-                    break;
+            // One position an interval limits claim costs. One that cannot be claimed now does
+            // not hold back the others.
+            let mut refused = "claim_cost";
+            for (position, value, notes) in values {
+                if !positions.contains(&position) {
+                    continue;
+                }
+                match self.claim_position(&cli, position, value, notes).await {
+                    Ok(0) => {}
+                    Ok(steps) => return Ok(steps),
+                    Err(reason) => refused = reason,
                 }
             }
-            let Some(position) = selected else {
-                return Err("claim_cost");
-            };
-            positions = vec![position];
+            return Err(refused);
         }
         self.claim_at = now();
         let mut args = vec![
@@ -995,7 +1008,6 @@ impl Treasury {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         match cli.run(&args, CLAIM_SECONDS).await {
             Ok(result) => {
-                self.record_claims(&result, &positions).await?;
                 self.said.remove("ClaimFeeNotes");
                 self.acted(
                     "fee_notes_claimed",
@@ -1012,9 +1024,13 @@ impl Treasury {
     }
 
     /// A failed import or claim is tried again after `CLAIM_RETRY_SECONDS`, not a whole interval.
-    fn claim_failed(&mut self, positions: &[U256], stage: &str, error: String) {
+    fn retry_claim_later(&mut self) {
         let interval = self.context.policy.claim_interval_hours * 3600;
         self.claim_at = (now() + CLAIM_RETRY_SECONDS).saturating_sub(interval);
+    }
+
+    fn claim_failed(&mut self, positions: &[U256], stage: &str, error: String) {
+        self.retry_claim_later();
         let positions: Vec<B256> = positions.iter().map(|p| B256::from(*p)).collect();
         log(
             "fee_notes_claim_failed",
@@ -1098,7 +1114,7 @@ impl Cli {
         let directory = context
             .journal
             .parent()
-            .map(|parent| parent.join("fee-account"))
+            .map(|parent| parent.join(FEE_ACCOUNT))
             .ok_or("no_state_directory")?;
         let deployment = directory.join("deployment.json");
         Self::deployment(&context.config, &context.policy, &directory, &deployment)

@@ -558,6 +558,8 @@ pub struct Holding {
     pub token: Address,
     /// The executor's balance.
     pub balance: U256,
+    /// How much of what the executor holds it earned: all a gas wallet's allowance may cover.
+    pub earned: U256,
     /// The executor's allowance to the router.
     pub allowance: U256,
     /// The filler's balance.
@@ -788,7 +790,8 @@ pub struct Leg {
 /// One transaction that turns the executor's tokens into ETH.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Batch {
-    /// Set the exact amount for a gas wallet. An operator-selected inventory policy
+    /// Set the exact amount for a gas wallet, unless an allowance left by an earlier attempt
+    /// covers the swap and no more than the earned fees. An operator-selected inventory policy
     /// uses an unlimited allowance. Reset a nonzero allowance before replacing it.
     pub approvals: Vec<(Address, U256)>,
     pub legs: Vec<Leg>,
@@ -826,7 +829,7 @@ pub fn batch(snapshot: &Snapshot, policy: &Policy) -> Result<Batch> {
             batch.pull = holding.balance;
             batch.oracle_wei += holding.balance;
             value += usd(holding.balance, 18, snapshot.eth_usd)?;
-            needs.push((holding.token, holding.allowance, holding.balance));
+            needs.push((holding, holding.balance));
             continue;
         }
         let Some(entry) = policy.tokens.get(&holding.token) else {
@@ -861,11 +864,12 @@ pub fn batch(snapshot: &Snapshot, policy: &Policy) -> Result<Batch> {
         }
         batch.oracle_wei += oracle;
         value += usd(total, entry.decimals, price)?;
-        needs.push((holding.token, holding.allowance, total));
+        needs.push((holding, total));
     }
-    for (token, allowance, amount) in needs {
+    for (holding, amount) in needs {
+        let (token, allowance) = (holding.token, holding.allowance);
         let exact = policy.gas_wallet.is_some();
-        if allowance < amount || (exact && allowance != amount) {
+        if allowance < amount || (exact && allowance > amount.max(holding.earned)) {
             if !allowance.is_zero() {
                 batch.approvals.push((token, U256::ZERO));
             }

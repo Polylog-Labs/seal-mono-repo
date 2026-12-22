@@ -144,6 +144,65 @@ fn production_uses_only_its_deployed_tokens_below_its_usd_floor() -> Result<()> 
     Ok(())
 }
 
+/// A swap that failed after its approval is planned again from another quote.
+#[test]
+fn a_retried_swap_uses_the_allowance_it_already_paid_for() -> Result<()> {
+    let eth = dollars(2_000);
+    let units = |usdc: u64| U256::from(usdc * 1_000_000);
+    for (chain, minimum) in [(1, 3), (8453, 1)] {
+        let (_, token, policy) = managed(chain);
+        let within = |amount, allowance| policy.within_allowance(amount, allowance, 6, dollars(1));
+        // Less than planned but worth a swap: sell only what is approved.
+        assert_eq!(within(units(20), units(minimum))?, units(minimum));
+        assert_eq!(
+            within(units(20), units(minimum) - U256::ONE)?,
+            units(20),
+            "too little approved to swap"
+        );
+        assert_eq!(within(units(20), U256::ZERO)?, units(20));
+        assert_eq!(within(units(20), units(30))?, units(20));
+        let approvals = |amount: U256, earned: U256, allowance: U256| -> Result<_> {
+            let s = Snapshot {
+                executor: U256::ZERO,
+                reserve: None,
+                filler: None,
+                eth_usd: eth,
+                max_fee: U256::from(1),
+                holdings: vec![Holding {
+                    token,
+                    balance: amount,
+                    earned,
+                    price: Some(dollars(1)),
+                    allowance,
+                    quotes: vec![oracle_wei(amount, 6, dollars(1), eth)?],
+                    ..Default::default()
+                }],
+            };
+            let batch = batch(&s, &policy)?;
+            assert!(!batch.is_empty());
+            Ok(batch.approvals)
+        };
+        assert!(approvals(units(10), units(40), units(10))?.is_empty());
+        assert!(approvals(units(10), units(40), units(40))?.is_empty());
+        // Never more than the earned fees, and never too little.
+        assert_eq!(
+            approvals(units(10), units(40), units(41))?,
+            [(token, U256::ZERO), (token, units(10))]
+        );
+        assert_eq!(
+            approvals(units(10), units(40), units(9))?,
+            [(token, U256::ZERO), (token, units(10))]
+        );
+    }
+    // An operator's own inventory policy keeps its unlimited allowance.
+    let own = Policy::default();
+    assert_eq!(
+        own.within_allowance(units(20), units(5), 6, dollars(1))?,
+        units(20)
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn quote_credits_require_the_local_executor_and_a_public_fee() {
     let c = support::config();
