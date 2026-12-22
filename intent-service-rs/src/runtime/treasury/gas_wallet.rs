@@ -581,6 +581,122 @@ mod tests {
         server.abort();
     }
 
+    /// Sixteen notes take two consolidations and a withdrawal, each run and funded alone.
+    #[tokio::test]
+    async fn a_position_of_many_notes_is_claimed_one_transaction_at_a_time() {
+        use crate::{storage::db, tests::support};
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let accounts = root.path().join(FEE_ACCOUNT);
+        private_dir(&accounts).unwrap();
+        let mut config = support::config();
+        config.native_usd = serde_json::from_value(json!([{"decimals":8,"maxAgeSeconds":3600,
+            "address":"0x0000000000000000000000000000000000000700"}]))
+        .unwrap();
+        let (token, id) = (config.positions[0].token, config.positions[0].id());
+        let mut mainnet = config.clone();
+        mainnet.chain_id = 1;
+        let mut policy = Policy::gas_wallet(&mainnet).unwrap();
+        policy.tokens = BTreeMap::from([(
+            token,
+            Policy::default().tokens[&treasury::ETHEREUM_USDC].clone(),
+        )]);
+        config.treasury = Some(policy.clone());
+        let (direct, config, rpc, chain, tasks, state) =
+            crate::runtime::direct::tests::service_fixture(config).await;
+        let key = format!("0x{}", "11".repeat(32));
+        let reserve = Reserve::new(&key, config.chain_id, config.executor, &[]).unwrap();
+        let hash = B256::repeat_byte(7);
+        let fields = (
+            U256::from(500),
+            U256::from(550),
+            config.executor,
+            Address::ZERO,
+            U256::from(5),
+        );
+        let log = json!({"address":config.pool,"topics":[Payout::SIGNATURE_HASH,B256::from(id)],
+            "data":Bytes::from(fields.abi_encode()),"blockNumber":"0x64","transactionHash":hash});
+        chain.receipts.lock().unwrap().insert(
+            format!("{hash:#x}"),
+            json!({"transactionHash":hash,"from":reserve.address(),"to":config.pool,"status":"0x1",
+                "blockNumber":"0x64","blockHash":format!("0x{}", "aa".repeat(32)),"logs":[log.clone()]}),
+        );
+        chain.payment_logs.lock().unwrap().push(log);
+        // Stands in for `seal`: records its arguments, and answers as each command does.
+        let program = root.path().join("seal");
+        let position = format!("{:#x}", B256::from(id));
+        let claimed = json!({"ok":true,"data":{"claims":[{"position":position,"txHash":hash}]}});
+        fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\nshift 2\necho \"$1 $2\" >> '{}'\ncase $1 in fees) echo '{claimed}';; *) echo '{}';; esac\n",
+                root.path().join("calls").display(),
+                json!({"ok":true,"data":{}}),
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+        let cli = Cli {
+            program,
+            env: Vec::new(),
+            directory: accounts.clone(),
+        };
+        let pool = db::lazy_pool("postgresql://x:y@127.0.0.1:1/test?sslmode=require").unwrap();
+        let mut treasury = Treasury {
+            context: Context {
+                policy,
+                direct: direct.clone(),
+                api: Arc::new(Api::new(
+                    config.clone(),
+                    rpc.clone(),
+                    pool,
+                    [3; 32],
+                    [4; 32],
+                )),
+                config,
+                reserve: Some(reserve),
+                reserve_key: None,
+                filler: None,
+                sweeps: None,
+                journal: root.path().join("journal.bin"),
+            },
+            rpc,
+            said: HashMap::new(),
+            last_action: Value::Null,
+            fee_notes: Value::Null,
+            claim_at: 0,
+            valued_at: 0,
+            router_pinned: false,
+        };
+        let head = treasury.rpc.head(&treasury.context.config).await.unwrap();
+        let (next, total, steps) = treasury.claim_cost(16, &head).await.unwrap();
+        let (last, _, one) = treasury.claim_cost(2, &head).await.unwrap();
+        assert_eq!((steps, one), (3, 1));
+        assert_eq!(total, next * U256::from(2) + last);
+        // Not worth its cost: nothing is run and nothing is recorded.
+        let run = async |treasury: &mut Treasury, value| {
+            treasury.claim_position(&cli, id, value, 16).await
+        };
+        assert_eq!(run(&mut treasury, U256::ZERO).await, Ok(0));
+        assert!(!root.path().join("calls").exists());
+        let hundred = U256::from(100) * U256::from(10).pow(U256::from(18));
+        assert_eq!(run(&mut treasury, hundred).await, Ok(3));
+        assert_eq!(
+            fs::read_to_string(root.path().join("calls")).unwrap(),
+            format!("consolidate {position}\nconsolidate {position}\nfees claim\n")
+        );
+        let earned = |direct: &Direct| direct.view().earnings.available.get(&token).copied();
+        assert_eq!(earned(&direct), Some(U256::from(545)));
+        assert!(accounts.join(OPEN_CLAIMS).exists());
+        // The later look at the pool's events finds the same payout, already credited.
+        treasury.recover_claims().await.unwrap();
+        assert_eq!(earned(&direct), Some(U256::from(545)));
+        for task in tasks {
+            task.abort();
+        }
+        fs::remove_dir_all(state).unwrap();
+    }
+
     #[test]
     fn gas_costs_must_leave_at_least_four_fifths_of_the_minimum_return() {
         assert!(worthwhile(U256::from(100), U256::from(20)));
