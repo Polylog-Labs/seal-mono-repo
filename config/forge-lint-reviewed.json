@@ -4,8 +4,8 @@
     "sha256": "7e95c2d57fa9df9c36e65531a74aa03cc0f563dbe6737f6f0f6d79b1e7fc348b"
   },
   "arbitrary-send-eth": {
-    "count": 4,
-    "sha256": "3e882341d0ae32a506b0c36b3bb617971d561c41dd73e31669a43b0477337fb2"
+    "count": 5,
+    "sha256": "5013481ccbf027664e36f9666acea7824a41d2daad934138ce63dc9a5a8a6c47"
   },
   "block-timestamp": {
     "count": 14,
@@ -20,24 +20,24 @@
     "sha256": "1c250ed98cdacf21ca54eadb63e0ffafc15252199af59695a0c77cbae10bb5e0"
   },
   "missing-zero-check": {
-    "count": 10,
-    "sha256": "2c1eb2d63763ad483ac15105aebdbcbd9cb98ab56af58c472710d87e1feef8ed"
+    "count": 11,
+    "sha256": "749ddb71a26522fe140fcbf02f225196c93c41787c1ce2723069c02e8960885e"
   },
   "reentrancy-balance": {
     "count": 5,
     "sha256": "d2af7185bbd9e7e59be84c8ded423004bfb654f97bf30494408859e8a4874d6e"
   },
   "reentrancy-eth": {
-    "count": 4,
-    "sha256": "b84fb7da5250e972fc716b771791cca8c05cb78cd1ce21c9c96d74bb8fdd0911"
+    "count": 5,
+    "sha256": "9ae086abf11369e16d2ad2e6771603ba9c68ce98d9253d92fce4da4ec2304f2e"
   },
   "reentrancy-events": {
-    "count": 28,
-    "sha256": "69d78cb71a82a53c187a28a42170dba0267359b3278562a0aeb1acc57cd9349f"
+    "count": 29,
+    "sha256": "fbae0a340e4bb83adc3d4e0d464341b81f3114200bedb3a4fb3343132822648d"
   },
   "reentrancy-no-eth": {
-    "count": 22,
-    "sha256": "70f362cb583c448765be4405c1587f959efca098ffe7f4824d4454c7fd6659cf"
+    "count": 23,
+    "sha256": "df6401dbe1ea7b2b9669b6040aa22caf360003ee88f93e695c0c85bff126adeb"
   },
   "require-revert-in-loop": {
     "count": 72,

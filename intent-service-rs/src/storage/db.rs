@@ -48,7 +48,7 @@ pub fn lazy_pool(url: &str) -> Result<Pool> {
         .filter(|path| loopback && !path.is_empty());
     pool_with_ca(url, ca.as_deref().map(Path::new))
 }
-fn connection_config(url: &str) -> Result<tokio_postgres::Config> {
+pub(crate) fn connection_config(url: &str) -> Result<tokio_postgres::Config> {
     let mut parsed =
         Url::parse(url).map_err(|_| anyhow::anyhow!("Invalid database configuration"))?;
     ensure!(

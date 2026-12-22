@@ -114,7 +114,8 @@
   font-size: 13px;
   font-weight: 600;
 }
-.deposit-rescue input {
+.deposit-rescue input,
+.deposit-rescue select {
   width: 100%;
   min-width: 0;
   padding: 12px;

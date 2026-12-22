@@ -13,6 +13,14 @@ import { AbiCoder, ZeroAddress, getAddress, id, keccak256 } from "ethers";
 /** `keccak256("pq3.rfq")`. */
 export const RFQ_DOMAIN = id("pq3.rfq");
 
+/**
+ * The `credit.rho` indices a rebuild tries for an RFQ leg (`seal_core::keys::RFQ_DESKS`,
+ * docs/hash-based/SPEC.md §4.4). Index 0 is the owner an intent's credit uses, so `rfqReceive`
+ * gives desks indices 1 to `RFQ_DESKS - 1` of the leg's first input, each once, and one trade asks
+ * at most that many desks.
+ */
+export const RFQ_DESKS = 8;
+
 /** `RfqAdapter.Terms`. */
 export interface RfqTerms {
   makerNote: string;

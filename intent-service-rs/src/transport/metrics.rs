@@ -547,6 +547,7 @@ mod tests {
         metrics.admission("deployment_unavailable");
         metrics.deferral("executor_nonce_gap");
         let executor = View {
+            earnings: Default::default(),
             next_nonce: 9,
             latest_nonce: Some(7),
             lagging_since: Some(100),

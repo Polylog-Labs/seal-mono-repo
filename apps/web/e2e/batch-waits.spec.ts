@@ -394,7 +394,7 @@ test("a batched withdrawal waits in Activity, across a reload, until its batch s
   expect(relay.submitted).toEqual([slot]);
 });
 
-test("a released batched withdrawal charged nothing, and Send now sends it for the normal fee", async ({
+test("a batched withdrawal the relayer dropped keeps its funds held, and Send now sends it for the normal fee", async ({
   page,
 }) => {
   const relay = await relayer(page);
@@ -402,16 +402,20 @@ test("a released batched withdrawal charged nothing, and Send now sends it for t
   await queue(page);
   const [slot] = relay.submitted;
   relay.slots.set(slot, { state: "released" });
-  await expect(wait(page)).toContainText("Not settled");
+  await expect(wait(page)).toContainText("Not settled yet");
   await expect(wait(page)).toContainText(
     "The relayer dropped it, as no batch could settle it in time.",
   );
+  // It can still settle until its deadline, so it stays listed.
   await expect(wait(page)).toContainText(
-    "Nothing was charged, and its funds are free again.",
+    /Nothing has been charged\. It could still settle until \d{1,2}:\d{2} [AP]M, so its funds stay held until then\./,
   );
-  await expect(
-    wait(page).getByRole("button", { name: "Dismiss" }),
-  ).toBeVisible();
+  await expect(wait(page)).toContainText(
+    "It spends the same funds, so it can’t pay twice.",
+  );
+  await expect(wait(page).getByRole("button", { name: "Dismiss" })).toHaveCount(
+    0,
+  );
   const quotes = relay.quotes.length;
 
   await wait(page).getByRole("button", { name: "Send now" }).click();

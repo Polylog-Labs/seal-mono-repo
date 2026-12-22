@@ -34,10 +34,10 @@ export async function canSkipAccountSync(
     tip.timestamp * 1000 <= now &&
     now - tip.timestamp * 1000 < 30_000
   )
-    return tip.leaves === view.leaves.length;
+    return tip.leaves === view.leafCount;
   // Older or unavailable relayer: one public read through the selected RPC.
   try {
-    return (await wallet.pool.nextIndex()) === BigInt(view.leaves.length);
+    return (await wallet.pool.nextIndex()) === BigInt(view.leafCount);
   } catch {
     return false;
   }

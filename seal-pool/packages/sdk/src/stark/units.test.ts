@@ -175,7 +175,6 @@ describe("pool view", () => {
     expect(view.committedRoot(1)!.root).toBe(cm(101));
     expect(view.firstRoot(1)!.root).toBe(cm(100));
     expect(view.committedRoot(5)).toBeUndefined();
-    expect(view.witnessLeaves(2)).toEqual([`0 ${cm(1)} ${cm(2)}`]);
   });
   it("gives rebuild only what it reads", () => {
     const r = view.rebuildLogs();

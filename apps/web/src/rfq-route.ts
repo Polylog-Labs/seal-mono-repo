@@ -30,7 +30,9 @@ export const RFQ_LEG_TIMEOUT_MS = 120_000;
 /**
  * How many makers one request goes to, at most. Each maker asked learns the pair and size, so a
  * request goes to a few of the makers that quote the sale, picked at random afresh each time,
- * never to every listed maker at once.
+ * never to every listed maker at once. Each gets its own receive precommitment. The words rebuild
+ * only `RFQ_DESKS - 1` of them per note sold (the SDK's `rfqReceive`), so fewer makers leave more
+ * asks before one is saved in the account instead.
  */
 export const RFQ_ASK_MAKERS = 3;
 /** Significant figures a requested size keeps (`rfqSizeBucket`). */
@@ -303,6 +305,8 @@ export type DarkPoolMiss =
   | "unreachable"
   | "fee"
   | "price"
+  /** The free notes can't pay the amount in one leg: too few, or too many to spend at once. */
+  | "notes"
   /** A quote was accepted and the maker didn't settle. */
   | "failed"
   /** The quote was taken. */
@@ -468,6 +472,10 @@ export function darkPoolText(why: DarkPoolMiss): string {
       return en(
         "The makers’ quotes couldn’t be checked. Ask again, or use Swap.",
       );
+    case "notes":
+      return en(
+        "Your free notes can’t pay this amount in one trade. Combine your notes or choose a smaller amount, then ask again.",
+      );
     case "failed":
       return en(
         "The maker didn’t settle, so nothing was traded. Ask again, or use Swap.",
@@ -484,6 +492,7 @@ export const ASK_AGAIN: ReadonlySet<DarkPoolMiss> = new Set([
   "unreachable",
   "fee",
   "price",
+  "notes",
   "failed",
   "used",
 ]);

@@ -52,6 +52,8 @@ describe("the device vault", () => {
   it("saves the root, the pool state and the app records, and derives every key again", async () => {
     const { vault, key } = await vaultOf();
     vault.sealWallet = sampleState();
+    // Ended now: a record that ended a month ago isn't saved (account-compaction.ts).
+    vault.sealWallet.inFlight[1].updatedAt = Date.now();
     vault.contacts = [];
     // Transient wallet state is never saved.
     (vault as unknown as Record<string, unknown>).positionWallet = {

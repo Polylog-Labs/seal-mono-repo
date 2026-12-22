@@ -2,8 +2,10 @@
 # The browser prover under Node (docs/SPEC.md §7): build the WASM package, or use --release
 # to verify the pinned bytes shipped in the wallet. Make
 # fresh notes with the CLI, prove a transfer (2 inputs, a private relayer fee note) and a
-# consolidation (3 notes + 5 dummies) with WASM from JSON witnesses, prove the transfer a second
-# time to check that masks and salts are fresh per call (docs/hash-based/ZK.md §10), prove it as a batch slot
+# consolidation (3 notes + 5 dummies) with WASM from JSON witnesses that name each input's path to
+# the root (from a PoolTree, as the SDK sends them), prove the transfer a second time from the
+# witness of every leaf to check the root and that masks and salts are fresh per call
+# (docs/hash-based/ZK.md §10), prove it as a batch slot
 # and check it with `seal-stark batch-check` (the relayer's admission check), check that
 # `seal-stark transact --witness` and `seal-stark consolidate --witness` accept the same witnesses, and verify
 # both WASM proofs with TransactVerifierP100T and ConsolidateVerifierP100T in forge
@@ -66,10 +68,13 @@ node --experimental-strip-types "$ROOT/crates/seal-wasm/js/node-test.ts" "$PKG" 
 
 echo "== the CLI takes the same witnesses"
 "$CLI" transact --witness "$WORK/transact-witness.json" --out "$WORK/cli-transact.json"
+"$CLI" transact --witness "$WORK/transact-paths-witness.json" --out "$WORK/cli-transact-paths.json"
 "$CLI" consolidate --witness "$WORK/consolidate-witness.json" --merged-out "$WORK/cli-merged.json" \
   --out "$WORK/cli-consolidate.json"
 for k in root position; do
-  [ "$(jq -r .$k "$WORK/cli-transact.json")" = "$(jq -r .$k "$WORK/transact.json")" ] || { echo "FAIL: $k differs"; exit 1; }
+  for f in cli-transact cli-transact-paths; do
+    [ "$(jq -r .$k "$WORK/$f.json")" = "$(jq -r .$k "$WORK/transact.json")" ] || { echo "FAIL: $k differs ($f)"; exit 1; }
+  done
 done
 
 echo "== the relayer's admission check reads the WASM batch slot"

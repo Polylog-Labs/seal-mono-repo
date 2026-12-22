@@ -36,10 +36,17 @@ fn apply<T>(map: &mut BTreeMap<String, T>, changes: Changes<T>) {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 enum Edit<T> {
+    #[default]
     Keep,
     Set(Option<T>),
+}
+
+impl<T> Edit<T> {
+    fn is_keep(&self) -> bool {
+        matches!(self, Self::Keep)
+    }
 }
 
 impl<T: PartialEq + Clone> Edit<T> {
@@ -68,6 +75,12 @@ pub(super) struct Delta {
     budgets: Changes<String>,
     records: Changes<Record>,
     fee_notes: Changes<String>,
+    /// Written only when it changes, like the two maps below: a build from before earned fees
+    /// refuses a field it does not know, and must still open the journal of a relayer without them.
+    #[serde(default, skip_serializing_if = "Edit::is_keep")]
+    earnings: Edit<super::earnings::Earnings>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    credited: Changes<bool>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     charges: Changes<Charge>,
 }
@@ -85,6 +98,8 @@ impl Delta {
             budgets,
             records,
             fee_notes,
+            earnings,
+            credited,
             charges,
         } = new;
         Self {
@@ -95,6 +110,8 @@ impl Delta {
             budgets: changed(&old.budgets, budgets),
             records: changed(&old.records, records),
             fee_notes: changed(&old.fee_notes, fee_notes),
+            earnings: Edit::between(&old.earnings, earnings),
+            credited: changed(&old.credited, credited),
             charges: changed(&old.charges, charges),
         }
     }
@@ -107,6 +124,54 @@ impl Delta {
         apply(&mut data.budgets, self.budgets);
         apply(&mut data.records, self.records);
         apply(&mut data.fee_notes, self.fee_notes);
+        self.earnings.apply(&mut data.earnings);
+        apply(&mut data.credited, self.credited);
         apply(&mut data.charges, self.charges);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::storage::journal::earnings::Credit;
+    use alloy::primitives::{Address, B256, U256};
+    use serde_json::json;
+
+    #[test]
+    fn a_change_without_earned_fees_names_no_field_an_older_build_refuses() {
+        let old: Data = serde_json::from_value(json!({"version":1,"identity":"test",
+            "nextNonce":1,"budgets":{},"records":{},"feeNotes":{}}))
+        .unwrap();
+        let mut new = old.clone();
+        new.next_nonce = 2;
+        new.budgets.insert("20000".into(), "7".into());
+        let saved = serde_json::to_value(Delta::between(&old, &new)).unwrap();
+        let fields: Vec<&str> = saved
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        for field in ["earnings", "credited", "charges"] {
+            assert!(!fields.contains(&field), "{field} in {fields:?}");
+        }
+        // Earned fees are saved when they change, and both forms are read back.
+        let mut earned = new.clone();
+        earned.credit(
+            Some(B256::repeat_byte(1)),
+            Credit {
+                token: Address::with_last_byte(2),
+                amount: U256::from(3),
+            },
+        );
+        let credit = serde_json::to_value(Delta::between(&new, &earned)).unwrap();
+        assert!(credit["earnings"].is_object() && credit["credited"].is_object());
+        let mut read = old;
+        for change in [saved, credit] {
+            serde_json::from_value::<Delta>(change)
+                .unwrap()
+                .apply(&mut read);
+        }
+        assert!(read == earned);
     }
 }

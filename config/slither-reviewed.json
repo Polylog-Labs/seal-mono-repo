@@ -30,6 +30,13 @@
   },
   {
     "check": "arbitrary-send-eth",
+    "reason": "Pays a payee only its own deferred credit, cleared before the call under the reentrancy lock. A rejected payment reverts and the credit stays.",
+    "findings": {
+      "6879dd5761f07a47": "SealPool.claimFor(address)"
+    }
+  },
+  {
+    "check": "arbitrary-send-eth",
     "reason": "Sends only to the immutable wstETH address.",
     "findings": {
       "02651f4927d0aec3": "MarginLidoStaking.stake(uint256)"
@@ -177,6 +184,13 @@
       "cd35fb18fbd4e4cf": "SealPool._payout(uint256,uint256,address,address,uint256)",
       "5a23cb679089bcde": "SealPool._settleBatchSlot(uint256[76],SealPool.BatchSlot,SealPool.Spend,SealPool.BatchState)",
       "b4d5e0e269acc1a9": "SealPool.settleVerified(bytes32,uint256[76][],SealPool.BatchSlot[])"
+    }
+  },
+  {
+    "check": "reentrancy-no-eth",
+    "reason": "Only the factory can call rescue, and it holds its lock throughout. The pool's claim pays only this address.",
+    "findings": {
+      "5fbc8ff5512db093": "SealDepositAddress.rescue(Rescue,bytes,address)"
     }
   },
   {

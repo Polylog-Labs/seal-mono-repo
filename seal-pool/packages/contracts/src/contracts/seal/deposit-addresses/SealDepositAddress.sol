@@ -97,7 +97,8 @@ function depositFeeCap(uint256 amount, DepositTerms memory terms) pure returns (
 
 /// @notice Sweep a single bound asset into the owner's note, less a capped fee.
 /// @dev Each factory-created proxy stores its terms in code. The rescuer can move only
-/// other assets and cannot decrease the balance reserved for the next sweep.
+/// other assets and cannot decrease the balance reserved for the next sweep. Rescue also runs at
+/// the same address on a chain where the position is not registered.
 contract SealDepositAddress {
     /// EIP-712 type hash of `Rescue`.
     bytes32 public constant RESCUE_TYPEHASH =
@@ -228,6 +229,7 @@ contract SealDepositAddress {
         if (request.nonce != rescueNonce) revert InvalidNonce();
         if (_recover(rescueDigest(request), signature) != config.rescuer) revert InvalidSignature();
         _validateRescueDestination(request.token, request.to, boundToken);
+        if (request.token == address(0)) _claimPoolCredit();
 
         uint256 boundBefore = _balance(boundToken);
         amount = _balance(request.token);
@@ -240,6 +242,14 @@ contract SealDepositAddress {
         if (_balance(boundToken) < boundBefore) revert BoundBalanceChanged();
     }
 
+    /// A pool payout this address refused is a credit only it can claim. Claim it into the balance.
+    function _claimPoolCredit() private {
+        if (pool.pending(address(this)) == 0) return;
+        // onlyFactory holds the proxy lock through the claim, which pays only this address.
+        // forge-lint: disable-next-line
+        pool.claim();
+    }
+
     function _validateRescueDestination(address token, address to, address boundToken) private view {
         if (token == boundToken) revert BoundToken(token);
         if (
@@ -247,9 +257,12 @@ contract SealDepositAddress {
         ) revert InvalidRecipient(to);
     }
 
-    /// Reject ordinary ETH transfers unless the address is bound to ETH.
+    /// Accept ETH from anyone at an ETH address. A token address accepts it only from the pool (a
+    /// withdrawal or a claimed credit), for the rescuer to move.
     receive() external payable {
-        if (Position.token(terms().position) != address(0)) revert NotAnEthAddress();
+        if (msg.sender != address(pool) && Position.token(terms().position) != address(0)) {
+            revert NotAnEthAddress();
+        }
     }
 
     /// Enforce canonical low-s signatures and a nonzero signer.
@@ -263,8 +276,12 @@ contract SealDepositAddress {
         if (signer == address(0)) revert InvalidSignature();
     }
 
+    /// A token with no code holds nothing. The bound token can lack code on a chain other than the
+    /// one that issued the address.
     function _balance(address token) private view returns (uint256) {
-        return token == address(0) ? address(this).balance : IERC20Dep(token).balanceOf(address(this));
+        if (token == address(0)) return address(this).balance;
+        if (token.code.length == 0) return 0;
+        return IERC20Dep(token).balanceOf(address(this));
     }
 
     function _pay(address token, address to, uint256 amount) private {

@@ -10,6 +10,7 @@ use seal_air::params::{BLIND_LEN, SK_LEN};
 use serde::Deserialize;
 
 use crate::codec::{addr_word, digest, digest_hex, digest_word, fe_list, hex, word};
+use crate::membership::Merkle;
 use seal_core::F;
 use seal_core::hash::Digest;
 use seal_core::note::{Asset, Owner, Sk, commitment, nullifier, pk, position_id, random_sk};
@@ -232,11 +233,21 @@ impl Spend {
     /// never searched for: two deposits of one amount through one deposit address insert one
     /// commitment at two leaves, separate notes with separate nullifiers.
     pub fn from_file(f: &NoteFile, index: u32, leaves: &[Digest]) -> Result<Self> {
+        Self::checked(f, index, |cm| leaves.get(index as usize) == Some(cm))
+    }
+
+    /// The input of note file `f` at leaf `index` of `pool`: the leaf holds its commitment
+    /// under the pool's root.
+    pub fn under(f: &NoteFile, index: u32, pool: &impl Merkle) -> Result<Self> {
+        Self::checked(f, index, |cm| pool.holds(index, cm))
+    }
+
+    fn checked(f: &NoteFile, index: u32, holds: impl FnOnce(&Digest) -> bool) -> Result<Self> {
         let (pos, shares) = f
             .note
             .ok_or_else(|| anyhow!("the note file has no position and shares (run deposit)"))?;
         let cm = f.cm().expect("note");
-        if leaves.get(index as usize) != Some(&cm) {
+        if !holds(&cm) {
             bail!("note {} is not at leaf {index}", digest_hex(&cm));
         }
         Ok(Spend {
@@ -262,15 +273,15 @@ impl Spend {
         }
     }
 
-    /// The inputs of `files` at leaves `indices` of `leaves`, one index per file.
-    pub fn all(files: &[NoteFile], indices: &[u32], leaves: &[Digest]) -> Result<Vec<Self>> {
+    /// The inputs of `files` at leaves `indices` of `pool`, one index per file.
+    pub fn all(files: &[NoteFile], indices: &[u32], pool: &impl Merkle) -> Result<Vec<Self>> {
         if files.len() != indices.len() {
             bail!("give one leaf index per input note");
         }
         files
             .iter()
             .zip(indices)
-            .map(|(f, &i)| Spend::from_file(f, i, leaves))
+            .map(|(f, &i)| Spend::under(f, i, pool))
             .collect()
     }
 }

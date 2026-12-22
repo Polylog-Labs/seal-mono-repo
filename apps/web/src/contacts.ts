@@ -141,9 +141,27 @@ export function mergeContacts(
     else if (contact.createdAt < existing.createdAt)
       contacts.set(contact.id, { ...existing, createdAt: contact.createdAt });
   }
-  if (contacts.size > MAX_CONTACTS)
-    throw new Error("The merged address book exceeds 1,000 contacts.");
-  return [...contacts.values()].sort((a, b) => a.id.localeCompare(b.id));
+  return [...withinLimit([...contacts.values()])].sort((a, b) =>
+    a.id.localeCompare(b.id),
+  );
+}
+
+/**
+ * At most MAX_CONTACTS, so any two address books merge: the oldest removals go first, then, past
+ * 1,000 kept contacts, the ones changed longest ago. The order is fixed, so the result doesn't
+ * depend on the order of the copies. A removal that goes may let an older copy bring its contact
+ * back.
+ */
+function withinLimit(contacts: Contact[]) {
+  if (contacts.length <= MAX_CONTACTS) return contacts;
+  const removed = (c: Contact) => c.deletedAt !== undefined;
+  const ranked = [...contacts].sort(
+    (a, b) =>
+      Number(removed(a)) - Number(removed(b)) ||
+      b.updatedAt - a.updatedAt ||
+      a.id.localeCompare(b.id),
+  );
+  return ranked.slice(0, MAX_CONTACTS);
 }
 export function upsertContact(
   contacts: Contact[] = [],
@@ -155,6 +173,12 @@ export function upsertContact(
   address = canonicalContactAddress(address, chainId);
   const id = contactId(address, chainId);
   const previous = contacts.find((contact) => contact.id === id);
+  if (
+    (!previous || previous.deletedAt !== undefined) &&
+    contacts.filter((contact) => contact.deletedAt === undefined).length >=
+      MAX_CONTACTS
+  )
+    throw new Error(en("The address book holds 1,000 contacts."));
   const updatedAt = Math.max(now, (previous?.updatedAt ?? -1) + 1);
   const contact = {
     id,

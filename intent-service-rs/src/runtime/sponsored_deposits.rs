@@ -295,6 +295,18 @@ impl Runner {
         {
             Ok(receipt) if !receipt.is_null() => {
                 if rpc::number(&receipt["status"]).is_ok_and(|status| status == 1) {
+                    if let Ok((position, _)) =
+                        deposit::position(&self.config, job.request().position)
+                        && let Some(credit) = crate::storage::journal::earnings::Credit::new(
+                            &self.config,
+                            position.token,
+                            job.fee,
+                        )
+                        && self.direct.credit(hash, credit).await.is_err()
+                    {
+                        // The confirmed receipt can safely be retried without sending the deposit again.
+                        return job;
+                    }
                     job.state = State::Confirmed;
                     job.reason = None;
                     direct::log(

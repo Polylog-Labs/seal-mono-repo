@@ -10,9 +10,10 @@
  *   intent the solver fills at once; a limit order is one with `startAmount == endAmount`.
  * - **Cancel**: spend one of the intent's notes (`PositionWallet.cancelIntent`, relayable), then
  *   `refreshIntent` so the hub closes it.
- * - **RFQ**: `rfqReceive()` → `rfqQuote` → `proveRfqLeg(rfqTakerLeg(quote))` → `rfqAccept` →
- *   `waitForTrade` until `settled`. The hosted maker proves its leg and its relayer settles the
- *   pair through `RfqAdapter.settle`.
+ * - **RFQ**: `rfqReceive(sellPosition, sellShares, desks)` → `rfqQuote` from each desk with its
+ *   own precommitment → `proveRfqLeg(rfqTakerLeg(quote, notes))` → `rfqAccept` → `waitForTrade`
+ *   until `settled`. No precommitment is given out twice. The hosted maker proves its leg and its
+ *   relayer settles the pair through `RfqAdapter.settle`.
  * - **Sponsored deposit**: `depositQuote` → `helpers.depositNote` → `signDeposit` (and
  *   optionally `signDepositPermit`) → `submitDeposit` → `waitForDeposit`.
  * - **Deposit address**: `deriveDepositAddress` → `registerDepositAddress` → pay the address →
@@ -144,7 +145,10 @@ export function swapIntent(quote: SwapQuote): IntentRequest {
   };
 }
 
-/** The taker's leg for an RFQ quote: it pays the maker and receives at its own precommitment. */
+/**
+ * The taker's leg for an RFQ quote: it pays the maker and receives at its own precommitment, over
+ * `notes`, the ones `rfqReceive` named for that precommitment.
+ */
 export function rfqTakerLeg(
   quote: RfqQuote,
   notes?: readonly string[],

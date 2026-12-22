@@ -1,6 +1,7 @@
 import { type Provider, ZeroHash, toBeHex } from "ethers";
 import { describe, expect, it, vi } from "vitest";
 import { PoolHistory, memoryHistoryStore } from "./history.js";
+import { LOG_SHRINKS } from "./logPages.js";
 import { chainReads } from "./statement.js";
 
 const start = 100;
@@ -81,6 +82,33 @@ describe.each(["wallet", "statement"] as const)("%s log queries", (reader) => {
       [50_100, 50_100],
       [50_101, 50_101],
     ]);
+  });
+
+  it.each([
+    Object.assign(new Error("request timeout"), { code: "TIMEOUT" }),
+    Object.assign(new Error("server response 503"), { status: 503 }),
+    Object.assign(new Error("bad response"), { response: { statusCode: 502 } }),
+    Object.assign(new Error("server response 413"), { status: 413 }),
+    new Error("Payload Too Large"),
+    new Error("upstream request timed out"),
+  ])("halves the page after $message", async (failure) => {
+    const rpc = fixture(5);
+    rpc.getLogs.mockRejectedValueOnce(failure);
+    await rpc[reader]();
+    expect(rpc.ranges()).toEqual([
+      [100, 104],
+      [100, 101],
+      [102, 103],
+      [104, 104],
+    ]);
+  });
+
+  it("gives up on a server that keeps timing out", async () => {
+    const rpc = fixture(100_000);
+    const failure = Object.assign(new Error("timeout"), { code: "TIMEOUT" });
+    rpc.getLogs.mockRejectedValue(failure);
+    await expect(rpc[reader]()).rejects.toBe(failure);
+    expect(rpc.getLogs).toHaveBeenCalledTimes(LOG_SHRINKS + 1);
   });
 
   it("stops at a single block even when the provider reports a range limit", async () => {

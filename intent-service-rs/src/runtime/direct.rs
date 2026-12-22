@@ -5,7 +5,10 @@ use super::super::{
     crypto,
     domain::quote,
     storage::{
-        journal::{self, Journal, Record},
+        journal::{
+            self, Journal, Record,
+            earnings::{Amounts, Credit, Earnings, Swap},
+        },
         progress::{self, REPORTER, Reporter},
     },
     transport::{
@@ -14,7 +17,7 @@ use super::super::{
     },
 };
 use super::{
-    gap, nonce,
+    gap, nonce, priority,
     worker::{self, Worker},
 };
 use alloy::primitives::{self, utils};
@@ -96,10 +99,13 @@ fn summarize(data: &journal::Data, since: u64) {
 }
 
 pub(crate) const SUMMARY_SECONDS: u64 = 300;
+// The queue owns the priority lease until execution returns, even after HTTP cancellation.
+type Queued<T, R> = (T, oneshot::Sender<Result<R>>, Option<std::fs::File>);
+
 pub struct Direct {
-    sender: mpsc::Sender<(Value, oneshot::Sender<Result<Value>>)>,
-    sponsored: mpsc::Sender<(Sponsored, oneshot::Sender<Result<primitives::B256>>)>,
-    batch: mpsc::Sender<(BatchCommand, oneshot::Sender<Result<BatchSent>>)>,
+    sender: mpsc::Sender<Queued<Value, Value>>,
+    sponsored: mpsc::Sender<Queued<ExecutorCall, primitives::B256>>,
+    batch: mpsc::Sender<Queued<BatchCommand, BatchSent>>,
     statuses: Arc<RwLock<BTreeMap<String, Value>>>,
     load: Arc<std::sync::Mutex<Load>>,
     view: Arc<std::sync::Mutex<View>>,
@@ -113,6 +119,7 @@ pub struct Direct {
 #[derive(Clone, Default)]
 pub struct View {
     pub next_nonce: u64,
+    pub(crate) earnings: Earnings,
     /// The executor's transaction count at the latest block, as last read.
     pub latest_nonce: Option<u64>,
     /// The newest block seen when `latest_nonce` was first read behind `next_nonce`.
@@ -159,6 +166,7 @@ impl View {
     }
     fn refresh(&mut self, data: &journal::Data) {
         self.next_nonce = data.next_nonce;
+        self.earnings = data.earnings.clone().unwrap_or_default();
         if self
             .latest_nonce
             .is_some_and(|latest| latest >= data.next_nonce)
@@ -309,6 +317,14 @@ pub struct Sponsored {
     pub input: primitives::Bytes,
 }
 
+/// Treasury operations share the executor's single journal writer. Only calls that
+/// actually swap tokens reserve credits. Approvals leave the balance untouched.
+enum ExecutorCall {
+    Send(Sponsored, Option<Amounts>),
+    Credit(primitives::B256, Credit),
+    Resolve(primitives::B256, bool),
+}
+
 /// A transaction of the batch route (`crate::batch`): `authenticateCompact`, `certify` or
 /// `settle` on the deployment's `BatchSettlement`, or the pool's `commitRoot`. It is signed by the
 /// same serialized engine as every other executor transaction, at the next executable nonce, with
@@ -374,6 +390,7 @@ pub enum BatchCommand {
     /// `rootCommitBudgetWei`.
     Settled {
         fee_notes: Vec<(String, String)>,
+        token_fees: Vec<(primitives::B256, Credit)>,
         memos: Vec<(String, String)>,
         root_commits: Vec<primitives::B256>,
     },
@@ -397,7 +414,7 @@ impl Direct {
         outcomes
     }
     pub fn start(worker: Worker, journal: Journal) -> (Arc<Self>, JoinHandle<()>) {
-        let (sender, mut receiver) = mpsc::channel::<(Value, oneshot::Sender<Result<Value>>)>(32);
+        let (sender, mut receiver) = mpsc::channel::<Queued<Value, Value>>(32);
         let (sponsored, mut sponsored_calls) = mpsc::channel(8);
         let (batch, mut batch_commands) = mpsc::channel(8);
         let statuses = Arc::new(RwLock::new(
@@ -474,9 +491,13 @@ impl Direct {
             }
             record_fee_notes(&engine, &ledger, &mut recorded);
             loop {
+                // Only fresh work waits. Keep polling blocks, receipts, signed replacements
+                // and cancellations while the production queues drain.
+                let waiting = priority::waiting();
                 tokio::select! {
-                    command = receiver.recv() => {
-                        let Some((request, response)) = command else { break };
+                    _ = time::sleep(Duration::from_millis(75)), if waiting => continue,
+                    command = receiver.recv(), if !waiting => {
+                        let Some((request, response, _lease)) = command else { break };
                         let id = request["quote"]["id"].as_str().and_then(|s| journal::id(s).ok());
                         let result = engine.submit(request).await;
                         if result.is_err() && let Some(id) = id && !engine.journal.data.records.contains_key(&id) {
@@ -496,12 +517,14 @@ impl Direct {
                         engine.publish().await;
                         let _ = response.send(result);
                     }
-                    call = sponsored_calls.recv() => {
-                        let Some((call, response)) = call else { break };
-                        let _ = response.send(engine.sponsor(call).await);
+                    call = sponsored_calls.recv(), if !waiting => {
+                        let Some((call, response, _lease)) = call else { break };
+                        let result = engine.execute(call).await;
+                        view.lock().unwrap().refresh(&engine.journal.data);
+                        let _ = response.send(result);
                     }
                     command = batch_commands.recv() => {
-                        let Some((command, response)) = command else { break };
+                        let Some((command, response, _lease)) = command else { break };
                         let _ = response.send(engine.batch(command).await);
                     }
                     _ = tick.tick() => {
@@ -552,7 +575,7 @@ impl Direct {
                             log("recovery storage unavailable", json!({}));
                         }
                     }
-                    _ = future::ready(()), if deferred_scan.active() => {
+                    _ = future::ready(()), if !waiting && deferred_scan.active() => {
                         deferred_scan.step(&mut engine).await;
                     }
                     changed = blocks.changed(), if watching => {
@@ -563,7 +586,7 @@ impl Direct {
                             recheck = engine.on_block(&view).await;
                         }
                     }
-                    _ = future::ready(()), if !recheck.is_empty() => {
+                    _ = future::ready(()), if !waiting && !recheck.is_empty() => {
                         let id = recheck.pop_front().unwrap();
                         engine.advance_saved(&id, true).await;
                         // A signed intent holds the next nonce: the others would defer on it.
@@ -582,6 +605,7 @@ impl Direct {
     }
     pub async fn submit(&self, request: Value) -> Result<Value> {
         let (sender, receiver) = oneshot::channel();
+        let lease = priority::enter();
         let permit = self
             .sender
             .try_reserve()
@@ -599,16 +623,42 @@ impl Direct {
                 json!({"state":"unknown", "progress":p})
             });
         }
-        permit.send((request, sender));
+        permit.send((request, sender, lease));
         // The worker owns this work. HTTP cancellation must never cancel persistence after signing.
         receiver.await?
     }
     /// Signs and broadcasts a sponsored call at the executor's next nonce. Fails with
     /// `nonce::Delay("executor_busy")` while another executor transaction is unmined.
     pub async fn sponsor(&self, call: Sponsored) -> Result<primitives::B256> {
+        self.executor_call(ExecutorCall::Send(call, None)).await
+    }
+
+    pub(super) async fn swap(&self, call: Sponsored, amounts: Amounts) -> Result<primitives::B256> {
+        self.executor_call(ExecutorCall::Send(call, Some(amounts)))
+            .await
+    }
+
+    pub(super) async fn credit(&self, hash: primitives::B256, credit: Credit) -> Result<()> {
+        self.executor_call(ExecutorCall::Credit(hash, credit))
+            .await?;
+        Ok(())
+    }
+
+    pub(super) async fn resolve_swap(&self, hash: primitives::B256, reverted: bool) -> Result<()> {
+        self.executor_call(ExecutorCall::Resolve(hash, reverted))
+            .await?;
+        Ok(())
+    }
+
+    async fn executor_call(&self, call: ExecutorCall) -> Result<primitives::B256> {
         let (sender, receiver) = oneshot::channel();
+        let lease = if matches!(call, ExecutorCall::Send(_, _)) {
+            priority::enter()
+        } else {
+            None
+        };
         self.sponsored
-            .try_send((call, sender))
+            .try_send((call, sender, lease))
             .map_err(|_| anyhow::anyhow!(AdmissionError::Capacity))?;
         receiver.await?
     }
@@ -616,8 +666,12 @@ impl Direct {
     /// `nonce::Delay` while the executor has another transaction unmined or a limit stops it.
     pub async fn batch(&self, command: BatchCommand) -> Result<BatchSent> {
         let (sender, receiver) = oneshot::channel();
+        let lease = match command {
+            BatchCommand::Send(_) => priority::enter(),
+            _ => None,
+        };
         self.batch
-            .try_send((command, sender))
+            .try_send((command, sender, lease))
             .map_err(|_| anyhow::anyhow!(AdmissionError::Capacity))?;
         receiver.await?
     }
@@ -811,20 +865,44 @@ impl Engine {
             })
     }
 
+    /// One treasury operation: a call to send, or a change to the earned tokens in the journal.
+    async fn execute(&mut self, call: ExecutorCall) -> Result<primitives::B256> {
+        let (hash, next) = match call {
+            ExecutorCall::Send(call, amounts) => return self.send_call(call, None, amounts).await,
+            ExecutorCall::Credit(hash, credit) => {
+                let mut next = self.journal.data.clone();
+                next.credit(Some(hash), credit);
+                (hash, next)
+            }
+            ExecutorCall::Resolve(hash, reverted) => {
+                let mut next = self.journal.data.clone();
+                next.resolve_swap(hash, reverted)?;
+                (hash, next)
+            }
+        };
+        self.journal
+            .commit(next)
+            .context(AdmissionError::StorageUnavailable)?;
+        Ok(hash)
+    }
+
+    async fn sponsor(&mut self, call: Sponsored) -> Result<primitives::B256> {
+        self.send_call(call, None, None).await
+    }
+
     /// One sponsored call, under the same rules as a signed intent: only at the next executable
     /// nonce, within the transaction and daily budgets, and committed to the journal before it is
     /// broadcast. A call that never reaches the chain leaves a gap the nonce repair fills.
-    async fn sponsor(&mut self, call: Sponsored) -> Result<primitives::B256> {
-        self.sponsor_for(call, None).await
-    }
-
-    /// `sponsor`, for intent record `intent` when there is one. Its reservation is charged to the
-    /// day's budget until its receipt replaces it (`reconcile_charges`). A `commitRoot` is also
-    /// held to `rootCommitBudgetWei` until a fee pays for it.
-    async fn sponsor_for(
+    ///
+    /// `intent` is the intent record it is sent for, when there is one, and `amounts` the earned
+    /// tokens a fee swap sells. Its reservation is charged to the day's budget until its receipt
+    /// replaces it (`reconcile_charges`). A `commitRoot` is also held to `rootCommitBudgetWei`
+    /// until a fee pays for it.
+    async fn send_call(
         &mut self,
         call: Sponsored,
         intent: Option<&str>,
+        amounts: Option<Amounts>,
     ) -> Result<primitives::B256> {
         use alloy::{
             consensus::{SignableTransaction, TxEip1559},
@@ -842,6 +920,7 @@ impl Engine {
             && call
                 .input
                 .starts_with(&<crate::domain::abi::SealPool::commitRootCall as alloy::sol_types::SolCall>::SELECTOR);
+        ensure!(!priority::waiting(), nonce::Delay("executor_busy"));
         ensure!(
             !config.pause_signing && config.mode != "simulate",
             nonce::Delay("signing_paused")
@@ -889,9 +968,9 @@ impl Engine {
         );
         let max_fee = sponsored_fee_cap(&head, cap);
         let priced = rpc::Head { max_fee, ..head };
-        let (execution, l1, operator) = rpc
-            .costs(config, &priced, gas, config.unsigned_bytes)
-            .await?;
+        // Empty access list. 256 bytes covers all other EIP-1559 fields including the signature.
+        let unsigned_bytes = (call.input.len() as u64).saturating_add(256);
+        let (execution, l1, operator) = rpc.costs(config, &priced, gas, unsigned_bytes).await?;
         let cost = quote::add(quote::add(execution, l1)?, operator)?;
         ensure!(
             cost <= uint(&config.max_transaction_wei)?,
@@ -938,6 +1017,7 @@ impl Engine {
             input: call.input,
             ..Default::default()
         };
+        ensure!(!priority::waiting(), nonce::Delay("executor_busy"));
         let signature = signer.sign_hash_sync(&tx.signature_hash())?;
         let signed = tx.into_signed(signature);
         let bytes = signed.encoded_2718();
@@ -953,6 +1033,22 @@ impl Engine {
         rpc.canonical(&priced).await?;
         let mut next = self.journal.data.clone();
         next.next_nonce = latest + 1;
+        if let Some(amounts) = amounts {
+            ensure!(
+                config
+                    .treasury
+                    .as_ref()
+                    .is_some_and(|policy| policy.gas_wallet.is_some()
+                        && target == policy.router
+                        && call.value.is_zero()),
+                "Invalid fee swap"
+            );
+            next.reserve_swap(Swap {
+                hash,
+                nonce: latest,
+                amounts,
+            })?;
+        }
         next.rfq_bundle = deadline.map(|_| journal::RfqBundle {
             raw: raw.clone(),
             attempted_block: Some(priced.number),
@@ -1658,7 +1754,7 @@ impl Engine {
                 .abi_encode()
                 .into(),
         };
-        Ok(match self.sponsor_for(commit, Some(id)).await {
+        Ok(match self.send_call(commit, Some(id), None).await {
             Ok(hash) => {
                 log(
                     "root commit sent",
@@ -1707,6 +1803,10 @@ impl Engine {
                 return self.finish(id, entry, "expired").await;
             }
             if evaluate {
+                if priority::waiting() {
+                    return Ok(());
+                }
+                let _lease = priority::enter();
                 self.evaluate(id, entry).await?;
             }
             entry = self.journal.data.records[id].clone();
@@ -1948,6 +2048,12 @@ impl Engine {
         let reason = record.reason.clone();
         let event = record.state.clone();
         let completed = record.completed_at.is_some();
+        if state == "confirmed"
+            && result["success"] == true
+            && let Some(value) = signed.get("tokenFee")
+        {
+            next.credit(None, serde_json::from_value(value.clone())?);
+        }
         self.journal
             .commit(next)
             .context(AdmissionError::StorageUnavailable)?;
@@ -2586,6 +2692,7 @@ pub(crate) mod tests {
         engine
             .batch(BatchCommand::Settled {
                 fee_notes: vec![],
+                token_fees: vec![],
                 memos: vec![],
                 root_commits: vec![first],
             })
@@ -2616,6 +2723,92 @@ pub(crate) mod tests {
         assert_eq!(
             engine.journal.data.budgets[&day.to_string()],
             (fee + primitives::U256::from(50_000) + reserved).to_string()
+        );
+        fs::remove_dir_all(root).unwrap();
+        server.abort();
+    }
+
+    /// A fee swap's budget charge and its reserved tokens are one journal entry.
+    #[tokio::test]
+    async fn a_swap_keeps_its_charge_and_its_reserved_fees_across_a_restart() {
+        use crate::{
+            domain::treasury::{GasWallet, Policy},
+            storage::journal::earnings::Credit,
+        };
+        let mut config = support::config();
+        let policy = Policy {
+            gas_wallet: Some(GasWallet {
+                floor_usd: 8,
+                target_usd: 15,
+                reserve_usd: 3,
+                filler_floor_usd: 1,
+                filler_target_usd: 3,
+            }),
+            ..Policy::default()
+        };
+        let router = policy.router;
+        config.treasury = Some(policy);
+        let (mut engine, chain, server, root) =
+            engine_fixture(config, db::lazy_pool(OFFLINE).unwrap()).await;
+        let day = now() / 86400;
+        let token = primitives::Address::with_last_byte(5);
+        let units = primitives::U256::from;
+        let credit = Credit {
+            token,
+            amount: units(100),
+        };
+        engine
+            .execute(ExecutorCall::Credit(
+                primitives::B256::repeat_byte(3),
+                credit,
+            ))
+            .await
+            .unwrap();
+        let swap = Sponsored {
+            to: router,
+            value: primitives::U256::ZERO,
+            input: vec![1, 2, 3].into(),
+        };
+        let amounts = Amounts::from([(token, units(60))]);
+        let hash = engine
+            .execute(ExecutorCall::Send(swap, Some(amounts.clone())))
+            .await
+            .unwrap();
+        let key = format!("{hash:#x}");
+        let charge = engine.journal.data.charges[&key].clone();
+        let reopen = || Journal::load(root.join("journal.bin"), [9; 32], "test".into()).unwrap();
+        engine.journal = reopen();
+        let data = &engine.journal.data;
+        assert_eq!(data.charges[&key], charge);
+        assert_eq!(data.budgets[&day.to_string()], charge.wei);
+        let earnings = data.earnings.as_ref().unwrap();
+        assert_eq!(earnings.available[&token], units(40));
+        let pending = earnings.pending.as_ref().unwrap();
+        assert_eq!((pending.hash, &pending.amounts), (hash, &amounts));
+        // Its receipt settles the charge and leaves the reservation to the treasury, which
+        // resolves it once. A revert returns the tokens and keeps what the gas cost.
+        chain
+            .receipts
+            .lock()
+            .unwrap()
+            .insert(key.clone(), receipt(&key, 90_000));
+        chain.latest_nonce.store(1, Ordering::SeqCst);
+        engine.reconcile_charges().await;
+        engine
+            .execute(ExecutorCall::Resolve(hash, true))
+            .await
+            .unwrap();
+        engine.journal = reopen();
+        let data = &engine.journal.data;
+        assert_eq!(data.budgets[&day.to_string()], "90000");
+        let earnings = data.earnings.as_ref().unwrap();
+        assert!(earnings.pending.is_none());
+        assert_eq!(earnings.available[&token], units(100));
+        assert!(
+            engine
+                .execute(ExecutorCall::Resolve(hash, true))
+                .await
+                .is_err()
         );
         fs::remove_dir_all(root).unwrap();
         server.abort();

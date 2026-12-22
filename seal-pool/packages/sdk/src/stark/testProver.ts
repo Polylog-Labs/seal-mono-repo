@@ -32,3 +32,17 @@ export function loadNodeProver(): Promise<NodeProver> {
   })();
   return loaded;
 }
+
+/** The pool's root over `leaves`, as a witness names it: from a new `PoolTree`. */
+export function treeRoot(
+  helpers: Pick<StarkHelpers, "PoolTree">,
+  leaves: readonly string[],
+): string {
+  const tree = new helpers.PoolTree();
+  try {
+    tree.append([...leaves]);
+    return tree.membership(leaves.length, []).root;
+  } finally {
+    tree.free();
+  }
+}

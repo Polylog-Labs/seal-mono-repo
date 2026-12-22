@@ -228,7 +228,7 @@ pub async fn check_handover(root: &Path, env_file: &Path) -> Result<()> {
     ))?;
     check_journal(&journal)?;
     let rpc = Rpc::new()?;
-    if config.chain_id == 1 {
+    if matches!(config.chain_id, 1 | 8453) {
         let run = Run::selected(root)?;
         run.require_rehearsal_rpc(rpc.url())?;
         run.check_fork(&rpc).await?;

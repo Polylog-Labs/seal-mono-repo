@@ -694,9 +694,21 @@ describe("a direct payment's memo", () => {
     } as const;
   }
 
+  /** An RFQ precommitment as builds before #369 handed one out and saved it. */
+  function legacyRfqRequest(byte: number) {
+    const nonce = `0x${byte.toString(16).padStart(2, "0").repeat(16)}`;
+    return {
+      nonce,
+      pre: h.requestPre(BOB, CHAIN, POOL, nonce).toLowerCase(),
+      purpose: "rfq" as const,
+      until: 1_900_000_000,
+    };
+  }
+
   it("uses the saved RFQ request to open a payment file without a blind", async () => {
-    const { w, state } = bob();
-    const { precommitment } = await w.rfqReceive();
+    const { state } = bob();
+    state.requests.push(legacyRfqRequest(7));
+    const precommitment = state.requests[0].pre;
     const file = requestedPayment(precommitment);
     // The same account, restored without the request, cannot derive the opening.
     const restored = bob();
@@ -723,9 +735,9 @@ describe("a direct payment's memo", () => {
 
   it("does not save a payment when the request nonce belongs to another quote", async () => {
     const { w, state, save } = bob();
-    const { precommitment } = await w.rfqReceive();
-    await w.rfqReceive();
+    state.requests.push(legacyRfqRequest(7), legacyRfqRequest(8));
     const [first, second] = state.requests;
+    const precommitment = first.pre;
     first.nonce = second.nonce;
     save.mockClear();
     await expect(

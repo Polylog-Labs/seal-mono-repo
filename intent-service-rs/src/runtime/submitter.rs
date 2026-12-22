@@ -53,8 +53,8 @@ pub(super) async fn send_until(
             "RFQ bundle no longer eligible"
         );
     }
-    // Chain-ID-1 Anvil rehearsals sign replayable bytes. Keep them on the local fork.
-    if config.chain_id == 1 {
+    // Production-chain Anvil rehearsals stay on the local fork, including Base.
+    if matches!(config.chain_id, 1 | 8453) {
         let endpoint = reqwest::Url::parse(rpc.url())?;
         if matches!(
             endpoint.host_str(),
