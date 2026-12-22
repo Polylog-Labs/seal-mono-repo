@@ -201,12 +201,23 @@ async fn nonce_repair_replacements_keep_the_slot_and_reconcile_any_saved_candida
     );
     assert_eq!(engine.journal.data.budgets, reserved);
     chain.latest_nonce.store(3, Ordering::SeqCst);
-    chain.receipts.lock().unwrap().insert(
-        first["hash"].as_str().unwrap().into(),
-        receipt(&first["hash"]),
-    );
+    // The first candidate won. Its receipt replaces the whole bumped reservation once.
+    let mut mined = receipt(&first["hash"]);
+    mined["gasUsed"] = json!("0x5208");
+    mined["effectiveGasPrice"] = json!("0x1");
+    chain
+        .receipts
+        .lock()
+        .unwrap()
+        .insert(first["hash"].as_str().unwrap().into(), mined);
     engine.recover_gap().await.unwrap();
     assert!(engine.journal.data.nonce_repair.is_none());
+    let day = replacement["budgetDay"].to_string();
+    let maximum = uint(replacement["cost"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        uint(&engine.journal.data.budgets[&day]).unwrap(),
+        uint(&reserved[&day]).unwrap() - maximum + U256::from(21_000)
+    );
     fs::remove_dir_all(root).unwrap();
     server.abort();
 }

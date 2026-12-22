@@ -481,7 +481,7 @@ pub fn quote_seconds(config: &Config, _operation: &str) -> u64 {
 }
 /// Gas envelope admission and signing enforce: the operation's `actionGas` per action.
 pub fn gas_budget(config: &Config, quote: &Quote) -> Result<u64> {
-    // A quote that prices the inline commit of the pool's root allows its gas too.
+    // A quote that prices the commitment of the pool's root allows its gas too.
     let root = if quote.new_root {
         config.root_commit_gas().0
     } else {
@@ -849,8 +849,8 @@ impl Quote {
     /// network cost. `withdraw` charges token units, paid out of the withdrawal; the others charge
     /// shares of the fee position, as a note to a fresh precommitment of `fee_key`.
     ///
-    /// With `new_root` the action proves against the pool's current root and its transaction
-    /// commits it inline: the fee also covers `commitRoot`'s gas (`Config::root_commit_gas`) at the
+    /// With `new_root` the action proves against the pool's current root. Its fee covers the
+    /// separate `commitRoot` transaction's gas (`Config::root_commit_gas`) at the
     /// same price and markup. The full network cost includes it. Without, it prices no commit.
     ///
     /// On the batch `route` a slot's fee is its share of a batch of `tier` slots

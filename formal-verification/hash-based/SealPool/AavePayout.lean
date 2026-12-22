@@ -35,6 +35,31 @@ theorem gross_le {i r quote fee : Nat} (hf : fee ≤ quote) :
   unfold net
   omega
 
+/-- At a fixed index, the scaled credit rounds down. Redeeming up to
+the newly minted shares immediately cannot pay more than the deposit,
+even counting the fee and any pre-existing fractional reserve units. -/
+theorem roundTrip (s : Reserve) {ray amount shares fee : Nat} (hr : 0 < ray)
+    (limit : shares ≤ (s.deposit ray amount).total - s.total)
+    (hf : fee ≤ (s.deposit ray amount).assets ray shares) :
+    net s.index ray ((s.deposit ray amount).assets ray shares) fee + fee ≤ amount := by
+  apply Nat.le_trans (gross_le hf)
+  have credit : (s.deposit ray amount).scaled * s.index / ray ≤
+      s.scaled * s.index / ray + amount := by
+    rw [Reserve.deposit, Nat.add_mul, ← Nat.add_mul_div_right _ _ hr]
+    exact Nat.div_le_div_right (Nat.add_le_add_left (Nat.div_mul_le_self _ _) _)
+  let a := s.scaled * s.index / ray + 1
+  let supply := s.total + VIRTUAL_SHARES
+  let minted := amount * supply / a
+  have cap : shares ≤ minted := by simpa only [Reserve.deposit, Nat.add_sub_cancel_left] using limit
+  have assets : (s.deposit ray amount).scaled * s.index / ray + 1 ≤ a + amount := by
+    unfold a
+    omega
+  have issued : (s.deposit ray amount).total + VIRTUAL_SHARES = supply + minted :=
+    Nat.add_right_comm s.total minted VIRTUAL_SHARES
+  rw [Reserve.assets, issued]
+  exact Nat.le_trans (Nat.div_le_div_right (Nat.mul_le_mul cap assets))
+    (AaveRate.redeem_minted a supply amount)
+
 theorem within_budget {i r quote fee : Nat} (hr : 0 < r) (hi : 0 < i) (hf : fee ≤ quote) :
     units i r (net i r quote fee) + units i r fee ≤ units i r quote := by
   have h := (Nat.le_div_iff_mul_le hr).mp

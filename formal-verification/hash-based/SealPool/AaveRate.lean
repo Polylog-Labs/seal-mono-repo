@@ -22,7 +22,7 @@ theorem burn_rate (a s k : Nat) : a * (s - k) ≤ (a - k * a / s) * s := by
   rw [Nat.mul_sub, Nat.sub_mul, Nat.mul_comm a k]
   exact Nat.sub_le_sub_left (Nat.div_mul_le_self (k * a) s) _
 
-private theorem redeem_minted (a s x : Nat) :
+theorem redeem_minted (a s x : Nat) :
     (x * s / a) * (a + x) / (s + x * s / a) ≤ x := by
   apply Nat.div_le_of_le_mul
   rw [Nat.mul_add _ a x, Nat.add_mul s _ x, Nat.mul_comm s x]

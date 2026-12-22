@@ -13,17 +13,24 @@ incremental root calculation against the full tree and pool transition.
 #print axioms SealPool.nullifiersOnce
 #print axioms SealPool.singleSpending
 #print axioms SealPool.conservation
+#print axioms SealPool.AssetFlow.step
+#print axioms SealPool.AssetFlow.reachable
+#print axioms SealPool.AssetFlow.Trace.exactly
+#print axioms SealPool.AssetFlow.Trace.liveBound
 #print axioms SealPool.backingIdle
 #print axioms SealPool.backingAave
 #print axioms SealPool.AaveRate.deposit
 #print axioms SealPool.AaveRate.redeem
 #print axioms SealPool.AaveRate.roundTrip
+#print axioms SealPool.AaveRate.Burns.bound
+#print axioms SealPool.AaveRate.splitRoundTrip
 #print axioms SealPool.AaveRate.batch
 #print axioms SealPool.AaveRate.step
 #print axioms SealPool.ScaledReserve.afterSupply
 #print axioms SealPool.ScaledReserve.afterBurn
 #print axioms SealPool.ScaledReserve.debit_le
 #print axioms SealPool.ScaledReserve.Payout.gross_le
+#print axioms SealPool.ScaledReserve.Payout.roundTrip
 #print axioms SealPool.ScaledReserve.Payout.maximal
 #print axioms SealPool.ScaledReserve.Payout.within_budget
 #print axioms SealPool.ScaledReserve.Payout.exact_debit
@@ -71,6 +78,7 @@ incremental root calculation against the full tree and pool transition.
 #print axioms SealPool.DirectExit.executeAt
 #print axioms SealPool.preparedWithdrawal
 #print axioms SealPool.Example.preparedAaveExit
+#print axioms SealPool.Example.splitDeposit
 #print axioms SealPool.Example.deferredExit
 #print axioms SealPool.Example.deferredAaveExit
 

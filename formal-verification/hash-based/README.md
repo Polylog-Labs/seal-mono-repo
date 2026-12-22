@@ -189,6 +189,29 @@ From the repository root, run `just formally-verify`, then
 `just test-contracts --match-contract SealPoolRealTest --match-test test_prepared_exit_`.
 The axiom report above includes the general theorem and the concrete Aave example.
 
+### Underlying assets across calls
+
+[AssetFlow.lean](SealPool/AssetFlow.lean) records the calls leading to each
+reachable state. For each token, including ETH, `AssetFlow.Trace.exactly`
+proves the following equality from construction through any finite sequence
+of successful calls.
+
+    completed payouts including fees + pending ETH credits
+      + idle shares + remaining Aave balance
+      = deposits in both modes + reserve interest
+
+The left side counts a failed ETH push as a credit until the payee claims it.
+For other tokens the credit term is zero. A donation to the idle balance
+creates no shares and contributes nothing to either side. The equality
+uses the model's exact transfers and reserve movements. It needs no proof
+extraction or hash premise.
+
+With those premises, `AssetFlow.Trace.liveBound` bounds completed payouts,
+credits, live idle shares and the aggregate quote for all live Aave shares
+by the same funding total. This is a pool-wide bound for each token. It
+does not establish who may spend a particular note. A holder can receive
+notes from others, and Aave shares can earn interest.
+
 ### Aave share pricing
 
 [`AaveRate.lean`](SealPool/AaveRate.lean) compares the rates before and after a
@@ -197,6 +220,16 @@ one virtual asset unit and 1,000,000 virtual shares. Both rounding operations
 preserve or increase the backing per share. The immediate redemption quote for
 just-minted shares is at most the deposit. The last result assumes no change of
 state between deposit and quote. These calculations use natural numbers.
+
+[SplitRedemption.lean](SealPool/SplitRedemption.lean) extends the comparison
+to partial redemptions. `AaveRate.Burns.bound` proves that their gross sum
+cannot exceed the initial quote for the same total share count. Between
+burns, the position's supply and reserve balance must stay unchanged.
+`AaveRate.splitRoundTrip` applies this to at most the shares just minted.
+In [the example](SealPool/ExitExample.lean), one burn returns 100 units.
+Two burns return 40 and 59, leaving one in the reserve. This models the
+redemption calculation with exact debits. The scaled reserve analysis
+below treats a different rounding rule.
 
 [`AaveRate.step`](SealPool/AaveStability.lean) lifts the comparison to the
 rounded redemption quote for a fixed number of shares. It handles every
@@ -212,6 +245,13 @@ proves a separate bound. At a fixed positive index, an incumbent who keeps
 their shares can lose at most `ceil(index / 10^27)` smallest underlying units
 of quote **per** other supply or redemption. The proof includes rounding of
 the share amount and both balance reads.
+
+For a new depositor, [`ScaledReserve.Payout.roundTrip`](SealPool/AavePayout.lean)
+also bounds one immediate redemption at the same index. Even if the reserve
+already holds fractional units, the recipient and fee beneficiary together
+receive at most the deposit when redeeming up to the newly minted shares.
+The proof uses the scaled supply and the capped recipient amount. It does
+not extend the consecutive burn result to the scaled reserve.
 
 [`ScaledReserve.History.exit`](SealPool/ScaledHistory.lean) allows a
 nondecreasing positive index between calls. Add the ceiling above at each
@@ -362,6 +402,8 @@ comparison of the full state remain separate obligations. The Aave and early ref
 | 2 Single spending: nullifiers | `Goal_nullifiersOnce` | **proved** (`nullifiersOnce`), no premise |
 | 2 Single spending: leaves | `Goal_singleSpending` | **proved** (`singleSpending`) |
 | 3 Conservation | `Goal_conservation` | **proved** (`conservation`) |
+| 3 Assets by token | `AssetFlow.Trace.exactly`, `AssetFlow.Trace.liveBound` | **proved** for [completed payouts and remaining obligations](#underlying-assets-across-calls) |
+| 3 Partial redemptions | `AaveRate.Burns.bound`, `AaveRate.splitRoundTrip` | **proved** for [consecutive burns](#aave-share-pricing) with exact reserve debits |
 | 3 Idle backing | `Goal_backingIdle` | **proved** (`backingIdle`), no premise |
 | 3 ETH delivery | `Credits.History.exactly`, `Credits.History.collect` | **proved** for each [payee and history](#eth-delivery-and-claims) |
 | 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |

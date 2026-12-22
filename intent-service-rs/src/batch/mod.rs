@@ -28,7 +28,7 @@ pub mod store;
 mod tests;
 
 use crate::domain::relay::Quote;
-use alloy::primitives::B256;
+use alloy::primitives::{B256, U256};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
@@ -95,6 +95,10 @@ pub struct Slot {
     pub refund_at: u64,
     /// It pays out of an Aave position.
     pub aave: bool,
+    /// The shares redeemed for an ETH withdrawal. Older slots lack this amount, so an
+    /// ETH payout to code cannot be checked for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eth_payout_shares: Option<U256>,
     /// Its root was the pool's current root, uncommitted, under a `newRoot` quote, and the pool
     /// does not know it yet: the engine commits it at once (`Engine::commit_roots`) and the slot
     /// joins no batch until it is known.
@@ -304,6 +308,7 @@ pub async fn start(
     let store = store::Store::postgres(db, config);
     let statuses = Statuses::default();
     let signer = direct.batch_address();
+    let load = direct.shared_load();
     let engine = engine::Engine::new(
         host::Live {
             config: config.clone(),
@@ -315,7 +320,7 @@ pub async fn start(
     );
     engine.load().await?;
     let report = engine.report.clone();
-    let admission = admission::Admission::new(
+    let mut admission = admission::Admission::new(
         config.clone(),
         rpc.clone(),
         quote_key,
@@ -324,6 +329,7 @@ pub async fn start(
         store,
         statuses.clone(),
     );
+    admission.load = Some(load);
     let wake = admission.wake.clone();
     let mut blocks = rpc.blocks();
     tokio::spawn(async move {

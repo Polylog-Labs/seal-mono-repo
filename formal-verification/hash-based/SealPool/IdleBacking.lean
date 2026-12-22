@@ -120,7 +120,7 @@ private theorem after_batch {slots : List (Slot D)} {t : Nat} (ht : t < 2 ^ 160)
     · exact after_payout ht hp settled
 
 /-- Claiming takes out every credit of the caller, even when several pushes failed. -/
-private theorem partition_credits (ps : List (Addr × Nat)) (a : Addr) :
+theorem partition_credits (ps : List (Addr × Nat)) (a : Addr) :
     ((ps.filter (·.1 ≠ a)).map (·.2)).sum + ((ps.filter (·.1 = a)).map (·.2)).sum =
       (ps.map (·.2)).sum := by
   induction ps with

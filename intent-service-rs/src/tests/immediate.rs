@@ -1,5 +1,6 @@
-//! The immediate lane: a proof against the pool's current, uncommitted root is signed at once,
-//! its transaction committing that root inline, under a quote that priced the commit (`newRoot`).
+//! The immediate lane: a proof against the pool's current, uncommitted root is accepted at once
+//! under a quote that priced that root's commit (`newRoot`). The relayer sends `commitRoot` first
+//! and signs the spend once the pool knows the root, so no spend it signs commits a root inline.
 //! No keeper and no timer: the relayer sends nothing it was not asked to.
 use super::super::{
     domain::{quote::Quote, relay},
@@ -62,7 +63,7 @@ async fn evaluate(
 }
 
 #[tokio::test]
-async fn a_current_root_proof_under_a_new_root_quote_is_signed_at_once() {
+async fn a_current_root_proof_under_a_new_root_quote_waits_for_its_roots_commit() {
     let (c, rpc, chain, server, signer) = signing().await;
     let mut q = quote(&c, &rpc, "transfer").await;
     q.new_root = true;
@@ -70,9 +71,17 @@ async fn a_current_root_proof_under_a_new_root_quote_is_signed_at_once() {
     // The pool has not committed the proof's root: it is the current one.
     chain.root_unknown.store(true, Ordering::SeqCst);
     *chain.current_root.lock().unwrap() = Some(root_of(&c, &q));
+    // It passes every check a signed spend does, but no bytes that commit the root inline are
+    // signed: the engine commits the root first (#381).
+    let decision = evaluate(&c, &rpc, &q, &signer).await.unwrap();
+    assert_eq!(decision["state"], "commit_root", "{decision}");
+    assert!(decision.get("raw").is_none() && decision.get("hash").is_none());
+    assert_eq!(decision["nullifiers"].as_array().unwrap().len(), 2);
+    assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 0);
+    // Once the pool knows the root, the same submission is signed, with no inline commit.
+    chain.root_unknown.store(false, Ordering::SeqCst);
     let decision = evaluate(&c, &rpc, &q, &signer).await.unwrap();
     assert_eq!(decision["state"], "signed", "{decision}");
-    // The gas limit leaves room for the inline commit.
     assert!(decision["gas"].as_u64().unwrap() <= crate::domain::quote::gas_budget(&c, &q).unwrap());
     assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 0);
     server.abort();
@@ -87,6 +96,7 @@ async fn a_current_root_proof_under_a_quote_without_the_commit_is_refused() {
     let decision = evaluate(&c, &rpc, &q, &signer).await.unwrap();
     assert_eq!(decision["state"], "invalid");
     assert_eq!(decision["reason"], "root_fee_unpaid");
+    assert!(decision["message"].as_str().unwrap().contains("newRoot"));
     server.abort();
 }
 
