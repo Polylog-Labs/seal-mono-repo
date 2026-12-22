@@ -84,6 +84,10 @@ pub(crate) mod pricing_defaults {
     pub fn quote_seconds() -> u64 {
         180
     }
+    /// A quarter of the default `dailyBudgetWei`.
+    pub fn root_commit_budget_wei() -> String {
+        "50000000000000000".into()
+    }
 }
 
 const INVALID_FIELDS: &str = "Worker configuration JSON has invalid syntax or fields. Restore the matching configuration; do not replace its keys or journal.";
@@ -147,7 +151,7 @@ impl PoolPosition {
     }
 }
 
-/// The most gas the inline commit of the pool's root adds to an action, and what a `newRoot`
+/// The most gas the commitment of the pool's root adds to an action, and what a `newRoot`
 /// quote prices for it without a measurement (`commitRoot` measures about 1.18M on a deep tree).
 pub const ROOT_COMMIT_GAS: u64 = 1_500_000;
 
@@ -704,6 +708,12 @@ pub struct Config {
     pub max_fee_per_gas_wei: String,
     pub max_transaction_wei: String,
     pub daily_budget_wei: String,
+    /// What root commits no fee has paid for yet may cost in a UTC day, in wei: those the batch
+    /// route sends for `newRoot` slots and those sent ahead of `newRoot` direct spends. They count
+    /// toward `dailyBudgetWei` too. Once it is used up, `newRoot` batch slots are refused and
+    /// `newRoot` direct spends wait until the next day.
+    #[serde(default = "pricing_defaults::root_commit_budget_wei")]
+    pub root_commit_budget_wei: String,
     pub fee_claim_gas: u64,
     /// Other relayers whose transfer archives this one copies, as HTTPS origins. Every envelope
     /// copied is checked against the chain like an upload.
@@ -1109,7 +1119,7 @@ impl Config {
             None => (self.fee_claim_gas, GasSource::Config),
         }
     }
-    /// Gas the inline commit of the pool's root adds to a `newRoot` quote: the measured
+    /// Gas the commitment of the pool's root adds to a `newRoot` quote: the measured
     /// `commitRoot` with the allowance, else `ROOT_COMMIT_GAS`, never above it.
     pub fn root_commit_gas(&self) -> (u64, GasSource) {
         let cap = ROOT_COMMIT_GAS;
@@ -1530,6 +1540,7 @@ impl Config {
             &self.max_fee_per_gas_wei,
             &self.max_transaction_wei,
             &self.daily_budget_wei,
+            &self.root_commit_budget_wei,
         ] {
             config_ensure!(
                 !uint(value)?.is_zero(),

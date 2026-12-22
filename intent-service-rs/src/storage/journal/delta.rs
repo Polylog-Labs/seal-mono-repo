@@ -1,7 +1,7 @@
 //! Only changed entries and removals go into an incremental commit. Never
 //! serialize an unchanged signed transaction just to advance another record.
 
-use super::{Data, Record, RfqBundle};
+use super::{Charge, Data, Record, RfqBundle};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -73,6 +73,8 @@ pub(super) struct Delta {
     earnings: Edit<super::earnings::Earnings>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     credited: Changes<bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    charges: Changes<Charge>,
 }
 
 impl Delta {
@@ -90,6 +92,7 @@ impl Delta {
             fee_notes,
             earnings,
             credited,
+            charges,
         } = new;
         Self {
             next_nonce: *next_nonce,
@@ -101,6 +104,7 @@ impl Delta {
             fee_notes: changed(&old.fee_notes, fee_notes),
             earnings: Edit::between(&old.earnings, earnings),
             credited: changed(&old.credited, credited),
+            charges: changed(&old.charges, charges),
         }
     }
 
@@ -114,5 +118,6 @@ impl Delta {
         apply(&mut data.fee_notes, self.fee_notes);
         self.earnings.apply(&mut data.earnings);
         apply(&mut data.credited, self.credited);
+        apply(&mut data.charges, self.charges);
     }
 }

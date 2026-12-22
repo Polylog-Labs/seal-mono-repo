@@ -7,7 +7,8 @@
 //! to land would strand it. So as soon as such a slot is admitted, and again at each block until
 //! the pool knows its root, the engine commits that root through the executor (`commit_roots`),
 //! once per root, and the slot joins no batch until the pool knows it. The slot's quote priced that commit; a slot that never settles leaves it
-//! unpaid, within the executor's per-transaction and daily budgets.
+//! unpaid, within the executor's per-transaction and daily budgets and `rootCommitBudgetWei`, the
+//! day's budget for such unpaid commits.
 //!
 //! A batch goes through its stages, each saved before the next begins, so a restart resumes it:
 //! aggregation (`seal-stark aggregate`; a failure returns its slots to the queue, except a slot
@@ -201,6 +202,7 @@ impl<H: Host> Engine<H> {
         let mut fee_notes = Vec::new();
         let mut token_fees = Vec::new();
         let mut memos = Vec::new();
+        let mut root_commits = Vec::new();
         for ((slot, _), (_, memo)) in slots.iter().zip(&payloads) {
             if let Some(note) = &slot.fee_note {
                 fee_notes.push(note.clone());
@@ -211,12 +213,18 @@ impl<H: Host> Engine<H> {
                 token_fees.push((alloy::primitives::keccak256(slot.id.as_bytes()), credit));
             }
             memos.push((slot.id.clone(), format!("0x{}", hex::encode(memo))));
+            if let Some((hash, _)) = slot.root_commit
+                && !root_commits.contains(&hash)
+            {
+                root_commits.push(hash);
+            }
         }
         self.host
             .transaction(BatchCommand::Settled {
                 fee_notes,
                 token_fees,
                 memos,
+                root_commits,
             })
             .await?;
         for (slot, hash) in slots.iter_mut() {
@@ -704,7 +712,8 @@ impl<H: Host> Engine<H> {
     /// overtook before it was committed releases them (`root_changed`). The commit is the
     /// executor's (`Host::commit_root`), within its gas price cap and per-transaction and daily
     /// budgets; while those or another unmined transaction of the executor stop it, the next
-    /// block tries again.
+    /// block tries again. Once root commits no fee has paid for have used up
+    /// `rootCommitBudgetWei` for the day, the slots are released (`root_commit_budget`).
     pub async fn commit_roots(&self) -> Result<()> {
         let mut roots = std::collections::BTreeMap::<B256, Vec<Slot>>::new();
         for slot in self.store.live().await? {
@@ -767,6 +776,22 @@ impl<H: Host> Engine<H> {
                         "batch root commit sent",
                         json!({"root":root,"slots":slots.len(),"transactionHash":hash,"resent":sent.is_some()}),
                     );
+                }
+                // Root commits no fee has paid for used up `rootCommitBudgetWei` today: nothing
+                // commits this root before a later note strands it, so its slots go now.
+                Err(error)
+                    if error
+                        .downcast_ref::<nonce::Delay>()
+                        .is_some_and(|delay| delay.0 == "root_commit_budget") =>
+                {
+                    log(
+                        "batch root commit refused",
+                        json!({"root":root,"slots":slots.len(),"reason":"root_commit_budget"}),
+                    );
+                    for slot in &mut slots {
+                        self.finish(slot, Status::Released, Some("root_commit_budget"))
+                            .await?;
+                    }
                 }
                 Err(error) => {
                     let error = error.to_string();

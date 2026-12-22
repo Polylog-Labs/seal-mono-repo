@@ -104,6 +104,38 @@ contract ConvertAdapterTest is SealPoolBase {
         assertTrue(pool.nullifierSpent(nullifierAt(conversion.pv, 0)));
     }
 
+    function test_paused_redeposit_rolls_back_conversion_and_fee() public {
+        Call memory conversion = buildConversion(idleToken, 40e18, aaveToken, relayer, 1e18);
+        uint256 idle = pool.totalShares(idleToken);
+        uint256 lent = pool.totalShares(aaveToken);
+        uint256 leaves = pool.nextIndex();
+        bytes32 root = pool.currentRoot();
+        uint256 credit = pool.previewDeposit(address(token), 1, 39e18);
+        aave.setPaused(true);
+        vm.expectRevert("paused");
+        run(conversion);
+        assertEq(pool.currentRoot(), root);
+        assertEq(pool.nextIndex(), leaves);
+        assertFalse(pool.nullifierSpent(nullifierAt(conversion.pv, 0)));
+        assertFalse(pool.nullifierSpent(nullifierAt(conversion.pv, 1)));
+        assertEq(pool.totalShares(idleToken), idle);
+        assertEq(pool.totalShares(aaveToken), lent);
+        assertEq(token.balanceOf(address(pool)), 100e18);
+        assertEq(aToken.balanceOf(address(pool)), 100e18);
+        assertEq(token.allowance(address(pool), address(aave)), 0);
+        assertEq(token.balanceOf(relayer), 0);
+        assertClean(address(token));
+
+        aave.setPaused(false);
+        (, uint256 shares) = run(conversion);
+        assertEq(shares, credit);
+        assertEq(pool.nextIndex(), leaves + 4);
+        assertEq(pool.totalShares(idleToken), idle - 40e18);
+        assertEq(pool.totalShares(aaveToken), lent + credit);
+        assertEq(token.balanceOf(relayer), 1e18);
+        assertClean(address(token));
+    }
+
     function test_aave_to_idle_with_yield() public {
         // 10% yield on the Aave reserve.
         aave.setLiquidityIndex(address(token), RAY * 11 / 10);

@@ -4,25 +4,27 @@
 //! 1. `GET /relay/rfq/makers` lists its pairs and bounds.
 //! 2. `POST /relay/rfq/quote`: priced from the reference (a Uniswap V3 QuoterV2 quote checked
 //!    against Chainlink, Binance spot, or a fixed rate) less the spread and the settlement's
-//!    network cost, which the maker pays. A quote holds the notes that would pay it and one of
-//!    the precommitments made ahead (`seal rfq precommitment`), so quoting never waits for `seal`.
+//!    network cost, which the maker pays. A quote takes one of the precommitments made ahead
+//!    (`seal rfq precommitment`), so quoting never waits for `seal`. It holds none of the maker's
+//!    notes: quotes cost nothing to ask for, so the first taker to accept takes the notes (#374).
 //! 3. `POST /relay/rfq/accept` with the taker's leg: the quote must still be valid and its
 //!    deadline must leave the proving and settling margin (#359); the leg must pay `makerNote` and
 //!    bind this trade (adapter, trade hash, deadline as `expiry`, memo hash, hint) under the
 //!    adapter's fee rule; its nullifiers must be unspent and its root known, and its proof must
 //!    verify natively. Then the last look (#359): the trade is priced again, and refused when the
 //!    fresh price is worse for the maker than the quote by more than `lastLookBps`. One client and
-//!    one input note have a bounded number of trades in flight.
+//!    one input note have a bounded number of trades in flight. The rails and the notes are checked
+//!    against the trades already in flight, and the notes taken, as the acceptance is admitted.
 //! 4. The maker proves its leg and saves the expected payment in the same wallet command
 //!    (`seal rfq leg --receive`). After checking both commitments, it submits
 //!    `RfqAdapter.settle(makerLeg, takerLeg, terms)` through the executor (`Direct::sponsor`; the
 //!    submitter sends a pair, about 160 KB, as a builder bundle where builders are configured).
 //! 5. Wallet sync finds the payment even if the maker restarted during settlement.
 //!
-//! Held notes are released as soon as a quote expires or a trade is refused or fails. Safety
-//! rails stop only this maker's quoting: a maximum position per asset, a daily volume cap, a cap
-//! on what one position pays out within a rolling window (the kill switch, which pauses quoting
-//! when reached), concurrent legs and open quotes. Paper mode quotes and checks acceptances
+//! Held notes are released as soon as a trade is refused or fails. Safety rails stop only this
+//! maker's quoting: a maximum position per asset, a daily volume cap, a cap on what one position
+//! pays out within a rolling window (the kill switch, which pauses quoting when reached),
+//! concurrent legs and each client's open quotes. Paper mode quotes and checks acceptances
 //! against a stated inventory and counts hypothetical fills; it never proves and never submits.
 //! Proving runs `seal`, the command line wallet, as a separate program; this service never
 //! links the prover.
@@ -133,9 +135,6 @@ fn default_kill_pause() -> u64 {
 }
 fn default_open_quotes() -> usize {
     16
-}
-fn default_quoted_share() -> u32 {
-    5_000
 }
 fn default_settle_gas() -> u64 {
     // Two transfer budgets. The Ethereum fork rehearsal used 10,035,827 gas.
@@ -322,13 +321,14 @@ pub struct Rails {
     pub max_window_notional: Vec<Holding>,
     #[serde(default = "default_kill_pause")]
     pub kill_switch_pause_secs: u64,
-    /// Quotes not yet accepted, at once.
+    /// Quotes one client asked for and nobody accepted yet, at once. They hold no notes, so one
+    /// client's quotes never refuse another's.
     #[serde(default = "default_open_quotes")]
     pub max_open_quotes: usize,
-    /// The share of a position's notes, in basis points, that quotes not yet accepted may hold.
-    /// Requests cost no funds, so without it a stream of them could hold every note.
-    #[serde(default = "default_quoted_share")]
-    pub max_quoted_share_bps: u32,
+    /// Deprecated and ignored: quotes hold no notes since #374. Still read, so that a
+    /// configuration written for an earlier release loads after `git pull`; `load` notes it.
+    #[serde(default, skip_serializing)]
+    pub max_quoted_share_bps: Option<u32>,
 }
 
 impl Default for Rails {
@@ -341,7 +341,7 @@ impl Default for Rails {
             max_window_notional: Vec::new(),
             kill_switch_pause_secs: default_kill_pause(),
             max_open_quotes: default_open_quotes(),
-            max_quoted_share_bps: default_quoted_share(),
+            max_quoted_share_bps: None,
         }
     }
 }
@@ -420,6 +420,12 @@ impl MakerConfig {
             "Sepolia parity is reserved for the built-in maker"
         );
         config.validate()?;
+        if config.rails.max_quoted_share_bps.is_some() {
+            log(
+                "maker setting ignored",
+                json!({"setting":"rails.maxQuotedShareBps","reason":"quotes hold no notes; remove it"}),
+            );
+        }
         Ok(config)
     }
 
@@ -551,8 +557,7 @@ impl MakerConfig {
         ensure!(
             (60..=86400).contains(&rails.kill_switch_window_secs)
                 && (1..=86400).contains(&rails.kill_switch_pause_secs)
-                && (1..=4096).contains(&rails.max_open_quotes)
-                && (1..=10_000).contains(&rails.max_quoted_share_bps),
+                && (1..=4096).contains(&rails.max_open_quotes),
             "Invalid safety rails"
         );
         if let Some(gas) = self.gas.as_ref().filter(|g| g.enabled) {
@@ -844,7 +849,9 @@ struct Open {
     buy_shares: U256,
     /// What the maker's leg pays: `takerNote`'s precommitment.
     taker_precommitment: B256,
-    /// The maker's notes that pay it.
+    /// Who asked for it, for the per-client cap on open quotes.
+    client: Vec<u8>,
+    /// The maker's notes that pay it: none until it is accepted.
     notes: Vec<U256>,
     valid_until: u64,
     /// Accepted: its leg is being checked.
@@ -1044,8 +1051,14 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
         })
     }
 
-    /// `POST /relay/rfq/quote`. The HTTP handler checked the local terms before spending work.
-    pub(crate) async fn quote(&self, request: CheckedQuoteRequest) -> Result<Quote, Refusal> {
+    /// `POST /relay/rfq/quote` from `client`. The HTTP handler checked the local terms before
+    /// spending work. The quote holds no notes: they are checked here against the trades in flight,
+    /// and taken when a taker accepts.
+    pub(crate) async fn quote(
+        &self,
+        client: Vec<u8>,
+        request: CheckedQuoteRequest,
+    ) -> Result<Quote, Refusal> {
         let config = &self.config;
         let CheckedQuoteRequest {
             pair,
@@ -1057,9 +1070,8 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
             let time = self.time();
             self.prune(&mut state, time);
             self.available(&state, time)?;
-            if state.quotes.values().filter(|o| !o.accepted).count() >= config.rails.max_open_quotes
-            {
-                return Err(self.refused(&mut state, busy("Too many open quotes. Retry shortly.")));
+            if let Err(refusal) = self.open_quotes(&state, &client) {
+                return Err(self.refused(&mut state, refusal));
             }
         }
         let reference = self
@@ -1106,20 +1118,19 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
         self.prune(&mut state, time);
         self.available(&state, time)?;
         // Concurrent requests can all pass the early check while pricing.
-        if state.quotes.values().filter(|o| !o.accepted).count() >= config.rails.max_open_quotes {
-            return Err(self.refused(&mut state, busy("Too many open quotes. Retry shortly.")));
+        if let Err(refusal) = self.open_quotes(&state, &client) {
+            return Err(self.refused(&mut state, refusal));
         }
+        // Whether the maker could pay it now. Nothing is held: other quotes may count the same
+        // room and notes, and the first acceptance takes them.
         if let Err(refusal) = self.room(&state, &pair, sell_shares, buy_shares, time) {
             return Err(self.refused(&mut state, refusal));
         }
-        let notes = if config.paper {
-            Vec::new()
-        } else {
-            match self.choose_notes(&state, pair.buy_position, buy_shares) {
-                Ok(notes) => notes,
-                Err(refusal) => return Err(self.refused(&mut state, refusal)),
-            }
-        };
+        if !config.paper
+            && let Err(refusal) = self.choose_notes(&state, pair.buy_position, buy_shares)
+        {
+            return Err(self.refused(&mut state, refusal));
+        }
         let maker_precommitment = if config.paper {
             random_digest()
         } else {
@@ -1188,7 +1199,8 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                 sell_shares,
                 buy_shares,
                 taker_precommitment,
-                notes,
+                client,
+                notes: Vec::new(),
                 valid_until,
                 accepted: false,
             },
@@ -1287,10 +1299,28 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
                     Refusal::new(409, "leg_in_use", "A trade in flight spends these notes."),
                 ));
             }
+            // First come, first served: the rails and the notes are checked against the trades
+            // in flight now, under the same lock that takes them. A taker who comes second keeps
+            // the quote, to accept again once a trade ends, or asks for a new one.
+            let notes = match self.room(&state, &open.pair, open.sell_shares, open.buy_shares, time)
+            {
+                Ok(()) if config.paper => Ok(Vec::new()),
+                Ok(()) => self.choose_notes(&state, open.pair.buy_position, open.buy_shares),
+                Err(refusal) => Err(refusal),
+            };
+            let Ok(notes) = notes else {
+                return Err(self.refused(
+                    &mut state,
+                    busy("Trades in flight hold what this quote pays. Retry shortly or ask for a new quote."),
+                ));
+            };
+            let mut open = open;
+            open.notes = notes;
             // Held for this acceptance: no other may take the quote, the client's slot or the
             // notes while the leg is checked against the chain.
-            if let Some(open) = state.quotes.get_mut(&accept.quote_id) {
-                open.accepted = true;
+            if let Some(held) = state.quotes.get_mut(&accept.quote_id) {
+                held.accepted = true;
+                held.notes = open.notes.clone();
             }
             *state.clients.entry(client.clone()).or_default() += 1;
             state.busy.extend(nullifiers);
@@ -1652,9 +1682,10 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
         state.payouts.halted.clone()
     }
 
-    /// Quotes and trades that hold inventory: open quotes and trades in flight.
+    /// The trades that hold inventory: accepted quotes, whose legs are being checked, and trades
+    /// in flight. A quote nobody accepted holds nothing.
     fn holding<'a>(&self, state: &'a DeskState) -> impl Iterator<Item = &'a Open> {
-        state.quotes.values().chain(
+        state.quotes.values().filter(|o| o.accepted).chain(
             state
                 .trades
                 .values()
@@ -1662,18 +1693,34 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
         )
     }
 
-    fn live_legs(&self, state: &DeskState) -> usize {
-        state.trades.values().filter(|r| r.live.is_some()).count()
+    /// Refuses `client` a new quote while it has `maxOpenQuotes` nobody accepted.
+    fn open_quotes(&self, state: &DeskState, client: &[u8]) -> Result<(), Refusal> {
+        let open = state
+            .quotes
+            .values()
+            .filter(|o| !o.accepted && o.client == client)
+            .count();
+        if open >= self.config.rails.max_open_quotes {
+            return Err(busy(
+                "This client has as many open quotes as it may. Retry shortly.",
+            ));
+        }
+        Ok(())
     }
 
-    /// Shares of `position` that quotes and trades in flight may pay out.
+    fn live_legs(&self, state: &DeskState) -> usize {
+        // An acceptance already occupies a slot while it waits for the chain checks.
+        self.holding(state).count()
+    }
+
+    /// Shares of `position` that trades in flight may pay out.
     fn committed(&self, state: &DeskState, position: U256) -> U256 {
         self.holding(state)
             .filter(|o| o.pair.buy_position == position)
             .fold(U256::ZERO, |sum, o| sum.saturating_add(o.buy_shares))
     }
 
-    /// Shares of `position` that quotes and trades in flight may pay in.
+    /// Shares of `position` that trades in flight may pay in.
     fn incoming(&self, state: &DeskState, position: U256) -> U256 {
         self.holding(state)
             .filter(|o| o.pair.sell_position == position)
@@ -1692,7 +1739,7 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
             })
     }
 
-    /// The rails a new quote must leave room under.
+    /// The rails a quote must leave room under, after the trades in flight.
     fn room(
         &self,
         state: &DeskState,
@@ -1764,8 +1811,8 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
         Ok(())
     }
 
-    /// The one or two unheld notes of `position` that cover `shares` with the least, under the
-    /// quoted share's bound.
+    /// The one or two notes of `position` no trade in flight holds that cover `shares` with the
+    /// least.
     fn choose_notes(
         &self,
         state: &DeskState,
@@ -1789,40 +1836,13 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
             })
             .collect();
         free.sort_by_key(|n| n.shares);
-        let chosen = smallest_cover(&free, shares).ok_or_else(|| {
+        smallest_cover(&free, shares).ok_or_else(|| {
             Refusal::new(
                 422,
                 "insufficient_inventory",
                 "No two of the maker's notes cover this.",
             )
-        })?;
-        let shares_of = |c: &U256| {
-            inventory
-                .notes
-                .iter()
-                .find(|n| n.commitment == *c)
-                .map_or(U256::ZERO, |n| n.shares)
-        };
-        let total = inventory
-            .notes
-            .iter()
-            .filter(|n| n.position == position && !state.spent.contains(&n.commitment))
-            .fold(U256::ZERO, |sum, n| sum.saturating_add(n.shares));
-        let quoted = state
-            .quotes
-            .values()
-            .filter(|o| !o.accepted && o.pair.buy_position == position)
-            .flat_map(|o| o.notes.iter())
-            .chain(chosen.iter())
-            .fold(U256::ZERO, |sum, c| sum.saturating_add(shares_of(c)));
-        if quoted.saturating_mul(U256::from(10_000))
-            > total.saturating_mul(U256::from(self.config.rails.max_quoted_share_bps))
-        {
-            return Err(busy(
-                "Open quotes hold this position's notes. Retry shortly.",
-            ));
-        }
-        Ok(chosen)
+        })
     }
 
     fn charge(&self, state: &mut DeskState, position: U256, shares: U256, time: u64) {
@@ -1888,8 +1908,7 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
             .or_default() += 1;
     }
 
-    /// Drops quotes past their validity, which frees their notes, and the oldest finished trades
-    /// past `maxTrades`.
+    /// Drops quotes past their validity and the oldest finished trades past `maxTrades`.
     fn prune(&self, state: &mut DeskState, time: u64) {
         state
             .quotes
