@@ -27,6 +27,9 @@ p3-maybe-rayon = { workspace = true, optional = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-rayon = { version = "1.3", optional = true }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+rayon = "1"
+
 [features]
 # Multi-threaded proving in browsers: Plonky3's `parallel` on a wasm-bindgen-rayon pool of Web
 # Workers. Needs +atomics, build-std and a cross-origin isolated page (scripts/wasm.sh,

@@ -23,6 +23,7 @@ import {
 } from "./account-document";
 import { mergeAccountVault, mergeAppRecords, vaultOfEntry } from "./storage";
 import { accountStorageKey } from "./device-unlock";
+import { compactPoolState } from "./account-compaction";
 import type { AccountVault, Config } from "./types";
 
 export const accountBundleStorageKey = (address: string) =>
@@ -79,13 +80,37 @@ async function writeEntries(
   const document: AccountDocument = {
     stack: STACK,
     exportedAt: Date.now(),
-    pools,
+    pools: pools.map((entry) => ({
+      ...entry,
+      state: compactPoolState(entry.state),
+    })),
   };
   await writeAccountStorage(
     accountBundleStorageKey(address),
     await sealAccountFile(key, encodeAccountDocument(document)),
     guard,
   );
+}
+
+/** Same-tab order of registry changes, where the browser has no Web Locks. */
+const queues = new Map<string, Promise<unknown>>();
+/**
+ * Runs `change` (a read, then a write of the registry) under the registry's lock, which every tab
+ * of this browser shares: two changes never interleave, so neither writes over the other's.
+ */
+function underRegistryLock<T>(address: string, change: () => Promise<T>) {
+  const name = `${accountBundleStorageKey(address)}:lock`;
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  if (locks?.request) return locks.request(name, change) as Promise<T>;
+  const run = (queues.get(name) ?? Promise.resolve())
+    .catch(() => {})
+    .then(change);
+  queues.set(name, run);
+  const clear = () => {
+    if (queues.get(name) === run) queues.delete(name);
+  };
+  void run.then(clear, clear);
+  return run;
 }
 
 /** Keeps `pools` for their deployments, merged with what the registry holds. */
@@ -96,17 +121,19 @@ export async function retainRegistryEntries(
   guard?: () => void,
 ) {
   if (!pools.length) return;
-  const held: AccountDocument = {
-    stack: STACK,
-    exportedAt: 0,
-    pools: await registryEntries(address, key),
-  };
-  const merged = mergeDocuments(
-    held,
-    { stack: STACK, exportedAt: 0, pools },
-    mergeAppRecords,
-  );
-  await writeEntries(address, key, merged.pools, guard);
+  await underRegistryLock(address, async () => {
+    const held: AccountDocument = {
+      stack: STACK,
+      exportedAt: 0,
+      pools: await registryEntries(address, key),
+    };
+    const merged = mergeDocuments(
+      held,
+      { stack: STACK, exportedAt: 0, pools },
+      mergeAppRecords,
+    );
+    await writeEntries(address, key, merged.pools, guard);
+  });
 }
 
 /** Drops the entries named by their `poolKey`. */
@@ -116,10 +143,14 @@ export async function dropRegistryEntries(
   keys: string[],
   guard?: () => void,
 ) {
-  const pools = await registryEntries(address, key);
-  const kept = pools.filter((p) => !keys.includes(poolKey(p.chainId, p.pool)));
-  if (kept.length !== pools.length)
-    await writeEntries(address, key, kept, guard);
+  await underRegistryLock(address, async () => {
+    const pools = await registryEntries(address, key);
+    const kept = pools.filter(
+      (p) => !keys.includes(poolKey(p.chainId, p.pool)),
+    );
+    if (kept.length !== pools.length)
+      await writeEntries(address, key, kept, guard);
+  });
 }
 
 /**

@@ -127,7 +127,6 @@ function sameView(a: PoolView, b: PoolView) {
   for (const leaves of [0, 1, Math.floor(b.leafCount / 2), b.leafCount]) {
     expect(a.committedRoot(leaves)).toEqual(b.committedRoot(leaves));
     expect(a.firstRoot(leaves)).toEqual(b.firstRoot(leaves));
-    expect(a.witnessLeaves(leaves)).toEqual(b.witnessLeaves(leaves));
   }
 }
 

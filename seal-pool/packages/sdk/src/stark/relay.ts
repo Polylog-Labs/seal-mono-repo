@@ -726,8 +726,10 @@ export interface RelayStatus {
   state: string;
   executionState?: string;
   transactionHash?: string;
-  /** Why a batch slot was skipped. */
+  /** Why a batch slot was skipped, or a submission refused (`invalid`). */
   reason?: string;
+  /** A refused submission's reason, in words. */
+  message?: string;
   followUp?: { kind: "consolidate"; state: string; transactionHash?: string };
 }
 
@@ -871,7 +873,14 @@ function checkQuote(
     (route === "batch" ? !isBatchTier(quote.tier) : quote.tier !== undefined)
   )
     throw new Error("The relayer quoted another action");
+  // The id is saved with the action in flight, which the account document reads back.
+  if (!isQuoteId(quote.id))
+    throw new Error("The relayer's quote has no valid id");
 }
+
+/** A quote's id: 1 to 200 printable ASCII characters, as the account document keeps it. */
+export const isQuoteId = (id: unknown): id is string =>
+  typeof id === "string" && /^[\x21-\x7e]{1,200}$/.test(id);
 
 /**
  * A relayer over HTTP. `quote` asks for one action's fee, with the inline commit of the pool's
@@ -1066,6 +1075,13 @@ export function relayClient(options: {
             "relay/submit",
             relayEnqueue(quote, items),
           ).then(readRelayStatus);
+          // A 202 can carry a refusal: nothing is queued. It fails as any other refused submit.
+          if (status.state === "invalid")
+            throw new RelayerError(
+              422,
+              status.message ?? "The relayer refused this action",
+              status.reason,
+            );
           return { transactionHash: status.transactionHash, status };
         },
         requote: async (newRoot) => {

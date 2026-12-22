@@ -19,7 +19,9 @@ accepted only when it hashes to the bound value.
    the memo; the sender can reclaim an unclaimed pending payment after seven days.
 2. A relayed action carries its memo in the sealed submission (`POST /relay/submit`). The relayer
    stores it once the action is mined. An action the wallet sends itself uploads its memo:
-   `PUT /memos/{memoHash}` with the raw bytes, under admission work.
+   `PUT /memos/{memoHash}` with the raw bytes, under admission work. If the store can't be reached
+   or refuses the memo, the web app sends the payment without it and tries the upload once more
+   after it lands. If that fails too, the receipt says to send the recipient the payment file.
 3. The receiver fetches the memo of every new `Transact` and `Consolidate` event in the pool's
    logs and tries each with its viewing key. Up to eight are read by `GET /memos/{memoHash}`; more
    come from `GET /memos/feed`, 500 at a time, and by hash where the feed lacks one or fails. An

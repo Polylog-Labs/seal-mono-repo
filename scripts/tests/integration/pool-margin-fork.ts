@@ -227,7 +227,13 @@ try {
     expiry: deadline,
     in: [note.file],
     inIndex: [note.index],
-    leaves: view.witnessLeaves(view.leaves.length),
+    ...(() => {
+      const tree = new prover.PoolTree();
+      tree.append(view.leaves);
+      const membership = tree.membership(view.leaves.length, [note.index]);
+      tree.free();
+      return membership;
+    })(),
     publicOut: note.shares.toString(),
     relayer: relayer.address,
     fee: fee.toString(),

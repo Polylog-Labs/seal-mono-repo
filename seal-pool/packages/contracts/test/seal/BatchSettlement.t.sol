@@ -432,6 +432,24 @@ contract BatchSettlementTest is SealPoolBase {
         assertEq(token.balanceOf(fresh(2)), 1e15);
     }
 
+    /// A refund skipped for its young root settles under the same certified rows once the root is
+    /// old enough, if that comes before the slot's expiry: a wallet keeps its notes until then.
+    function test_early_refund_skip_settles_later() public {
+        (uint256[76][] memory publicValues, SealPool.BatchSlot[] memory slots) = build(one(withdrawal(0)));
+        uint256 eligible = vm.getBlockTimestamp() + pool.REFUND_DELAY();
+        publicValues[0][75] = 1;
+        slots[0].expiry = eligible + 1 hours;
+        rebind(publicValues[0], slots[0]);
+        vm.warp(eligible - 1);
+        vm.expectEmit(true, false, false, true, address(pool));
+        emit SealPool.BatchSlotSkipped(0, pool.SKIP_REFUND_EARLY());
+        settle(publicValues, slots);
+        assertEq(fresh(0).balance, 0);
+        vm.warp(eligible);
+        settle(publicValues, slots);
+        assertEq(fresh(0).balance, E / 10 - E / 1000);
+    }
+
     /// Aave pays both legs within their row. A failed second leg rolls back the first,
     /// without losing the unrelated idle payout or charging either fee twice.
     function test_aave_fee_failure_skips_only_its_row_and_retries() public {

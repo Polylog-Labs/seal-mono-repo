@@ -581,19 +581,6 @@ export class PoolView {
       if (this.ledger.roots[i].leaves >= leaves) return this.ledger.roots[i];
     return this.tail.roots.find((r) => r.leaves >= leaves);
   }
-  /** The prover's `leaves` witness: every commitment under a root of `count` leaves. */
-  witnessLeaves(count: number): string[] {
-    if (count > this.leafCount)
-      throw new Error("A root over leaves this history has not read");
-    if (count === 0) return [];
-    const shared = Math.min(count, this.confirmedLeaves);
-    return [
-      `0 ${[
-        ...this.ledger.leaves.slice(0, shared),
-        ...this.tail.leaves.slice(0, count - shared),
-      ].join(" ")}`,
-    ];
-  }
   /** The logs as the prover's `rebuild` reads them (SPEC §7.3). */
   rebuildLogs(): RebuildLogs {
     const logs: RebuildLogs["logs"] = [];

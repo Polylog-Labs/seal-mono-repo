@@ -2,7 +2,9 @@
  * `@seal-pool/sdk/stark`: the SDK of the hash-based pool (docs/hash-based/SPEC.md).
  *
  * Every hash, key, note secret, commitment and nullifier comes from the prover's helpers
- * (`@seal-pool/prover`), passed in as `helpers`; proofs come from the injected `prove`.
+ * (`@seal-pool/prover`), passed in as `helpers`; proofs come from the injected `prove`. The one
+ * check the helpers can't make, that a payment link's key is its note's recipient key, uses
+ * `spendingKeyPk` (poseidon1.ts), tested against seal-core's vectors.
  */
 export * from "./types.js";
 export * from "./position.js";
@@ -24,6 +26,7 @@ export * from "./relayEnvelope.js";
 export * from "./relay.js";
 export * from "./market.js";
 export * from "./inFlight.js";
+export { spendingKeyPk } from "./poseidon1.js";
 export * from "./vaultLiquidity.js";
 export * from "./wallet.js";
 export * from "./statement.js";

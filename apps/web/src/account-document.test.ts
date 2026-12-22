@@ -264,6 +264,43 @@ describe("merging two copies", () => {
     }
   });
 
+  it("leaves out a payment link's key that doesn't open its note, so the right one wins (#383)", () => {
+    // A payment-link key of seal-core's vectors (crates/seal-core/testdata/keys.json).
+    const sk = [
+      1444796489, 933348683, 1767919527, 788393587, 1139701283, 1054715272,
+      1233423447, 1206566704,
+    ];
+    const pk =
+      "0x7bf4ccaf580edc563b3d5ebf4a00bd147c35ba804ec2d33933723df208c51cf1";
+    const link = (key: number[]) => {
+      const state = sampleState();
+      const note = state.notes[1];
+      state.notes[1] = {
+        ...note,
+        pending: { ...note.pending!, recipientPk: pk },
+        sk: key,
+        source: "link",
+      };
+      return state;
+    };
+    const read = (state: PositionWalletState) =>
+      readAccountDocument(
+        JSON.parse(JSON.stringify(encodeAccountDocument(document(state)))),
+      );
+    const right = read(link(sk));
+    const altered = read(link([1, 2, 3, 4, 5, 6, 7, 8]));
+    expect(right.pools[0].state.notes[1].sk).toEqual(sk);
+    expect(altered.pools[0].state.notes[1]).not.toHaveProperty("sk");
+    expect(altered.pools[0].state.notes[1].pending?.recipientPk).toBe(pk);
+    for (const [a, b] of [
+      [altered, right],
+      [right, altered],
+    ])
+      expect(
+        mergeDocuments(a, b, mergeAppRecords).pools[0].state.notes[1].sk,
+      ).toEqual(sk);
+  });
+
   it("refuses copies of two pools", () => {
     expect(() =>
       mergePoolStates(

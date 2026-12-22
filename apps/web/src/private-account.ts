@@ -59,6 +59,8 @@ import {
 } from "./multichain-account";
 import {
   accountLocks,
+  assertReadable,
+  assertSavable,
   assertUnlocked,
   decryptVault,
   mergeAccountVault,
@@ -86,6 +88,9 @@ import {
   type PasskeyUnlock,
 } from "./passkey-unlock";
 import { BackupTooLargeError, MAX_BACKUP_FILE } from "./account-backup-crypto";
+import { compactPoolState } from "./account-compaction";
+import { mergeAccountOrigin, validateAccountOrigin } from "./account-origin";
+import { decode } from "./account-codec";
 import type { AccountVault, Config, Session } from "./types";
 
 /**
@@ -1063,11 +1068,15 @@ async function restoreAccount(
     const id = fresh.id;
     await forgetLostStorage(id);
     const existing = await readAccessRecord(id).catch(() => null);
-    const opened: AccountDocument[] = [];
+    /** Each copy that opened, with its place among `options.files` (none for the chosen file). */
+    const copies: { document: AccountDocument; index?: number }[] = [];
     const skippedCopies = new Map<number, string>();
     for (const [index, text] of (options.files ?? []).entries())
       try {
-        opened.push((await readAccountFile(text, vaultKey)).document);
+        copies.push({
+          document: (await readAccountFile(text, vaultKey)).document,
+          index,
+        });
       } catch (error) {
         skippedCopies.set(
           index,
@@ -1077,17 +1086,11 @@ async function restoreAccount(
         );
       }
     if (options.chosenFile !== undefined)
-      opened.push(
-        (await readAccountFile(options.chosenFile, vaultKey)).document,
-      );
-    const document = opened.reduce(
-      (a, b) => mergeDocuments(a, b, mergeAppRecords),
-      {
-        stack: STACK,
-        exportedAt: 0,
-        pools: [],
-      } as AccountDocument,
-    );
+      copies.push({
+        document: (await readAccountFile(options.chosenFile, vaultKey))
+          .document,
+      });
+    const opened = copies.map((copy) => copy.document);
     const fromFiles = opened.map((o) => o.name).filter(Boolean) as string[];
     const name =
       existing?.name ??
@@ -1122,15 +1125,54 @@ async function restoreAccount(
       session = current;
     } else
       session = await openIndependentAccount(config, fresh.vault, vaultKey);
+    let document: AccountDocument = {
+      stack: STACK,
+      exportedAt: 0,
+      pools: [],
+    };
+    let merged = 0;
     try {
-      // Merged and put in place in one step, with nothing awaited in between: a wallet of the open
-      // account that saves meanwhile merges into the result (wallet-storage.ts).
-      let vault = session.vault;
-      const mine = entryOf(
-        document.pools,
-        session.storageKey,
-        vault.sealWallet ?? deploymentPool(config),
+      // A copy that holds this deployment's entry under another deployment's creation block
+      // doesn't merge into this vault (`mergeAccountOrigin`): it is skipped and reported, and
+      // every other copy is restored. The file the person chose must merge.
+      const pool = session.vault.sealWallet ?? deploymentPool(config);
+      for (const { document: copy, index } of copies) {
+        const entry = entryOf(copy.pools, session.storageKey, pool);
+        if (entry && !fromThisDeployment(session, entry)) {
+          if (index === undefined)
+            throw new AccountFileError(
+              en(
+                "This account file holds this network’s records for another deployment of SEAL, so they can’t be merged here.",
+              ),
+            );
+          skippedCopies.set(
+            index,
+            en("This backup copy belongs to another deployment of SEAL."),
+          );
+          continue;
+        }
+        // One copy with an app record its reader refuses must not fail the merge of the others.
+        try {
+          if (entry) assertReadable(vaultOfEntry(session.vault, entry));
+          document = mergeDocuments(document, copy, mergeAppRecords);
+        } catch {
+          const damaged = en("This account file is damaged.");
+          if (index === undefined) throw new AccountFileError(damaged);
+          skippedCopies.set(index, damaged);
+          continue;
+        }
+        merged++;
+      }
+      const mine = entryOf(document.pools, session.storageKey, pool);
+      // The other deployments' entries first: if keeping them fails, this vault is as it was.
+      const others = document.pools.filter((entry) => entry !== mine);
+      await retainRegistryEntries(id, vaultKey, others, () =>
+        assertUnlocked(session),
       );
+      // Merged, checked and put in place in one step, with nothing awaited in between: a wallet of
+      // the open account that saves meanwhile merges into the result (wallet-storage.ts). A merge
+      // the save would refuse fails here, before anything of the open session is replaced.
+      let vault = session.vault;
       if (mine)
         vault = mergeAccountVault(vault, vaultOfEntry(vault, mine), config);
       // A copy is never trusted to be current: every memo is read again. The notes themselves
@@ -1140,11 +1182,8 @@ async function restoreAccount(
           ...vault,
           sealWallet: { ...vault.sealWallet, memosScanned: 0 },
         };
+      assertSavable(vault);
       replaceVault(session, vault);
-      const others = document.pools.filter((entry) => entry !== mine);
-      await retainRegistryEntries(id, vaultKey, others, () =>
-        assertUnlocked(session),
-      );
       session.accountSyncStatus = "checking";
       // New to this device: what the account received before is history, not news. Its first
       // sync counts every payment it holds as seen (payment-arrivals.ts).
@@ -1195,13 +1234,31 @@ async function restoreAccount(
       vaultKey: raw,
       device,
       exportedAt: document.exportedAt,
-      merged: Boolean(current || existing || opened.length),
+      merged: Boolean(current || existing || merged),
       skipped: skippedCopies.size,
       skippedCopies,
     };
   } catch (error) {
     raw.fill(0);
     throw error;
+  }
+}
+
+/**
+ * Whether a copy's entry for this deployment was saved by it: the creation block it names, if any,
+ * is this deployment's and agrees with the open vault's (`mergeAccountOrigin`).
+ */
+function fromThisDeployment(session: Session, entry: PoolEntry) {
+  try {
+    const app =
+      entry.app === undefined ? {} : decode<Partial<AccountVault>>(entry.app);
+    const creationBlock = app.creationBlock;
+    if (!creationBlock) return true;
+    validateAccountOrigin({ creationBlock }, session.storageKey);
+    mergeAccountOrigin(session.vault, { creationBlock } as AccountVault);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -1250,7 +1307,13 @@ export async function exportAccountFile(
   const record = await readAccessRecord(session.address);
   if (!record)
     throw new Error("This account’s access record is missing on this device.");
-  await saveVault(session);
+  // The file holds what this tab holds, so it is made even when that can't be saved here (a vault
+  // too large to save, storage refusing writes): it may be the way out. Not when it holds a record
+  // its own reader refuses: no restore would accept the file.
+  await saveVault(session).catch((error) => {
+    if (session.locked) throw error;
+    assertReadable(session.vault);
+  });
   await savesSettled(session.storageKey);
   const digest = recoveryDigest(session.vault);
   const pools: PoolEntry[] = [];
@@ -1291,6 +1354,11 @@ export async function exportAccountFile(
     },
     mergeAppRecords,
   );
+  // Records that are final and needed for nothing stay out (account-compaction.ts).
+  document.pools = document.pools.map((entry) => ({
+    ...entry,
+    state: compactPoolState(entry.state),
+  }));
   const text = await sealAccountFile(
     session.encryptionKey,
     encodeAccountDocument(document),

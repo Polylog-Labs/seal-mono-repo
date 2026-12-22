@@ -10,8 +10,8 @@
 // the WASM builds it loads; pass a URL to serve the worker from elsewhere.
 //
 // The synchronous helpers (keys, commitments, nullifiers, scope; SPEC §1.2-§1.7), with
-// `depositNote`, `rebuild` and the native verifiers (`verifyTransact`, `verifyConsolidate`,
-// `verifyBatch`; SPEC
+// `depositNote`, `rebuild`, the pool's tree for witnesses (`PoolTree`, `sparseMembership`; SPEC
+// §7.2) and the native verifiers (`verifyTransact`, `verifyConsolidate`, `verifyBatch`; SPEC
 // §5.7), never prove, so they run on the calling thread:
 //   const seal = await loadHelpers();
 //   const cm = seal.noteCommitment(position, shares, seal.requestPre(words, chainId, pool, nonce));
@@ -23,6 +23,7 @@ export function loadHelpers(wasm) {
     const seal = await import("./pkg/seal_wasm.js");
     await seal.default(wasm === undefined ? undefined : { module_or_path: wasm });
     const {
+      PoolTree,
       accountPk,
       depositNote,
       noteCommitment,
@@ -34,11 +35,13 @@ export function loadHelpers(wasm) {
       rebuild,
       requestPre,
       scope,
+      sparseMembership,
       verifyBatch,
       verifyConsolidate,
       verifyTransact,
     } = seal;
     return {
+      PoolTree,
       accountPk,
       depositNote,
       noteCommitment,
@@ -50,6 +53,7 @@ export function loadHelpers(wasm) {
       rebuild,
       requestPre,
       scope,
+      sparseMembership,
       verifyBatch,
       verifyConsolidate,
       verifyTransact,
