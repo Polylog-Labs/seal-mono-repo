@@ -145,7 +145,7 @@ private theorem batch {slots : List (Slot D)} (run : Settle dep env s slots s') 
 private theorem step {c : Call D} (h : SettlementRoots dep s) (run : Step dep env s c s') :
     SettlementRoots dep s' := by
   cases run with
-  | registerPosition | claim | donate | accrue => exact ⟨h.known, h.recorded⟩
+  | registerPosition | claim | claimFor | donate | accrue => exact ⟨h.known, h.recorded⟩
   | deposit => exact h.append ⟨[_], rfl⟩ rfl (fun _ hp => Or.inl hp)
   | commitRoot => exact h.committed _
   | transact _ tx | transactForAction _ tx =>

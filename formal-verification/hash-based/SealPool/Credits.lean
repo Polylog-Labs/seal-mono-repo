@@ -158,7 +158,7 @@ def owed (dep : Deployment D) (env : Env) (s : State D) (c : Call D) : List Tran
     | some (_, _, rows) => grouped empty rows
     | none => []
   | .registerPosition .. | .deposit .. | .commitRoot | .consolidate .. |
-    .claim | .donate .. | .accrue .. => []
+    .claim | .claimFor _ | .donate .. | .accrue .. => []
 
 omit [DecidableEq D] in
 private theorem claim (s : State D) (caller a : Addr) :
@@ -195,6 +195,7 @@ theorem step {c : Call D} (ok : Step dep env s c s') (a : Addr) :
     omega
   | claim =>
     exact claim s env.sender a
+  | @claimFor payee => exact claim s payee a
   | consolidate cons =>
     obtain ⟨_, _, _, _, _, _, _, _, ins⟩ := cons
     unfold insertLeaves at ins
@@ -255,5 +256,110 @@ theorem History.collect {t : Nat} {due : List Transfer} (run : History dep t s d
   rintro next same ⟨last, again⟩
   cases again with
   | claim positive _ _ => exact positive (same.symm ▸ zero)
+
+/-- Any caller can complete delivery to an accepting payee. Neither claim route can
+collect the same credit again without a new payment. -/
+theorem History.collectFor {t : Nat} {due : List Transfer} (run : History dep t s due)
+    (later : t ≤ env.now) {payee : Addr} (credit : pendingOf s payee ≠ 0)
+    (accepts : env.pushFails payee = false) :
+    ∃ paid, Step dep env s (.claimFor payee) paid ∧ sent paid payee = total 0 payee due ∧
+      pendingOf paid payee = 0 ∧
+      (∀ next : Env, next.sender = payee → ¬∃ last, Step dep next paid .claim last) ∧
+      (∀ next : Env, ¬∃ last, Step dep next paid (.claimFor payee) last) := by
+  obtain ⟨paid, ok, exactAmount, zero, once⟩ :=
+    run.collect (env := { env with sender := payee }) later credit accepts
+  refine ⟨paid, claimFor_iff.mpr ok, exactAmount, zero, once, ?_⟩
+  rintro next ⟨last, again⟩
+  exact once { next with sender := payee } rfl ⟨last, claimFor_iff.mp again⟩
+
+/-- ETH available to the signed destination of a deposit-address rescue, after
+the submitter's fee. A zero gross amount or a fee covering it fails. -/
+def rescueQuote (s : State D) (payee : Addr) (balance fee : Nat) : Option Nat :=
+  let gross := balance + pendingOf s payee
+  if fee < gross then some (gross - fee) else none
+
+/-- A successful push moves the credit into the payee's ETH balance exactly
+once. Using the change in recorded deliveries as the balance increase, the
+rescue admits the same fees and pays the same net amount before and after. -/
+theorem claimFor_rescueQuote {payee : Addr} (ok : Step dep env s (.claimFor payee) s')
+    (balance fee : Nat) :
+    let received := sent s' payee - sent s payee
+    received = pendingOf s payee ∧ pendingOf s' payee = 0 ∧
+      rescueQuote s' payee (balance + received) fee = rescueQuote s payee balance fee ∧
+      ∀ net, rescueQuote s payee balance fee = some net →
+        0 < net ∧ net + fee = balance + received := by
+  have cleared : pendingOf s' payee = 0 := by
+    cases ok
+    have empty : s.pending.filter (fun _ => false) = [] := by simp
+    simp [pendingOf, deliverCredit, List.filter_filter, empty]
+  have amount := step ok payee
+  simp [accounted, owed, total, cleared] at amount
+  have received : sent s' payee - sent s payee = pendingOf s payee := by omega
+  refine ⟨received, cleared, ?_, ?_⟩
+  · simp [rescueQuote, received, cleared]
+  · intro net quote
+    dsimp [rescueQuote] at quote
+    split at quote
+    · have := Option.some.inj quote
+      omega
+    · contradiction
+
+/-- Pool part of an ETH rescue after the request has been validated. The
+deposit address calls claim only for a nonzero credit. -/
+def collectIfPending (dep : Deployment D) (env : Env) (s : State D) (payee : Addr)
+    (paid : State D) : Prop :=
+  if pendingOf s payee = 0 then paid = s
+  else Step dep { env with sender := payee } s .claim paid
+
+/-- Checking the fee before a possible claim admits exactly the same pool
+states and net amounts as collecting first and measuring the ETH received.
+The second check uses the payment log and never reads the outstanding credit. -/
+theorem rescue_order (payee : Addr) (balance fee net : Nat) :
+    (rescueQuote s payee balance fee = some net ∧ collectIfPending dep env s payee s') ↔
+      (collectIfPending dep env s payee s' ∧
+        let gross := balance + (sent s' payee - sent s payee)
+        fee < gross ∧ net = gross - fee) := by
+  rw [and_comm]
+  apply and_congr_right
+  intro collect
+  have received : sent s' payee - sent s payee = pendingOf s payee := by
+    unfold collectIfPending at collect
+    split at collect
+    · rename_i empty
+      simp [collect, empty]
+    · exact (claimFor_rescueQuote (claimFor_iff.mpr collect) balance fee).1
+  by_cases below : fee < balance + pendingOf s payee <;>
+    simp [rescueQuote, received, below, eq_comm]
+
+/-- In a reachable pool, this stage succeeds exactly for a positive net
+amount accounting for the balance and the entire credit. A payee with
+no credit need not accept an ETH push from the pool. -/
+theorem rescueReady_iff {t : Nat} (hr : Reachable dep t s) (later : t ≤ env.now)
+    (payee : Addr) (balance fee net : Nat) :
+    (∃ paid, rescueQuote s payee balance fee = some net ∧ collectIfPending dep env s payee paid) ↔
+      0 < net ∧ net + fee = balance + pendingOf s payee ∧
+        (pendingOf s payee = 0 ∨ env.pushFails payee = false) := by
+  have quote : rescueQuote s payee balance fee = some net ↔
+      0 < net ∧ net + fee = balance + pendingOf s payee := by
+    by_cases below : fee < balance + pendingOf s payee
+    · simp only [rescueQuote, below, ite_true, Option.some.injEq]
+      omega
+    · have impossible : ¬(0 < net ∧ net + fee = balance + pendingOf s payee) := by omega
+      simp [rescueQuote, below, impossible]
+  constructor
+  · rintro ⟨paid, amount, collect⟩
+    obtain ⟨positive, full⟩ := quote.mp amount
+    refine ⟨positive, full, ?_⟩
+    unfold collectIfPending at collect
+    split at collect
+    · exact Or.inl (by assumption)
+    · cases collect with
+      | claim _ accepts _ => exact Or.inr accepts
+  · rintro ⟨positive, full, ok⟩
+    have amount := quote.mpr ⟨positive, full⟩
+    by_cases empty : pendingOf s payee = 0
+    · exact ⟨s, amount, by simp [collectIfPending, empty]⟩
+    obtain ⟨paid, step, _⟩ := claimForReady hr later empty (ok.resolve_left empty)
+    exact ⟨paid, amount, by simpa [collectIfPending, empty] using claimFor_iff.mp step⟩
 
 end SealPool.Credits

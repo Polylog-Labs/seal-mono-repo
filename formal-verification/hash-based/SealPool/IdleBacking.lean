@@ -4,8 +4,8 @@ import SealPool.Frame
 # Idle backing, including ETH credits
 
 Redeeming shares makes the assets available for two payments. Both payments must fit
-without using any other position's idle balance or ETH already owed to callers of
-`claim`. A failed ETH push moves that amount into the credits the pool must cover.
+without using any other position's idle balance or ETH already owed to a payee.
+A failed ETH push moves that amount into the credits the pool must cover.
 -/
 
 namespace SealPool
@@ -119,7 +119,7 @@ private theorem after_batch {slots : List (Slot D)} {t : Nat} (ht : t < 2 ^ 160)
     · subst hp; exact settled
     · exact after_payout ht hp settled
 
-/-- Claiming takes out every credit of the caller, even when several pushes failed. -/
+/-- Claiming takes out every credit of the payee, even when several pushes failed. -/
 theorem partition_credits (ps : List (Addr × Nat)) (a : Addr) :
     ((ps.filter (·.1 ≠ a)).map (·.2)).sum + ((ps.filter (·.1 = a)).map (·.2)).sum =
       (ps.map (·.2)).sum := by
@@ -127,6 +127,16 @@ theorem partition_credits (ps : List (Addr × Nat)) (a : Addr) :
   | nil => rfl
   | cons p rest ih =>
     by_cases eq : p.1 = a <;> simp [eq] at ih ⊢ <;> omega
+
+private theorem after_claim {t : Nat} (payee : Addr) (before : Covered s t 0) :
+    Covered (deliverCredit s payee) t 0 := by
+  unfold deliverCredit
+  by_cases eth : t = 0
+  · subst t
+    have credits := partition_credits s.pending payee
+    simp only [Covered, pendingTotal, pendingOf, ite_true, upd_same] at before ⊢
+    omega
+  · simpa [Covered, eth, upd_other _ _ eth] using before
 
 private theorem after_step {c : Call D} {t : Nat} (ht : t < 2 ^ 160)
     (h : Step dep env s c s') (before : Covered s t 0) : Covered s' t 0 := by
@@ -154,13 +164,8 @@ private theorem after_step {c : Call D} {t : Nat} (ht : t < 2 ^ 160)
       subst ins; exact before
     · simp at ins
   | settleVerified _ _ _ _ batch => exact after_batch ht batch before
-  | claim =>
-    by_cases eth : t = 0
-    · subst t
-      have credits := partition_credits s.pending env.sender
-      simp only [Covered, pendingTotal, pendingOf, ite_true, upd_same] at before ⊢
-      omega
-    · simpa [Covered, eth, upd_other _ _ eth] using before
+  | claim => exact after_claim _ before
+  | claimFor => exact after_claim _ before
   | @donate token amount =>
     by_cases same : t = token
     · subst token
@@ -198,6 +203,7 @@ theorem claimReady {t : Nat} (hr : Reachable dep t s) (later : t ≤ env.now)
     omega
   have step := Step.claim (dep := dep) (env := env) (s := s) credit accepts covered
   refine ⟨_, step, .step hr later step, rfl, ?_, ?_, ?_⟩
+  all_goals unfold deliverCredit
   · simp only [upd_same, Nat.sub_add_cancel covered]
   · unfold pendingOf
     have empty : s.pending.filter (fun _ => false) = [] := by simp
@@ -208,5 +214,25 @@ theorem claimReady {t : Nat} (hr : Reachable dep t s) (later : t ≤ env.now)
     congr 3
     funext p
     by_cases same : p.1 = a <;> simp [same, different]
+
+/-- A third party can deliver the payee's credit without changing any other credit.
+The original caller stays in the environment of the reachable step. -/
+theorem claimForReady {t : Nat} (hr : Reachable dep t s) (later : t ≤ env.now)
+    {payee : Addr} (credit : pendingOf s payee ≠ 0) (accepts : env.pushFails payee = false) :
+    ∃ paid, Step dep env s (.claimFor payee) paid ∧ Reachable dep env.now paid ∧
+      paid.payments = s.payments ++ [⟨0, payee, pendingOf s payee, false⟩] ∧
+      paid.bal 0 + pendingOf s payee = s.bal 0 ∧ pendingOf paid payee = 0 ∧
+      ∀ a, a ≠ payee → pendingOf paid a = pendingOf s a := by
+  obtain ⟨paid, ok, _, delivered, debited, cleared, other⟩ :=
+    claimReady (env := { env with sender := payee }) hr later credit accepts
+  have step : Step dep env s (.claimFor payee) paid := claimFor_iff.mpr ok
+  exact ⟨paid, step, .step hr later step, delivered, debited, cleared, other⟩
+
+/-- A payee who refuses ETH cannot have a successful claim pushed by another caller. -/
+theorem claimForRejected {payee : Addr} (rejects : env.pushFails payee = true) :
+    ¬∃ paid, Step dep env s (.claimFor payee) paid := by
+  rintro ⟨paid, ok⟩
+  cases ok with
+  | claimFor _ accepts _ => simp [rejects] at accepts
 
 end SealPool

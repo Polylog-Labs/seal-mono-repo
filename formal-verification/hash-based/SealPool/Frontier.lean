@@ -250,7 +250,7 @@ theorem capacity {now : Nat} (reached : Reachable dep now s) :
   | init => exact Nat.zero_le _
   | step _ _ move ih =>
     cases move with
-    | registerPosition | commitRoot | claim | donate | accrue => exact ih
+    | registerPosition | commitRoot | claim | claimFor | donate | accrue => exact ih
     | deposit _ _ _ _ _ _ _ _ space => simpa only [List.length_append, List.length_singleton] using space
     | transact _ ht | transactForAction _ ht =>
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, hs, hp⟩ := ht

@@ -35,14 +35,14 @@ payments and does not cover token code or reserve upgrades.
 ## What is modelled
 
 * **State** (`State.lean`): leaves, the commitment of each root (`rootTime`, where 0 is unknown),
-  spent nullifiers, shares per position, listed positions, the ETH credits for `claim`, the
+  spent nullifiers, shares per position, listed positions, deferred ETH credits, the
   pool's token and aToken balances. Three ghost fields record what the chain does not:
   the opening of each leaf (`notes`), every accepted proof with its extracted witness and time
   (`accepted`), and every payment (`payments`).
 * **Transitions** (`Step.lean`): one `Step` constructor per external function, which are
   `registerPosition`, `deposit`, `commitRoot`, `transact`, `transactForAction`, `consolidate`,
-  `settleVerified` and `claim`, plus `donate` and `accrue` for balances raised from outside. A call
-  that reverts is no step. `claimFor` has no step of its own (see [Abstractions](#abstractions)).
+  `settleVerified`, `claim` and `claimFor`, plus `donate` and `accrue` for balances raised from
+  outside. A call that reverts is no step.
   * Adapters are callers: an adapter's transaction is a sequence of these steps with the
     adapter as `msg.sender`.
   * `Reachable` is the closure from the constructor's state, with nondecreasing time.
@@ -70,7 +70,7 @@ payments and does not cover token code or reserve upgrades.
 | §2.2 public values, `ctx` | `TxStmt`, `CtxArgs`, `Deployment.ctxHash`; premise K240 is `CtxBinding` |
 | §2.3 relation R | `Input.Valid`, `RTransact` |
 | §4.1 `transact`, `transactForAction` | `TxStep`, `settleTx`, `payout`, `redeem`, `pay`, `relayerOr`, `Step.transact`, `Step.transactForAction` |
-| §4.2 ETH in Aave mode, `claim` | `pay` (a failed push is credited), `Step.claim`, `pendingOf` |
+| §4.2 ETH in Aave mode, deferred credits | `pay`, `Step.claim`, `Step.claimFor`, `pendingOf` |
 | §4.3 intents and Dutch auctions | `Intent.Order.Admitted`, `Intent.Auction.amountAt`, `Intent.Opens`, `Intent.Settles`, `Intent.Fill`; `Intent.filled` |
 | §4.4 private RFQ | `Rfq.Checks`, `Rfq.Settle`; `Rfq.settled`, `Rfq.bound`, `Rfq.final` |
 | §4.9 fill fee | `Intent.owed`, `Intent.FeeStep`, `Intent.FeeHistory`; `Intent.fee_cap`, `Intent.fee_rise_delayed` |
@@ -131,9 +131,6 @@ The model assumes the following about the world outside the pool:
 * A batch pays each settled slot's fee separately in the model. The contract groups
   fees by token and relayer. See [batch payments](#batch-payments) for the comparison.
 * Gas and the root proof of a batch are not modelled.
-* `claimFor(payee)` is not modelled. It makes the state change of `claim` called by `payee`: it
-  clears `payee`'s credits and pays them to `payee`, or reverts. A `Step.claimFor` and its
-  preservation proofs are open.
 
 ### Conditions for a direct exit
 
@@ -144,8 +141,8 @@ and a nonzero recipient. The call sequence assumes a root the pool can commit an
 use. A real exit also requires an honest prover for the deployed keys, a verifier
 that accepts the resulting proof, a gas-paying account, inclusion by the deadline
 and an asset that transfers the exact amount. The note must stay live through
-execution. A recipient that rejects ETH must later be able to call `claim` and
-receive ETH.
+execution. A recipient that rejects ETH must later accept ETH when it calls
+`claim` or someone submits `claimFor` on its behalf.
 
 [`directAaveWithdrawal`](SealPool/DirectExit.lean) constructs the same two calls
 for an ordinary Aave note. The position must be enabled and the reserve must
@@ -316,6 +313,23 @@ rows. A claim adds nothing to this side. The same address can receive both parts
 accepts ETH, `Credits.History.collect` constructs a claim that completes delivery
 and rules out another immediate claim by the same address.
 
+For any submitter, `claimFor_iff` equates a push to the payee's own claim
+with the same payment outcome. `claimForReady` delivers the entire credit
+to an accepting payee and preserves every other credit. `claimForRejected`
+excludes a successful step if the payee rejects ETH. After delivery,
+`Credits.History.collectFor` rules out both an immediate claim by the payee
+and another push to that payee from any caller.
+
+For an ETH rescue, the deposit address counts its balance plus its outstanding
+credit. `Credits.claimFor_rescueQuote` proves that a successful push preserves
+the fee check and the amount available to the signed destination. It uses the
+change in recorded ETH deliveries as the increase in the address's balance.
+`Credits.rescue_order` proves that quoting first and collecting first admit
+the same pool states and net payouts, including when there is no credit.
+`Credits.rescueReady_iff` characterizes the result for a reachable pool.
+The fee and a positive net payout must sum to the balance plus the credit.
+Only an address with outstanding credit needs to accept a pool payment.
+
 The model includes successful calls. It assumes the payment outcomes supplied by
 the environment. It does not verify external code, atomic rollback in the EVM,
 transaction inclusion or the generated verifier. Two Solidity tests exercise
@@ -412,11 +426,11 @@ comparison of the full state remain separate obligations. The Aave and early ref
 | 3 Assets by token | `AssetFlow.Trace.exactly`, `AssetFlow.Trace.liveBound` | **proved** for [completed payouts and remaining obligations](#underlying-assets-across-calls) |
 | 3 Partial redemptions | `AaveRate.Burns.bound`, `AaveRate.splitRoundTrip` | **proved** for [consecutive burns](#aave-share-pricing) with exact reserve debits |
 | 3 Idle backing | `Goal_backingIdle` | **proved** (`backingIdle`), no premise |
-| 3 ETH delivery | `Credits.History.exactly`, `Credits.History.collect` | **proved** for each [payee and history](#eth-delivery-and-claims) |
+| 3 ETH delivery | `Credits.History.exactly`, `Credits.History.collect`, `Credits.History.collectFor` | **proved** for each [payee and history](#eth-delivery-and-claims) |
 | 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |
 | 3 Aave rounding | `AaveRate.step`, `AaveRate.roundTrip`, `AfterCommit.quote`, `ScaledReserve.History.exit`, `ScaledReserve.debit_le` | **proved** for exact transfers, with a separate cumulative bound for the scaled fixture |
 | 3 Aave quotes | `QuoteArithmetic.deposit`, `QuoteArithmetic.redeem` | **proved** under the [input bounds](#aave-share-pricing) |
-| 4 Payouts | `Goal_payoutsBound` | **proved** (`payoutsBound`); with `CtxBinding`, `paidTo_intended` says the payee is the context the prover bound |
+| 4 Payouts | `Goal_payoutsBound` | **proved** (`payoutsBound`). Claims deliver the full ETH credit to its owner. With `CtxBinding`, `paidTo_intended` identifies the payee in the proof context. |
 | 4 Batch fees | `BatchPayout.settlement` | **proved** for [amounts per token and payee](#batch-payments) |
 | 5 Exit: the note is unspent | `Goal_exitUnspent` | **proved** (`exitUnspent`) |
 | 5 Exit: no operator | `Goal_exitLive` | **proved** (`exitLive`), with a concrete witness (`DirectExit.valid`) |
@@ -572,8 +586,11 @@ These results are about the model. They assume:
 * a conversion does not name the adapter as its own relayer. If it did, the fee would be
   redeposited for the owner too.
 
-The call adapter, route solver, deposit addresses, sponsored deposits and margin
-contracts have no theorems here.
+For deposit addresses the model covers the ETH rescue quote and optional pool
+claim. It excludes the proxy, signature checks, nonce, sweeps and outgoing
+transfers to the submitter and recipient.
+The call adapter, route solver, sponsored deposits and margin contracts have no
+theorems here.
 
 ## Circuit integrity and witness hiding
 
