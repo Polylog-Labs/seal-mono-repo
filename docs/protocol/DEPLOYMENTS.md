@@ -7,38 +7,40 @@
 |                  |                               |
 | ---------------- | ----------------------------- |
 | Chain ID         | 11155111                      |
-| Deployment block | 12,363,426                    |
+| Deployment block | 12,392,602                    |
 | Relayer          | `https://intent.sealpool.app` |
 
 ### Pool and verifiers
 
 | Contract                          | Address                                      |
 | --------------------------------- | -------------------------------------------- |
-| `SealPool`                        | `0x374b530D6Db6E8cB66a98e4826f1b51cF9B0835B` |
-| Hasher (Poseidon1)                | `0x6eFA39F3a3A4038775d43b16835713CeD3AA66C8` |
-| Transact verifier                 | `0x05464d5D1327F1aFCD28Bd409FF570132c91Adc6` |
-| Transact constraints              | `0xce13C4ec02AEA374A420F21f989e708786d55cA7` |
-| Consolidate verifier              | `0x6B4f5a645c94fC094084040f82B20E771354871d` |
-| Consolidate constraints           | `0xA38E01B36D621A06299Dbe050B7892b8f2121767` |
-| `BatchSettlement`                 | `0x517Fc64fc18b70A3700f32cBdff039AB15e679e4` |
-| Sixteen-slot root verifier        | `0x63707b42Eb372A5E844A1D05c9C9f6110a195877` |
+| `SealPool`                        | `0x73a973Ee729E035C1de2945826F3cdA8Df0CeC69` |
+| Hasher (Poseidon1)                | `0x357A46994a52C78a2F59D7a1a3244286a5A35528` |
+| Transact verifier                 | `0xA782932da3a1d03750fc82e758cde0c93D29C4E7` |
+| Transact constraints              | `0xf7110362C12a5616b64C16eCc63510aD2b4279DE` |
+| Consolidate verifier              | `0x6A27f573A368dbBF8F272F7D02770b71406Bd7dA` |
+| Consolidate constraints           | `0xB6a8E82c6eA8d67893e40DF6123193D7E2B30A9d` |
+| `BatchSettlement`                 | `0x056F2e8824C04A19f428ce900B9EdF81D824dC41` |
+| Sixteen-slot root verifier        | `0xc5F243b8E5bCEBCfCe83dB5C992ec3C9126ec03c` |
 | Pool manager                      | `0x04E7aD617B38D9FCd9A65C8A1b30255350faC8C6` |
 
 ### Adapters
 
 | Contract                             | Address                                      |
 | ------------------------------------ | -------------------------------------------- |
-| Intent adapter                       | `0x8254839882c212426F6Fd2518060Deb62da36e1E` |
-| RFQ adapter                          | `0xcC3E0eC5cA01368353c8c3068E14fAe74470eC01` |
-| Deposit adapter (sponsored deposits) | `0x341cAdcE2D3E15fc66f60ff80308377C7E091945` |
-| Conversion adapter                   | `0x10Ca94916bcCF72C459e7F7b9B885B9A6bb4cd14` |
-| Call adapter                         | `0xd09bbFE64A31356634CDf044507622A3785D9fA5` |
-| Route solver                         | `0xB2DE80659FE7B75787cE610231c4A73a79d49889` |
-| Deposit-address factory              | `0xBF541B3F034AD41f62424208f590261aA6575757` |
-| Deposit-address implementation       | `0x1Fdb9Dd011C15afc8319C459aF70131d10470241` |
-| RFQ calldata                         | `0xD168844C2b63E758830B4ED72bDfcBf79b870EE2` |
+| Intent adapter                       | `0xec92de7A486608EDe4B7C9817E2F3E376aD9E4F8` |
+| RFQ adapter                          | `0x02AB867A04eFB8D7869CA8576881521427fA8DdE` |
+| Deposit adapter (sponsored deposits) | `0x7fc8112C55f1Fc2072fb455c9Bf0896BBdB644fB` |
+| Conversion adapter                   | `0xd4f69e6b220d398Eaeb1C7FaE1A638bEAeDF08A5` |
+| Call adapter                         | `0x9e7F44667dCd0cD06Dd92FBD5D86FfF0A1869872` |
+| Route solver                         | `0x082c274dAaAcaA1d149026ECf490a8208EFaA6A5` |
+| Deposit-address factory              | `0xD5ECFEcE50374B8C880FA58872EEB060AAEd0811` |
+| Deposit-address implementation       | `0x6E1bc484d26B2FeE5df8b167b8224d5369B88A49` |
+| RFQ calldata                         | `0xcA07C4E77757b5208C734Ac591C52c9d5522cB46` |
 
-The [factory deployed in block 12,364,463](https://sepolia.etherscan.io/tx/0x7d09c1c532e4a1f4bb681744e9a1d9f8900413744d460195ecd90534f391fddc) issues deposit addresses for idle positions. Addresses issued by the [previous factory](https://sepolia.etherscan.io/address/0xF4a743064e2cf2121683155A24b361F7A732Fa2E) still use that factory for sweeps and recovery. Both factories deposit into the same pool.
+[View the pool deployment on Etherscan](https://sepolia.etherscan.io/tx/0x6d44ab77d296639d485d3ede1c3bde033ce5be8e67789fdb65ec550404befdd8). Before depositing, check that the wallet and [relayer](https://intent.sealpool.app/relay/info) show this pool and factory.
+
+Notes, payment links and deferred ETH stay with their original pool. Older deposit addresses use the factory that issued them. For withdrawals from the previous pool, keep your [account backup](../guides/BACKUP.md), the [previous wallet source](https://github.com/Polylog-Labs/seal-mono-repo/tree/21e146915ca2a60da79bd0b00bebd59e8a1f6ad7) and its [deployment files](https://github.com/Polylog-Labs/seal-mono-repo/tree/21121db23598f443db9af8b618d695bf63e1e46f/config/sepolia).
 
 ### Assets and positions
 
@@ -54,7 +56,7 @@ The seven Sepolia assets mirror the twelve Ethereum launch positions. Native ETH
 | wstETH | `0x9468dda60B134d973B65774e031AB154F0122C86` | idle, Aave |
 | EURC  | `0x95cF5b68cFD1AF166987BD07f76d7811f6AF4f04` | idle, Aave |
 
-The [mock Aave V3 market](https://sepolia.etherscan.io/address/0x66abe9c8135359144529326B4308690716F76667) pays fixed annual test rates of 0.1% on ETH, 2% on wstETH and 5% on USDC, USDT and EURC. See [Sepolia operations](../operations/SEPOLIA_SANDBOX.md) for swap liquidity and deployment checks.
+The [mock Aave V3 market](https://sepolia.etherscan.io/address/0x915E99Fa360cBe7293bDD42Fae551E699fAB7257) pays fixed annual test rates of 0.1% on ETH, 2% on wstETH and 5% on USDC, USDT and EURC. See [Sepolia operations](../operations/SEPOLIA_SANDBOX.md) for swap liquidity and deployment checks.
 
 ## Local fork
 
