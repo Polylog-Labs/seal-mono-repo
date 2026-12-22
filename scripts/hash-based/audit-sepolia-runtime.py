@@ -16,9 +16,19 @@ from sepolia_candidate import check_endpoint, check_records
 SEPOLIA = ROOT / "config/sepolia"
 LOCAL_EVM = "http://127.0.0.1:18545"
 RECEIPT_BATCH = 6
+MAX_CALLS_PER_REQUEST = 3
 
 
 def _rpc_batch(calls):
+    # Some public Sepolia providers accept at most three calls per HTTP request.
+    # Validate each response separately before reassembling the original order.
+    responses = []
+    for start in range(0, len(calls), MAX_CALLS_PER_REQUEST):
+        responses.extend(_rpc_request(calls[start:start + MAX_CALLS_PER_REQUEST]))
+    return responses
+
+
+def _rpc_request(calls):
     requests = [dict(jsonrpc="2.0", id=i, method=method, params=params)
                 for i, (method, params) in enumerate(calls)]
     reply = subprocess.run(
