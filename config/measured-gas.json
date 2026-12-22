@@ -111,7 +111,7 @@
   },
   "claimBatch": 8,
   "sources": {
-    "digest": "6370e277a8946cfedda6ca183d5f1ea790f6ab0433c46201031f0c4d94f54951",
+    "digest": "26e86e9e25befdd64ad0941cf009281cfcb0dc77c93be93ddc5c21bfab42d6cb",
     "files": {
       "releases/prover/seal-wasm/manifest.json": "a9d213865e458d567ff2680cb1fbaa03828a16e5a6eb8cc71b2a8df033801705",
       "seal-pool/packages/contracts/src/contracts/seal/adapters/CallAdapter.sol": "a5151935a7fa5da20a3b5eb6a41c22bb626ad36aaf3f96bc97b3a5ab5e21c849",
@@ -119,8 +119,8 @@
       "seal-pool/packages/contracts/src/contracts/seal/adapters/DepositAdapter.sol": "eb91643f69158492da240e41279cf7c34b5bad92c3fcf059986e7e87245f98de",
       "seal-pool/packages/contracts/src/contracts/seal/adapters/IntentAdapter.sol": "53bde388b670f172722d82c44616cceb3e9d1c2950a4dc2d10a5bfceb7b53d9f",
       "seal-pool/packages/contracts/src/contracts/seal/adapters/RfqAdapter.sol": "6dbd60bb8d6294e9e9e18b34bdd1f4b0d247d6be25594029852fba7a4decfd04",
-      "seal-pool/packages/contracts/src/contracts/seal/deposit-addresses/SealDepositAddress.sol": "bfda2b97cd671ddf856b45eeb1d8858d4d3377a26dac00a010be3143cc57836c",
-      "seal-pool/packages/contracts/src/contracts/seal/deposit-addresses/SealDepositAddressFactory.sol": "74b2b13f28ace69898c3dfe719105b75fccfa609107675e1ec501de4eee88b22",
+      "seal-pool/packages/contracts/src/contracts/seal/deposit-addresses/SealDepositAddress.sol": "a71d328802e7bdc4de920061a93c6ef2ea24e65ba56bd493bec378fdf21db268",
+      "seal-pool/packages/contracts/src/contracts/seal/deposit-addresses/SealDepositAddressFactory.sol": "eca87e989ae25bb45eece097c49a87462ff88da4a9965ed7d7999de08725e13b",
       "seal-pool/packages/contracts/src/contracts/seal/libraries/MinimalProxy.sol": "6970f86c08e711009d7aa94aea5ca75231a20fa16822f2c89570629c1b3195ec",
       "seal-pool/packages/contracts/src/contracts/seal/libraries/Position.sol": "dc580eed60e185ce6b6061c31d3425a655461f8442b68db44ad8a0ad81c6c74e",
       "seal-pool/packages/contracts/src/contracts/seal/libraries/TokenCalls.sol": "6fbc043a3923d0fc0de20e689fc24c7083f52b73c50b4e476fac16ec3a88d40f",

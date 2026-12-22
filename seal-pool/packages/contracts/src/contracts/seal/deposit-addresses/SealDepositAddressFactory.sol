@@ -59,7 +59,8 @@ interface IERC20Fac {
 
 /// @notice Predict and deploy deposit addresses bound to immutable sweep and rescue terms.
 /// @dev An address may receive funds before deployment. The same checks govern prediction
-/// and deployment, and positions remain registered permanently (SPEC §4.12).
+/// and sweeping, and positions remain registered permanently (SPEC §4.12). Rescue checks only
+/// the rescuer's signature, so it also works where the position is not registered.
 contract SealDepositAddressFactory {
     /// The maximum rate is 10% of the amount swept.
     uint256 public constant MAX_FEE_BPS = 1000;
@@ -140,7 +141,7 @@ contract SealDepositAddressFactory {
         DepositTerms calldata terms,
         uint256 fee
     ) external nonReentrant returns (address account, uint256 amount, bytes32 cm, uint256 shares) {
-        account = _deploy(terms);
+        account = _deploy(argsOf(terms));
         // forge-lint: disable-next-line
         (amount, cm, shares) = SealDepositAddress(payable(account)).sweep(fee, msg.sender);
         // forge-lint: disable-next-line
@@ -148,21 +149,25 @@ contract SealDepositAddressFactory {
     }
 
     /// @notice Deploy if needed and execute a signed rescue of an unbound asset.
+    /// @dev The address follows from the terms alone: CREATE2 binds every term, so the rescuer is the
+    /// only check. A transfer to the address on a chain where its position is not registered stays
+    /// recoverable, and the proxy still refuses the bound token.
     // The factory lock covers the proxy call and the event reporting the recovered amount.
     function rescue(
         DepositTerms calldata terms,
         Rescue calldata request,
         bytes calldata signature
     ) external nonReentrant returns (address account, uint256 amount) {
-        account = _deploy(terms);
+        if (terms.rescuer == address(0)) revert MissingRescuer();
+        account = _deploy(abi.encode(terms));
         // forge-lint: disable-next-line
         amount = SealDepositAddress(payable(account)).rescue(request, signature, msg.sender);
         // forge-lint: disable-next-line
         emit Rescued(account, request.token, request.to, amount, request.fee, msg.sender);
     }
 
-    function _deploy(DepositTerms calldata terms) private returns (address account) {
-        bytes memory code = MinimalProxy.initCodeWithArgs(implementation, argsOf(terms));
+    function _deploy(bytes memory args) private returns (address account) {
+        bytes memory code = MinimalProxy.initCodeWithArgs(implementation, args);
         account = _predict(code);
         if (account.code.length != 0) return account;
         if (MinimalProxy.deploy(code, SALT) != account) revert DeployFailed();

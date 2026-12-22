@@ -5,6 +5,7 @@ import {
   ZeroHash,
   dataLength,
   getAddress,
+  getBytes,
   hexlify,
   recoverAddress,
   toBeHex,
@@ -23,6 +24,7 @@ import {
   depositAddressTermsOf,
   depositFeeCap,
   depositRescueDigest,
+  depositRescueAddressOf,
   depositRescueDomain,
   deriveDepositAddress,
   encodeDepositQuote,
@@ -294,6 +296,78 @@ describe("exchange deposits", () => {
     expect(() =>
       validateDepositTerms({ ...terms, rescuer: ZeroAddress }),
     ).toThrow(/rescuer/);
+  });
+});
+
+describe("a rescue on another chain", () => {
+  // The chain where the funds landed, which never issued the address.
+  const away = 42_161n;
+  const request = {
+    token: getAddress(toBeHex(77, 20)),
+    to: getAddress(toBeHex(123, 20)),
+    fee: 0n,
+    nonce: 0n,
+    deadline: 1_900_000_000n,
+  };
+
+  it("computes the same address from the terms alone, as the factory's rescue does", () => {
+    expect(away).not.toBe(chainId);
+    expect(depositRescueAddressOf({ factory, terms })).toBe(address);
+    expect(depositRescueAddressOf({ factory, terms })).toBe(
+      depositAddressOf({ factory, terms }),
+    );
+    // An older factory's Aave terms, which predicting a new address refuses.
+    const previous = recoverDepositAddress(legacy);
+    expect(depositRescueAddressOf({ factory, terms: previous.terms })).toBe(
+      previous.address,
+    );
+    expect(() =>
+      depositRescueAddressOf({
+        factory,
+        terms: { ...terms, rescuer: ZeroAddress },
+      }),
+    ).toThrow(/rescuer/);
+    // Derived for the other chain, the words give other terms and another address: only the
+    // issuing chain's derivation finds the funds.
+    const elsewhere = deriveDepositAddress({ ...options, chainId: away });
+    expect(elsewhere.address).not.toBe(address);
+    expect(elsewhere.terms.rescuer).not.toBe(terms.rescuer);
+  });
+
+  it("derives the rescuer key with the issuing chain and signs for the chain it runs on", () => {
+    const nonce = getBytes(`0x${deposit.nonce}`);
+    expect(
+      depositAddressRescuer(keys.depositAddressKey, chainId, factory, nonce),
+    ).toEqual(deposit.rescuer);
+    expect(
+      depositAddressRescuer(keys.depositAddressKey, away, factory, nonce)
+        .address,
+    ).not.toBe(terms.rescuer);
+    const signature = signDepositRescue(
+      deposit.rescuer.privateKey,
+      away,
+      address,
+      request,
+    );
+    expect(
+      verifyTypedData(
+        depositRescueDomain(away, address),
+        DEPOSIT_RESCUE_TYPES,
+        request,
+        signature,
+      ),
+    ).toBe(terms.rescuer);
+    // The domain binds the chain: the same signature does not authorize the issuing chain's rescue.
+    expect(
+      recoverAddress(depositRescueDigest(chainId, address, request), signature),
+    ).not.toBe(terms.rescuer);
+    const [decoded, rescue, sig] = factoryAbi.decodeFunctionData(
+      "rescue",
+      encodeDepositRescue(terms, request, signature),
+    );
+    expect(decoded.toObject()).toEqual(expectedTerms);
+    expect(rescue.toObject()).toEqual(request);
+    expect(sig).toBe(signature);
   });
 });
 
