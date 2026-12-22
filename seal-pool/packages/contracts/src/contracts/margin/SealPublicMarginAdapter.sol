@@ -352,15 +352,15 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
         uint256 fee;
         // forge-lint: disable-next-line
         (proceeds, fee) = SealMarginAccount(action.account).execute(action, FEES.publicFeeBps());
+        _checkRelayerFee(action.relayerFee, proceeds);
+        (bool covered, uint256 required) = MarginTypes.coversExitMinimum(action, proceeds, fee);
+        // forge-lint: disable-next-line
+        if (!covered) revert InsufficientProceeds(proceeds, required);
         if (fee != 0) {
             protocolFees[collateral] += fee;
             // forge-lint: disable-next-line
             emit ProtocolFeeAccrued(address(collateral), fee);
         }
-        _checkRelayerFee(action.relayerFee, proceeds);
-        (bool covered, uint256 required) = MarginTypes.coversExitMinimum(action, proceeds, fee);
-        // forge-lint: disable-next-line
-        if (!covered) revert InsufficientProceeds(proceeds, required);
         _pay(collateral, action.relayer, action.relayerFee);
         MarginTypes.payProceeds(collateral, action.controller, proceeds - action.relayerFee - fee, action.minAssetsOut);
         // forge-lint: disable-next-line

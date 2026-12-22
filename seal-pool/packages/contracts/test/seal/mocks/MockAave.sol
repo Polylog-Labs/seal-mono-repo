@@ -4,6 +4,10 @@ pragma solidity ^0.8.28;
 import { IAaveV3 } from "../../../src/contracts/seal/pool/IAaveV3.sol";
 import { MockERC20 } from "./MockERC20.sol";
 
+interface IShareSupply {
+    function totalShares(uint256 id) external view returns (uint256);
+}
+
 /// @dev Scaled aToken balances accrue yield through the reserve index. Balance reads round down.
 contract MockAToken {
     uint256 internal constant RAY = 1e27;
@@ -61,6 +65,13 @@ contract MockAavePool {
     mapping(address => uint256) public liquidityIndex;
     bool public paused;
 
+    uint256 private observedPosition;
+    uint256[] public supplyAtWithdrawal;
+
+    function observeSupply(uint256 position) external {
+        observedPosition = position;
+    }
+
     function listReserve(address asset) external returns (address aToken) {
         aToken = address(new MockAToken(address(this), asset));
         aTokenOf[asset] = aToken;
@@ -99,6 +110,9 @@ contract MockAavePool {
     function withdraw(address asset, uint256 amount, address to) external returns (uint256) {
         require(!paused, "paused");
         address aToken = aTokenOf[asset];
+        if (observedPosition != 0) {
+            supplyAtWithdrawal.push(IShareSupply(msg.sender).totalShares(observedPosition));
+        }
         uint256 reserveIndex = liquidityIndex[asset];
         if (amount == type(uint256).max) {
             amount = MockAToken(aToken).scaledBalanceOf(msg.sender) * reserveIndex / RAY;
