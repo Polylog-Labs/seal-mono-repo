@@ -104,25 +104,38 @@ export async function marketSettlement({
   };
   const deadline = view.time + 3600;
   const nonce = hexlify(randomBytes(32));
+  // Each party picks its leg's notes first: it receives at the `credit.rho` owner of the first.
+  // The taker asks two desks, each with its own precommitment, and takes the second desk's quote.
+  const makerAsk = await maker.rfqReceive(usdc, dollars.shares / 2n);
+  const takerAsk = await taker.rfqReceive(eth, ether.shares / 2n, 2);
+  assert.equal(takerAsk.precommitments.length, 2);
+  assert.notEqual(takerAsk.precommitments[0], takerAsk.precommitments[1]);
+  const sold = maker
+    .spendable(view, usdc)
+    .find((n) => n.cm === makerAsk.notes[0]);
+  const bought = taker
+    .spendable(await taker.sync(), eth)
+    .find((n) => n.cm === takerAsk.notes[0]);
+  assert.ok(sold && bought);
   const toMaker = {
     position: eth,
     shares: ether.shares / 2n,
-    precommitment: (await maker.rfqReceive()).precommitment,
+    precommitment: makerAsk.precommitment,
   };
   const toTaker = {
     position: usdc,
     shares: dollars.shares / 2n,
-    precommitment: (await taker.rfqReceive()).precommitment,
+    precommitment: takerAsk.precommitments[1],
   };
 
-  // Resume from the saved precommitments. Each party picks an exact note.
+  // Resumed: the words derive the same precommitment from the same note.
   const offer = {
     role: "maker",
     nonce,
     deadline,
     pay: toTaker,
     receive: toMaker,
-    notes: [dollars.cm],
+    notes: makerAsk.notes,
   } as const;
   const seller = resume("alice");
   await assert.rejects(
@@ -131,7 +144,7 @@ export async function marketSettlement({
   );
   await assert.rejects(
     seller.proveRfqLeg({ ...offer, receive: toTaker }),
-    /did not hand out that precommitment/,
+    /not made for these notes/,
   );
   const first = await seller.proveRfqLeg(offer);
   const second = await resume("bob").proveRfqLeg({
@@ -140,7 +153,7 @@ export async function marketSettlement({
     deadline,
     pay: toMaker,
     receive: toTaker,
-    notes: [ether.cm],
+    notes: takerAsk.notes,
   });
   assert.deepEqual(first.terms, second.terms);
   assert.equal(first.tradeHash, second.tradeHash);
@@ -151,8 +164,8 @@ export async function marketSettlement({
   const ready = resume("alice");
   await assert.rejects(ready.proveRfqLeg(offer), /not spendable/);
   for (const [actor, note] of [
-    [ready, dollars],
-    [resume("bob"), ether],
+    [ready, sold],
+    [resume("bob"), bought],
   ] as const) {
     const staged = await actor.sync();
     assert.equal(staged.isSpent(note.nf), false);
@@ -171,7 +184,7 @@ export async function marketSettlement({
   assert.equal(receipt.to?.toLowerCase(), adapter.toLowerCase());
 
   // Confirm the change at the settlement block, independently of local reservations.
-  for (const nf of [dollars.nf, ether.nf]) {
+  for (const nf of [sold.nf, bought.nf]) {
     assert.equal(
       await ready.pool.nullifierSpent(nf, {
         blockTag: receipt.blockNumber - 1,

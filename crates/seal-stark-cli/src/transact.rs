@@ -28,7 +28,8 @@
 
 use anyhow::{Result, bail};
 use rand::rngs::StdRng;
-use seal_client::codec::{digest, pv_digest};
+use seal_client::codec::{digest, pv_digest, tree_of};
+use seal_client::membership::Membership;
 use seal_client::transact::{
     DIGEST_LEN, DerivedPayment, FromWords, PV_CM_OUT, PV_NF, PV_ROOT, TransactRequest,
     transact as prove_transact,
@@ -88,7 +89,7 @@ fn transact_request(a: &Args) -> Result<TransactRequest> {
     Ok(TransactRequest {
         inputs: inputs.notes,
         indices: inputs.indices,
-        leaves: inputs.leaves,
+        membership: Membership::Leaves(tree_of(&inputs.leaves)),
         to,
         fee_to,
         refund,

@@ -8,7 +8,7 @@ import { SENT_GRACE_SECONDS } from "./inFlight.js";
 import { spendingKeyPk } from "./poseidon1.js";
 import { memoHash, wordKeys } from "./memo.js";
 import { RelayerError, type PositionActionRelay } from "./relay.js";
-import { loadNodeProver } from "./testProver.js";
+import { loadNodeProver, treeRoot } from "./testProver.js";
 import {
   PositionWallet,
   emptyPositionWalletState,
@@ -29,7 +29,6 @@ const USDC = {
   symbol: "USDC",
   decimals: 6,
 } as const;
-const ROOT = hex(0x500);
 const TX = hex(0x600);
 const to = encodeSealAddress({
   pk: h.accountPk(THEM),
@@ -39,6 +38,8 @@ const to = encodeSealAddress({
 /** An account holding one 100-share deposit; proving is faked, every commitment is real. */
 function account() {
   const deposit = h.depositNote(ME, CHAIN, POOL);
+  const deposited = h.noteCommitment(USDC.id, "100", deposit.pre!);
+  const ROOT = treeRoot(h, [deposited]);
   const logs: PoolEvent[] = [
     {
       event: "PositionRegistered",
@@ -52,7 +53,7 @@ function account() {
     {
       event: "Deposit",
       positionId: USDC.id,
-      cm: h.noteCommitment(USDC.id, "100", deposit.pre!),
+      cm: deposited,
       leaf: 0,
       amount: "100",
       shares: "100",

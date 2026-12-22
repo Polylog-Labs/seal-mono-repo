@@ -15,7 +15,7 @@ import {
   type PositionWalletState,
 } from "../../src/stark/wallet.js";
 import { nodeProve, type TransactWitness } from "../../src/stark/types.js";
-import { loadNodeProver } from "../../src/stark/testProver.js";
+import { loadNodeProver, treeRoot } from "../../src/stark/testProver.js";
 
 /** The transaction the relay stand-ins report. */
 export const SENT_TX = "0x" + "d1".repeat(32);
@@ -35,6 +35,20 @@ export const USDC = {
   decimals: 6,
 } as const;
 export const hex = (n: number) => `0x${n.toString(16).padStart(64, "0")}`;
+
+const roots = new Map<number, string>();
+/** The root of the first `leaves` deposits of `pool`: the root a witness names. */
+export const rootOf = (leaves: number) => {
+  let root = roots.get(leaves);
+  if (!root) {
+    root = treeRoot(
+      h,
+      Array.from({ length: leaves }, (_, i) => hex(0x1000 + i)),
+    );
+    roots.set(leaves, root);
+  }
+  return root;
+};
 
 /** A pool of `leaves` deposits, all under one committed root. */
 export const pool = (leaves: number, timestamp = 1_000) =>
@@ -56,7 +70,7 @@ export const pool = (leaves: number, timestamp = 1_000) =>
     ),
     {
       event: "RootCommitted",
-      root: hex(1),
+      root: rootOf(leaves),
       leaves,
       block: 2,
       index: 0,
@@ -78,7 +92,7 @@ export const note = (index: number, shares: bigint): HeldNote => ({
 
 type PublicInputs = Pick<
   TransactWitness,
-  "inIndex" | "fee" | "publicOut" | "actionHash" | "leaves"
+  "inIndex" | "fee" | "publicOut" | "actionHash" | "root"
 >;
 
 export function wallet({
@@ -88,11 +102,14 @@ export function wallet({
   // Each slot spends its own input. A retry over the same leaf must name
   // the same nullifier, even when the wallet changes the settlement route.
   const prove = vi.fn(
-    (method: "batch" | "transact", { inIndex: [leaf], fee }: PublicInputs) => {
+    (
+      method: "batch" | "transact",
+      { inIndex: [leaf], fee, root }: PublicInputs,
+    ) => {
       const cm = [hex(0xa000 + leaf), hex(0xa100 + leaf), hex(0xa200 + leaf)];
       return {
         method,
-        root: hex(1),
+        root,
         nf: [hex(0xf000 + leaf), hex(0xe000 + leaf)],
         cm,
         changeNote:
@@ -121,12 +138,12 @@ export function wallet({
   // Keep the witness, including the account words, out of mock calls.
   function inputs(text: string): PublicInputs {
     const witness = JSON.parse(text) as TransactWitness;
-    const { inIndex, fee, publicOut, leaves } = witness;
+    const { inIndex, fee, publicOut, root } = witness;
     return {
       inIndex,
       fee,
       publicOut,
-      leaves,
+      root,
       ...("actionHash" in witness ? { actionHash: witness.actionHash } : {}),
     };
   }
@@ -163,7 +180,7 @@ export function wallet({
   };
   internals.pool = {
     previewRedeem: async (_: bigint, shares: bigint) => shares,
-    currentRoot: async () => hex(1),
+    currentRoot: async () => rootOf(64),
     nextIndex: async () => 64n,
   };
   internals.spendable = () => [note(61, 100n)];

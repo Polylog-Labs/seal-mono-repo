@@ -16,7 +16,10 @@ import {
   type TransactResult,
   type TransactWitness,
 } from "@seal-pool/sdk/stark";
-import { loadNodeProver } from "../../../seal-pool/packages/sdk/src/stark/testProver";
+import {
+  loadNodeProver,
+  treeRoot,
+} from "../../../seal-pool/packages/sdk/src/stark/testProver";
 import deployment from "../test-support/fork-deployment";
 import { memoStoreFor, memoUndelivered, walletMemoStore } from "./seal-wallet";
 import { walletPaymentUndelivered } from "./payment-delivery";
@@ -34,7 +37,6 @@ const USDC = {
   symbol: "USDC",
   decimals: 6,
 } as const;
-const ROOT = hex(0x500);
 const TX = hex(0x600);
 const to = encodeSealAddress({
   pk: h.accountPk(THEM),
@@ -72,6 +74,8 @@ function relayer(url: string) {
 /** A wallet of this account holding one 100-share deposit, that sends from its funding wallet. */
 function wallet(config: typeof deployment) {
   const deposit = h.depositNote(ME, CHAIN, POOL);
+  const deposited = h.noteCommitment(USDC.id, "100", deposit.pre!);
+  const ROOT = treeRoot(h, [deposited]);
   const logs: PoolEvent[] = [
     {
       event: "PositionRegistered",
@@ -85,7 +89,7 @@ function wallet(config: typeof deployment) {
     {
       event: "Deposit",
       positionId: USDC.id,
-      cm: h.noteCommitment(USDC.id, "100", deposit.pre!),
+      cm: deposited,
       leaf: 0,
       amount: "100",
       shares: "100",

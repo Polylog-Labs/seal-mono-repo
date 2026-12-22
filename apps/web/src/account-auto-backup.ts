@@ -42,7 +42,8 @@ import type { AccountVault, Config, Session } from "./types";
  *   anything changed (a copy when nothing changed is the cover for one when something did), so
  *   upload times say nothing about the account's activity. Two exceptions go sooner: "Back up
  *   now", and a payment to this account seen for the first time, since until then this device
- *   holds its only copy. Uploads skip the relayers that carried this browser's actions.
+ *   holds its only copy (once, also for RFQ notes saved before they counted). Uploads skip the
+ *   relayers that carried this browser's actions.
  * - folder: rewritten a few seconds after a change (local; nobody else sees its timing).
  *
  * Nothing here interrupts the person: failures retry quietly and show as a
@@ -124,6 +125,27 @@ const between = ([low, high]: readonly [number, number], random: number) =>
 export const relayerInterval = (random = Math.random()) =>
   between([MIN_INTERVAL, MAX_INTERVAL], random);
 const DUE = "seal:backup-due:";
+/** Set once a relayer copy was made by a build that counts RFQ notes (`incomingPayments`). */
+const RFQ_SAVED = "seal:backup-rfq-notes:";
+/** Whether the account holds RFQ notes that an earlier build saved without asking for a copy. */
+function rfqNotesUnsaved(session: Session) {
+  try {
+    return (
+      !!session.vault.sealWallet?.notes.some((n) => n.source === "rfq") &&
+      !localStorage.getItem(RFQ_SAVED + session.storageKey) &&
+      backupState(session, "relayer").kind !== "current"
+    );
+  } catch {
+    return false;
+  }
+}
+function markRfqNotesSaved(session: Session) {
+  try {
+    localStorage.setItem(RFQ_SAVED + session.storageKey, "1");
+  } catch {
+    /* Without storage the next unlock asks for another copy. */
+  }
+}
 
 function readDue(id: string): number | undefined {
   try {
@@ -160,14 +182,15 @@ export function backupLogStore(session: Session): BackupLogStore {
 
 /**
  * Payments others sent this account that only its own copy knows how to spend: notes received
- * from another key (a pending payment, a payment link) and direct payments into precommitments it
- * handed out. RFQ proceeds are left out: the counterparty's leg names them, and they come back
- * with the trade.
+ * from another key (a pending payment, a payment link), direct payments into precommitments it
+ * handed out, and RFQ proceeds paid to a `request.rho` precommitment (`source: "rfq"`): every
+ * trade's in builds before #369, and now a trade's once its first note has no unused `credit.rho`
+ * index left (the SDK's `rfqReceive`). The words rebuild any other trade's note, which isn't saved.
  */
 export function incomingPayments(vault: AccountVault): Set<string> {
   const found = new Set<string>();
   for (const note of vault.sealWallet?.notes ?? [])
-    if (note.source !== "rfq") found.add(`${note.source}:${note.cm}`);
+    found.add(`${note.source}:${note.cm}`);
   return found;
 }
 
@@ -353,6 +376,7 @@ export function startAutoBackup(
             digest,
             result.stored.length,
           );
+          markRfqNotesSaved(session);
           break;
         }
       }
@@ -523,7 +547,7 @@ export function startAutoBackup(
           ? { state: "waiting" }
           : { state: "saved", stored: 0, missed: 0 },
     });
-    due(dueAt);
+    due(rfqNotesUnsaved(session) ? Date.now() + incoming() : dueAt);
   });
   schedule("folder", 0);
   return () => {

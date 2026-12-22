@@ -38,10 +38,12 @@ export function createProver(workerUrl?: string | URL): Prover;
 
 /**
  * The synchronous helpers of the single-threaded build (docs/SPEC.md §1.2-§1.7), with
- * `depositNote`, `rebuild` and the native verifiers (§5.7); none proves.
+ * `depositNote`, `rebuild`, the pool's tree for witnesses (`PoolTree`, `sparseMembership`; §7.2)
+ * and the native verifiers (§5.7); none proves.
  */
 export type Helpers = Pick<
   typeof import("./pkg/seal_wasm.js"),
+  | "PoolTree"
   | "accountPk"
   | "depositNote"
   | "noteCommitment"
@@ -53,6 +55,7 @@ export type Helpers = Pick<
   | "rebuild"
   | "requestPre"
   | "scope"
+  | "sparseMembership"
   | "verifyBatch"
   | "verifyConsolidate"
   | "verifyTransact"

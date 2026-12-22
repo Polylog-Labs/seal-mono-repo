@@ -564,8 +564,10 @@ export interface RelayStatus {
   state: string;
   executionState?: string;
   transactionHash?: string;
-  /** Why a batch slot was skipped. */
+  /** Why a batch slot was skipped, or a submission refused (`invalid`). */
   reason?: string;
+  /** A refused submission's reason, in words. */
+  message?: string;
   followUp?: { kind: "consolidate"; state: string; transactionHash?: string };
 }
 
@@ -903,6 +905,13 @@ export function relayClient(options: {
             "relay/submit",
             relayEnqueue(quote, items),
           ).then(readRelayStatus);
+          // A 202 can carry a refusal: nothing is queued. It fails as any other refused submit.
+          if (status.state === "invalid")
+            throw new RelayerError(
+              422,
+              status.message ?? "The relayer refused this action",
+              status.reason,
+            );
           return { transactionHash: status.transactionHash, status };
         },
         requote: async (newRoot) => {

@@ -17,7 +17,10 @@ import {
   type TransactResult,
   type TransactWitness,
 } from "@seal-pool/sdk/stark";
-import { loadNodeProver } from "../../../seal-pool/packages/sdk/src/stark/testProver";
+import {
+  loadNodeProver,
+  treeRoot,
+} from "../../../seal-pool/packages/sdk/src/stark/testProver";
 import {
   exportAccountFile,
   finishNewAccount,
@@ -239,6 +242,8 @@ async function nearlyFull() {
   const deposits = [0, 1].map(() =>
     h.depositNote(storage.words, BigInt(SEAL.chainId), POOL),
   );
+  const cms = deposits.map((d) => h.noteCommitment(USDC.id, "100", d.pre!));
+  const root = treeRoot(h, cms);
   const logs: PoolEvent[] = [
     {
       event: "PositionRegistered",
@@ -253,7 +258,7 @@ async function nearlyFull() {
       (deposit, leaf): PoolEvent => ({
         event: "Deposit",
         positionId: USDC.id,
-        cm: h.noteCommitment(USDC.id, "100", deposit.pre!),
+        cm: cms[leaf],
         leaf,
         amount: "100",
         shares: "100",
@@ -265,7 +270,7 @@ async function nearlyFull() {
     ),
     {
       event: "RootCommitted",
-      root: hx(0x500),
+      root,
       leaves: 2,
       index: 3,
       block: 1,
@@ -316,7 +321,7 @@ async function nearlyFull() {
       const fresh = () => hx(0x700 + made++);
       proof = {
         method: "transact",
-        root: hx(0x500),
+        root,
         nf: [nf, fresh()],
         cm: [fresh(), fresh(), fresh()],
         expiry: witness.expiry,
@@ -361,13 +366,7 @@ async function cancelsAndWithdraws({
   order,
 }: Awaited<ReturnType<typeof nearlyFull>>) {
   await sdk.cancelIntent(signer as never, order);
-  await sdk.withdraw(
-    signer as never,
-    USDC.id,
-    40n,
-    "0x" + "99".repeat(20),
-    1n,
-  );
+  await sdk.withdraw(signer as never, USDC.id, 40n, "0x" + "99".repeat(20), 1n);
   expect(signer.sendTransaction).toHaveBeenCalledTimes(2);
   const saved = await decryptVault(
     (await readAccountStorage(session.storageKey))!,
@@ -384,7 +383,7 @@ async function cancelsAndWithdraws({
 
 it("a wallet refused a quote's precommitment still cancels and withdraws (#368)", async () => {
   const near = await nearlyFull();
-  await expect(near.sdk.rfqReceive()).rejects.toBeInstanceOf(
+  await expect(near.sdk.rfqReceive(USDC.id, 50n)).rejects.toBeInstanceOf(
     AccountNearlyFullError,
   );
   // Before: the refused precommitment stayed in the wallet, and every later save was refused.

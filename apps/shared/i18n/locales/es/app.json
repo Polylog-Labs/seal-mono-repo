@@ -5725,5 +5725,14 @@
   "The relayer’s message store can’t be reached. Try again in a moment.": "No se puede conectar con el almacén de mensajes del relayer. Inténtalo de nuevo en un momento.",
   "This account is nearly as large as a saved account can be, so new payments, swaps and orders are paused. Cancelling orders and withdrawing still work, and finished records leave the account after 30 days.": "Esta cuenta casi alcanza el tamaño máximo de una cuenta guardada, así que los nuevos pagos, swaps y órdenes están en pausa. Cancelar órdenes y retirar sigue funcionando, y los registros terminados salen de la cuenta después de 30 días.",
   "The link's key doesn't open its payment": "La clave del enlace no abre su pago",
-  "The relayer's quote has no valid id": "La cotización del relayer no tiene un id válido"
+  "The relayer's quote has no valid id": "La cotización del relayer no tiene un id válido",
+  "Nothing has been charged. It could still settle until {0}, so its funds stay held until then.": "No se ha cobrado nada. Aún podría liquidarse hasta {0}, así que sus fondos quedan retenidos hasta entonces.",
+  "Send it now to settle it at once, for the normal fee. It spends the same funds, so it can’t pay twice.": "Envíala ahora para liquidarla de inmediato, por la comisión normal. Gasta los mismos fondos, así que no puede pagar dos veces.",
+  "Not settled yet": "Aún no liquidada",
+  "This address has contract code. If it refuses ETH from the pool, the pool keeps the ETH for it, and only this contract can claim it. Confirm it accepts ETH, or your funds could be lost.": "Esta dirección tiene código de contrato. Si rechaza ETH del pool, el pool guarda el ETH para ella y solo este contrato puede reclamarlo. Confirma que acepta ETH o podrías perder tus fondos.",
+  "Couldn’t check that this address accepts ETH from a batch, so only the direct route is offered. If it is a contract that refuses ETH, the pool keeps the ETH for it, and only that contract can claim it.": "No se pudo comprobar que esta dirección acepte ETH de un lote, así que solo se ofrece la ruta directa. Si es un contrato que rechaza ETH, el pool guarda el ETH para él y solo ese contrato puede reclamarlo.",
+  "This is a SEAL deposit address for a token, and it can’t accept ETH: ETH withdrawn to it would stay in the pool for good. Withdraw to another address.": "Esta es una dirección de depósito de SEAL para un token y no puede aceptar ETH: el ETH retirado a ella se quedaría en el pool para siempre. Retira a otra dirección.",
+  "This address didn’t accept ETH with the 50,000 gas a batch gives it, so only the direct route is offered.": "Esta dirección no aceptó ETH con los 50,000 de gas que le da un lote, así que solo se ofrece la ruta directa.",
+  "Your free notes can’t pay this amount in one trade. Combine your notes or choose a smaller amount, then ask again.": "Tus notas libres no pueden pagar este monto en una sola operación. Combina tus notas o elige un monto menor y vuelve a pedir cotización.",
+  "The precommitment was not made for these notes: ask for a new quote": "La dirección de cobro no corresponde a estas notas: pide una cotización nueva"
 }
