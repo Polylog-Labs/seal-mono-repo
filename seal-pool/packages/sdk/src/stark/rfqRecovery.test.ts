@@ -351,6 +351,35 @@ describe("an RFQ trade restored from the words", () => {
     ]);
   });
 
+  it("forgets a note's used indices once it is spent, and an ask it couldn't save", async () => {
+    let logs = deposited(1_000_000n);
+    const { prove, seen } = recording();
+    const { w, state } = walletOver(TAKER, () => logs, prove);
+    await w.sync();
+    const sold = 400_000n;
+    const ask = await w.rfqReceive(USDC.id, sold, 3);
+    const { quote, takerNote } = quoteFor(ask.precommitment, sold, 5n);
+    await w.proveRfqLeg(rfqTakerLeg(quote, ask.notes));
+    const old = state.requests.map((r) => r.nonce);
+    expect(old).toHaveLength(3);
+
+    // The change is the only USDC note once the trade settles. An ask that can't be saved leaves
+    // no mark, so the same index is given out by the next one.
+    logs = settlement(logs, seen.proved!, takerNote);
+    await w.sync();
+    const save = vi
+      .spyOn(w as unknown as { save(): Promise<void> }, "save")
+      .mockRejectedValueOnce(new Error("full"));
+    await expect(w.rfqReceive(USDC.id, sold)).rejects.toThrow("full");
+    expect(state.requests).toEqual([]);
+    save.mockRestore();
+    const next = await w.rfqReceive(USDC.id, sold);
+    expect(state.requests).toHaveLength(1);
+    expect(old).not.toContain(state.requests[0].nonce);
+    const [change] = w.spendable(await w.sync(), USDC.id);
+    expect(next.precommitment).toBe(creditPre(w, change.nf, 1));
+  }, 300_000);
+
   it("saves the note a trade pays once its first input's indices are used up", async () => {
     const logs = deposited(1_000_000n);
     const { prove, seen } = recording();

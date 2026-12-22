@@ -146,6 +146,7 @@ import type {
   TransactWitness,
 } from "./types.js";
 import { abortable, pause } from "./wait.js";
+import { spendingKeyPk } from "./poseidon1.js";
 
 /** A pool log that can carry a memo. */
 type MemoLog = Extract<PoolEvent, { event: "Transact" | "Consolidate" }>;
@@ -1520,7 +1521,11 @@ export class PositionWallet {
         words: this.words,
         in: inputs.map((n) => n.file),
         inIndex: inputs.map((n) => n.index),
-        ...(await this.membership(view, root, inputs.map((n) => n.index))),
+        ...(await this.membership(
+          view,
+          root,
+          inputs.map((n) => n.index),
+        )),
         ...(relay ? { relayer: getAddress(relay.executor) } : {}),
         ...(relay?.fee
           ? {
@@ -1642,8 +1647,8 @@ export class PositionWallet {
       ...options.commitments,
     ].map(lower);
     const id = inFlightId(nullifiers, commitments);
-    const newPayment =
-      options.sent && !this.state.inFlight.some((r) => r.id === id);
+    const prior = this.state.inFlight.find((r) => r.id === id);
+    const before = prior && structuredClone(prior);
     const now = Date.now();
     upsertInFlight(this.state.inFlight, {
       id,
@@ -1680,7 +1685,9 @@ export class PositionWallet {
       else {
         if (!options.signer) throw new Error("Give a signer or a relayer");
         // A holder can exit with the memo store offline. Only cover goes out for
-        // withdrawals and their consolidations. Recipient delivery must finish first.
+        // withdrawals and their consolidations. A payment waits for the store's `put`: one that
+        // rejects stops it, one that resolves lets it go. The web app's store resolves when it
+        // couldn't store the memo, and marks the payment undelivered (seal-wallet.ts).
         const publish = async () => this.options.memos?.put(options.memo);
         if (
           options.operation === "withdraw" ||
@@ -1691,9 +1698,9 @@ export class PositionWallet {
       }
       await this.markInFlight(id, "submitted");
     } catch (error) {
-      // Nothing has left for the signer or relay yet. Undo this attempt in memory
-      // even if the store is still unavailable. Preserve any earlier submission.
-      if (newPayment) await this.dropInFlight(id).catch(() => {});
+      // Nothing has left for the signer or relay yet. Undo this attempt in memory, whatever its
+      // operation, even if the store is still unavailable. Preserve any earlier submission.
+      await this.undoAttempt(id, before).catch(() => {});
       throw error;
     }
     let transactionHash: string | undefined;
@@ -1909,7 +1916,11 @@ export class PositionWallet {
         words: this.words,
         in: notes.map((n) => n.file),
         inIndex: notes.map((n) => n.index),
-        ...(await this.membership(view, root, notes.map((n) => n.index))),
+        ...(await this.membership(
+          view,
+          root,
+          notes.map((n) => n.index),
+        )),
         memo,
         ...(relay ? { relayer: getAddress(relay.executor) } : {}),
       });
@@ -2698,15 +2709,18 @@ export class PositionWallet {
         prepared && prepared.request === request
           ? prepared
           : await this.proveIntent(request);
-      this.state.intents.push({
+      const record: IntentRecord = {
         id: placed.id,
         adapter: placed.adapter,
         intent: placed.intent,
         nullifiers: placed.nullifiers,
         receivePre: placed.terms.receivePrecommitment,
         expiresAt: Number(placed.terms.expiresAt),
+      };
+      this.state.intents.push(record);
+      await this.saveOrUndo(() => {
+        this.state.intents = this.state.intents.filter((i) => i !== record);
       });
-      await this.save();
       return placed;
     });
   }
@@ -2799,6 +2813,16 @@ export class PositionWallet {
     if (!inputs) throw new NeedsConsolidationError(position);
     // No await until every record is in: two asks at once must not take the same index.
     const { nf } = inputs[0];
+    // A spent note leads no other leg, so the marks of its indices can go.
+    const spent = new Set(
+      this.notes(view).flatMap((n) =>
+        n.spent ? RFQ_INDICES.map((i) => rfqIndexNonce(n.nf, i)) : [],
+      ),
+    );
+    this.state.requests = this.state.requests.filter(
+      (r) => r.purpose !== "rfq" || !spent.has(lower(r.nonce)),
+    );
+    const before = new Set(this.state.requests);
     const used = new Set(this.state.requests.map((r) => lower(r.nonce)));
     const free = RFQ_INDICES.filter((i) => !used.has(rfqIndexNonce(nf, i)));
     const precommitments = Array.from({ length: desks }, (_, desk) => {
@@ -2808,7 +2832,10 @@ export class PositionWallet {
       this.rfqRequest(rfqIndexNonce(nf, index));
       return lower(this.creditPre(nf, index));
     });
-    await this.save();
+    const added = new Set(this.state.requests.filter((r) => !before.has(r)));
+    await this.saveOrUndo(() => {
+      this.state.requests = this.state.requests.filter((r) => !added.has(r));
+    });
     return {
       precommitment: precommitments[0],
       precommitments,
@@ -3139,6 +3166,13 @@ export class PositionWallet {
         throw new Error("The payment is addressed to another account");
       if (file.kind === "link" && !file.linkSk)
         throw new Error("The link's key is missing");
+      // The commitment doesn't cover a link's key: only a key of the note's `recipientPk` claims it.
+      if (
+        file.kind === "link" &&
+        lower(spendingKeyPk(elementsOf(file.linkSk, 8, "link key"))) !==
+          lower(p.recipientPk)
+      )
+        throw new Error("The link's key doesn't open its payment");
       pre = helpers.pendPre(p.recipientPk, p.refundPk, p.rho);
       note = {
         position,
@@ -3341,6 +3375,29 @@ export class PositionWallet {
       view = out.view;
       return { ...out, proof: out.result, consolidations: [] };
     });
+  }
+
+  /**
+   * Saves, and takes back with `undo` what can't be saved: a refused record left in the state would
+   * be refused again with every later save, and an order nobody saved could still be published.
+   */
+  private async saveOrUndo(undo: () => void) {
+    try {
+      await this.save();
+    } catch (error) {
+      undo();
+      await this.save().catch(() => {});
+      throw error;
+    }
+  }
+
+  /** An attempt that sent nothing: a new record is forgotten, an earlier one put back as it was. */
+  private async undoAttempt(id: string, before: InFlightRecord | undefined) {
+    if (!before) return this.dropInFlight(id);
+    this.state.inFlight = this.state.inFlight.map((r) =>
+      r.id === id ? before : r,
+    );
+    await this.save();
   }
 
   /** Forgets a record nothing was sent for: its proof was refused before it was signed. */

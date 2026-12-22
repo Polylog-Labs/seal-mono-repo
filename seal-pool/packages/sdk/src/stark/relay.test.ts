@@ -478,6 +478,19 @@ describe("a relay client pricing the inline commit", () => {
     expect(first.quoteId).toBe(quoteOf(false).id);
   });
 
+  it("refuses a quote whose id the account can't keep with the action (#383)", async () => {
+    for (const id of ["q".repeat(201), "", "a b", 42, undefined]) {
+      const { request } = scripted([() => ok({ ...quoteOf(false), id })]);
+      await expect(
+        client(request).quote("transfer", FEE_POSITION),
+      ).rejects.toThrow("The relayer's quote has no valid id");
+    }
+    const { request } = scripted([() => ok(quoteOf(false))]);
+    await expect(
+      client(request).quote("transfer", FEE_POSITION),
+    ).resolves.toMatchObject({ id: "ab".repeat(32) });
+  });
+
   it("refuses a quote that prices another case", async () => {
     const { request } = scripted([() => ok(quoteOf(false))]);
     await expect(
