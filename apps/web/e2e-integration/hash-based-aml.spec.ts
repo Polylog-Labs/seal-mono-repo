@@ -1,7 +1,7 @@
 /**
  * The AML report on the hash-based pool, end to end: an account made in the UI, its activity made
  * on the fork with the SDK and the pinned Node prover (two deposits, a reclaimable payment, a direct
- * payment and a withdrawal), then More → AML generates the PDF with real key proofs in the browser.
+ * payment and a withdrawal), then Proof of funds generates the PDF with real key proofs in the browser.
  * A fresh context with no account verifies it on /verify, and refuses a copy whose statement was
  * changed by one character.
  */
@@ -15,12 +15,8 @@ import { watchProblems } from "./fixtures/app";
 import { fundedWallet } from "./fixtures/environment";
 
 async function openAml(page: Page) {
-  const more = page
-    .getByRole("banner")
-    .getByRole("button", { name: "More", exact: true });
-  await more.click();
   await page
-    .locator(`#${await more.getAttribute("aria-controls")}`)
+    .getByRole("navigation", { name: "Main navigation" })
     .getByRole("button", { name: "Proof of funds", exact: true })
     .click();
   await expect(
