@@ -201,6 +201,7 @@ export async function startLocalIntentService(
         workDifficulty: 1,
         maxBlockAgeSeconds: 3600,
         dailyBudgetWei: parseEther("1000").toString(),
+        rootCommitBudgetWei: parseEther("1000").toString(),
       },
     });
     const feedArtifact = await readArtifact(

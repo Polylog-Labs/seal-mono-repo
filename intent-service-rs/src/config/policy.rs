@@ -13,7 +13,7 @@ pub const OVERRIDES: &str = "overrides";
 
 /// Policy fields: pricing and limits with a release default. `actionGas` is not among them: its
 /// keys say which operations the deployment enables.
-pub const FIELDS: [&str; 14] = [
+pub const FIELDS: [&str; 15] = [
     "depositScreening",
     "serviceMarkupBps",
     "serviceMarkupBpsByOperation",
@@ -24,6 +24,7 @@ pub const FIELDS: [&str; 14] = [
     "maxFeePerGasWei",
     "maxTransactionWei",
     "dailyBudgetWei",
+    "rootCommitBudgetWei",
     "feeClaimGas",
     "unsignedBytes",
     "confirmations",
@@ -44,6 +45,7 @@ pub fn defaults() -> Value {
         "maxFeePerGasWei": "50000000000",
         "maxTransactionWei": "100000000000000000",
         "dailyBudgetWei": "200000000000000000",
+        "rootCommitBudgetWei": super::pricing_defaults::root_commit_budget_wei(),
         "feeClaimGas": 6000000,
         "unsignedBytes": 98304,
         "confirmations": 12,

@@ -7,7 +7,7 @@ A maker runs inside a relayer: the relayer answers takers on its `/relay/rfq/*` 
 ## What a maker does
 
 1. It lists its pairs and sizes on `GET /relay/rfq/makers`.
-2. A taker asks for a quote: the position she sells, the position she buys, how many shares she sells, and the precommitment of the note she receives. The maker prices it and answers with a firm quote, which names both notes and the trade hash and holds the maker's notes that would pay it.
+2. A taker asks for a quote: the position she sells, the position she buys, how many shares she sells, and the precommitment of the note she receives. The maker prices it and answers with a firm quote, which names both notes and the trade hash. A quote holds none of the maker's notes: the first taker to accept takes them.
 3. The taker proves her leg, paying the maker's note and bound to the trade hash, and accepts the quote before it expires.
 4. The maker checks the taker’s leg and takes a last look at the price. `seal rfq leg --receive` proves the maker’s leg and saves both the expected incoming note and the input reservation in the encrypted wallet. The maker checks both commitments against the quote before its executor submits `RfqAdapter.settle`.
 5. Both legs settle in one transaction or neither settles. Each wallet can find its incoming payment on the next sync, even if the relayer restarts and loses the trade status. An unmined note adds nothing to inventory.
@@ -29,7 +29,7 @@ seal-cli/target/release/seal --config deployment.json --db wallet.json --key-fil
 seal-cli/target/release/seal --config deployment.json --db wallet.json --key-file account.key deposit <position> <assets> --min-shares <shares> --execute
 ```
 
-`deployment.json` is `{"chainId": …, "sealPool": {"pool": "0x…", "fromBlock": …, "rfqAdapter": "0x…"}}`. The account is 24 recovery words, like any SEAL account: `seal account new` prints them once; write them down. A deposit is public, like every [deposit](DEPOSIT.md); to keep the source of your inventory private, pay the account from another SEAL account instead. Deposit inventory as several notes: an open quote holds whole notes until it expires.
+`deployment.json` is `{"chainId": …, "sealPool": {"pool": "0x…", "fromBlock": …, "rfqAdapter": "0x…"}}`. The account is 24 recovery words, like any SEAL account: `seal account new` prints them once; write them down. A deposit is public, like every [deposit](DEPOSIT.md); to keep the source of your inventory private, pay the account from another SEAL account instead. Deposit inventory as several notes: a trade in flight holds whole notes until it settles or fails.
 
 Keep the wallet file and its signing key backed up. The words alone cannot recover a maker payment. [Check recovery from an encrypted export](../../seal-cli/README.md#recover-a-maker-payment) before using the account for live fills.
 
@@ -117,8 +117,8 @@ Requests are exact-in: the taker names how many shares she sells, and the maker 
 - **Your price.** A quote pays the reference amount less `spreadBps`, and with `gas` less the settlement's gas in the paid position's shares.
 - **The last look.** At acceptance the maker prices the trade again, with the same spread and updated gas, and refuses (`price_moved`) when the quote pays more than `lastLookBps` above that.
 - **Expiry.** A quote is accepted by `validUntil` or not at all (`quote_expired`); the legs bind the trade's `deadline` as their expiry, and the adapter refuses a pair after it.
-- **Inventory.** Each quote holds the smallest one or two of your notes that cover it, and its leg spends exactly those, so two quotes never count the same note. Open quotes may hold at most `rails.maxQuotedShareBps` (5000) of a position's notes.
-- **Rails**, under `rails`: `maxPosition` (the most shares of a position held after a fill), `dailyVolume` (the most paid out per UTC day), `maxOpenQuotes` (16), and the kill switch: once what a position paid out within `killSwitchWindowSecs` (3600) reaches its `maxWindowNotional`, quoting and filling stop for `killSwitchPauseSecs` (600).
+- **Inventory.** A quote is checked against what the trades in flight leave, and holds nothing: asking costs a taker nothing, so held notes would let anyone lock the maker with quotes it never accepts. An acceptance takes the smallest one or two of your notes that cover it, and its leg spends exactly those, under the same lock that checks the rails, so two trades never count the same note. A taker who accepts second gets `busy` (429), and may accept again before `validUntil` or ask for a new quote.
+- **Rails**, under `rails`: `maxPosition` (the most shares of a position held after a fill), `dailyVolume` (the most paid out per UTC day), `maxOpenQuotes` (16 unaccepted quotes per client), and the kill switch: once what a position paid out within `killSwitchWindowSecs` (3600) reaches its `maxWindowNotional`, quoting and filling stop for `killSwitchPauseSecs` (600). `maxQuotedShareBps`, from earlier releases, is read and ignored.
 - **Takers.** The relayer allows each client `rfq.openTradesPerClient` (1) trades in flight, and refuses a leg whose nullifiers a trade in flight already spends (`leg_in_use`). Quotes and acceptances carry the relayer's admission work.
 
 ## Gas
