@@ -14,11 +14,12 @@
 
 use anyhow::Result;
 use rand::rngs::StdRng;
-use seal_client::codec::pv_digest;
+use seal_client::codec::{pv_digest, tree_of};
 use seal_client::consolidate::{
     ConsolidateRequest, N_IN, PV_CM_OUT, PV_ROOT, consolidate as prove_consolidate,
     consolidated_json,
 };
+use seal_client::membership::Membership;
 
 use crate::args::Args;
 use crate::codec::{emit, write};
@@ -34,7 +35,7 @@ fn consolidate_request(a: &Args) -> Result<ConsolidateRequest> {
     Ok(ConsolidateRequest {
         inputs: inputs.notes,
         indices: inputs.indices,
-        leaves: inputs.leaves,
+        membership: Membership::Leaves(tree_of(&inputs.leaves)),
         words: words_account(a, ctx.chain_id, ctx.pool)?,
         ctx,
         memo,

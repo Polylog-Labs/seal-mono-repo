@@ -2,7 +2,13 @@ import { checkMainnetRfqFee } from "./relay-fee-ceiling";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FetchRequest, JsonRpcProvider, type Signer } from "ethers";
 import type { RfqStage } from "./rfq-route";
-import { rfqTakerLeg, checkRfqLeg, type RfqQuote } from "@seal-pool/sdk/stark";
+import {
+  InsufficientSharesError,
+  NeedsConsolidationError,
+  rfqTakerLeg,
+  checkRfqLeg,
+  type RfqQuote,
+} from "@seal-pool/sdk/stark";
 import { previewDeposit, previewRedeem } from "./vault-math";
 import { checkHostedQuote, finishRfqTrade, readMakerLeg } from "./hosted-rfq";
 import {
@@ -113,7 +119,13 @@ function marketQuote(
 }
 
 type Desk = ListedMaker & { url: string };
-type Answer = { offer: MakerOffer; quote: RfqQuote; desk: Desk };
+/** `notes`: what the leg spends, named when it was asked (`rfqReceive`). */
+type Answer = {
+  offer: MakerOffer;
+  quote: RfqQuote;
+  desk: Desk;
+  notes: readonly string[];
+};
 type Round = {
   key: string;
   sold?: bigint;
@@ -288,13 +300,28 @@ export function useRfqRoute({
           ? previous.display.reference
           : undefined;
       const benchmark = reference ? undefined : marketQuote(config, asked);
-      const requests = [];
-      for (const desk of desks) {
-        if (serial.current !== generation) return;
-        const { precommitment } = await wallet.sdk.rfqReceive();
-        requests.push({ desk, receive: precommitment });
+      // The leg's notes are picked now, since the precommitments derive from them. Each desk gets
+      // one no desk was given before, saved in the account first.
+      let picked: { precommitments: string[]; notes: string[] };
+      try {
+        picked = await wallet.sdk.rfqReceive(
+          asked.sellPosition,
+          sold,
+          Math.max(desks.length, 1),
+        );
+      } catch (error) {
+        if (
+          error instanceof NeedsConsolidationError ||
+          error instanceof InsufficientSharesError
+        )
+          return publish({ phase: "none", why: "notes" });
+        throw error;
       }
       if (serial.current !== generation) return;
+      const requests = desks.map((desk, i) => ({
+        desk,
+        receive: picked.precommitments[i],
+      }));
       let feeRejected = false;
       const replies = await Promise.allSettled(
         requests.map(async ({ desk, receive }) => {
@@ -357,7 +384,7 @@ export function useRfqRoute({
                 : undefined,
             validUntil: Number(quote.validUntil),
           };
-          return { quote, desk, offer };
+          return { quote, desk, offer, notes: picked.notes };
         }),
       );
       const answers = replies.flatMap((r) =>
@@ -405,7 +432,7 @@ export function useRfqRoute({
     const answer = find(offer);
     if (!answer || !wallet || !adapter || !offerLive(offer))
       throw new Error("This quote expired. Ask again.");
-    const { quote, desk } = answer;
+    const { quote, desk, notes } = answer;
     const deadline = Number(quote.deadline);
     setRfqProgress(
       startRfqProgress({
@@ -422,7 +449,7 @@ export function useRfqRoute({
     };
     try {
       advance("proving");
-      const proven = await wallet.sdk.proveRfqLeg(rfqTakerLeg(quote));
+      const proven = await wallet.sdk.proveRfqLeg(rfqTakerLeg(quote, notes));
       if (
         !same(proven.tradeHash, quote.tradeHash) ||
         Number(quote.validUntil) <= Date.now() / 1000

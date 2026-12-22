@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::hash::Digest;
-use crate::keys::{HINT_BYTES, Hint, KeyError, Op, PoolAccount};
+use crate::keys::{HINT_BYTES, Hint, KeyError, Op, PoolAccount, RFQ_DESKS};
 use crate::note::{Asset, Note, Owner, commitment, nullifier, pk};
 use crate::pending::PendingNote;
 
@@ -262,17 +262,24 @@ impl Builder<'_> {
     }
 
     /// An RFQ leg's received note: output 0 of another transact of the same transaction, of
-    /// `shares` to the action's `credit.rho` owner, in a listed position.
+    /// `shares` to the `credit.rho` owner of one of the desks the action could ask
+    /// (`rfq_owner`, SPEC §4.4), in a listed position.
     fn received(&mut self, nf0: &Digest, shares: u128, same_tx: &[&Event]) -> Result<(), KeyError> {
-        let credit = self.account.credit_owner(nf0)?;
-        let pre = credit.pre();
+        let mut desks = Vec::with_capacity(RFQ_DESKS as usize);
+        for desk in 0..RFQ_DESKS {
+            let owner = self.account.rfq_owner(nf0, desk)?;
+            desks.push((owner, owner.pre()));
+        }
         for e in same_tx {
             if let Event::Transact {
                 cm, first_index, ..
             } = **e
-                && let Some(a) = position_of(self.positions, &pre, shares, &cm[0])
             {
-                self.note(first_index, credit, a, shares);
+                for (owner, pre) in &desks {
+                    if let Some(a) = position_of(self.positions, pre, shares, &cm[0]) {
+                        self.note(first_index, *owner, a, shares);
+                    }
+                }
             }
         }
         Ok(())

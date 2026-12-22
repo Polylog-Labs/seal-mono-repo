@@ -9,6 +9,9 @@
  * - a page passes `await loadHelpers()` (`@seal-pool/prover`, or the app's pinned loader);
  * - Node passes the module `@seal-pool/prover/node`.
  *
+ * The pool's tree is the prover's too: a `PoolTree` kept between proofs gives each witness its root
+ * and the inputs' paths (`Membership`).
+ *
  * Digests are 0x-hex bytes32, field elements arrays of canonical numbers, shares decimal strings.
  */
 
@@ -58,11 +61,30 @@ interface WitnessCtx {
   words?: string;
 }
 
-export interface TransactWitness extends WitnessCtx {
+/**
+ * A root and the path of each input's leaf to it (32 sibling digests from the leaf up), in
+ * `inIndex` order (SPEC §7.2).
+ */
+export interface Membership {
+  root: string;
+  paths: string[][];
+}
+
+/**
+ * Where the inputs sit in the pool: the root the proof names and the inputs' paths to it, which
+ * stay the same size as the pool grows; or every leaf under that root (`INDEX CM [CM...]` lines).
+ * One of the two, not both.
+ */
+interface PoolWitness {
+  root?: string;
+  paths?: string[][];
+  leaves?: string[];
+}
+
+export interface TransactWitness extends WitnessCtx, PoolWitness {
   in: NoteFile[];
   /** The leaf index of each input: one commitment can sit at several leaves. */
   inIndex: number[];
-  leaves: string[];
   toPre?: string;
   toSelf?: boolean;
   toPendingPk?: string;
@@ -79,11 +101,10 @@ export interface TransactWitness extends WitnessCtx {
   received?: string;
 }
 
-export interface ConsolidateWitness extends WitnessCtx {
+export interface ConsolidateWitness extends WitnessCtx, PoolWitness {
   in: NoteFile[];
   /** The leaf index of each input: one commitment can sit at several leaves. */
   inIndex: number[];
-  leaves: string[];
 }
 
 export interface ProofResult {
@@ -174,10 +195,30 @@ export interface Rebuilt {
 }
 
 /**
+ * The pool's tree, kept between proofs (the prover's `PoolTree`): `append` the pool's next
+ * commitments in leaf order; `membership(leaves, indices)` is the root of the tree of the first
+ * `leaves` of them and the path of each of `indices`, whatever the tree holds after them.
+ */
+export interface PoolTree {
+  readonly length: number;
+  append(leaves: string[]): void;
+  membership(leaves: number, indices: number[]): Membership;
+  /** Releases its memory in the prover's module. */
+  free(): void;
+}
+
+/**
  * The prover's synchronous helpers: `Helpers` of `@seal-pool/prover`'s `loadHelpers`, and the same
  * functions of `@seal-pool/prover/node`, by their names and signatures. None proves.
  */
 export interface StarkHelpers {
+  /** A new, empty pool tree. */
+  PoolTree: new () => PoolTree;
+  /**
+   * The root of the tree that holds only `cms` at `indices` (zeros elsewhere) and each one's path:
+   * a key proof's (SPEC §4.16).
+   */
+  sparseMembership(indices: number[], cms: string[]): Membership;
   accountPk(words: string): string;
   noteSecret(
     words: string,

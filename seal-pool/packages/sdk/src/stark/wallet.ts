@@ -56,6 +56,7 @@ import {
 } from "./abi.js";
 import { convertHash } from "./convert.js";
 import { payoutAssets, readPayoutQuote } from "./payout.js";
+import { poolMembership } from "./poolTree.js";
 import {
   KEPT_DEPTH,
   PoolHistory,
@@ -127,7 +128,13 @@ import {
   type BatchTier,
   type BatchWindow,
 } from "./relayEnvelope.js";
-import { rfqLegData, rfqTradeHash, type RfqLeg, type RfqTerms } from "./rfq.js";
+import {
+  RFQ_DESKS,
+  rfqLegData,
+  rfqTradeHash,
+  type RfqLeg,
+  type RfqTerms,
+} from "./rfq.js";
 import type {
   BatchSlotResult,
   ConsolidateResult,
@@ -139,6 +146,9 @@ import type {
   TransactWitness,
 } from "./types.js";
 import { abortable, pause } from "./wait.js";
+import { NoteDiscovery } from "./discovery.js";
+import { readMemoFeed, type FeedRead } from "./memoFeed.js";
+import { spendingKeyPk } from "./poseidon1.js";
 
 /** A pool log that can carry a memo. */
 type MemoLog = Extract<PoolEvent, { event: "Transact" | "Consolidate" }>;
@@ -181,7 +191,13 @@ export interface StoredNote {
   pending?: PendingOpening;
   source: "received" | "direct" | "rfq" | "link";
 }
-/** A precommitment the account handed out (seal-cli's `Request`). */
+/**
+ * A precommitment the account handed out (seal-cli's `Request`). For an RFQ (`purpose: "rfq"`) it
+ * is one of two things. With `until`, or from seal-cli or a build before #369, a precommitment a
+ * desk was given, whose note the words can't rebuild. Without `until`, from `rfqReceive`, the
+ * mark that a `credit.rho` index was given out: `rfqIndexNonce` names the note and the index, and
+ * `pre` is only that nonce's, which no desk was given.
+ */
 export interface PaymentRequest {
   /** The 16-byte request nonce, 0x hex: `request.rho` derives from it. */
   nonce: string;
@@ -350,6 +366,22 @@ export interface PositionWalletOptions {
   proofsVerifiedByProver?: true;
   /** The memo store: incoming payments are found by the `memoHash` of each action. */
   memos?: MemoStore;
+  /**
+   * The block the account was made at, when its document says so: logs before it hold none of its
+   * notes or payments, so note discovery and memo reads start there. The pool's tree still reads
+   * every leaf. A restore from the words alone knows no such block and starts at the deployment.
+   */
+  startBlock?: number;
+  /**
+   * Opens memos off the calling thread (the page's memo worker): the note each memo carries to
+   * this viewing key, or undefined, in order. Without it they are opened here.
+   */
+  openMemos?: (
+    viewing: { publicKey: Uint8Array; secretKey: Uint8Array },
+    chainId: bigint,
+    pool: string,
+    memos: readonly string[],
+  ) => Promise<(MemoNote | undefined)[]>;
   /** The pool's history, shared by every wallet of the pool. */
   history?: PoolHistory;
   /** Where a history the wallet makes itself keeps the pool's logs. */
@@ -486,6 +518,15 @@ export function staleRoot(error: unknown): boolean {
 }
 
 const lower = (s: string) => s.toLowerCase();
+/** The `credit.rho` indices RFQ desks are given: 0 is an intent's or a conversion's credit. */
+const RFQ_INDICES = Array.from({ length: RFQ_DESKS - 1 }, (_, i) => i + 1);
+/**
+ * The request nonce that marks `credit.rho` index `index` of the action over `nf0` as given to a
+ * desk (`rfqReceive`): the first 15 bytes of `nf0`, then the index. An ordinary request record,
+ * so every build reads it, and two copies of the account merge theirs by nonce.
+ */
+const rfqIndexNonce = (nf0: string, index: number) =>
+  `${lower(nf0).slice(0, 32)}${index.toString(16).padStart(2, "0")}`;
 const sumShares = (notes: readonly { shares: bigint }[]) =>
   notes.reduce((s, n) => s + n.shares, 0n);
 const zeroBlind = () => [0, 0, 0, 0, 0, 0, 0];
@@ -599,6 +640,11 @@ export class PositionWallet {
   private readonly sk: number[];
   private busy = false;
   private last?: PoolView;
+  /** The notes the words rebuild, read once per log (`discovery.ts`). */
+  private readonly discovery: NoteDiscovery;
+  /** Stored notes' files and nullifiers, which never change: by what derives them. */
+  private readonly storedFiles = new Map<string, NoteFile>();
+  private readonly nullifiers = new Map<string, string>();
   private applying = Promise.resolve();
   private syncNeedsSave = false;
   // The saved cursor stops at the first unresolved log. While the wallet is
@@ -639,6 +685,14 @@ export class PositionWallet {
         provider: options.rpc,
         store: options.historyStore,
       });
+    this.discovery = new NoteDiscovery({
+      helpers,
+      words: this.keys.words,
+      chainId: options.chainId,
+      pool,
+      startBlock: options.startBlock,
+      nullifierOf: (file, cm, index) => this.nullifierOf(file, cm, index),
+    });
   }
 
   // ------------------------------------------------------------------- account
@@ -707,6 +761,9 @@ export class PositionWallet {
   // order so they also share one retry budget and save the newest cursor last.
   private async applyHistory(view: PoolView, rebuild = false) {
     const update = this.applying.then(async () => {
+      // The notes of the new logs, read a piece at a time; `notes(view)` then reads none. A
+      // failure is `notes`' to report.
+      await this.discovery.prepare(view, () => pause(0)).catch(() => undefined);
       if (rebuild) {
         this.state.memosScanned = 0;
         this.memoGaps = undefined;
@@ -761,24 +818,45 @@ export class PositionWallet {
     return this.last ?? this.sync();
   }
 
-  /** Incoming payments: the memo of each action, fetched by its `memoHash`, opened if it is ours. */
+  /** The first log of `view` at or after the account's creation block (`startBlock`). */
+  private firstLog(view: PoolView) {
+    const start = this.options.startBlock;
+    if (start === undefined) return 0;
+    let lo = 0;
+    let hi = view.logCount;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (view.log(mid).block < start) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  /**
+   * Incoming payments: the memo of each action, opened if it is ours. With a feed
+   * (`MemoStore.feed`) memos are read from it 500 at a time, and by `memoHash` only for the logs it
+   * lacks; a feed that stops early (a 429) leaves the logs after what it covered for the next sync.
+   */
   private async scanMemos(view: PoolView, previous?: PoolView) {
     const store = this.options.memos;
     if (!store) return false;
     let changed = false;
-    const logs = view.logs;
-    let cursor = Math.min(this.state.memosScanned, logs.length);
+    const count = view.logCount;
+    let cursor = Math.max(
+      Math.min(this.state.memosScanned, count),
+      this.firstLog(view),
+    );
     let gaps =
-      this.memoGaps?.cursor === cursor && this.memoGaps.through <= logs.length
+      this.memoGaps?.cursor === cursor && this.memoGaps.through <= count
         ? this.memoGaps
         : undefined;
     // A reorganisation may replace a payment without changing the log count.
     // Compare the public prefix before reusing its read positions.
     if (previous && previous !== view) {
       const through = gaps?.through ?? cursor;
-      for (let i = 0; i < through; i++) {
-        const a = previous.logs[i];
-        const b = logs[i];
+      for (let i = view.sharedLogs(previous); i < through; i++) {
+        const a = i < previous.logCount ? previous.log(i) : undefined;
+        const b = view.log(i);
         if (
           a &&
           a.tx === b.tx &&
@@ -799,7 +877,7 @@ export class PositionWallet {
     const pending = gaps?.pending.slice(limit) ?? [];
     const carrying: { index: number; log: MemoLog }[] = [];
     const include = (index: number) => {
-      const log = logs[index];
+      const log = view.log(index);
       if (
         (log.event === "Transact" || log.event === "Consolidate") &&
         BigInt(log.memoHash) !== 0n
@@ -807,17 +885,49 @@ export class PositionWallet {
         carrying.push({ index, log });
     };
     for (const index of retry.sort((a, b) => a - b)) include(index);
-    for (let i = gaps?.through ?? cursor; i < logs.length; i++) include(i);
+    for (let i = gaps?.through ?? cursor; i < count; i++) include(i);
 
-    for (let start = 0; start < carrying.length; start += MEMO_WINDOW) {
-      const window = carrying.slice(start, start + MEMO_WINDOW);
-      const failed = new Set<number>();
-      const memos = await readMemos(
+    // The feed first, for more memos than one round of reads by hash takes (fewer take one round
+    // trip either way). Where it stopped early, the logs from the first it says nothing about wait.
+    let fed: FeedRead | undefined;
+    if (store.feed && carrying.length > MEMO_READS_AT_ONCE) {
+      fed = await readMemoFeed(
         store,
-        window.map(({ log }) => log.memoHash),
-        MEMO_READS_AT_ONCE,
-        (i) => failed.add(i),
+        new Set(carrying.map(({ log }) => log.memoHash)),
+        carrying.reduce((min, { log }) => Math.min(min, log.block), Infinity),
       );
+    }
+    // A 429 cuts the scan at the first log the feed said nothing about; without a feed, or after it
+    // failed, every memo it did not give is read by hash.
+    let through = count;
+    if (fed && !fed.complete && !fed.unavailable) {
+      const unknown = carrying.find(
+        ({ log }) => !fed!.memos.has(log.memoHash) && log.block >= fed!.through,
+      );
+      if (unknown) through = unknown.index;
+    }
+
+    let windows = 0;
+    const reading = carrying.filter(({ index }) => index < through);
+    for (let start = 0; start < reading.length; start += MEMO_WINDOW) {
+      const window = reading.slice(start, start + MEMO_WINDOW);
+      const memos: (string | undefined)[] = window.map(({ log }) =>
+        fed?.memos.get(log.memoHash),
+      );
+      const asked = window.flatMap((_, at) =>
+        memos[at] === undefined ? [at] : [],
+      );
+      const failed = new Set<number>();
+      if (asked.length) {
+        const read = await readMemos(
+          store,
+          asked.map((at) => window[at].log.memoHash),
+          MEMO_READS_AT_ONCE,
+          (i) => failed.add(asked[i]),
+        );
+        asked.forEach((at, i) => (memos[at] = read[i]));
+      } else if (windows++) await pause(0);
+      const opened = await this.openMemos(memos);
       for (const [at, { index, log }] of window.entries()) {
         // A sender can publish after mining. Revisit missing memos while the
         // log is in the live tail. A failed read at any age still needs a reply.
@@ -827,18 +937,21 @@ export class PositionWallet {
           (failed.has(at) || log.block > view.head.number - KEPT_DEPTH)
         )
           pending.push(index);
-        if (this.openMemo(log, memos[at])) changed = true;
+        if (this.takeMemo(log, opened[at])) changed = true;
       }
     }
-    const next = pending.reduce((n, index) => Math.min(n, index), logs.length);
-    this.memoGaps = pending.length
-      ? {
-          cursor: next,
-          through: logs.length,
-          pending,
-          retriedAt: retry.length ? view.head.hash : gaps?.retriedAt,
-        }
-      : undefined;
+    // Logs from `through` on are read again as new ones.
+    const waiting = pending.filter((index) => index < through);
+    const next = waiting.reduce((n, index) => Math.min(n, index), through);
+    this.memoGaps =
+      waiting.length || through < count
+        ? {
+            cursor: next,
+            through,
+            pending: waiting,
+            retriedAt: retry.length ? view.head.hash : gaps?.retriedAt,
+          }
+        : undefined;
     if (this.state.memosScanned !== next) {
       this.state.memosScanned = next;
       changed = true;
@@ -846,16 +959,35 @@ export class PositionWallet {
     return changed;
   }
 
-  /** Takes in the note `memo` announces, if it is ours and its log created it. */
-  private openMemo(log: MemoLog, memo: string | undefined): boolean {
-    // readMemos has already checked the hash against this log.
-    if (!memo) return false;
-    const note = openNoteMemo(
-      this.keys.viewing,
-      this.chainId,
-      this.poolAddress,
-      memo,
-    );
+  /** The notes `memos` carry to this account's viewing key, in order (undefined where none). */
+  private async openMemos(
+    memos: readonly (string | undefined)[],
+  ): Promise<(MemoNote | undefined)[]> {
+    const present = memos.flatMap((memo, at) => (memo ? [at] : []));
+    const out = new Array<MemoNote | undefined>(memos.length);
+    if (!present.length) return out;
+    const open = this.options.openMemos;
+    const notes = open
+      ? await open(
+          this.keys.viewing,
+          this.chainId,
+          this.poolAddress,
+          present.map((at) => memos[at]!),
+        )
+      : present.map((at) =>
+          openNoteMemo(
+            this.keys.viewing,
+            this.chainId,
+            this.poolAddress,
+            memos[at]!,
+          ),
+        );
+    present.forEach((at, i) => (out[at] = notes[i]));
+    return out;
+  }
+
+  /** Takes in the note a memo announces, if it is ours and its log created it. */
+  private takeMemo(log: MemoLog, note: MemoNote | undefined): boolean {
     if (!note) return false;
     const outputs = log.event === "Transact" ? log.cm : [log.cm];
     const cm = this.options.helpers.noteCommitment(
@@ -920,29 +1052,21 @@ export class PositionWallet {
 
   /** Every note the account holds or sent and may refund, spent or not. */
   notes(view: PoolView): HeldNote[] {
-    const { helpers } = this.options;
     const out = new Map<number, HeldNote>();
     const listed = new Set(view.positions.map((p) => BigInt(p)));
-    const rebuilt = helpers.rebuild(
-      this.words,
-      this.chainId,
-      this.poolAddress,
-      JSON.stringify(view.rebuildLogs()),
-    );
-    for (const { index, spent, note } of rebuilt.notes) {
-      if (!note.position || !note.shares || !note.cm) continue;
-      if (!listed.has(BigInt(note.position))) continue;
-      const pending = note.recipientPk !== undefined;
-      out.set(index, {
-        file: note,
-        position: positionHex(note.position),
-        shares: BigInt(note.shares),
-        index,
-        cm: lower(note.cm),
-        nf: this.nullifierOf(note, lower(note.cm), index),
-        spent,
-        kind: pending ? "refundable" : "note",
-        source: pending ? "link" : "words",
+    // Found once per log (`NoteDiscovery`); spent as this view says.
+    for (const found of this.discovery.found(view)) {
+      if (!listed.has(BigInt(found.position))) continue;
+      out.set(found.index, {
+        file: { ...found.file },
+        position: found.position,
+        shares: found.shares,
+        index: found.index,
+        cm: found.cm,
+        nf: found.nf,
+        spent: view.isSpent(found.nf),
+        kind: found.pending ? "refundable" : "note",
+        source: found.pending ? "link" : "words",
       });
     }
     const stored: [StoredNote, HeldNote["source"]][] = this.state.notes.map(
@@ -962,7 +1086,7 @@ export class PositionWallet {
         ]);
     for (const [record, origin] of stored) {
       if (!listed.has(BigInt(record.position))) continue;
-      const file = this.storedFile(record);
+      const file = this.storedFileOnce(record);
       // One record opens every leaf that holds its commitment: two equal payments to one request
       // are two notes with one record (`addNote` keeps one per commitment).
       for (const index of view.indicesOf(record.cm)) {
@@ -974,7 +1098,7 @@ export class PositionWallet {
           !(linkKey && out.get(index)!.kind === "refundable")
         )
           continue;
-        const nf = this.nullifierOf(file, lower(record.cm), index);
+        const nf = this.nullifierOnce(file, lower(record.cm), index);
         out.set(index, {
           file,
           position: positionHex(record.position),
@@ -993,6 +1117,42 @@ export class PositionWallet {
       }
     }
     return [...out.values()].sort((a, b) => a.index - b.index);
+  }
+
+  /** `storedFile`, derived once per record content (a record can change in place). */
+  private storedFileOnce(record: StoredNote): NoteFile {
+    const key = JSON.stringify([
+      record.position,
+      record.shares,
+      record.cm,
+      record.blind,
+      record.sk,
+      record.pending,
+    ]);
+    let file = this.storedFiles.get(key);
+    if (!file) {
+      file = this.storedFile(record);
+      this.storedFiles.set(key, file);
+    }
+    return { ...file };
+  }
+
+  /** `nullifierOf`, derived once per opening, commitment and leaf. */
+  private nullifierOnce(file: NoteFile, cm: string, index: number) {
+    const key = JSON.stringify([
+      file.sk,
+      file.recipientPk,
+      file.refundPk,
+      file.rho,
+      cm,
+      index,
+    ]);
+    let nf = this.nullifiers.get(key);
+    if (!nf) {
+      nf = this.nullifierOf(file, cm, index);
+      this.nullifiers.set(key, nf);
+    }
+    return nf;
   }
 
   private storedFile(record: StoredNote): NoteFile {
@@ -1220,7 +1380,7 @@ export class PositionWallet {
   private async rootNow(view: PoolView, index: number): Promise<ProofRoot> {
     const committed = view.committedRoot(index + 1);
     if (committed) return { ...committed, fresh: false };
-    const leaves = view.leaves.length;
+    const leaves = view.leafCount;
     const [root, next]: [string, bigint] = await Promise.all([
       this.pool.currentRoot({ blockTag: view.head.number }),
       this.pool.nextIndex({ blockTag: view.head.number }),
@@ -1339,6 +1499,22 @@ export class PositionWallet {
         "The relayer's fee doesn't cover these notes yet: ask it for a new quote.",
       );
     return relay.requote(true);
+  }
+
+  /**
+   * The root a proof names and each input's path to it, from the pool's tree the helpers keep
+   * between proofs (#370): checked against `root`, so a view whose leaves the root does not
+   * hold is refused before proving.
+   */
+  private membership(view: PoolView, root: ProofRoot, indices: number[]) {
+    return poolMembership(
+      this.options.helpers,
+      `${this.chainId}:${lower(this.poolAddress)}`,
+      view.leaves,
+      root,
+      indices,
+      this.options.signal?.(),
+    );
   }
 
   private expiry(view: PoolView, relay?: PositionActionRelay) {
@@ -1482,7 +1658,11 @@ export class PositionWallet {
         words: this.words,
         in: inputs.map((n) => n.file),
         inIndex: inputs.map((n) => n.index),
-        leaves: view.witnessLeaves(root.leaves),
+        ...(await this.membership(
+          view,
+          root,
+          inputs.map((n) => n.index),
+        )),
         ...(relay ? { relayer: getAddress(relay.executor) } : {}),
         ...(relay?.fee
           ? {
@@ -1604,8 +1784,8 @@ export class PositionWallet {
       ...options.commitments,
     ].map(lower);
     const id = inFlightId(nullifiers, commitments);
-    const newPayment =
-      options.sent && !this.state.inFlight.some((r) => r.id === id);
+    const prior = this.state.inFlight.find((r) => r.id === id);
+    const before = prior && structuredClone(prior);
     const now = Date.now();
     upsertInFlight(this.state.inFlight, {
       id,
@@ -1642,7 +1822,9 @@ export class PositionWallet {
       else {
         if (!options.signer) throw new Error("Give a signer or a relayer");
         // A holder can exit with the memo store offline. Only cover goes out for
-        // withdrawals and their consolidations. Recipient delivery must finish first.
+        // withdrawals and their consolidations. A payment waits for the store's `put`: one that
+        // rejects stops it, one that resolves lets it go. The web app's store resolves when it
+        // couldn't store the memo, and marks the payment undelivered (seal-wallet.ts).
         const publish = async () => this.options.memos?.put(options.memo);
         if (
           options.operation === "withdraw" ||
@@ -1653,9 +1835,9 @@ export class PositionWallet {
       }
       await this.markInFlight(id, "submitted");
     } catch (error) {
-      // Nothing has left for the signer or relay yet. Undo this attempt in memory
-      // even if the store is still unavailable. Preserve any earlier submission.
-      if (newPayment) await this.dropInFlight(id).catch(() => {});
+      // Nothing has left for the signer or relay yet. Undo this attempt in memory, whatever its
+      // operation, even if the store is still unavailable. Preserve any earlier submission.
+      await this.undoAttempt(id, before).catch(() => {});
       throw error;
     }
     let transactionHash: string | undefined;
@@ -1871,7 +2053,11 @@ export class PositionWallet {
         words: this.words,
         in: notes.map((n) => n.file),
         inIndex: notes.map((n) => n.index),
-        leaves: view.witnessLeaves(root.leaves),
+        ...(await this.membership(
+          view,
+          root,
+          notes.map((n) => n.index),
+        )),
         memo,
         ...(relay ? { relayer: getAddress(relay.executor) } : {}),
       });
@@ -1976,8 +2162,11 @@ export class PositionWallet {
     }
   }
 
-  /** The secret of `kind` for the action whose first nullifier is `nf0`, and its precommitment. */
-  private creditPre(nf0: string) {
+  /**
+   * The `credit.rho` owner of the action whose first nullifier is `nf0`: index 0 for an intent's
+   * or a conversion's credit, indices 1 to `RFQ_DESKS - 1` for RFQ desks (§1.2).
+   */
+  private creditPre(nf0: string, index = 0) {
     const { helpers } = this.options;
     return helpers.precommitment(
       this.pk,
@@ -1987,7 +2176,7 @@ export class PositionWallet {
         this.poolAddress,
         "credit.rho",
         nf0,
-        0,
+        index,
       ),
     );
   }
@@ -2657,15 +2846,18 @@ export class PositionWallet {
         prepared && prepared.request === request
           ? prepared
           : await this.proveIntent(request);
-      this.state.intents.push({
+      const record: IntentRecord = {
         id: placed.id,
         adapter: placed.adapter,
         intent: placed.intent,
         nullifiers: placed.nullifiers,
         receivePre: placed.terms.receivePrecommitment,
         expiresAt: Number(placed.terms.expiresAt),
+      };
+      this.state.intents.push(record);
+      await this.saveOrUndo(() => {
+        this.state.intents = this.state.intents.filter((i) => i !== record);
       });
-      await this.save();
       return placed;
     });
   }
@@ -2734,9 +2926,63 @@ export class PositionWallet {
 
   // ---------------------------------------------------------- direct and RFQ
 
-  /** A precommitment for a payer: `request.rho` of a fresh 16-byte nonce, kept in the state. */
-  private async request(purpose: PaymentRequest["purpose"], until?: number) {
-    const nonce = hexlify(randomBytes(16));
+  /**
+   * The precommitments RFQ counterparties pay this account (§4.4), one per desk asked, never one
+   * given out before. Each is the `credit.rho` owner of an unused index of the leg's first input,
+   * so the words rebuild the note the trade pays (§4.14). Index 0 is an intent's, which is public,
+   * so no desk gets it. Once a note's indices are used up, a desk gets a `request.rho` one instead:
+   * only the account document holds the note that pays (`proveRfqLeg` saves it). What was given
+   * out is saved in `requests` before this returns. It picks the notes a leg paying `shares` of
+   * `position` spends, from the last sync, and names them (`notes`, input 0 first): prove the leg
+   * over exactly those (`rfqTakerLeg(quote, notes)`). They are not held until the leg is proved.
+   * `precommitment` is the first desk's.
+   */
+  async rfqReceive(position: string, shares: bigint, desks = 1) {
+    if (!Number.isSafeInteger(desks) || desks < 1 || desks >= RFQ_DESKS)
+      throw new RangeError(`An RFQ trade asks 1 to ${RFQ_DESKS - 1} desks`);
+    const view = await this.view();
+    const inputs = this.pick(
+      view,
+      position,
+      this.spendable(view, position),
+      shares,
+    );
+    if (!inputs) throw new NeedsConsolidationError(position);
+    // No await until every record is in: two asks at once must not take the same index.
+    const { nf } = inputs[0];
+    // A spent note leads no other leg, so the marks of its indices can go.
+    const spent = new Set(
+      this.notes(view).flatMap((n) =>
+        n.spent ? RFQ_INDICES.map((i) => rfqIndexNonce(n.nf, i)) : [],
+      ),
+    );
+    this.state.requests = this.state.requests.filter(
+      (r) => r.purpose !== "rfq" || !spent.has(lower(r.nonce)),
+    );
+    const before = new Set(this.state.requests);
+    const used = new Set(this.state.requests.map((r) => lower(r.nonce)));
+    const free = RFQ_INDICES.filter((i) => !used.has(rfqIndexNonce(nf, i)));
+    const precommitments = Array.from({ length: desks }, (_, desk) => {
+      const index = free[desk];
+      if (index === undefined)
+        return this.rfqRequest(hexlify(randomBytes(16)), view.time + 3600);
+      this.rfqRequest(rfqIndexNonce(nf, index));
+      return lower(this.creditPre(nf, index));
+    });
+    const added = new Set(this.state.requests.filter((r) => !before.has(r)));
+    await this.saveOrUndo(() => {
+      this.state.requests = this.state.requests.filter((r) => !added.has(r));
+    });
+    return {
+      precommitment: precommitments[0],
+      precommitments,
+      viewingPublicKey: this.keys.viewing.publicKey,
+      notes: inputs.map((n) => n.cm),
+    };
+  }
+
+  /** Records an RFQ request in the account document, unsaved, and returns its precommitment. */
+  private rfqRequest(nonce: string, until?: number) {
     const pre = lower(
       this.options.helpers.requestPre(
         this.words,
@@ -2748,20 +2994,33 @@ export class PositionWallet {
     this.state.requests.push({
       nonce,
       pre,
-      purpose,
-      ...(until ? { until } : {}),
+      purpose: "rfq",
+      ...(until === undefined ? {} : { until }),
     });
-    await this.save();
-    return {
-      precommitment: pre,
-      viewingPublicKey: this.keys.viewing.publicKey,
-    };
+    return pre;
   }
 
-  /** A precommitment the RFQ counterparty pays, held for `holdSeconds` of chain time. */
-  async rfqReceive(holdSeconds = 3600n) {
-    const view = await this.view();
-    return this.request("rfq", view.time + Number(holdSeconds));
+  /**
+   * The leg's inputs with the note one of whose desks' `credit.rho` owners is `receive` first:
+   * the `nf[0]` its precommitment came from (`rfqReceive`). An equal note (one commitment at
+   * another leaf) has another nullifier, so it is swapped for the one that owns `receive` when
+   * that one is free.
+   */
+  private rfqInputs(free: HeldNote[], picked: HeldNote[], receive: string) {
+    const owns = (n: HeldNote) =>
+      RFQ_INDICES.some(
+        (i) => lower(this.creditPre(n.nf, i)) === lower(receive),
+      );
+    const at = picked.findIndex(owns);
+    if (at >= 0) return [picked[at], ...picked.filter((_, i) => i !== at)];
+    for (const twin of free) {
+      const i = picked.findIndex((p) => p.cm === twin.cm);
+      if (i >= 0 && !picked.includes(twin) && owns(twin))
+        return [twin, ...picked.filter((_, j) => j !== i)];
+    }
+    throw new Error(
+      "The precommitment was not made for these notes: ask for a new quote",
+    );
   }
 
   /**
@@ -2840,8 +3099,10 @@ export class PositionWallet {
   /**
    * Proves one leg of an RFQ trade (§4.4): output 0 pays the counterparty `pay.shares` of the
    * spent position to its precommitment, and the counterparty's leg pays this account
-   * `receive.shares` to the precommitment `rfqReceive` handed out. Both legs bind the trade hash;
-   * the leg's notes stay reserved until the deadline.
+   * `receive.shares` to the precommitment `rfqReceive` made for the leg's first input. Both legs
+   * bind the trade hash; the leg's notes stay reserved until the deadline. The words rebuild the
+   * note it receives once the trade settles, so it is saved only when `rfqReceive` gave out a
+   * `request.rho` precommitment.
    */
   async proveRfqLeg(request: PositionRfqLegRequest) {
     return this.exclusive(async () => {
@@ -2851,13 +3112,6 @@ export class PositionWallet {
       if (request.deadline <= view.time)
         throw new Error("The deadline has passed");
       const { helpers } = this.options;
-      const ask = this.state.requests.find(
-        (r) =>
-          r.purpose === "rfq" &&
-          lower(r.pre) === lower(request.receive.precommitment),
-      );
-      if (!ask)
-        throw new Error("This account did not hand out that precommitment");
       const payNote = lower(
         helpers.noteCommitment(
           positionHex(request.pay.position),
@@ -2865,24 +3119,33 @@ export class PositionWallet {
           request.pay.precommitment,
         ),
       );
-      const received = this.requestNote(
-        ask,
-        request.receive.position,
-        request.receive.shares,
-        "rfq",
+      const received = lower(
+        helpers.noteCommitment(
+          positionHex(request.receive.position),
+          request.receive.shares.toString(),
+          request.receive.precommitment,
+        ),
       );
       const terms: RfqTerms = {
-        makerNote: request.role === "maker" ? received.cm : payNote,
-        takerNote: request.role === "maker" ? payNote : received.cm,
+        makerNote: request.role === "maker" ? received : payNote,
+        takerNote: request.role === "maker" ? payNote : received,
         deadline: BigInt(request.deadline),
         nonce: request.nonce,
       };
       const tradeHash = rfqTradeHash(this.chainId, adapter, terms);
       const notes = this.spendable(view, request.pay.position);
-      const inputs = request.notes
+      const picked = request.notes
         ? namedNotes(notes, request.notes)
         : this.pick(view, request.pay.position, notes, request.pay.shares);
-      if (!inputs) throw new NeedsConsolidationError(request.pay.position);
+      if (!picked) throw new NeedsConsolidationError(request.pay.position);
+      const ask = this.state.requests.find(
+        (r) =>
+          r.purpose === "rfq" &&
+          lower(r.pre) === lower(request.receive.precommitment),
+      );
+      const inputs = ask
+        ? picked
+        : this.rfqInputs(notes, picked, request.receive.precommitment);
       const out = await this.spend({
         view,
         inputs,
@@ -2909,12 +3172,20 @@ export class PositionWallet {
         memoHash: r.memoHash,
         hint: r.hint,
       };
-      this.addNote(received);
+      if (ask)
+        this.addNote(
+          this.requestNote(
+            ask,
+            request.receive.position,
+            request.receive.shares,
+            "rfq",
+          ),
+        );
       this.state.legs.push({
         tradeHash,
         deadline: request.deadline,
         nullifiers: inputs.map((n) => n.nf),
-        receives: received.cm,
+        receives: received,
       });
       await this.save();
       return {
@@ -2923,7 +3194,7 @@ export class PositionWallet {
         terms,
         tradeHash,
         pays: payNote,
-        receives: received.cm,
+        receives: received,
         ms: out.ms,
       };
     });
@@ -3032,6 +3303,13 @@ export class PositionWallet {
         throw new Error("The payment is addressed to another account");
       if (file.kind === "link" && !file.linkSk)
         throw new Error("The link's key is missing");
+      // The commitment doesn't cover a link's key: only a key of the note's `recipientPk` claims it.
+      if (
+        file.kind === "link" &&
+        lower(spendingKeyPk(elementsOf(file.linkSk, 8, "link key"))) !==
+          lower(p.recipientPk)
+      )
+        throw new Error("The link's key doesn't open its payment");
       pre = helpers.pendPre(p.recipientPk, p.refundPk, p.rho);
       note = {
         position,
@@ -3124,11 +3402,15 @@ export class PositionWallet {
   /**
    * Follows a batch slot in flight (`SpendResult.batch.inFlightId`) until the relayer says it is
    * final, through `relay.followBatch` (`relayClient()`), reporting each state to `onStatus`.
-   * Settled: resolves once its outputs are in the pool. Skipped, released or expired: the slot
-   * will not settle, so its notes are free again (the record still follows the chain, so a slot
-   * that lands after all is recognised). A slot whose notes another action spent (a `sendNow`) is
-   * skipped and never charged. `signal` stops watching with its reason. It cannot cancel a
-   * submitted action, release its notes or undo a broadcast already recorded.
+   * Settled: resolves once its outputs are in the pool. Skipped, released or expired: the relayer's
+   * wait is over, but the slot can still settle until its deadline. The pool checks a skipped row
+   * again each time anyone sends its certified batch again, and settles it once it is eligible
+   * (an Aave payout that can pay again, a refund whose root has aged, a root committed while still
+   * current: SPEC §B.4 Retries), and a relayer that dropped a slot still holds its proof. So its
+   * notes stay held until the chain ends it: its nullifiers spent (`mined`, or `replaced` by a
+   * `sendNow`, which spends the same notes, so only one of the two can settle) or its deadline
+   * passed (`expired`). `signal` stops watching with its reason. It cannot cancel a submitted
+   * action, release its notes or undo a broadcast already recorded.
    * It holds no position-operation lock, so a wallet follows all its slots at once, and acts
    * (`sendNow` included) while it does.
    */
@@ -3164,8 +3446,7 @@ export class PositionWallet {
       throw new Error(`The relayer reports ${status.state} as final`);
     // No position-operation lock: following picks no notes and sends nothing, so several slots
     // are followed at once, beside an action (a `sendNow`). It syncs and updates only its own
-    // record, as `balances()` syncs; releasing a slot's notes early is safe, since any action
-    // over them spends the same nullifiers. It reports no progress: it runs in the background.
+    // record, as `balances()` syncs. It reports no progress: it runs in the background.
     if (status.state === "settled") {
       if (status.transactionHash)
         await this.markInFlight(id, "broadcast", {
@@ -3174,15 +3455,11 @@ export class PositionWallet {
       await this.landed(id, record.commitments, record.deadline, signal);
       return status;
     }
+    // Not settled by the relayer, not ended on chain: the record keeps its notes until the sync
+    // sees it mined, replaced or past its deadline. Freed now, the notes would fund a new payment
+    // over other nullifiers while this slot could still pay (#380).
     await abortable(this.sync(), signal);
     signal?.throwIfAborted();
-    // The state may have been read again meanwhile: release the record it holds now.
-    const open = this.state.inFlight.find((r) => r.id === id);
-    if (open && !isFinalInFlight(open.state) && !open.released) {
-      open.released = true;
-      open.updatedAt = Date.now();
-      await this.save();
-    }
     return status;
   }
 
@@ -3235,6 +3512,29 @@ export class PositionWallet {
       view = out.view;
       return { ...out, proof: out.result, consolidations: [] };
     });
+  }
+
+  /**
+   * Saves, and takes back with `undo` what can't be saved: a refused record left in the state would
+   * be refused again with every later save, and an order nobody saved could still be published.
+   */
+  private async saveOrUndo(undo: () => void) {
+    try {
+      await this.save();
+    } catch (error) {
+      undo();
+      await this.save().catch(() => {});
+      throw error;
+    }
+  }
+
+  /** An attempt that sent nothing: a new record is forgotten, an earlier one put back as it was. */
+  private async undoAttempt(id: string, before: InFlightRecord | undefined) {
+    if (!before) return this.dropInFlight(id);
+    this.state.inFlight = this.state.inFlight.map((r) =>
+      r.id === id ? before : r,
+    );
+    await this.save();
   }
 
   /** Forgets a record nothing was sent for: its proof was refused before it was signed. */
@@ -3461,8 +3761,8 @@ export interface PositionRfqLegRequest {
   deadline: number;
   /** What this leg pays: shares of the spent position, to the counterparty's precommitment. */
   pay: { position: string; shares: bigint; precommitment: string };
-  /** What the counterparty's leg pays this account, to a precommitment from `rfqReceive`. */
+  /** What the counterparty's leg pays this account, to the precommitment `rfqReceive` made. */
   receive: { position: string; shares: bigint; precommitment: string };
-  /** Spend exactly these notes. */
+  /** Spend exactly these notes: the ones `rfqReceive` named for `receive.precommitment`. */
   notes?: readonly string[];
 }

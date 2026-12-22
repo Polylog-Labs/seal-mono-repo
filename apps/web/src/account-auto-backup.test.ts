@@ -7,8 +7,13 @@ import {
 } from "./private-account";
 import { KDF_LIMITS, parseSealedAccountFile } from "./account-file";
 import { forgetBackupSecret, enableAutoBackup } from "./account-backup-keys";
-import { backupCurrent, backupState } from "./account-backup-status";
 import {
+  backupCurrent,
+  backupState,
+  recordBackup,
+} from "./account-backup-status";
+import {
+  autoBackupStatus,
   incomingPayments,
   kickAutoBackup,
   markBackupRestorePending,
@@ -28,6 +33,7 @@ import { upsertContact } from "./contacts";
 import { paymentAddress } from "./files";
 import { createRootPhrase, deriveRootKeys } from "./account-root";
 import { emptyPositionWalletState } from "@seal-pool/sdk/stark";
+import { backupNeed } from "./backup-need";
 import type { Config, Session } from "./types";
 
 vi.mock("./account-backup-relayer", async (original) => ({
@@ -280,7 +286,7 @@ it("sends a copy soon after a payment to this account is first seen", async () =
   expect(uploadBackup).toHaveBeenCalledTimes(2);
 });
 
-it("counts received, direct and payment-link notes, not RFQ proceeds", () => {
+it("counts received, direct, payment-link and saved RFQ notes", () => {
   const note = (byte: number, source: string) => ({
     position: "0x" + "10".repeat(32),
     shares: "1",
@@ -299,11 +305,55 @@ it("counts received, direct and payment-link notes, not RFQ proceeds", () => {
       ],
     },
   } as unknown as Session["vault"];
+  // A saved RFQ note paid a `request.rho` precommitment, which the words can't rebuild.
   expect([...incomingPayments(vault)].sort()).toEqual([
     `direct:0x${"2".repeat(64)}`,
     `link:0x${"3".repeat(64)}`,
     `received:0x${"1".repeat(64)}`,
+    `rfq:0x${"4".repeat(64)}`,
   ]);
+});
+
+it("sends one early copy of RFQ notes an earlier build saved without one", async () => {
+  // The earlier build's last copy was made before the trade.
+  recordBackup(session, Date.now(), "relayer");
+  session.vault.sealWallet = emptyPositionWalletState(
+    1n,
+    "0x" + "a1".repeat(20),
+  );
+  session.vault.sealWallet.notes.push({
+    position: "0x" + "10".repeat(32),
+    shares: "3",
+    cm: "0x" + "11".repeat(32),
+    blind: [1, 2, 3, 4, 5, 6, 7],
+    source: "rfq",
+  });
+  await saveVault(session);
+  // The next scheduled copy is far off, so only an early one goes out.
+  localStorage.setItem(
+    `seal:backup-due:${session.address.toLowerCase()}`,
+    String(Date.now() + 10 ** 9),
+  );
+  const timing = { relayer: () => 10 ** 9, soon: () => 5, tick: 10, store };
+  stop = startAutoBackup(config, session, timing);
+  await vi.waitFor(() =>
+    expect(backupState(session, "relayer").kind).toBe("current"),
+  );
+  expect(uploadBackup).toHaveBeenCalledTimes(1);
+
+  // Opened again after another change: the copy has the note, so the schedule holds.
+  stop();
+  session.vault.sealWallet.legs.push({
+    tradeHash: "0x" + "22".repeat(32),
+    deadline: 1,
+    nullifiers: [],
+    receives: "0x" + "33".repeat(32),
+  });
+  await saveVault(session);
+  expect(backupState(session, "relayer").kind).toBe("outdated");
+  stop = startAutoBackup(config, session, timing);
+  await pause(60);
+  expect(uploadBackup).toHaveBeenCalledTimes(1);
 });
 
 it("cancels an in-flight upload when turned off and still keeps the local copy", async () => {
@@ -347,6 +397,69 @@ it("retries quietly when the relayer can't be reached", async () => {
   expect(backupState(session, "relayer").kind).toBe("none");
   // The folder copy still holds the account, so nothing asks for attention.
   await vi.waitFor(() => expect(backupCurrent(session)).toBe(true));
+});
+
+it("says at once when the account no longer fits the relayer backup, and in the bell (#368)", async () => {
+  const pool = "0x00000000000000000000000000000000000000a1";
+  const state = emptyPositionWalletState(11155111n, pool);
+  // Six open orders, each with a proof as large as a real one: past the backup's fixed size.
+  const proof = "0x" + "ab".repeat(79_300);
+  state.intents = Array.from({ length: 6 }, (_, i) => ({
+    id: "0x" + (i + 1).toString(16).padStart(64, "0"),
+    adapter: "0x00000000000000000000000000000000000000b2",
+    intent: {
+      terms: {
+        sellPosition: "0x" + "10".repeat(32),
+        sellShares: 100n,
+        buyPosition: "0x" + "41".repeat(32),
+        startAmount: 120n,
+        endAmount: 110n,
+        auctionStart: 1_700_000_000n,
+        auctionEnd: 1_700_000_600n,
+        expiresAt: 9_000_000_000n,
+        receivePrecommitment: "0x" + "42".repeat(32),
+        nonce: "0x" + (i + 1).toString(16).padStart(64, "0"),
+      },
+      proof,
+      pv: Array.from({ length: 76 }, (_, j) => BigInt(j)),
+      memoHash: "0x" + "44".repeat(32),
+      hint: "0x" + "45".repeat(32),
+    },
+    nullifiers: ["0x" + (0x100 + i).toString(16).padStart(64, "0")],
+    receivePre: "0x" + "42".repeat(32),
+    expiresAt: 9_000_000_000,
+  }));
+  session.vault.sealWallet = state;
+  await saveVault(session);
+  stop = startAutoBackup(config, session, {
+    relayer: () => 10 ** 9,
+    folder: 5,
+    store,
+  });
+  // Sealing a half-megabyte account takes a while when the suite runs in parallel.
+  await vi.waitFor(
+    () =>
+      expect(autoBackupStatus(session).relayer).toMatchObject({
+        state: "retrying",
+        tooLarge: true,
+      }),
+    { timeout: 30_000 },
+  );
+  expect(uploadBackup).not.toHaveBeenCalled();
+  const need = backupNeed(session, autoBackupStatus(session));
+  expect(need.space).toBe("full");
+}, 60_000);
+
+it("warns before the relayer backup fills", () => {
+  const saved = (filled: number) => ({
+    relayer: { state: "saved" as const, stored: 2, missed: 0, filled },
+    folder: { state: "off" as const },
+  });
+  expect(backupNeed(session, saved(0.69)).space).toBeUndefined();
+  expect(backupNeed(session, saved(0.7))).toMatchObject({
+    space: "nearly",
+    filled: 0.7,
+  });
 });
 
 it("after a degraded restore, merges a recovered remote copy into the open account", async () => {

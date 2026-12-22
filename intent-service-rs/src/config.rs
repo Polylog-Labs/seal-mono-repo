@@ -1038,14 +1038,12 @@ pub fn uint(value: &str) -> Result<U256> {
     Ok(U256::from_str_radix(value, 10)?)
 }
 impl Config {
-    /// Unit of account for profitable quotes. Ethereum identifies its six-decimal USDC by address.
+    /// Unit of account for profitable quotes. Both production chains identify six-decimal USDC by address.
     pub(crate) fn quote_usdc(&self) -> Option<&Asset> {
-        self.assets.values().find(|asset| {
-            if self.chain_id == 1 {
-                asset.underlying == treasury::ETHEREUM_USDC && asset.decimals == 6
-            } else {
-                asset.symbol.as_deref() == Some("USDC")
-            }
+        self.assets.values().find(|asset| match self.chain_id {
+            1 => asset.underlying == treasury::ETHEREUM_USDC && asset.decimals == 6,
+            8453 => asset.underlying == treasury::BASE_USDC && asset.decimals == 6,
+            _ => asset.symbol.as_deref() == Some("USDC"),
         })
     }
 
@@ -1364,7 +1362,28 @@ impl Config {
     pub fn policy_report(&self) -> Result<serde_json::Value> {
         Ok(policy::report(&serde_json::to_value(self)?))
     }
-    pub(crate) fn parse(value: serde_json::Value) -> Result<Self> {
+    pub(crate) fn parse(mut value: serde_json::Value) -> Result<Self> {
+        // Serde's Policy::default is Ethereum. Apply Base defaults first, preserving
+        // explicit fields so validation can reject a mismatched deployment.
+        if value["chainId"] == 8453
+            && let Some(settings) = value
+                .get_mut("treasury")
+                .and_then(serde_json::Value::as_object_mut)
+        {
+            let defaults = treasury::Policy::for_chain(8453);
+            settings
+                .entry("router")
+                .or_insert(serde_json::to_value(defaults.router)?);
+            settings
+                .entry("quoter")
+                .or_insert(serde_json::to_value(defaults.quoter)?);
+            settings
+                .entry("weth")
+                .or_insert(serde_json::to_value(defaults.weth)?);
+            settings
+                .entry("tokens")
+                .or_insert(serde_json::to_value(defaults.tokens)?);
+        }
         serde_json::from_value(value).context(ConfigurationFailure(INVALID_FIELDS))
     }
     pub fn validate(&self) -> Result<()> {
@@ -1689,10 +1708,10 @@ impl Config {
                 "Invalid native price feed"
             );
         }
-        if self.chain_id == 1 && self.mode == "profitable" {
+        if matches!(self.chain_id, 1 | 8453) && self.mode == "profitable" {
             config_ensure!(
                 self.quote_usdc().is_some(),
-                "Ethereum USDC valuation required"
+                "Production USDC valuation required"
             );
         }
         for asset in self.assets.values() {

@@ -13,6 +13,12 @@
 //! hint) and `rebuild` (its notes from the pool's logs), and passes `words` in its witnesses
 //! (SPEC §1.2, §4.13, §4.14).
 //!
+//! A witness names the pool by its `root` and each input's `paths` (SPEC §7.2), which stay 32
+//! siblings per input however large the pool grows (#370), or by every leaf (`leaves`). The
+//! client keeps a `PoolTree` of the pool's leaves between proofs and appends only the new ones;
+//! `membership` gives the root and paths over any prefix of them, and `sparseMembership` those
+//! of a key proof's tree of its own notes (SPEC §4.16).
+//!
 //! The synchronous helpers (`seal_client::sdk`, SPEC §1.2–§1.7) compute what a client needs
 //! before and around a proof, with no proving: `accountPk`, `noteSecret`, `requestPre`,
 //! `precommitment`, `pendPre`, `noteCommitment`, `nullifier`, `pendingNullifier` and `scope`;
@@ -32,6 +38,7 @@ use seal_agg::cfg::InnerCfg;
 use seal_agg::child::{Child, ClientProof, Transact as BatchSlot};
 use seal_client::codec::{addr, unhex};
 use seal_client::consolidate::{ConsolidateRequest, consolidate, consolidated_json};
+use seal_client::membership::{append_hex, sparse_json, tree_json};
 use seal_client::memo;
 use seal_client::notes::NoteFile;
 use seal_client::sdk;
@@ -40,6 +47,7 @@ use seal_client::words::{deposit_note, pool_account, rebuild_json};
 use seal_core::config::{DirectConfig, P100T, Profile, ProofMemory};
 use seal_core::domains::BATCH_TAG;
 use seal_core::evm::VerifyError;
+use seal_core::tree::Tree;
 use seal_core::verify::{verify_consolidate, verify_transact};
 use serde_json::{Map, Value};
 use wasm_bindgen::prelude::*;
@@ -269,6 +277,77 @@ fn js_err(e: anyhow::Error) -> JsError {
     JsError::new(&format!("{e:#}"))
 }
 
+/// `new PoolTree()`: the pool's tree, kept between proofs (#370). `append(leaves)` adds the pool's
+/// next commitments (hex, in leaf order); `membership(leaves, indices)` gives the root of the
+/// tree of the first `leaves` of them and the path of each of `indices`: the `root` and
+/// `paths` of a witness (SPEC §7.2), whatever the tree holds after them.
+#[wasm_bindgen]
+pub struct PoolTree {
+    tree: Tree,
+}
+
+impl PoolTree {
+    /// `append` natively.
+    pub fn append_hex(&mut self, leaves: &[String]) -> Result<()> {
+        append_hex(&mut self.tree, leaves)
+    }
+
+    /// `membership` natively: `{root, paths}` as JSON.
+    pub fn membership_json(&self, leaves: u32, indices: &[u32]) -> Result<String> {
+        tree_json(&self.tree, leaves, indices)
+    }
+}
+
+impl Default for PoolTree {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[wasm_bindgen]
+impl PoolTree {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> PoolTree {
+        PoolTree { tree: Tree::new() }
+    }
+
+    /// The leaves appended so far.
+    #[wasm_bindgen(getter)]
+    pub fn length(&self) -> u32 {
+        self.tree.len() as u32
+    }
+
+    /// Appends the pool's next commitments (0x-hex, in leaf order); a leaf that is not a digest
+    /// appends none of them.
+    pub fn append(
+        &mut self,
+        #[wasm_bindgen(unchecked_param_type = "string[]")] leaves: Vec<String>,
+    ) -> Result<(), JsError> {
+        self.append_hex(&leaves).map_err(js_err)
+    }
+
+    /// `{root, paths}`: the root of the tree of the first `leaves` leaves and, in order, the path
+    /// of each of `indices` (32 siblings from the leaf up).
+    #[wasm_bindgen(unchecked_return_type = "Membership")]
+    pub fn membership(
+        &self,
+        leaves: u32,
+        #[wasm_bindgen(unchecked_param_type = "number[]")] indices: Vec<u32>,
+    ) -> Result<JsValue, JsError> {
+        to_js(self.membership_json(leaves, &indices))
+    }
+}
+
+/// `sparseMembership(indices, cms)`: `{root, paths}` of the tree that holds only `cms` at
+/// `indices` (distinct) and zeros elsewhere, the tree of a statement's key proof (SPEC §4.16).
+#[wasm_bindgen(js_name = sparseMembership, unchecked_return_type = "Membership")]
+pub fn sparse_membership_js(
+    #[wasm_bindgen(unchecked_param_type = "number[]")] indices: Vec<u32>,
+    #[wasm_bindgen(unchecked_param_type = "string[]")] cms: Vec<String>,
+) -> Result<JsValue, JsError> {
+    to_js(sparse_json(&indices, &cms))
+}
+
 /// A JS array of canonical field elements.
 fn js_elems(xs: &[u32]) -> JsValue {
     xs.iter()
@@ -286,7 +365,8 @@ pub fn account_pk_js(words: &str) -> Result<String, JsError> {
 /// `noteSecret(words, chainId, pool, kind, nonce, index)`: the 7-element note secret of `kind`
 /// (SPEC §1.2): a precommitment's `blind`, or for `payment.rho` a pending payment's `rho`.
 /// `nonce` is 16 bytes of hex for `deposit.rho` and `request.rho`, else the action's first
-/// nullifier; `index` is the output slot for `output.rho`, else 0.
+/// nullifier; `index` is the output slot for `output.rho`, the RFQ desk (below 8) for
+/// `credit.rho`, else 0.
 #[wasm_bindgen(js_name = noteSecret, unchecked_return_type = "number[]")]
 pub fn note_secret_js(
     words: &str,
@@ -521,6 +601,88 @@ mod tests {
         assert_eq!(pv[40..62], dpv[40..62]);
         assert_ne!(pv[62..70], dpv[62..70]);
         assert_eq!(pv[70..], dpv[70..]);
+    }
+
+    /// Proves `witness` as a transfer, or with `consolidation` as a consolidation, under fixed
+    /// seeds: the proof bytes and public values. On one thread: when another crate of the build
+    /// turns on Plonky3's `parallel`, the proof-of-work search returns whichever nonce a thread
+    /// finds first, and one witness proves to different bytes each time.
+    fn seeded_proof(witness: &str, consolidation: bool) -> (Vec<u8>, Vec<u32>) {
+        let one = rayon::ThreadPoolBuilder::new().num_threads(1).build();
+        one.unwrap()
+            .install(|| seeded_proof_here(witness, consolidation))
+    }
+
+    fn seeded_proof_here(witness: &str, consolidation: bool) -> (Vec<u8>, Vec<u32>) {
+        use rand::SeedableRng;
+        use seal_client::transact::transact;
+        let config = PROFILE.config_with_rngs(StdRng::seed_from_u64(7), StdRng::seed_from_u64(8));
+        let mut rng = StdRng::seed_from_u64(9);
+        let proved = if consolidation {
+            let req = ConsolidateRequest::from_json(witness).unwrap();
+            consolidate(&PROFILE, &config, &req, &mut rng)
+                .unwrap()
+                .proved
+        } else {
+            let req = TransactRequest::from_json(witness).unwrap();
+            transact(&PROFILE, &config, &req, &mut rng).unwrap().proved
+        };
+        let pv = proved.pv.iter().map(|x| x.as_canonical_u32()).collect();
+        (proved.proof, pv)
+    }
+
+    /// `witness` with its `leaves` replaced by `root` and `paths` from a `PoolTree` appended in
+    /// two chunks and holding a leaf past them (#370).
+    fn path_witness(witness: &str) -> (String, Value) {
+        let mut w: Map<String, Value> = serde_json::from_str(witness).unwrap();
+        let line = w.remove("leaves").unwrap()[0].as_str().unwrap().to_string();
+        let cms: Vec<String> = line.split_whitespace().skip(1).map(String::from).collect();
+        let mut tree = PoolTree::new();
+        tree.append_hex(&cms[..1]).unwrap();
+        tree.append_hex(&cms[1..]).unwrap();
+        let mut rng: StdRng = rand::SeedableRng::seed_from_u64(1);
+        let next = seal_core::note::random_digest(&mut rng);
+        tree.append_hex(&[seal_client::codec::digest_hex(&next)])
+            .unwrap();
+        let indices: Vec<u32> = serde_json::from_value(w["inIndex"].clone()).unwrap();
+        let m: Map<String, Value> =
+            serde_json::from_str(&tree.membership_json(cms.len() as u32, &indices).unwrap())
+                .unwrap();
+        w.extend(m.clone());
+        (Value::Object(w).to_string(), Value::Object(m))
+    }
+
+    /// A witness of the root and the inputs' paths proves, bit for bit, what the witness of every
+    /// leaf proves under the same seeds: a transfer and a consolidation of its two notes. A path
+    /// that misses the root, or a witness with both, is refused before proving.
+    #[test]
+    fn path_witness_proves_what_leaves_prove() {
+        let leaves = transfer_witness("");
+        let (paths, m) = path_witness(&leaves);
+        assert_eq!(m["paths"].as_array().unwrap().len(), 2);
+        assert_eq!(seeded_proof(&leaves, false), seeded_proof(&paths, false));
+
+        let mut c: Map<String, Value> = serde_json::from_str(&leaves).unwrap();
+        c.retain(|k, _| {
+            [
+                "in", "inIndex", "leaves", "chainId", "pool", "relayer", "expiry",
+            ]
+            .contains(&k.as_str())
+        });
+        let consolidation = Value::Object(c).to_string();
+        let (consolidation_paths, _) = path_witness(&consolidation);
+        assert_eq!(
+            seeded_proof(&consolidation, true),
+            seeded_proof(&consolidation_paths, true)
+        );
+
+        let mut wrong: Map<String, Value> = serde_json::from_str(&paths).unwrap();
+        wrong["paths"][1][0] = wrong["paths"][0][0].clone();
+        let err = prove_transact_json(&Value::Object(wrong).to_string()).unwrap_err();
+        assert!(format!("{err:#}").contains("is not at leaf 1"), "{err:#}");
+        let mut both: Map<String, Value> = serde_json::from_str(&leaves).unwrap();
+        both.extend(m.as_object().unwrap().clone());
+        assert!(prove_transact_json(&Value::Object(both).to_string()).is_err());
     }
 
     /// A witness may name the batch tag itself, never another action hash.

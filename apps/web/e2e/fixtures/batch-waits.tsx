@@ -53,8 +53,8 @@ import "../../src/position-app.css";
  * list (`BatchWaits`). The relayer is whatever the test routes `https://intent.sealpool.app` to.
  * The wallet is a stand-in that keeps its in-flight records in localStorage, as an account keeps
  * them, so a reload follows them again; it follows a slot as the SDK's wallet does
- * (`followBatch`: settled marks it mined, any other end releases it), and sends one now on a
- * fresh direct quote. `window.fixtureChain` stands in for the sync's reading of the chain.
+ * (`followBatch`: settled marks it mined; any other end leaves it open, holding its notes until
+ * the chain ends it), and sends one now on a fresh direct quote. `window.fixtureChain` stands in for the sync's reading of the chain.
  * Synthetic data for browser tests; never imported by the app.
  */
 const RELAYER = "https://intent.sealpool.app";
@@ -135,7 +135,6 @@ const wallet: BatchWaitWallet & {
     ).followBatch(at.quoteId!, { ...options, pollMilliseconds: 250 });
     if (status.state === "settled")
       update(id, { state: "mined", transactionHash: status.transactionHash });
-    else update(id, { released: true });
     changed();
     return status;
   },

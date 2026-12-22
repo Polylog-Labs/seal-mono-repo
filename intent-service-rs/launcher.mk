@@ -1,4 +1,4 @@
-.PHONY: setup init run run-testnet reset seal-cli seal-stark check-config delivery-migrate intent-build intent-toolchain intent-host postgres owned-postgres site mirror
+.PHONY: setup init run run-testnet run-all check-all reset seal-cli seal-stark check-config delivery-migrate intent-build intent-toolchain intent-host postgres owned-postgres site mirror
 .DEFAULT_GOAL := intent-build
 
 .PHONY: demo
@@ -13,6 +13,8 @@ INTENT_RUST_VERSION ?= $(RELAYER_RUST_VERSION)
 -include intent-service-rs/.runtime.mk
 # An installed service keeps its private configuration outside the checkout.
 INTENT_ENV_FILE ?= $(firstword $(wildcard /var/lib/seal/intent-service/.env .env) .env)
+# Set this in .runtime.mk to run all three workers with the ordinary make run.
+INTENT_NETWORKS_DIR ?=
 INTENT_SETUP_FLAGS ?=
 SUBSIDIZE ?= 0
 ifeq ($(SUBSIDIZE),1)
@@ -75,8 +77,20 @@ seal-stark: intent-toolchain
 	-RUSTFLAGS="$(STARK_RUSTFLAGS)" "$(RUSTUP)" run $(INTENT_RUST_VERSION) cargo build --release --locked --manifest-path crates/Cargo.toml -p seal-stark-cli -j $(STARK_BUILD_JOBS)
 
 # Runs as the owner of INTENT_ENV_FILE when started as root. A saved INTENT_RUNNER is not used.
-run run-testnet: intent-build seal-cli seal-stark
+ifneq ($(strip $(INTENT_NETWORKS_DIR)),)
+run: run-all
+else
+run: run-single
+endif
+.PHONY: run-single
+run-single run-testnet: intent-build seal-cli seal-stark
 	@sh intent-service-rs/run.sh "$(INTENT_ENV_FILE)" $(if $(filter run-testnet,$@),--testnet) $(INTENT_SUBSIDY_FLAG)
+
+# Provision the three private environments first. Only Sepolia receives these flags.
+run-all: seal-cli seal-stark
+run-all check-all: intent-build
+	@test -n "$(INTENT_NETWORKS_DIR)" || { echo "Set INTENT_NETWORKS_DIR to the private directory containing ethereum.env, base.env and sepolia.env."; exit 1; }
+	@sh intent-service-rs/networks.sh $@ "$(INTENT_NETWORKS_DIR)" $(INTENT_SUBSIDY_FLAG)
 
 # Shows every account and note datum this service stores, and with
 # INTENT_RESET_FLAGS=--execute drops it. Runs as `run` does (intent-service-rs/SETUP.md).

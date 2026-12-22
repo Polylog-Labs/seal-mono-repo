@@ -56,7 +56,8 @@ export function NotificationsMenu({
   viewPayments?: (payments: readonly ArrivedPayment[]) => void;
   dismissPayments?: () => void;
 }) {
-  const { backup, covered, auto, automaticOff } = useBackupNeed(session);
+  const { backup, covered, auto, automaticOff, space, filled } =
+    useBackupNeed(session);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   const { accounts } = useSavedAccounts();
@@ -77,6 +78,7 @@ export function NotificationsMenu({
     (payments.length ? 1 : 0) +
     (backup ? 1 : 0) +
     (folder && !covered ? 1 : 0) +
+    (space ? 1 : 0) +
     (due ? 1 : 0) +
     (weak ? 1 : 0);
   return (
@@ -176,6 +178,52 @@ export function NotificationsMenu({
                   }
                 >
                   {t("Allow")}
+                </button>
+              </div>
+            </div>
+          )}
+          {space && (
+            <div className="notification-item">
+              <CloudUpload
+                className="notification-icon"
+                size={18}
+                aria-hidden="true"
+              />
+              <div>
+                <strong>
+                  {space === "full"
+                    ? t("Automatic backup has stopped")
+                    : t("Automatic backup is almost full")}
+                </strong>
+                <p>
+                  {space === "full"
+                    ? t(
+                        "This account is too large for automatic backup. Save it to a folder or as a file instead.",
+                      )
+                    : t(
+                        "This account fills {percent}% of the space an automatic backup has. Keep a file or folder backup as well.",
+                        { percent: Math.round(filled * 100) },
+                      )}
+                </p>
+                {error && !backup && (
+                  <p className="notification-error" role="alert">
+                    {say(error)}
+                  </p>
+                )}
+                <button
+                  type="button"
+                  className="button secondary small-button"
+                  disabled={working}
+                  onClick={() => {
+                    setWorking(true);
+                    setError("");
+                    void downloadAccountFile(session)
+                      .catch((failure) => setError(accountError(failure)))
+                      .finally(() => setWorking(false));
+                  }}
+                >
+                  <Download size={14} aria-hidden="true" />{" "}
+                  {working ? t("Saving…") : t("Save backup")}
                 </button>
               </div>
             </div>

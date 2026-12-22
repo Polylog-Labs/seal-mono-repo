@@ -31,6 +31,10 @@ export function intentServiceError(error: unknown, fallback: string): string {
       );
     case "signing_paused":
       return en("Queued: service signing is paused. Your intent is saved.");
+    case "production_busy":
+      return en(
+        "Queued: the service is handling requests on Ethereum and Base first. Your intent is saved.",
+      );
     case "not_profitable_or_pricing_unavailable":
       return en(
         "Queued: execution pricing is currently unavailable or exceeds the reviewed fee. Your intent is saved.",

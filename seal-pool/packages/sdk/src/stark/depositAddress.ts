@@ -212,6 +212,40 @@ function predictAddress(
   );
 }
 
+/**
+ * The terms of a deployed deposit address, read from its runtime code: an OpenZeppelin 5.2 clone
+ * of `implementation` whose immutable arguments are `abi.encode(terms)`. Undefined for any other
+ * code, such as a clone of another implementation.
+ */
+export function depositAddressTermsOf(
+  code: string,
+  implementation: string,
+): DepositTerms | undefined {
+  const head = concat([
+    "0x363d3d373d3d3d363d73",
+    getAddress(implementation),
+    "0x5af43d82803e903d91602b57fd5bf3",
+  ]).toLowerCase();
+  const runtime = code.toLowerCase();
+  // The arguments are the six words of `DepositTerms`.
+  if (!runtime.startsWith(head) || runtime.length !== head.length + 6 * 64)
+    return undefined;
+  try {
+    const [[position, precommitment, hint, maxFee, maxFeeBps, rescuer]] =
+      coder.decode([DEPOSIT_TERMS_TYPE], `0x${runtime.slice(head.length)}`);
+    return {
+      position: positionHex(position as bigint),
+      precommitment: precommitment as string,
+      hint: hint as string,
+      maxFee: maxFee as bigint,
+      maxFeeBps: Number(maxFeeBps),
+      rescuer: getAddress(rescuer as string),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 /** The CREATE2 address with `terms`, deployed or not: the factory's `addressOf`. */
 export function depositAddressOf(options: {
   factory: string;
