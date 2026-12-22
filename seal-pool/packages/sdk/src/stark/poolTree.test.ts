@@ -88,6 +88,52 @@ describe("a proof's root and paths", () => {
     ).rejects.toThrow("has not read");
   });
 
+  it("are built on a new tree after one runs out of memory", async () => {
+    // A trap while the prover's memory grows leaves the object borrowed: every later call on it throws.
+    let failing = true;
+    class Trapping extends h.PoolTree {
+      private trapped = false;
+      private check() {
+        if (this.trapped) throw new Error("recursive use of an object detected");
+      }
+      get length() {
+        this.check();
+        return super.length;
+      }
+      append(leaves: string[]) {
+        this.check();
+        if (failing) {
+          this.trapped = true;
+          throw new WebAssembly.RuntimeError("unreachable");
+        }
+        super.append(leaves);
+      }
+      free() {
+        this.check();
+        super.free();
+      }
+    }
+    const helpers = { PoolTree: Trapping } as unknown as Pick<StarkHelpers, "PoolTree">;
+    const leaves = leavesOf(100);
+    const root = { root: rootOf(leaves), leaves: 100 };
+    await expect(poolMembership(helpers, "pool", leaves, root, [1])).rejects.toThrow("unreachable");
+    failing = false;
+    expect((await poolMembership(helpers, "pool", leaves, root, [1])).root).toBe(root.root);
+  });
+
+  it("stop between chunks when the action is cancelled, and go on from there", async () => {
+    const { helpers, appended } = counting();
+    const leaves = leavesOf(20_000);
+    const root = { root: rootOf(leaves), leaves: 20_000 };
+    const abort = new AbortController();
+    const cancelled = poolMembership(helpers, "pool", leaves, root, [1], abort.signal);
+    setTimeout(() => abort.abort(new Error("Cancelled")), 0);
+    await expect(cancelled).rejects.toThrow("Cancelled");
+    expect(appended.length).toBeLessThan(3);
+    expect((await poolMembership(helpers, "pool", leaves, root, [1])).root).toBe(root.root);
+    expect(appended.reduce((x, y) => x + y)).toBe(20_000);
+  });
+
   it("run one at a time on one tree", async () => {
     const { helpers, appended } = counting();
     const leaves = leavesOf(30_000);

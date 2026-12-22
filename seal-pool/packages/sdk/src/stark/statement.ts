@@ -61,7 +61,7 @@ export const STATEMENT_LIMITS = Object.freeze({
   notes: 2000,
   text: 200,
   addresses: 2000,
-  /** A key proof's leaf index: the prover builds a tree over every leaf below it. */
+  /** A key proof's leaf index stays below this. */
   leaf: 2 ** 31,
 });
 /** Where the sanctions screening list comes from (the app's deposit screening). */

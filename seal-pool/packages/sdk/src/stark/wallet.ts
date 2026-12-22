@@ -1354,6 +1354,7 @@ export class PositionWallet {
       view.leaves,
       root,
       indices,
+      this.options.signal?.(),
     );
   }
 
