@@ -804,9 +804,8 @@ async function prepareMaker(
       })
     : markets.inventory;
   if (mode === "live") {
-    // In four notes per position: a live quote holds the smallest note that covers it, whole, and
-    // live quotes may hold at most half of a position's note shares, so a maker with one note
-    // refuses every request ("quoted share of inventory reached").
+    // In four notes per position: a trade in flight holds the smallest note that covers it,
+    // whole, so a maker with one note fills one trade at a time.
     const NOTES = 4n;
     for (const { position, amount } of inventory)
       for (let note = 0n; note < NOTES; note++)

@@ -93,7 +93,8 @@ the first commits it, the second finds it committed, and the commit is priced on
 **Memo store.** Every action binds `memoHash = keccak256(memo)` of a 1,502-byte memo kept off
 chain. The relayer keeps the memos of the actions it sends once each is mined, and accepts
 uploads (`PUT /memos/{memoHash}`, the raw bytes) whose hash a mined event binds, holding them
-provisionally for a short while before that. Anyone reads them: `GET /memos/{memoHash}` and
+provisionally for a short while before that, a bounded number per client
+([limits](RELAYER.md#memos-history-and-quotes)). Anyone reads them: `GET /memos/{memoHash}` and
 `GET /memos/feed?after=N&limit=M` (`entries`, `next`, `hasMore`, `head`). A store can withhold a
 memo but never alter one.
 
@@ -117,10 +118,12 @@ the block number, Unix timestamp and number of leaves in `GET /relay/info` as
 first successful read. The same unfinalized count goes to every reader. Wallets can use it
 to decide when to sync. Only a sync through the selected RPC confirms the balance.
 
-**History.** The relayer keeps every finalized `SealPool` log from the deployment block and serves
-them at `GET /history/logs?after=N&limit=M`, with the block and hash they reach, so a wallet
-restoring from its 24 words reads the tree from the relayer and only the newest blocks from its
-RPC. The wallet checks what it gets.
+**History.** The relayer keeps the finalized `SealPool` logs from the deployment block, up to
+250,000, and serves them at `GET /history/logs?after=N&limit=M`, with the block and hash they
+reach, so a wallet restoring from its 24 words reads the tree from the relayer and only the newest
+blocks from its RPC. The wallet checks what it gets. Past the cap the pages stop where they are
+complete and the relayer reads on for memo hashes alone
+([details](RELAYER.md#memos-history-and-quotes)).
 
 **Fee ledger.** Each fee note the pool records is kept with its opening in `fee-notes.jsonl`
 beside the journal (`SEAL_FEE_SPEND_KEY` is the key, 8 KoalaBear elements; each quote names a
