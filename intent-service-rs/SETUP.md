@@ -72,6 +72,22 @@ With no deployment on either mainnet, keep the existing Sepolia installation as 
    database separate across networks too. Route each HTTPS origin to its worker, for
    example Ethereum on `127.0.0.1:8787`, Base on `127.0.0.1:8788` and Sepolia on
    `127.0.0.1:8789`. The supervisor does not install proxy routes or prepare site mirrors.
+   The single-network `make run` turns on the Tor and IPFS mirror for its relayer. The
+   supervisor gives workers only their own environment files, so Sepolia's mirror stops
+   unless you add these to `sepolia.env` first:
+
+   ```sh
+   SEAL_MIRROR=auto
+   SEAL_SITE_RELEASE=/srv/seal/releases/site/release.json
+   SEAL_SITE_LOCAL=/srv/seal/site
+   ```
+
+   Use absolute paths the worker account can read. `SEAL_SITE_RELEASE` is this checkout's
+   release record with `release-signers.json` and `release-manifest.json`, when present,
+   beside it. `SEAL_SITE_LOCAL` is a [`make site`](../docs/operations/MIRRORS.md) package,
+   used when there is no published release. The supervisor never builds one. Tor and IPFS
+   state stays beside the existing journal, so the onion address does not change. Set a
+   mirror in one worker only, or give each its own `SEAL_SITE_BIND`.
 3. Before enabling `profitable` mode in a production configuration, put a separate
    `SEAL_SOLVER_PRIVATE_KEY` in its environment. Set `SEAL_SOLVER_PRIVATE_RPC_URL` for
    Ethereum. It is optional on Base. Keep the executor, solver and fee-claim reserve
@@ -100,6 +116,11 @@ production worker has work, then resumes. Signed transactions and recovery work
 can finish. The dispenser and any test gas sponsorship stay on Sepolia. Once the
 local checks pass, a worker that exits is rechecked and retried independently.
 Stop the supervisor once and let every worker drain before restarting.
+
+The workers share an empty `.priority` lock file in the networks directory. A worker's
+first run may add a solver or reserve key to its environment. That is accepted when the
+worker restarts, provided no other network uses the key. Every JSON log line names its
+network in `chainId`.
 
 ## Optional Sepolia payment dispenser
 

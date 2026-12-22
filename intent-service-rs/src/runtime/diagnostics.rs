@@ -128,11 +128,24 @@ fn details(key: Counter, totals: Totals) -> Value {
     fields
 }
 
+static CHAIN: OnceLock<u64> = OnceLock::new();
+
+/// Names the network on every later line: three workers can share one terminal.
+pub(super) fn label(chain: u64) {
+    let _ = CHAIN.set(chain);
+}
+
+fn line(event: &'static str, fields: Value, chain: Option<u64>) -> Value {
+    let mut line =
+        json!({"time":now(), "level":super::direct::level(event), "event":event, "details":fields});
+    if let Some(chain) = chain {
+        line["chainId"] = json!(chain);
+    }
+    line
+}
+
 fn emit(event: &'static str, fields: Value) {
-    println!(
-        "{}",
-        json!({"time":now(), "level":super::direct::level(event), "event":event, "details":fields})
-    );
+    println!("{}", line(event, fields, CHAIN.get().copied()));
 }
 
 /// One interval per service. Swap before writing so the engine never holds this lock on I/O.
@@ -322,6 +335,18 @@ mod tests {
                 status("intent service ready", &fields),
                 Some(json!({"testnetDispenser": enabled}))
             );
+        }
+    }
+
+    #[test]
+    fn lines_name_their_network_beside_the_fields_readers_use() {
+        let fields = json!({"count":2});
+        for chain in [None, Some(8453)] {
+            let line = line("summary", fields.clone(), chain);
+            assert_eq!(line["event"], "summary");
+            assert_eq!(line["details"], fields);
+            assert!(line["time"].is_u64() && line["level"].is_string());
+            assert_eq!(line.get("chainId").and_then(Value::as_u64), chain);
         }
     }
 

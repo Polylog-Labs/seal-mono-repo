@@ -1641,7 +1641,7 @@ omitted `treasury`. Leave it absent to use the defaults below. An explicit
 | Network | Executor floor → target | Solver floor → target | Fee-claim gas limit | Minimum swap | Minimum fee claim |
 | --- | --- | --- | --- | --- | --- |
 | Ethereum | $30 → $50 | $5 → $12 | $12 | $3 | $8 |
-| Base | $8 → $15 | $1 → $3 | $3 | $1 |
+| Base | $8 → $15 | $1 → $3 | $3 | $1 | $1 |
 
 Fund the executors with ETH first. They need gas to relay, approve and swap.
 At the current oracle price, the combined targets and claim allowances total $95.
@@ -1653,6 +1653,14 @@ floor, or cannot refill a low solver while preserving that floor, the treasury t
 to claim eligible fee notes and convert earned tokens up to the executor target.
 It prefers WETH, then USDC. The solver receives ETH from the executor once the
 executor can cover its own floor. Small or uneconomic amounts wait for a later pass.
+
+A claim of many notes runs one transaction at a time. The reserve is funded for the next
+transaction only, so the fee-claim gas limit applies to each and not to the whole claim.
+A position that cannot be claimed does not hold back the others. If the relayer stops
+between a withdrawal and its credit, a later pass finds the payout in the pool's events
+once it is final and credits it once. That check reads `fee-account/open-claims.json`
+beside the journal, so keep the two together. An approval left by a failed swap is used
+by the next one when it covers at least the minimum swap.
 
 The executor journal credits confirmed public fees and payments from fee-note
 withdrawals. Token balances unrelated to those credits and the solver's trading

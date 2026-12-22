@@ -138,6 +138,7 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
     })?;
     let (saved, selected) = load_selection(&env::current_dir()?)?;
     let mut config = selected.clone();
+    super::diagnostics::label(config.chain_id);
     let dispenser_enabled = options.dispenser.enabled(&config)?;
     if options.subsidize {
         config.subsidize_testnet_gas = true;
