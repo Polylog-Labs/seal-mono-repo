@@ -1679,25 +1679,31 @@ reset to 0 after; no residue may remain.
 **ETH.** Before its first sweep or rescue an address has no code and accepts ETH from anyone. Once
 deployed, an ETH address accepts ETH from anyone, and an ERC-20 address accepts ETH only from the
 pool. So a mistaken ETH transfer from a wallet or an exchange to a deployed ERC-20 address fails at
-its sender, but a SEAL ETH withdrawal to it succeeds: the ETH stays at the address and the rescuer
-can move it. If the pool still defers a payout to the address (`pool.pending`, collected with
-`claim`), an ETH rescue claims it first. Both hold for addresses from a factory deployed from this
-source. An address keeps the implementation of the factory that issued it, and earlier factories
-lack both: their deployed ERC-20 addresses refuse ETH from the pool too, and a payout deferred to
-one cannot be claimed.
+its sender. The address accepts a SEAL ETH withdrawal and the rescuer can move that ETH.
+For an ETH rescue, the address adds any outstanding `pool.pending` credit to its
+balance when checking the signed fee. It then consumes the nonce and calls `claim` if a credit
+remains. A prior `claimFor` moves the same ETH into the balance, so the rescue pays it only once.
+A failed payment rolls back the rescue, including the nonce and any claim it made.
+
+An address keeps the implementation of the factory that issued it. Deployed ERC-20 addresses
+from earlier factories refuse ETH even from the pool. A payout deferred to one of those
+addresses remains unclaimable while it refuses ETH.
 
 A deployed address is an ERC-1167 proxy that delegates every call, and a cold delegate call costs
 2,600 gas (EIP-2929), more than the 2,300-gas stipend of Solidity's `transfer` and `send`. So once
 an ETH address has been swept, a stipend payment to it fails at its sender, unless the
 implementation is already warm in that transaction. Senders that forward gas are not affected.
 
-**`rescue(terms, request, signature)`** moves a token sent by mistake: the rescuer's EIP-712
-signature (domain `SEAL Deposit Address`, version `1`, chain id, the address) over
-`Rescue(address token,address to,uint256 fee,uint256 nonce,uint256 deadline)`; sequential nonce,
-consumed before any token call; deadline. It never moves the bound token (ETH for an ETH
-address), never pays the zero address, the address, the pool, the factory, the implementation
-or the token itself, and the bound balance may not fall. So a correct deposit has one way out,
-the pool, whoever holds any key. Signatures: 65 bytes `r ‖ s ‖ v`, low `s`, `v ∈ {27, 28}`.
+**`rescue(terms, request, signature)`** moves a token sent by mistake. The rescuer signs
+an EIP-712 message (domain `SEAL Deposit Address`, version `1`, chain id, the address) over
+`Rescue(address token,address to,uint256 fee,uint256 nonce,uint256 deadline)`. The address checks
+the deadline and the sequential nonce. It reads balances and checks the fee before consuming the
+nonce, then claims any applicable credit and pays the submitter and recipient.
+The signature is 65 bytes `r ‖ s ‖ v` with low `s` and `v ∈ {27, 28}`.
+
+Rescue cannot move the bound token (ETH for an ETH address) or reduce its balance. The
+destination cannot be the zero address, the deposit address, the pool, the factory, the
+implementation or the token itself. Only a sweep into the pool can move a correct deposit.
 
 Rescue derives the address from `abi.encode(terms)` alone and checks only `rescuer ≠ 0`, then the
 signature. CREATE2 binds every term, so it skips the registry and mode checks of `argsOf`. A
@@ -1713,21 +1719,21 @@ which the wallet derives with the chain that issued the address (§1.2). Earlier
 `seal-pool/packages/contracts/src/contracts/seal/deposit-addresses/SealDepositAddress.sol` (the `ECDSA_ALLOWED` list of `scripts/hash-based/audit.sh`, which
 still rejects every other curve or pairing name there; the precompile-call check covers every
 file).
-It authorizes only moving tokens the address's position does not take; it never touches proofs,
-notes, nullifiers or the pool, and a quantum attacker who forges it can redirect only mistaken
-transfers.
+The signature authorizes only the rescue of unbound assets. For ETH, this includes collecting
+the address's own deferred pool payment. A forged signature cannot spend a note, change a
+nullifier or redirect a deposit of the bound token.
 
 The gas figures below average eight runs with a warm pool and factory in
 `seal-pool/packages/contracts/test/seal/SealDepositAddress.t.sol`.
 
 | Flow | Gas |
 |---|---|
-| First sweep, ERC-20 idle (deploys the address) | 235,691 |
-| Later sweep, ERC-20 idle | 158,066 |
-| First sweep, ETH idle | 209,613 |
-| First rescue, ERC-20 (deploys the address) | 131,762 |
+| First sweep, ERC-20 idle (deploys the address) | 235,728 |
+| Later sweep, ERC-20 idle | 158,103 |
+| First sweep, ETH idle | 209,653 |
+| First rescue, ERC-20 (deploys the address) | 131,853 |
 
-The first USDC idle sweep used 266,251 gas on the Ethereum fork at block 26,614,174.
+The first USDC idle sweep used 266,574 gas on the Ethereum fork at block 26,678,783.
 A sweep appends a leaf like any deposit (§4.7). `commitRoot` is separate.
 
 ### 4.13 Memos (off chain, bound by `memoHash`)

@@ -24,8 +24,8 @@
     "sha256": "749ddb71a26522fe140fcbf02f225196c93c41787c1ce2723069c02e8960885e"
   },
   "reentrancy-balance": {
-    "count": 5,
-    "sha256": "d2af7185bbd9e7e59be84c8ded423004bfb654f97bf30494408859e8a4874d6e"
+    "count": 6,
+    "sha256": "37aa163e834df198eda1b614b8423bcb414e3df4432b242bf116f53c3e7d4efa"
   },
   "reentrancy-eth": {
     "count": 5,

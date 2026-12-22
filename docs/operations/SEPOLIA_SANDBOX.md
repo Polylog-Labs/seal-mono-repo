@@ -10,15 +10,18 @@ Run `just check-sepolia-markets` to check liquidity without sending transactions
 
 ## Switch an existing Sepolia relayer
 
-After pulling the release on the VPS, run just one command from the repository root.
+For a foreground relayer on `main`, stop the existing process. After the address update merges, run these commands in the repository on the VPS.
 
 ```sh
+git pull --ff-only
 make run
 ```
 
-The launcher builds the binaries, reads the private environment, selects `config/sepolia` by default and preserves the executor identity. An explicit `SEAL_DEPLOYMENT_RUN` or `SEAL_TESTNET_RUN` selects another deployment. Keep the existing keys and database. If the service reports unresolved transactions from the old pool, reconcile them before switching. Never reset the service to bypass that check.
+Use the same private environment and database. The launcher rebuilds the binaries, selects `config/sepolia` by default and preserves the executor identity. A saved `SEAL_DEPLOYMENT_RUN` or an explicit launcher override (`SEAL_DEPLOYMENT_RUN` or `SEAL_TESTNET_RUN`) can pin another directory. If the service reports unresolved transactions from the old pool, reconcile them before switching. Never reset the service to bypass that check.
 
-Verify that `/relay/health` reports the pulled commit, the configured pool, the original executor, active signing and `"testnetDispenser":true`. Check `/relay/testnet/status` for the same pool and a count of available links. An empty dispenser returns `remaining` of zero. Before promoting the wallet, confirm that `/relay/info` agrees on chain and pool and that `depositAddresses.factory` matches `sealPool.depositAddressFactory` in the wallet configuration.
+If a service manager runs the relayer, use its restart command and keep a single process for the executor. A unit that runs `make run` rebuilds on startup. A unit that starts a compiled binary directly needs the [build step](../../intent-service-rs/SETUP.md#2-check-out-and-build-the-approved-revision) before restart.
+
+Verify that `/relay/health` reports the pulled commit, the configured pool, the original executor, active signing and `"testnetDispenser":true`. Check `/relay/testnet/status` for the same pool and a count of available links. Payment links belong to their original pool. A fresh pool starts with `remaining` of zero until someone donates new links. Before promoting the wallet, confirm that `/relay/info` agrees on chain and pool and that `depositAddresses.factory` matches `sealPool.depositAddressFactory` in the wallet configuration.
 
 Replacing only the deposit factory leaves the pool and notes unchanged. The wallet can recover funds at addresses derived from `previousDepositAddressFactory`, and the relayer keeps watching existing registrations there. New deposit addresses use the replacement factory. If the pool itself changes, keep the previous wallet and proof files available for direct exits.
 
@@ -73,7 +76,9 @@ pins and receipts. Then the test rolls back only the local deployment blocks.
 It recovers both journals and checks that every transaction hash returns in a
 different block. It checks all six token balances after funding. On the recovered pool it
 deposits ETH, USDC, USDT, wstETH and EURC, advances 30 days and withdraws
-all five with interest using the pinned prover.
+all five with interest using the pinned prover. It sweeps the USDC withdrawal
+into an idle note, then withdraws idle ETH to the same deployed USDC address.
+The wallet signs an ETH rescue and checks the payout, nonce and USDC note.
 
 Save the source commit, fork height and hash, prover manifest digest and test
 results. Keep `.local/sepolia-fork` private. A new test replaces its run files.
@@ -186,8 +191,8 @@ Use a clean checkout with `sepolia-create-gas.json` in
 Run `just build-contracts` to refresh the compiler inputs. Record the commit
 and keep the outputs of these comparisons separate from the signed journals.
 
-For a local rehearsal, run `just test-sepolia-fork --keep`. When all
-five withdrawals finish, use the printed loopback address in another terminal.
+For a local rehearsal, run `just test-sepolia-fork --keep`. When the ETH
+rescue finishes, use the printed loopback address in another terminal.
 Set `ETHEREUM_SEPOLIA_RPC` to that address, then run
 
 ```sh

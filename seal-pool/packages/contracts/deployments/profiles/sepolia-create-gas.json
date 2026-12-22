@@ -68,7 +68,7 @@
     "gasLimit": 8348180
   },
   "SealDepositAddressFactory": {
-    "creationSha256": "e0998be11e18b3173210473982d4770b71f7339d55d0082be2a3eba79f12afc5",
+    "creationSha256": "94f64df3b62b448ed9b504aa5e3072186409eb2cda24e582154c474900a1cc31",
     "gasLimit": 13716651
   }
 }

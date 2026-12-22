@@ -33,6 +33,15 @@ contract ReenteringToken is MockERC20 {
 /// A contract with no way to take ETH.
 contract NoEth { }
 
+/// Report the proxy's nonce at the start of a pool claim, then abort the claim.
+contract ClaimObserver {
+    error NonceAtClaim(uint256 nonce);
+
+    function claim() external view {
+        revert NonceAtClaim(SealDepositAddress(payable(msg.sender)).rescueNonce());
+    }
+}
+
 /// Pays with the 2,300-gas stipend of `send` and `transfer` (a value call given no gas).
 contract StipendSender {
     function pay(address payable to) external payable returns (bool sent) {
@@ -643,11 +652,9 @@ contract SealDepositAddressTest is SealPoolBase {
         assertFalse(success);
     }
 
-    /// Issue #375: an ETH rescue first claims a payout the pool deferred to the address, here
-    /// while its code refused ETH, and pays it to the signed destination.
-    function test_eth_rescue_claims_a_deferred_pool_payout() public {
-        DepositTerms memory depositTerms = termsOf(address(token), 0);
-        address account = factory.addressOf(depositTerms);
+    function deferredPayout() internal returns (DepositTerms memory depositTerms, address account) {
+        depositTerms = termsOf(address(token), 0);
+        account = factory.addressOf(depositTerms);
         pay(account, 1e18);
         sweep(depositTerms, 0);
         depositEth(alice, 2 ether);
@@ -657,7 +664,78 @@ contract SealDepositAddressTest is SealPoolBase {
         vm.etch(account, code);
         assertEq(pool.pending(account), 1 ether);
         assertEq(account.balance, 0);
-        // Nobody else can claim the credit.
+    }
+
+    function test_eth_rescue_checks_the_full_fee_before_claiming() public {
+        (DepositTerms memory terms, address account) = deferredPayout();
+        Rescue memory request = rescueOf(address(0), makeAddr("to"), 1 ether, 0);
+        bytes memory signature = _sig(digestOf(account, request));
+        vm.expectCall(address(pool), abi.encodeCall(SealPool.claim, ()), 0);
+        vm.expectRevert(abi.encodeWithSelector(SealDepositAddress.FeeNotBelowAmount.selector, 1 ether, 1 ether));
+        factory.rescue(terms, request, signature);
+        assertEq(pool.pending(account), 1 ether);
+        assertEq(SealDepositAddress(payable(account)).rescueNonce(), 0);
+    }
+
+    function test_eth_rescue_consumes_the_nonce_before_calling_the_pool() public {
+        (DepositTerms memory terms, address account) = deferredPayout();
+        Rescue memory request = rescueOf(address(0), makeAddr("to"), 0, 0);
+        bytes memory signature = _sig(digestOf(account, request));
+        vm.mockFunction(address(pool), address(new ClaimObserver()), abi.encodeCall(SealPool.claim, ()));
+        vm.expectRevert(abi.encodeWithSelector(ClaimObserver.NonceAtClaim.selector, 1));
+        factory.rescue(terms, request, signature);
+        assertEq(SealDepositAddress(payable(account)).rescueNonce(), 0);
+        assertEq(pool.pending(account), 1 ether);
+    }
+
+    function test_token_rescue_leaves_a_deferred_eth_payout_alone() public {
+        (DepositTerms memory terms, address account) = deferredPayout();
+        vm.prank(exchange);
+        assertTrue(stray.transfer(account, 5e18));
+        address to = makeAddr("to");
+        Rescue memory request = rescueOf(address(stray), to, 0, 0);
+        vm.expectCall(address(pool), abi.encodeCall(SealPool.claim, ()), 0);
+        factory.rescue(terms, request, _sig(digestOf(account, request)));
+        assertEq(stray.balanceOf(to), 5e18);
+        assertEq(pool.pending(account), 1 ether);
+        assertEq(account.balance, 0);
+    }
+
+    function test_failed_eth_rescue_restores_credit_nonce_and_fee() public {
+        (DepositTerms memory terms, address account) = deferredPayout();
+        address sink = address(new NoEth());
+        Rescue memory request = rescueOf(address(0), sink, 0.01 ether, 0);
+        bytes memory signature = _sig(digestOf(account, request));
+        uint256 beforeFee = sweeper.balance;
+        vm.prank(sweeper);
+        vm.expectRevert(abi.encodeWithSelector(SealDepositAddress.EthTransferFailed.selector, sink));
+        factory.rescue(terms, request, signature);
+        assertEq(sweeper.balance, beforeFee);
+        assertEq(pool.pending(account), 1 ether);
+        assertEq(account.balance, 0);
+        assertEq(SealDepositAddress(payable(account)).rescueNonce(), 0);
+    }
+
+    function test_signed_eth_rescue_still_works_after_claim_for() public {
+        (DepositTerms memory terms, address account) = deferredPayout();
+        address to = makeAddr("to");
+        Rescue memory request = rescueOf(address(0), to, 0, 0);
+        bytes memory signature = _sig(digestOf(account, request));
+        pool.claimFor(account);
+        assertEq(pool.pending(account), 0);
+        assertEq(account.balance, 1 ether);
+        vm.expectCall(address(pool), abi.encodeCall(SealPool.claim, ()), 0);
+        factory.rescue(terms, request, signature);
+        assertEq(to.balance, 1 ether);
+        assertEq(account.balance, 0);
+        assertEq(SealDepositAddress(payable(account)).rescueNonce(), 1);
+    }
+
+    /// A deferred payout and the ETH already at the address fund a single rescue.
+    function test_eth_rescue_claims_a_deferred_pool_payout() public {
+        (DepositTerms memory depositTerms, address account) = deferredPayout();
+        withdraw(idOf(address(0), 0), 0.5 ether, account, relayer, 0);
+        // A direct claim by the submitter only checks the submitter's own credit.
         vm.prank(sweeper);
         vm.expectRevert(SealPool.NothingToClaim.selector);
         pool.claim();
@@ -668,13 +746,12 @@ contract SealDepositAddressTest is SealPoolBase {
         emit SealPool.Claimed(account, 1 ether);
         vm.prank(sweeper);
         (, uint256 amount) = factory.rescue(depositTerms, rescueRequest, _sig(digestOf(account, rescueRequest)));
-        assertEq(amount, 1 ether);
+        assertEq(amount, 1.5 ether);
         assertEq(pool.pending(account), 0);
-        assertEq(to.balance, 0.99 ether);
+        assertEq(to.balance, 1.49 ether);
         assertEq(sweeper.balance, 0.01 ether);
         assertEq(account.balance, 0);
-        // A token rescue leaves a credit alone.
-        assertEq(token.balanceOf(account), 0);
+        assertEq(SealDepositAddress(payable(account)).rescueNonce(), 1);
     }
 
     /// Issue #376, the bound token's address has no code on the other chain.

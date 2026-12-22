@@ -333,7 +333,8 @@ test-aave-forks network="both" *args: build-contracts build-stark-cli
     esac
     shift
     mkdir -p .local/hash-based
-    work=$(mktemp -d "$PWD/.local/hash-based/aave-forks.XXXXXXXX")
+    # Match the physical path Foundry uses for its write permissions, even through a symlink.
+    work=$(mktemp -d "$(pwd -P)/.local/hash-based/aave-forks.XXXXXXXX")
     trap 'rm -rf "$work"' EXIT
     export SEAL_AAVE_WORK="$work"
     prover_dir=$(cd crates && cd "${CARGO_TARGET_DIR:-target}/release" && pwd)
