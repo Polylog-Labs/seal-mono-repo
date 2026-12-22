@@ -102,7 +102,7 @@ pub fn number(value: &Value) -> Result<u64> {
 /// `effectiveGasPrice`, plus an OP Stack receipt's `l1Fee`. `None` when the receipt lacks
 /// either, or charges an operator fee it does not state the amount of: the caller keeps its
 /// reservation then.
-pub fn receipt_fee(receipt: &Value) -> Option<U256> {
+pub fn receipt_fee(chain_id: u64, receipt: &Value) -> Option<U256> {
     let gas = quantity(&receipt["gasUsed"]).ok()?;
     let price = quantity(&receipt["effectiveGasPrice"]).ok()?;
     let charged = |field: &str| {
@@ -121,7 +121,12 @@ pub fn receipt_fee(receipt: &Value) -> Option<U256> {
             return None;
         }
     }
-    let l1 = charged("l1Fee").transpose().ok()?.unwrap_or_default();
+    // A partial Base receipt cannot establish the total paid. Keep the reservation.
+    let l1 = match charged("l1Fee").transpose().ok()? {
+        Some(fee) => fee,
+        None if chain_id == 8453 => return None,
+        None => U256::ZERO,
+    };
     gas.checked_mul(price)?.checked_add(l1)
 }
 /// A client of the one configured endpoint. Clones share its connection pool, rate limit, caches
@@ -1591,6 +1596,18 @@ mod tests {
             base_fee: U256::from(1),
             next_base_fee: U256::from(1),
         }
+    }
+
+    #[test]
+    fn only_complete_receipts_replace_the_gas_reservation() {
+        let mut receipt = json!({"gasUsed":"0x14", "effectiveGasPrice":"0x3"});
+        assert_eq!(receipt_fee(1, &receipt), Some(U256::from(60)));
+        assert_eq!(receipt_fee(8453, &receipt), None);
+        receipt["l1Fee"] = json!("0x2");
+        assert_eq!(receipt_fee(8453, &receipt), Some(U256::from(62)));
+        receipt["operatorFeeConstant"] = json!("0x1");
+        assert_eq!(receipt_fee(8453, &receipt), None);
+        assert_eq!(receipt_fee(1, &json!({"gasUsed": "0x1"})), None);
     }
 
     #[test]

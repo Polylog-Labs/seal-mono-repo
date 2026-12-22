@@ -1468,6 +1468,7 @@ fn slot_record(c: &Config, i: usize) -> Slot {
         root: ROOT,
         refund_at: 0,
         aave: false,
+        eth_payout_shares: None,
         commit: false,
         root_commit: None,
         commitments,
@@ -2684,30 +2685,49 @@ async fn an_eth_payout_arrives_where_the_recipient_takes_it_within_the_batch_gas
     let head = rpc.head(&c).await.unwrap();
     // Without code, any payout arrives: nothing is simulated.
     let plain = Address::with_last_byte(0xb0);
+    let mut slot = slot_record(&c, 1);
+    slot.side.recipient = plain;
+    slot.side.fee = "20".into();
     chain.empty_accounts.lock().unwrap().push(plain.to_string());
     chain.revert.store(true, SeqCst);
     assert!(
-        super::host::eth_payout_arrives(&c, &rpc, &head, plain)
+        super::host::eth_payout_arrives(&c, &rpc, &head, &slot)
             .await
             .unwrap()
     );
     // With code (a contract, or a delegated account), only if the pool's transfer succeeds with
     // the gas a batch forwards.
-    let splitter = Address::with_last_byte(0xb1);
+    slot.side.recipient = Address::with_last_byte(0xb1);
+    slot.eth_payout_shares = Some(U256::from(1_020));
     assert!(
-        !super::host::eth_payout_arrives(&c, &rpc, &head, splitter)
+        !super::host::eth_payout_arrives(&c, &rpc, &head, &slot)
             .await
             .unwrap()
     );
     chain.revert.store(false, SeqCst);
     assert!(
-        super::host::eth_payout_arrives(&c, &rpc, &head, splitter)
+        super::host::eth_payout_arrives(&c, &rpc, &head, &slot)
             .await
             .unwrap()
     );
+    assert_eq!(chain.simulation_value.load(SeqCst), 1_000);
     assert_eq!(
         chain.simulation_gas.load(SeqCst),
         21_000 + super::host::BATCH_PAY_GAS
+    );
+    slot.aave = true;
+    chain.redeem_assets.store(2_020, SeqCst);
+    assert!(
+        super::host::eth_payout_arrives(&c, &rpc, &head, &slot)
+            .await
+            .unwrap()
+    );
+    assert_eq!(chain.simulation_value.load(SeqCst), 2_000);
+    slot.eth_payout_shares = None;
+    assert!(
+        !super::host::eth_payout_arrives(&c, &rpc, &head, &slot)
+            .await
+            .unwrap()
     );
 }
 
@@ -2763,6 +2783,14 @@ async fn a_newroot_slot_is_queued_without_any_transaction_sent_and_wakes_the_eng
         ..Default::default()
     }));
     a.admission.load = Some(load.clone());
+    assert_eq!(
+        refusal(a.admission.admit(&enqueue, &raw).await.unwrap_err()),
+        AdmissionError::Capacity
+    );
+    // Enough at the expected price, but too little to reserve the signed transaction.
+    let head = a.rpc.head(&a.config).await.unwrap();
+    let expected = U256::from(a.config.root_commit_gas().0) * (head.next_base_fee + head.priority);
+    load.lock().unwrap().root_commit_wei -= expected;
     assert_eq!(
         refusal(a.admission.admit(&enqueue, &raw).await.unwrap_err()),
         AdmissionError::Capacity

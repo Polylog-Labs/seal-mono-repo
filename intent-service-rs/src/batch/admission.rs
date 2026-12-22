@@ -73,13 +73,17 @@ fn refuse(error: AdmissionError) -> anyhow::Error {
 }
 
 /// Whether root commits no fee has paid for today (`direct::Load::root_commit_wei`) leave room in
-/// `rootCommitBudgetWei` for one more at the next block's price.
+/// `rootCommitBudgetWei` for one more at its signing cap. The executor rechecks with a
+/// fresh gas estimate before signing.
 pub(crate) fn root_commit_room(config: &Config, load: &direct::Load, head: &Head) -> bool {
     let Ok(budget) = crate::config::uint(&config.root_commit_budget_wei) else {
         return false;
     };
-    let commit = U256::from(config.root_commit_gas().0)
-        .saturating_mul(head.next_base_fee.saturating_add(head.priority));
+    let Ok(cap) = crate::config::uint(&config.max_fee_per_gas_wei) else {
+        return false;
+    };
+    let commit =
+        U256::from(config.root_commit_gas().0).saturating_mul(direct::sponsored_fee_cap(head, cap));
     load.root_commit_wei.saturating_add(commit) <= budget
 }
 
@@ -291,17 +295,7 @@ impl Admission {
             .iter()
             .find(|position| position.id == quote.fee_position)
             .ok_or_else(|| refuse(AdmissionError::Invalid))?;
-        // An ETH payout the recipient's code refuses would wait in the pool for a claim.
-        if quote.operation == "withdraw"
-            && position.token.is_zero()
-            && !host::eth_payout_arrives(config, &self.rpc, &head, context.recipient)
-                .await
-                .map_err(|_| refuse(AdmissionError::RpcUnavailable))?
-        {
-            return Ok(
-                json!({"state":"invalid","route":"batch","reason":"payout_refused","message":relay::ETH_PAYOUT_REFUSED}),
-            );
-        }
+        let pays_eth = quote.operation == "withdraw" && position.token.is_zero();
         let slot = Slot {
             id: id.clone(),
             digest,
@@ -312,6 +306,7 @@ impl Admission {
             root,
             refund_at,
             aave: public && values.position() >> 160 == U256::from(1),
+            eth_payout_shares: pays_eth.then(|| values.public_out()),
             commit,
             root_commit: None,
             commitments: values.commitments(),
@@ -344,6 +339,15 @@ impl Admission {
             admitted_at: now,
             finished_at: None,
         };
+        if pays_eth
+            && !host::eth_payout_arrives(config, &self.rpc, &head, &slot)
+                .await
+                .map_err(|_| refuse(AdmissionError::RpcUnavailable))?
+        {
+            return Ok(
+                json!({"state":"invalid","route":"batch","reason":"payout_refused","message":relay::ETH_PAYOUT_REFUSED}),
+            );
+        }
         ensure!(
             !self.store.reserved(&nullifiers).await?,
             refuse(AdmissionError::InputsReserved)

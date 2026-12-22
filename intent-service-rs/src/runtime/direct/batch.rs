@@ -393,7 +393,7 @@ impl Engine {
                 json!({"transactionHash":hash,"block":block,"head":head}),
             );
             let price = rpc::quantity(&receipt["effectiveGasPrice"]).unwrap_or(U256::ZERO);
-            receipt_cost = rpc::receipt_fee(&receipt);
+            receipt_cost = rpc::receipt_fee(config.chain_id, &receipt);
             result = Some(
                 json!({"hash":hash,"success":rpc::number(&receipt["status"])? == 1,
                 "gasUsed":gas_used,"logs":receipt["logs"],"input":keccak256(tx.input()),

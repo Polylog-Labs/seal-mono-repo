@@ -564,6 +564,11 @@ with the **latest** journal. Never delete a journal or restore an earlier
 copy to free a nonce. Even a valid older backup may omit signed transactions
 or spending reservations.
 
+This version also records pending gas charges. A build from before `rootCommitBudgetWei`
+can stop at startup on an incremental journal entry with an unknown `charges` field.
+If that happens, restart the compatible build with the same directory and journal.
+To adjust the cap, change `rootCommitBudgetWei` in the policy overrides.
+
 Each save normally appends the changes to the encrypted checkpoint and
 syncs them before updating two authenticated commit markers. The service
 waits for both markers to sync before broadcasting. At most 512 edits are

@@ -249,6 +249,7 @@ pub(crate) struct MockChain {
     pub(crate) estimate_params: Mutex<Value>,
     /// Gas cap of the latest simulation `eth_call`.
     pub(crate) simulation_gas: AtomicU64,
+    pub(crate) simulation_value: AtomicU64,
     /// The latest block's number; zero answers 100.
     pub(crate) block_number: AtomicU64,
     /// Requests for a given block to refuse first, as a load-balanced backend that has not seen
@@ -558,6 +559,10 @@ async fn mock_rpc(State(state): State<Arc<MockChain>>, Json(q): Json<Value>) -> 
                 // A sponsored call is simulated without a gas cap.
                 if let Ok(gas) = rpc::number(&p[0]["gas"]) {
                     state.simulation_gas.store(gas, Ordering::SeqCst);
+                    state.simulation_value.store(
+                        rpc::number(&p[0]["value"]).unwrap_or_default(),
+                        Ordering::SeqCst,
+                    );
                 }
                 json!("0x")
             } else if p[0]["data"].as_str().unwrap().starts_with(&format!(

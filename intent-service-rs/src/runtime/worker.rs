@@ -99,16 +99,10 @@ pub async fn evaluate_direct(
         Evaluated::Ready(prepared) => prepared,
         Evaluated::Decided(decision) => return Ok(decision),
     };
-    let commits_root = prepared.commits_root;
     let mut decision = Box::pin(sign_call(
         config,
         rpc,
-        &prepared.quote,
-        prepared.to,
-        prepared.data.clone(),
-        &prepared.head,
-        prepared.simulated,
-        prepared.priced_gas,
+        &prepared,
         SigningBudget {
             next_nonce: budget.0,
             outstanding_wei: budget.1,
@@ -118,20 +112,13 @@ pub async fn evaluate_direct(
         signer,
     ))
     .await?;
-    // A transaction that commits the root inline reverts for good once any note lands first, and
-    // nothing in its bytes can be saved. The engine sends `commitRoot` on its own instead and
-    // signs this spend once the pool knows its root (`Engine::commit_root_first`).
-    if commits_root && decision["state"] == "signed" {
-        decision = json!({"state":"commit_root","cost":decision["cost"],"operation":prepared.quote.operation});
-        if config.lane_reservations {
-            decision["laneKeys"] = json!(prepared.lane_keys);
-        }
-    }
     decision["nullifiers"] = json!(prepared.nullifiers);
+    if config.lane_reservations
+        && matches!(decision["state"].as_str(), Some("signed" | "commit_root"))
+    {
+        decision["laneKeys"] = json!(prepared.lane_keys);
+    }
     if decision["state"] == "signed" {
-        if config.lane_reservations {
-            decision["laneKeys"] = json!(prepared.lane_keys);
-        }
         decision["feeCommitment"] = json!(prepared.fee_commitment.map(hex::encode));
         decision["feePayload"] = json!(prepared.fee_payload(fee_key));
         if !prepared.memos.is_empty() {
@@ -428,29 +415,25 @@ struct SigningBudget {
     daily_spent_wei: String,
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn sign_call(
     config: &Config,
     rpc: &Rpc,
-    q: &Quote,
-    to: Address,
-    data: Bytes,
-    head: &Head,
-    simulated: Simulation,
-    priced_gas: u64,
+    prepared: &Prepared,
     budget: SigningBudget,
     quote_key: &[u8; 32],
     signer: Option<&Secp256k1Signer>,
 ) -> Result<serde_json::Value> {
     let deferred = |reason: &str| json!({"state":"deferred","reason":reason});
+    let q = &prepared.quote;
+    let priced_gas = prepared.priced_gas;
     // Signed with the tip the quote charged, under the gas-price cap.
-    let Ok(head) = &quote::signing_head(config, q, head) else {
+    let Ok(head) = &quote::signing_head(config, q, &prepared.head) else {
         return Ok(deferred("gas_price_limit"));
     };
     if !q.has_direct_window(head.timestamp)? {
         return Ok(json!({"state":"rejected","reason":"expired"}));
     }
-    let estimate = simulated.estimate;
+    let estimate = prepared.simulated.estimate;
     let gas_budget = quote::gas_budget(config, q)?;
     let Some(gas) = execution_gas(estimate, gas_budget, config.gas_headroom_bps)? else {
         let mut decision = deferred("gas_limit");
@@ -488,36 +471,36 @@ async fn sign_call(
         return Ok(deferred("daily_budget"));
     }
     let nonce = latest;
-    let signed: Result<Vec<u8>> = async {
-        ensure!(nonce < u64::MAX, "Nonce overflow");
-        ensure!(
-            number(&rpc.request("eth_blockNumber", json!([])).await?)?.saturating_sub(head.number)
-                <= 2,
-            "Stale signing snapshot"
-        );
-        rpc.canonical(head).await?;
-        q.authenticate_for_signing(config, quote_key)?;
-        ensure!(
-            q.has_direct_window(head.timestamp)?,
-            "Quote too close to expiry"
-        );
-        let signer = signer.ok_or_else(|| anyhow::anyhow!("Executor key missing"))?;
-        ensure!(signer.address() == config.executor, "Executor mismatch");
-        let tx = TxEip1559 {
-            chain_id: config.chain_id,
-            nonce,
-            gas_limit: gas,
-            max_fee_per_gas: head.max_fee.try_into()?,
-            max_priority_fee_per_gas: head.priority.try_into()?,
-            to: TxKind::Call(to),
-            input: data,
-            ..Default::default()
-        };
-        let signature = signer.sign_hash_sync(&tx.signature_hash())?;
-        Ok(tx.into_signed(signature).encoded_2718())
+    ensure!(nonce < u64::MAX, "Nonce overflow");
+    ensure!(
+        number(&rpc.request("eth_blockNumber", json!([])).await?)?.saturating_sub(head.number) <= 2,
+        "Stale signing snapshot"
+    );
+    rpc.canonical(head).await?;
+    q.authenticate_for_signing(config, quote_key)?;
+    ensure!(
+        q.has_direct_window(head.timestamp)?,
+        "Quote too close to expiry"
+    );
+    let signer = signer.ok_or_else(|| anyhow::anyhow!("Executor key missing"))?;
+    ensure!(signer.address() == config.executor, "Executor mismatch");
+    // The pool has to know the root before any spend bytes are signed. Still run the
+    // signing checks above so the relayer only commits for an otherwise ready spend.
+    if prepared.commits_root {
+        return Ok(json!({"state":"commit_root","cost":cost.to_string(),"operation":q.operation}));
     }
-    .await;
-    let raw = signed?;
+    let tx = TxEip1559 {
+        chain_id: config.chain_id,
+        nonce,
+        gas_limit: gas,
+        max_fee_per_gas: head.max_fee.try_into()?,
+        max_priority_fee_per_gas: head.priority.try_into()?,
+        to: TxKind::Call(prepared.to),
+        input: prepared.data.clone(),
+        ..Default::default()
+    };
+    let signature = signer.sign_hash_sync(&tx.signature_hash())?;
+    let raw = tx.into_signed(signature).encoded_2718();
     progress::report("executing").await;
     Ok(
         json!({"state":"signed","raw":format!("0x{}",hex::encode(&raw)),"hash":keccak256(&raw),
@@ -671,7 +654,7 @@ pub(crate) async fn transaction_receipt(
         }
         let mut status = json!({"state":if confirmed {"confirmed"} else {"broadcast"},"hash":hash,"success":success==1,"included":canonical["hash"] == receipt["blockHash"]});
         // What it cost: the journal replaces the reservation with this once it is confirmed.
-        if let Some(fee) = rpc::receipt_fee(&receipt) {
+        if let Some(fee) = rpc::receipt_fee(config.chain_id, &receipt) {
             status["feeWei"] = json!(fee.to_string());
         }
         return Ok(Some(status));

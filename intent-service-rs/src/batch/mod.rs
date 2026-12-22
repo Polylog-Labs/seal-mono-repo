@@ -28,7 +28,7 @@ pub mod store;
 mod tests;
 
 use crate::domain::relay::Quote;
-use alloy::primitives::B256;
+use alloy::primitives::{B256, U256};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
@@ -95,6 +95,10 @@ pub struct Slot {
     pub refund_at: u64,
     /// It pays out of an Aave position.
     pub aave: bool,
+    /// The shares redeemed for an ETH withdrawal. Older slots lack this amount, so an
+    /// ETH payout to code cannot be checked for them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub eth_payout_shares: Option<U256>,
     /// Its root was the pool's current root, uncommitted, under a `newRoot` quote, and the pool
     /// does not know it yet: the engine commits it at once (`Engine::commit_roots`) and the slot
     /// joins no batch until it is known.

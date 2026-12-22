@@ -74,14 +74,11 @@ pub struct Charge {
     /// What it holds of that budget, in wei: its cost at the signing cap until it is mined, then
     /// what its receipt says it cost.
     pub wei: String,
-    /// What it costs at the price it was sent at until it is mined, then what it cost: what a root
-    /// commit counts toward `rootCommitBudgetWei`.
-    pub cost: String,
     pub sent_at: u64,
     /// A `commitRoot` no fee has paid for yet: it counts toward `rootCommitBudgetWei` for its day.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub root_commit: bool,
-    /// Its receipt was read and `wei` is what it cost.
+    /// Its receipt was read. An incomplete price leaves the reservation in place.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mined: bool,
     /// The intent record a root commit was sent ahead of.

@@ -201,17 +201,28 @@ const ROOT_COMMIT_RESEND_SECONDS: u64 = 60;
 const ROOT_COOLDOWN_SECONDS: u64 = 3600;
 
 /// What today's root commits that no fee has paid for yet cost, as far as is known
-/// (`journal::Charge::cost`): what `rootCommitBudgetWei` bounds.
+/// (`journal::Charge::wei`): what `rootCommitBudgetWei` bounds.
 pub(crate) fn root_commit_spend(data: &journal::Data, day: u64) -> primitives::U256 {
     data.charges
         .values()
         .filter(|charge| charge.root_commit && charge.day == day)
-        .filter_map(|charge| uint(&charge.cost).ok())
+        .filter_map(|charge| uint(&charge.wei).ok())
         .fold(primitives::U256::ZERO, |sum, wei| sum.saturating_add(wei))
 }
 
-/// Gives back what `reserved` held of `day`'s budget beyond `cost`, what a receipt says the
-/// transaction cost: the budget counts what the executor spent, not its signing caps.
+/// A confirmed candidate consumes its nonce once, even when an earlier fee won.
+/// Missing receipt costs leave the last reservation in place.
+fn reconcile_signed(budgets: &mut BTreeMap<String, String>, signed: &Value, result: &Value) {
+    if let (Some(day), Ok(reserved), Some(fee)) = (
+        signed["budgetDay"].as_u64(),
+        uint(signed["cost"].as_str().unwrap_or("")),
+        result["feeWei"].as_str().and_then(|fee| uint(fee).ok()),
+    ) {
+        release(budgets, day, reserved, fee);
+    }
+}
+
+/// Replace this transaction's reservation with its actual receipt cost on the signing day.
 pub(crate) fn release(
     budgets: &mut BTreeMap<String, String>,
     day: u64,
@@ -220,8 +231,13 @@ pub(crate) fn release(
 ) {
     let key = day.to_string();
     if let Some(spent) = budgets.get(&key).and_then(|spent| uint(spent).ok()) {
-        let unused = reserved.saturating_sub(cost);
-        budgets.insert(key, spent.saturating_sub(unused).to_string());
+        budgets.insert(
+            key,
+            spent
+                .saturating_sub(reserved)
+                .saturating_add(cost)
+                .to_string(),
+        );
     }
 }
 
@@ -365,7 +381,12 @@ pub enum BatchCommand {
 
 /// A sponsored call's fee cap, as a multiple of the current one. Base fee is all that is paid, so
 /// headroom costs nothing and keeps a call that has no fee replacement from stalling the executor.
-const SPONSORED_FEE_HEADROOM: u64 = 3;
+pub(crate) fn sponsored_fee_cap(head: &rpc::Head, cap: primitives::U256) -> primitives::U256 {
+    head.max_fee
+        .saturating_mul(primitives::U256::from(3))
+        .min(cap)
+}
+
 impl Direct {
     /// How this relayer's requests ended since `since`, from the statuses it serves.
     pub async fn outcomes(&self, since: u64) -> crate::transport::health::Outcomes {
@@ -799,7 +820,7 @@ impl Engine {
 
     /// `sponsor`, for intent record `intent` when there is one. Its reservation is charged to the
     /// day's budget until its receipt replaces it (`reconcile_charges`). A `commitRoot` is also
-    /// held to `rootCommitBudgetWei` at its cost at the current price, until a fee pays for it.
+    /// held to `rootCommitBudgetWei` until a fee pays for it.
     async fn sponsor_for(
         &mut self,
         call: Sponsored,
@@ -808,7 +829,7 @@ impl Engine {
         use alloy::{
             consensus::{SignableTransaction, TxEip1559},
             eips::Encodable2718,
-            primitives::{TxKind, U256},
+            primitives::TxKind,
             signers::SignerSync,
         };
         // A transaction mined since gives its unused reservation back before this one is judged.
@@ -866,7 +887,7 @@ impl Engine {
             estimate <= gas,
             "Sponsored call exceeds the transaction gas cap"
         );
-        let max_fee = (head.max_fee * U256::from(SPONSORED_FEE_HEADROOM)).min(cap);
+        let max_fee = sponsored_fee_cap(&head, cap);
         let priced = rpc::Head { max_fee, ..head };
         let (execution, l1, operator) = rpc
             .costs(config, &priced, gas, config.unsigned_bytes)
@@ -889,23 +910,15 @@ impl Engine {
             quote::add(daily, cost)? <= uint(&config.daily_budget_wei)?,
             nonce::Delay("daily_budget")
         );
-        // A root commit no fee has paid for yet also draws on its own, smaller budget, at what it
-        // costs at the current price: a caller that never pays can use up only that.
-        let expected = if root_commit {
-            let price = quote::add(priced.next_base_fee, priced.priority)?;
-            let (execution, l1, operator) = rpc
-                .costs_at(config, &priced, price, estimate, config.unsigned_bytes)
-                .await?;
-            let expected = quote::add(quote::add(execution, l1)?, operator)?;
+        // Reserve the signing cap in both budgets. The next block's expected price cannot
+        // bound the cost of a transaction mined later.
+        if root_commit {
             ensure!(
-                quote::add(root_commit_spend(&self.journal.data, day), expected)?
+                quote::add(root_commit_spend(&self.journal.data, day), cost)?
                     <= uint(&config.root_commit_budget_wei)?,
                 nonce::Delay("root_commit_budget")
             );
-            expected
-        } else {
-            cost
-        };
+        }
         let balance = rpc::quantity(
             &rpc.request("eth_getBalance", json!([config.executor, "pending"]))
                 .await?,
@@ -951,7 +964,6 @@ impl Engine {
             journal::Charge {
                 day,
                 wei: cost.to_string(),
-                cost: expected.to_string(),
                 sent_at: now(),
                 root_commit,
                 mined: false,
@@ -983,6 +995,9 @@ impl Engine {
     /// transaction (`gap`), and its reservation stays. A receipt the RPC cannot serve yet is read
     /// again at the next tick.
     async fn reconcile_charges(&mut self) {
+        if self.journal.data.charges.is_empty() {
+            return;
+        }
         let today = now() / 86400;
         let mut next = self.journal.data.clone();
         for (hash, charge) in next.charges.iter_mut().filter(|(_, charge)| !charge.mined) {
@@ -994,15 +1009,18 @@ impl Engine {
             else {
                 continue;
             };
-            if receipt.is_null() {
+            if !receipt["transactionHash"]
+                .as_str()
+                .is_some_and(|id| id.eq_ignore_ascii_case(hash))
+            {
                 continue;
             }
             charge.mined = true;
-            if let Some(fee) = rpc::receipt_fee(&receipt) {
-                let reserved = uint(&charge.wei).unwrap_or_default();
+            if let Some(fee) = rpc::receipt_fee(self.worker.config.chain_id, &receipt)
+                && let Ok(reserved) = uint(&charge.wei)
+            {
                 release(&mut next.budgets, charge.day, reserved, fee);
-                charge.wei = fee.min(reserved).to_string();
-                charge.cost = fee.to_string();
+                charge.wei = fee.to_string();
             }
         }
         next.charges.retain(|_, charge| {
@@ -1121,6 +1139,7 @@ impl Engine {
                 let hash = status["hash"].clone();
                 let event = match status["state"].as_str() {
                     Some("confirmed" | "nonce_consumed") => {
+                        reconcile_signed(&mut next.budgets, saved, &status);
                         next.nonce_repair = None;
                         "nonce gap repair confirmed"
                     }
@@ -1852,14 +1871,8 @@ impl Engine {
             record.signed.as_mut().unwrap()["nonceConsumed"] = json!(true);
         }
         // The day's budget keeps what the mined transaction, or its cancellation, cost.
-        if matches!(state, "confirmed" | "cancelled")
-            && let (Some(day), Ok(reserved), Some(fee)) = (
-                signed["budgetDay"].as_u64(),
-                uint(signed["cost"].as_str().unwrap_or("")),
-                result["feeWei"].as_str().and_then(|fee| uint(fee).ok()),
-            )
-        {
-            release(&mut next.budgets, day, reserved, fee);
+        if matches!(state, "confirmed" | "cancelled") {
+            reconcile_signed(&mut next.budgets, signed, &result);
         }
         if state == "cancelled" {
             record.state = "rejected".into();
@@ -2508,18 +2521,29 @@ pub(crate) mod tests {
         let first = engine.sponsor(commit_root(&engine)).await.unwrap();
         let charge = engine.journal.data.charges[&format!("{first:#x}")].clone();
         assert!(charge.root_commit && !charge.mined && charge.intent.is_none());
-        let (reserved, expected) = (uint(&charge.wei).unwrap(), uint(&charge.cost).unwrap());
-        // The daily budget holds the signing cap; the root-commit budget what it costs at the
-        // current price.
-        assert!(expected < reserved);
+        let reserved = uint(&charge.wei).unwrap();
+        // Both budgets reserve the maximum signed cost until the receipt is known.
         assert_eq!(engine.journal.data.budgets[&day.to_string()], charge.wei);
-        assert_eq!(root_commit_spend(&engine.journal.data, day), expected);
-        // Mined: its receipt replaces both (#43).
+        assert_eq!(root_commit_spend(&engine.journal.data, day), reserved);
+        // An unrelated receipt must not change either budget, even after a restart.
+        let reopen = || Journal::load(root.join("journal.bin"), [9; 32], "test".into()).unwrap();
+        engine.journal = reopen();
+        assert_eq!(engine.journal.data.charges[&format!("{first:#x}")], charge);
+        chain.receipts.lock().unwrap().insert(
+            format!("{first:#x}"),
+            receipt(&format!("{:#x}", primitives::B256::ZERO), 10),
+        );
+        engine.reconcile_charges().await;
+        assert_eq!(engine.journal.data.charges[&format!("{first:#x}")], charge);
+        // Mined: its receipt replaces both, exactly once, across restarts.
         chain.receipts.lock().unwrap().insert(
             format!("{first:#x}"),
             receipt(&format!("{first:#x}"), 90_000),
         );
         chain.latest_nonce.store(1, Ordering::SeqCst);
+        engine.reconcile_charges().await;
+        engine.journal = reopen();
+        assert!(engine.journal.data.charges[&format!("{first:#x}")].mined);
         engine.reconcile_charges().await;
         let fee = primitives::U256::from(90_000);
         assert_eq!(
@@ -2529,7 +2553,7 @@ pub(crate) mod tests {
         assert_eq!(root_commit_spend(&engine.journal.data, day), fee);
         // No room for one more: refused before anything is signed.
         engine.worker.config.root_commit_budget_wei =
-            (fee + expected - primitives::U256::from(1)).to_string();
+            (fee + reserved - primitives::U256::from(1)).to_string();
         let refused = engine.sponsor(commit_root(&engine)).await.unwrap_err();
         assert_eq!(
             refused.downcast_ref::<nonce::Delay>().map(|d| d.0),
@@ -2567,7 +2591,8 @@ pub(crate) mod tests {
         );
         engine.sponsor(commit_root(&engine)).await.unwrap();
         assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 3);
-        // Mined charges no budget needs are forgotten.
+        // Mined charges no budget needs stay forgotten on restart.
+        engine.journal = reopen();
         assert!(
             !engine
                 .journal
