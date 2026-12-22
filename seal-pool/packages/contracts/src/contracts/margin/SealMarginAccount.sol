@@ -428,7 +428,6 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     /// @dev Consume authorization before any external call. The guard remains set through settlement.
     function _beginExecution(MarginTypes.Action calldata action, uint256 feeBps) private {
         if (feeBps > MAX_FEE_BPS) revert FeeRateTooHigh(feeBps);
-        withdrawnCollateral = 0;
         if (executing) revert AlreadyExecuting();
         if (action.account != address(this)) revert WrongAccount();
         if (action.controller != controller) revert WrongController();
@@ -439,8 +438,10 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         if (block.timestamp > action.deadline) revert ActionExpired();
         if (action.eModeCategory != 0 && action.operation != MarginTypes.Operation.LOOP) revert UnusedEModeCategory();
 
-        _checkPurpose(action);
+        Purpose selected = _checkedPurpose(action);
         executing = true;
+        withdrawnCollateral = 0;
+        if (purpose == Purpose.UNSET) purpose = selected;
         ++nonce;
         collateral = IERC20(action.collateral);
         debt = IERC20(action.debt);
@@ -619,20 +620,21 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     // --- Account constraints ---
 
     /// @dev Purpose survives closure so staked loop collateral can never back a trading position.
-    function _checkPurpose(MarginTypes.Action calldata action) private {
-        if (purpose == Purpose.UNSET) {
+    function _checkedPurpose(MarginTypes.Action calldata action) private view returns (Purpose selected) {
+        selected = purpose;
+        if (selected == Purpose.UNSET) {
             if (action.operation == MarginTypes.Operation.UNLOOP) revert UnloopWithoutLoop();
-            purpose = action.operation == MarginTypes.Operation.LOOP ? Purpose.STAKED_LOOP : Purpose.TRADING;
+            selected = action.operation == MarginTypes.Operation.LOOP ? Purpose.STAKED_LOOP : Purpose.TRADING;
         }
-        if (purpose == Purpose.STAKED_LOOP) {
+        if (selected == Purpose.STAKED_LOOP) {
             if (
                 action.operation == MarginTypes.Operation.OPEN || action.collateral != address(WSTETH)
                     || action.debt != address(WETH)
             ) {
-                revert PurposeMismatch(purpose);
+                revert PurposeMismatch(selected);
             }
         } else if (action.operation == MarginTypes.Operation.LOOP || action.operation == MarginTypes.Operation.UNLOOP) {
-            revert PurposeMismatch(purpose);
+            revert PurposeMismatch(selected);
         }
     }
 

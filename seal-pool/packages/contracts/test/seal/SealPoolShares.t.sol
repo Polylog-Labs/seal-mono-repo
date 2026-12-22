@@ -37,6 +37,16 @@ contract SealPoolSharesTest is SealPoolBase {
         assertEq(aToken.balanceOf(address(pool)), 1);
     }
 
+    function test_reserve_sees_burn_before_both_payments() public {
+        uint256 issued = depositToken(alice, 100, 1);
+        aave.observeSupply(id);
+        withdraw(id, issued / 2, recipient, relayer, 3);
+        assertEq(aave.supplyAtWithdrawal(0), issued / 2);
+        assertEq(aave.supplyAtWithdrawal(1), issued / 2);
+        assertEq(token.balanceOf(recipient), 47);
+        assertEq(token.balanceOf(relayer), 3);
+    }
+
     function test_yield_accrues_to_holders() public {
         uint256 a = depositToken(alice, 100e18, 1);
         accrue(1000); // +10%
@@ -250,6 +260,8 @@ contract SealPoolSharesTest is SealPoolBase {
         aave.supply(address(token), 1e24, alice, 0);
         require(aToken.transfer(address(pool), 1e24));
         vm.stopPrank();
+        // Reject the quote before the reserve can reject the supply.
+        aave.setPaused(true);
         // rate: (1e6 + 1e6) / (1e24 + 2) per token unit
         vm.prank(bob);
         vm.expectRevert(SealPool.ZeroShares.selector);

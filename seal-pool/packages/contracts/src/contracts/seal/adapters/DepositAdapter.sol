@@ -191,6 +191,11 @@ contract DepositAdapter {
     ) external nonReentrant returns (bytes32 cm, uint256 shares) {
         DepositRequest calldata request = r;
         (address token, uint256 mode) = _authorizeDeposit(request, fee, signature);
+        if (permitSignature.length != 0 && permitSignature.length != 65) {
+            revert InvalidPermitLength(permitSignature.length);
+        }
+        // Consume the nonce before the permit or any other token call.
+        ++nonces[request.owner];
         _permit(token, request, permitSignature);
         uint256 balanceBefore = _pullDeposit(token, request.owner, request.amount);
 
@@ -223,7 +228,7 @@ contract DepositAdapter {
         DepositRequest calldata request,
         uint256 fee,
         bytes calldata signature
-    ) private returns (address token, uint256 mode) {
+    ) private view returns (address token, uint256 mode) {
         if (msg.sender != request.executor) revert Unauthorized();
         if (fee > request.maxFee) revert FeeAboveCap();
         if (request.maxFee >= request.amount) revert FeeNotBelowAmount();
@@ -237,8 +242,6 @@ contract DepositAdapter {
         if (token == address(0)) revert EthUnsupported();
         if (pool.positionId(token, mode) != request.position) revert BadPosition();
         if (_recover(depositDigest(request), signature) != request.owner) revert InvalidSignature();
-        // Consume the nonce before the permit or any other token call.
-        ++nonces[request.owner];
     }
 
     function _pullDeposit(address token, address owner, uint256 amount) private returns (uint256 balanceBefore) {
@@ -278,7 +281,6 @@ contract DepositAdapter {
     /// A third party may have submitted the permit first. The subsequent allowance check is authoritative.
     function _permit(address token, DepositRequest calldata request, bytes calldata signature) private {
         if (signature.length == 0) return;
-        if (signature.length != 65) revert InvalidPermitLength(signature.length);
         // The deposit lock is held and the signed nonce was consumed before permit.
         // forge-lint: disable-next-item
         try IERC2612(token)
