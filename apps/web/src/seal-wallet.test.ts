@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import deployment from "../test-support/fork-deployment";
 import relayInfo from "../../../scripts/tests/fixtures/relayer-wire/hash-based/info.json";
 import transferQuote from "../../../scripts/tests/fixtures/relayer-wire/hash-based/quote-transfer.json";
+import { RateLimitedError } from "@seal-pool/sdk/stark";
 import { RelayerDownError } from "./errors";
 import { fundsRelay, memoStoreFor, walletMemoStore } from "./seal-wallet";
 
@@ -68,6 +69,8 @@ it("a wallet built while the relayer was down reaches its memo store once it is 
       stored.set(hash, memo);
       return Response.json({ ok: true });
     }
+    if (input.includes("/memos/feed"))
+      return Response.json({ entries: [], next: 0, head: 0, hasMore: false });
     return stored.has(hash)
       ? Response.json({ memo: stored.get(hash) })
       : new Response(null, { status: 404 });
@@ -80,6 +83,8 @@ it("a wallet built while the relayer was down reaches its memo store once it is 
   await expect(store.get("0x" + "11".repeat(32))).rejects.toThrow(
     "message store can’t be reached",
   );
+  // A long read waits for the relayer instead of turning to one request per memo.
+  await expect(store.feed!(0, 500)).rejects.toBeInstanceOf(RateLimitedError);
   up = true;
   // Asked again only after a pause.
   await expect(store.get("0x" + "11".repeat(32))).rejects.toThrow(
@@ -87,6 +92,9 @@ it("a wallet built while the relayer was down reaches its memo store once it is 
   );
   now += 15_000;
   await expect(store.get("0x" + "11".repeat(32))).resolves.toBeUndefined();
+  await expect(store.feed!(0, 500)).resolves.toMatchObject({ hasMore: false });
+  // Every wallet of the page shares it, and what it learned of the feed.
+  expect(walletMemoStore({ ...config } as never)).toBe(store);
   expect(walletMemoStore({ ...config, relayerUrl: undefined } as never)).toBe(
     undefined,
   );

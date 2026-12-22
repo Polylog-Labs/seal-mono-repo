@@ -22,8 +22,11 @@ accepted only when it hashes to the bound value.
    `PUT /memos/{memoHash}` with the raw bytes, under admission work. If the store can't be reached
    or refuses the memo, the web app sends the payment without it and tries the upload once more
    after it lands. If that fails too, the receipt says to send the recipient the payment file.
-3. The receiver fetches the memo of every `Transact` and `Consolidate` event in the pool's logs
-   by `GET /memos/{memoHash}` and tries each with its viewing key. A memo that opens names a
+3. The receiver fetches the memo of every new `Transact` and `Consolidate` event in the pool's
+   logs and tries each with its viewing key. Up to eight are read by `GET /memos/{memoHash}`; more
+   come from `GET /memos/feed`, 500 at a time, and by hash where the feed lacks one or fails. An
+   account made in the app starts at its creation block, rounded down to a multiple of 50,000; one
+   restored from the words alone starts at the pool's deployment. A memo that opens names a
    note; the wallet checks it against the pool's events before showing it. A reclaimable
    transfer to a SEAL address carries the pending note's `refundPk` and `rho` in its memo (role
    5, SPEC §4.13), so the receiver holds it to claim with no payment file. A direct one carries
@@ -65,11 +68,22 @@ sent to clients.
 
 ## Reading the memo store
 
-Every wallet asks for the memo of every pool log by its hash, eight at a time, whatever payments
-are its own, and tries every memo locally. So the relayer learns that a device uses SEAL, its
-network address and when it is online, but not which payments it receives, or that two payments
-went to the same receiver. The feed serves relayers that copy the store and other readers. Tor
-hides the network address as well.
+From where it starts, a wallet asks for the memo of every pool log, whatever payments are its own,
+through the feed or by hash, and tries every memo locally. So the relayer learns that a device uses
+SEAL, its network address and when it is online, but not which payments it receives, or that two
+payments went to the same receiver. Relayers that copy the store read the same feed. Tor hides the
+network address as well.
+
+Where a wallet starts also says something. A wallet that was closed resumes at the first memo it has
+not read, which shows about when it last read them. An account restored from its account file starts
+at its rounded creation block, which shows the period it was made in: 50,000 blocks, about a week on
+Ethereum. Every account made in that period starts at the same block, but the relayer can use it
+with the address and the timing to guess that two restores are of one account. Few accounts made in
+a period hide each other less.
+
+A wallet bounds what it reads from a feed in requests and time, and waits at most a minute when the
+feed answers `429`; then it asks by hash. A relayer can still withhold a memo by hash, so the payment
+file remains the fallback.
 
 The relayer sees ciphertext and hashes, never keys or plaintext. It can observe upload timing and
 request metadata. Encryption does not provide network anonymity.

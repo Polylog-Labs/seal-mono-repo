@@ -14,10 +14,15 @@
  * Logs deeper than `KEPT_DEPTH` blocks are kept; a sync re-reads only the blocks after them, and a
  * kept block whose hash changed (a reorganisation, or another chain at the same RPC) drops the
  * cache.
+ *
+ * The kept logs are read from the store once per page and stay in memory, indexed once
+ * (`PoolLedger`): a sync reads only the new blocks, appends the ones that are now deep enough to the
+ * store (`PoolHistoryStore.append`) and to the ledger, and lays the shallower ones over it in a new
+ * `PoolView`. A cold read keeps each page as it arrives, so a download that fails resumes there.
  */
 import { type Log, type Provider } from "ethers";
 import { SEAL_POOL } from "./abi.js";
-import { logPages } from "./logPages.js";
+import { logRanges } from "./logPages.js";
 import type { RebuildLogs } from "./types.js";
 
 /** Logs at least this deep are kept between syncs. */
@@ -86,12 +91,73 @@ export interface PoolHistorySnapshot {
   hash: string;
   logs: PoolEvent[];
 }
+/** The logs of blocks `from..through` that a sync keeps after the snapshot's (`append`). */
+export interface PoolHistoryChunk {
+  /** The first block of the chunk. */
+  from: number;
+  /** Its last block, whose hash is `hash`: the snapshot's new `through`. */
+  through: number;
+  hash: string;
+  /** The hash of the block before `from`: the `hash` of the snapshot the chunk continues. */
+  previous: string;
+  logs: PoolEvent[];
+}
 /** Where the history of one pool is kept between syncs. */
 export interface PoolHistoryStore {
+  /** Read once per `PoolHistory`, when its first sync starts. */
   load(): Promise<PoolHistorySnapshot | undefined>;
   replace(snapshot: PoolHistorySnapshot): Promise<void>;
+  /**
+   * Adds `chunk` to the kept snapshot and moves its checkpoint to `chunk.through`, in one write.
+   * A snapshot that already goes further is left as it is (another page of the same pool kept more).
+   * Resolves false and keeps nothing when no snapshot is kept or it does not end at the block the
+   * chunk continues (`chunkFit`): the history then replaces the snapshot whole. A store without
+   * `append` is replaced whole on every sync.
+   */
+  append?(chunk: PoolHistoryChunk): Promise<boolean>;
   clear(): Promise<void>;
 }
+
+/**
+ * How `chunk` fits a kept snapshot: it `follows` it, the snapshot `holds` its blocks already, or
+ * undefined when neither is certain. Two pages may have kept blocks of different forks, so blocks
+ * are joined only where both name the same one by hash.
+ */
+export function chunkFit(
+  kept: Pick<PoolHistorySnapshot, "through" | "hash"> | undefined,
+  chunk: PoolHistoryChunk,
+): "follows" | "holds" | undefined {
+  if (!kept) return undefined;
+  if (kept.through === chunk.from - 1 && kept.hash === chunk.previous)
+    return "follows";
+  // One that goes further is checked by its own hash when it is read.
+  if (
+    kept.through > chunk.through ||
+    (kept.through === chunk.through && kept.hash === chunk.hash)
+  )
+    return "holds";
+  return undefined;
+}
+
+/**
+ * The snapshot with `chunk` added (`PoolHistoryStore.append`), or undefined when `chunk` does
+ * not continue it. For stores that keep the snapshot as one value.
+ */
+export function appendedSnapshot(
+  kept: PoolHistorySnapshot | undefined,
+  chunk: PoolHistoryChunk,
+): PoolHistorySnapshot | undefined {
+  const fit = chunkFit(kept, chunk);
+  if (!kept || !fit) return undefined;
+  if (fit === "holds") return kept;
+  return {
+    ...kept,
+    through: chunk.through,
+    hash: chunk.hash,
+    logs: [...kept.logs, ...chunk.logs],
+  };
+}
+
 /** A store in memory, for Node and tests. */
 export function memoryHistoryStore(): PoolHistoryStore {
   let kept: PoolHistorySnapshot | undefined;
@@ -99,6 +165,12 @@ export function memoryHistoryStore(): PoolHistoryStore {
     load: async () => (kept ? structuredClone(kept) : undefined),
     replace: async (snapshot) => {
       kept = structuredClone(snapshot);
+    },
+    append: async (chunk) => {
+      const next = appendedSnapshot(kept, structuredClone(chunk));
+      if (!next) return false;
+      kept = next;
+      return true;
     },
     clear: async () => {
       kept = undefined;
@@ -203,31 +275,103 @@ export function decodePoolLog(log: Log): PoolEvent | undefined {
 
 const ZERO = word(0n);
 
-/** The pool as its logs give it, at `head`. */
-export class PoolView {
-  readonly leaves: string[];
-  readonly spent: Set<string>;
-  readonly positions: string[];
-  /** Committed roots in order, each with the leaves under it. */
-  readonly roots: { root: string; leaves: number; block: number }[];
-  private readonly at = new Map<string, number>();
-  /** The transaction that spent each nullifier. */
-  private readonly by = new Map<string, string>();
+type Root = { root: string; leaves: number; block: number };
+type RebuildLog = RebuildLogs["logs"][number];
+
+/** A log as the prover's `rebuild` reads it (SPEC §7.3), or undefined for one it does not read. */
+export function rebuildLog(log: PoolEvent): RebuildLog | undefined {
+  const hint = (h: string) => (h === ZERO ? {} : { hint: h });
+  if (log.event === "Deposit")
+    return {
+      event: "Deposit",
+      tx: log.tx,
+      position: log.positionId,
+      cm: log.cm,
+      index: log.leaf,
+      shares: log.shares,
+      ...hint(log.hint),
+    };
+  if (log.event === "Transact")
+    return {
+      event: "Transact",
+      tx: log.tx,
+      nf: log.nf,
+      cm: log.cm,
+      firstIndex: log.firstIndex,
+      ...hint(log.hint),
+    };
+  if (log.event === "Consolidate")
+    return {
+      event: "Consolidate",
+      tx: log.tx,
+      nf: log.nf,
+      cm: log.cm,
+      index: log.leaf,
+      ...hint(log.hint),
+    };
+  return undefined;
+}
+
+/** The leaves `logs` insert, as `[index, cm]` in index order. */
+function placements(logs: readonly PoolEvent[]): [number, string][] {
+  const placed: [number, string][] = [];
+  for (const log of logs)
+    if (log.event === "Deposit" || log.event === "Consolidate")
+      placed.push([log.leaf, log.cm]);
+    else if (log.event === "Transact")
+      log.cm.forEach((cm, k) => placed.push([log.firstIndex + k, cm]));
+  return placed.sort((x, y) => x[0] - y[0]);
+}
+
+/**
+ * Logs in chain order with their leaves, nullifiers, listed positions and committed roots indexed:
+ * append-only. A history keeps one for its kept logs and every view it reads shares it, each up to
+ * its own length (`PoolView`), so a sync indexes only the logs it adds. A view lays the logs
+ * after them (the shallow tail a later sync reads again) in a small ledger of its own, whose first
+ * leaf and log follow the shared one's (`leafBase`, `logBase`).
+ */
+export class PoolLedger {
+  readonly logs: PoolEvent[] = [];
+  readonly leaves: string[] = [];
+  /** Each commitment's first leaf, and its later ones (equal deposits share a commitment). */
+  private readonly first = new Map<string, number>();
+  private readonly repeats = new Map<string, number[]>();
+  /** Each nullifier's log (its position, from `logBase`) and transaction. */
+  private readonly spentAt = new Map<string, number>();
+  private readonly spentTx = new Map<string, string>();
+  readonly positions: string[] = [];
+  readonly positionAt: number[] = [];
+  readonly roots: Root[] = [];
+  readonly rootAt: number[] = [];
   constructor(
-    readonly head: ChainHead,
-    readonly logs: readonly PoolEvent[],
-  ) {
-    const placed: [number, string][] = [];
-    this.spent = new Set();
-    this.positions = [];
-    this.roots = [];
-    for (const log of logs)
+    readonly leafBase = 0,
+    readonly logBase = 0,
+  ) {}
+  get leafCount() {
+    return this.leafBase + this.leaves.length;
+  }
+  get logCount() {
+    return this.logBase + this.logs.length;
+  }
+
+  /**
+   * Adds `logs`, which follow the ledger's in chain order. Their leaves must continue the ledger's
+   * without a gap or a repeat; otherwise nothing is added.
+   */
+  append(logs: readonly PoolEvent[]) {
+    const placed = placements(logs);
+    const start = this.leafCount;
+    placed.forEach(([index], k) => {
+      if (index !== start + k)
+        throw new Error(`Leaf ${start + k} is missing from the pool's logs`);
+    });
+    for (const log of logs) {
+      const at = this.logCount;
+      this.logs.push(log);
       switch (log.event) {
         case "PositionRegistered":
           this.positions.push(log.positionId);
-          break;
-        case "Deposit":
-          placed.push([log.leaf, log.cm]);
+          this.positionAt.push(at);
           break;
         case "RootCommitted":
           this.roots.push({
@@ -235,97 +379,215 @@ export class PoolView {
             leaves: log.leaves,
             block: log.block,
           });
+          this.rootAt.push(at);
           break;
         case "Transact":
-          log.cm.forEach((cm, k) => placed.push([log.firstIndex + k, cm]));
-          for (const nf of log.nf) {
-            this.spent.add(nf);
-            this.by.set(nf, log.tx);
-          }
-          break;
         case "Consolidate":
-          placed.push([log.leaf, log.cm]);
-          for (const nf of log.nf) {
-            this.spent.add(nf);
-            this.by.set(nf, log.tx);
-          }
+          // A nullifier is spent once: the pool refuses it again.
+          for (const nf of log.nf)
+            if (!this.spentAt.has(nf)) {
+              this.spentAt.set(nf, at);
+              this.spentTx.set(nf, log.tx);
+            }
           break;
       }
-    placed.sort((x, y) => x[0] - y[0]);
-    placed.forEach(([index, cm], k) => {
-      if (index !== k)
-        throw new Error(`Leaf ${k} is missing from the pool's logs`);
+    }
+    for (const [index, cm] of placed) {
+      this.leaves.push(cm);
       // The first leaf of a commitment that appears twice (two deposits of one `cm`) is enough to
       // find it; each is spent by its own index's nullifier.
-      if (!this.at.has(cm)) this.at.set(cm, k);
-    });
-    this.leaves = placed.map(([, cm]) => cm);
+      if (!this.first.has(cm)) this.first.set(cm, index);
+      else {
+        const more = this.repeats.get(cm);
+        if (more) more.push(index);
+        else this.repeats.set(cm, [index]);
+      }
+    }
+  }
+
+  /** The first leaf of `cm` below `leaves`. */
+  indexOf(cm: string, leaves = this.leafCount): number | undefined {
+    const at = this.first.get(cm);
+    return at !== undefined && at < leaves ? at : undefined;
+  }
+  /** Every leaf of `cm` below `leaves`, in order. */
+  indicesOf(cm: string, leaves = this.leafCount): number[] {
+    const at = this.indexOf(cm, leaves);
+    if (at === undefined) return [];
+    const more = this.repeats.get(cm) ?? [];
+    return [at, ...more.filter((index) => index < leaves)];
+  }
+  /** The transaction that spent `nf` in the logs before `logs`. */
+  spentBy(nf: string, logs = this.logCount): string | undefined {
+    const at = this.spentAt.get(nf);
+    return at !== undefined && at < logs ? this.spentTx.get(nf) : undefined;
+  }
+  /** The nullifiers spent in the logs before `logs`. */
+  spentNullifiers(logs = this.logCount): string[] {
+    const out: string[] = [];
+    for (const [nf, at] of this.spentAt) if (at < logs) out.push(nf);
+    return out;
+  }
+  /** How many of `at` (log positions in order) are below `logs`. */
+  static countBelow(at: readonly number[], logs: number) {
+    let lo = 0;
+    let hi = at.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (at[mid] < logs) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+}
+
+/**
+ * The pool as its logs give it, at `head`. A view of a `PoolHistory` shares the history's
+ * `PoolLedger` up to the length the ledger had when the view was read (`confirmedLogs`), and holds
+ * the logs after it itself; a later sync's appends never change an earlier view.
+ */
+export class PoolView {
+  /** The history's shared ledger: logs `0..confirmedLogs` of the view are its first. */
+  readonly ledger: PoolLedger;
+  readonly confirmedLogs: number;
+  private readonly confirmedLeaves: number;
+  private readonly confirmedRoots: number;
+  private readonly confirmedPositions: number;
+  /** The logs after the shared ones. */
+  private readonly tail: PoolLedger;
+  private cache: {
+    logs?: readonly PoolEvent[];
+    leaves?: string[];
+    positions?: string[];
+    roots?: Root[];
+    spent?: Set<string>;
+  } = {};
+
+  /**
+   * The view of `logs` in chain order. With `ledger`, the view of the ledger as it is now followed by
+   * `logs` (what a history reads); the ledger may grow later without changing the view.
+   */
+  constructor(
+    readonly head: ChainHead,
+    logs: readonly PoolEvent[],
+    ledger?: PoolLedger,
+  ) {
+    if (!ledger) {
+      ledger = new PoolLedger();
+      ledger.append(logs);
+      this.cache.logs = logs;
+      logs = [];
+    }
+    this.ledger = ledger;
+    this.confirmedLogs = ledger.logCount;
+    this.confirmedLeaves = ledger.leafCount;
+    this.confirmedRoots = ledger.roots.length;
+    this.confirmedPositions = ledger.positions.length;
+    this.tail = new PoolLedger(ledger.leafCount, ledger.logCount);
+    this.tail.append(logs);
   }
   get time() {
     return this.head.timestamp;
   }
+  /** How many logs the view holds. */
+  get logCount() {
+    return this.tail.logCount;
+  }
+  /** How many leaves the pool's tree has in the view. */
+  get leafCount() {
+    return this.tail.leafCount;
+  }
+  /** Log `i` in chain order. */
+  log(i: number): PoolEvent {
+    return i < this.confirmedLogs
+      ? this.ledger.logs[i]
+      : this.tail.logs[i - this.confirmedLogs];
+  }
+  /** Every log in chain order (a copy, made once per view). */
+  get logs(): readonly PoolEvent[] {
+    return (this.cache.logs ??=
+      this.confirmedLogs === this.ledger.logs.length && !this.tail.logs.length
+        ? this.ledger.logs.slice()
+        : [
+            ...this.ledger.logs.slice(0, this.confirmedLogs),
+            ...this.tail.logs,
+          ]);
+  }
+  /** The leaves in tree order (a copy, made once per view). */
+  get leaves(): string[] {
+    return (this.cache.leaves ??= [
+      ...this.ledger.leaves.slice(0, this.confirmedLeaves),
+      ...this.tail.leaves,
+    ]);
+  }
+  /** The listed positions (`PositionRegistered`, add-only). */
+  get positions(): string[] {
+    return (this.cache.positions ??= [
+      ...this.ledger.positions.slice(0, this.confirmedPositions),
+      ...this.tail.positions,
+    ]);
+  }
+  /** Committed roots in order, each with the leaves under it. */
+  get roots(): Root[] {
+    return (this.cache.roots ??= [
+      ...this.ledger.roots.slice(0, this.confirmedRoots),
+      ...this.tail.roots,
+    ]);
+  }
+  /** The spent nullifiers. */
+  get spent(): Set<string> {
+    return (this.cache.spent ??= new Set([
+      ...this.ledger.spentNullifiers(this.confirmedLogs),
+      ...this.tail.spentNullifiers(),
+    ]));
+  }
+  /** How many logs this view and `other` share for certain: the same ledger up to the shorter. */
+  sharedLogs(other: PoolView): number {
+    return other.ledger === this.ledger
+      ? Math.min(other.confirmedLogs, this.confirmedLogs)
+      : 0;
+  }
   indexOf(cm: string): number | undefined {
-    return this.at.get(lower(cm));
+    const c = lower(cm);
+    return this.ledger.indexOf(c, this.confirmedLeaves) ?? this.tail.indexOf(c);
   }
   /** Every leaf index of `cm` (a commitment deposited twice is two notes). */
   indicesOf(cm: string): number[] {
     const c = lower(cm);
-    const out: number[] = [];
-    this.leaves.forEach((leaf, i) => {
-      if (leaf === c) out.push(i);
-    });
-    return out;
+    return [
+      ...this.ledger.indicesOf(c, this.confirmedLeaves),
+      ...this.tail.indicesOf(c),
+    ];
   }
   isSpent(nf: string) {
-    return this.spent.has(lower(nf));
+    return this.spentBy(nf) !== undefined;
   }
   /** The transaction that spent `nf`, if the logs hold it. */
   spentBy(nf: string): string | undefined {
-    return this.by.get(lower(nf));
+    const n = lower(nf);
+    return this.ledger.spentBy(n, this.confirmedLogs) ?? this.tail.spentBy(n);
   }
   /** The latest committed root over at least `leaves` leaves: the one a proof should name. */
   committedRoot(leaves: number) {
-    for (let i = this.roots.length - 1; i >= 0; i--)
-      if (this.roots[i].leaves >= leaves) return this.roots[i];
+    for (let i = this.tail.roots.length - 1; i >= 0; i--)
+      if (this.tail.roots[i].leaves >= leaves) return this.tail.roots[i];
+    for (let i = this.confirmedRoots - 1; i >= 0; i--)
+      if (this.ledger.roots[i].leaves >= leaves) return this.ledger.roots[i];
     return undefined;
   }
   /** The oldest committed root over at least `leaves` leaves: the oldest a refund can name. */
   firstRoot(leaves: number) {
-    return this.roots.find((r) => r.leaves >= leaves);
+    for (let i = 0; i < this.confirmedRoots; i++)
+      if (this.ledger.roots[i].leaves >= leaves) return this.ledger.roots[i];
+    return this.tail.roots.find((r) => r.leaves >= leaves);
   }
   /** The logs as the prover's `rebuild` reads them (SPEC §7.3). */
   rebuildLogs(): RebuildLogs {
     const logs: RebuildLogs["logs"] = [];
-    const hint = (h: string) => (h === ZERO ? {} : { hint: h });
-    for (const log of this.logs)
-      if (log.event === "Deposit")
-        logs.push({
-          event: "Deposit",
-          tx: log.tx,
-          position: log.positionId,
-          cm: log.cm,
-          index: log.leaf,
-          shares: log.shares,
-          ...hint(log.hint),
-        });
-      else if (log.event === "Transact")
-        logs.push({
-          event: "Transact",
-          tx: log.tx,
-          nf: log.nf,
-          cm: log.cm,
-          firstIndex: log.firstIndex,
-          ...hint(log.hint),
-        });
-      else if (log.event === "Consolidate")
-        logs.push({
-          event: "Consolidate",
-          tx: log.tx,
-          nf: log.nf,
-          cm: log.cm,
-          index: log.leaf,
-          ...hint(log.hint),
-        });
+    for (let i = 0; i < this.logCount; i++) {
+      const log = rebuildLog(this.log(i));
+      if (log) logs.push(log);
+    }
     return { positions: this.positions, logs };
   }
 }
@@ -338,45 +600,95 @@ export interface PoolHistoryOptions {
   store?: PoolHistoryStore;
 }
 
+/** The kept logs in memory: the ledger through block `through`, whose hash is `hash`. */
+interface Kept {
+  ledger: PoolLedger;
+  through: number;
+  hash: string;
+  /** The store holds the same logs: a sync appends to it rather than replacing it. */
+  stored: boolean;
+}
+
 /** The pool's history, held once for every wallet of a pool. */
 export class PoolHistory {
   private readonly store: PoolHistoryStore;
   private running?: Promise<PoolView>;
+  private resetting?: Promise<void>;
+  /** Read from the store once, then extended by each sync. */
+  private kept?: Kept;
+  private loaded = false;
   constructor(readonly options: PoolHistoryOptions) {
     this.store = options.store ?? memoryHistoryStore();
   }
 
   /** Every log through the head, and the view they give. Concurrent calls share one read. */
   sync(): Promise<PoolView> {
-    this.running ??= this.read().finally(() => {
+    this.running ??= (
+      this.resetting?.then(() => this.read()) ?? this.read()
+    ).finally(() => {
       this.running = undefined;
     });
     return this.running;
   }
 
-  /** Drops the kept history: the next sync reads every log from the deployment again. */
+  /**
+   * Drops the kept history: the next sync reads every log from the deployment again. A read under
+   * way adds to the kept logs, so it ends first, and a sync asked for meanwhile waits for the reset.
+   */
   async reset() {
+    const before = [this.resetting, this.running];
+    const reset = Promise.allSettled(before).then(() => {
+      this.loaded = true;
+      return this.drop();
+    });
+    const settled = reset
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.resetting === settled) this.resetting = undefined;
+      });
+    this.resetting = settled;
+    await reset;
+  }
+
+  /** Forgets every kept log, here and in the store. */
+  private async drop() {
+    this.kept = undefined;
     await this.store.clear();
   }
 
-  private async read(): Promise<PoolView> {
-    const { provider, pool, chainId, deploymentBlock } = this.options;
-    let kept = await this.store.load();
+  /** The store's snapshot as a ledger, if it is this pool's and complete. */
+  private async load(): Promise<Kept | undefined> {
+    const { chainId, pool, deploymentBlock } = this.options;
+    const kept = await this.store.load();
     if (
-      kept &&
-      (kept.chainId !== chainId ||
-        lower(kept.pool) !== lower(pool) ||
-        kept.from !== deploymentBlock ||
-        (!kept.includesDeferred &&
-          kept.logs.some((log) => log.event === "Payout")))
+      !kept ||
+      kept.chainId !== chainId ||
+      lower(kept.pool) !== lower(pool) ||
+      kept.from !== deploymentBlock ||
+      (!kept.includesDeferred &&
+        kept.logs.some((log) => log.event === "Payout"))
     )
-      kept = undefined;
-    if (kept) {
-      const block = await provider.getBlock(kept.through);
-      if (!block || block.hash !== kept.hash) {
-        await this.store.clear();
-        kept = undefined;
-      }
+      return undefined;
+    const ledger = new PoolLedger();
+    try {
+      ledger.append(kept.logs);
+    } catch (error) {
+      // Older wallets could save a page with a gap: read every log from the deployment again.
+      await this.store.clear();
+      throw error;
+    }
+    return { ledger, through: kept.through, hash: kept.hash, stored: true };
+  }
+
+  private async read(): Promise<PoolView> {
+    const { provider, pool, deploymentBlock } = this.options;
+    if (!this.loaded) {
+      this.kept = await this.load();
+      this.loaded = true;
+    }
+    if (this.kept) {
+      const block = await provider.getBlock(this.kept.through);
+      if (!block || block.hash !== this.kept.hash) await this.drop();
     }
     const latest = await provider.getBlock("latest");
     if (!latest?.hash) throw new Error("The RPC returned no latest block");
@@ -385,46 +697,98 @@ export class PoolHistory {
       hash: latest.hash,
       timestamp: latest.timestamp,
     };
-    const from = kept ? kept.through + 1 : deploymentBlock;
-    const fresh = await this.download(from, head.number);
-    const logs = [...(kept?.logs ?? []), ...fresh];
-    // Validate the combined leaf sequence before advancing the checkpoint.
-    // Older wallets could save a page with a gap. In that case the next
-    // sync needs to start from deployment to fetch the missing log.
-    let view: PoolView;
+    const from = this.kept ? this.kept.through + 1 : deploymentBlock;
+    const keepThrough = head.number - KEPT_DEPTH;
+    const tail: PoolEvent[] = [];
+    for await (const page of logRanges(
+      provider,
+      { address: pool },
+      from,
+      head.number,
+    )) {
+      const logs = decodeSorted(page.logs);
+      // Logs deep enough to keep, while every earlier page was kept: kept as the page arrives, so
+      // a download that fails later resumes after them.
+      if (!tail.length && page.through < keepThrough) {
+        // A page before the last deep one: kept through its last log, whose block hash the log
+        // carries. A page without logs adds nothing to keep.
+        const last = page.logs.reduce<Log | undefined>(
+          (a, b) => (!a || b.blockNumber > a.blockNumber ? b : a),
+          undefined,
+        );
+        if (!last) continue;
+        if (last.blockHash) {
+          await this.keep(last.blockNumber, last.blockHash, logs);
+          continue;
+        }
+      } else if (!tail.length && keepThrough >= page.from) {
+        // The last deep page: kept through the deepest block, whose hash the RPC gives.
+        const deep = logs.filter((log) => log.block <= keepThrough);
+        const block = await provider.getBlock(keepThrough);
+        if (block?.hash) {
+          await this.keep(keepThrough, block.hash, deep);
+          tail.push(...logs.slice(deep.length));
+          continue;
+        }
+      }
+      tail.push(...logs);
+    }
     try {
-      view = new PoolView(head, logs);
+      return new PoolView(head, tail, this.kept?.ledger ?? new PoolLedger());
     } catch (error) {
-      if (kept) await this.store.clear();
+      // A gap after the kept logs: an older wallet's page, or a log the RPC dropped. Read every log
+      // from the deployment again.
+      if (this.kept) await this.drop();
       throw error;
     }
-    const keepThrough = head.number - KEPT_DEPTH;
-    if (keepThrough >= from) {
-      const block = await provider.getBlock(keepThrough);
-      if (block?.hash)
-        await this.store.replace({
-          includesDeferred: true,
-          chainId,
-          pool: lower(pool),
-          from: deploymentBlock,
-          through: keepThrough,
-          hash: block.hash,
-          logs: logs.filter((l) => l.block <= keepThrough),
-        });
-    }
-    return view;
   }
 
-  private async download(from: number, to: number): Promise<PoolEvent[]> {
-    const out: PoolEvent[] = [];
-    const { provider, pool } = this.options;
-    for await (const logs of logPages(provider, { address: pool }, from, to)) {
-      logs.sort((a, b) => a.blockNumber - b.blockNumber || a.index - b.index);
-      for (const log of logs) {
-        const event = decodePoolLog(log);
-        if (event) out.push(event);
-      }
+  /** Adds `logs`, every log of the blocks after the kept ones through `through`, to the kept ledger and the store. */
+  private async keep(through: number, hash: string, logs: PoolEvent[]) {
+    const { chainId, pool, deploymentBlock } = this.options;
+    const kept = (this.kept ??= {
+      ledger: new PoolLedger(),
+      through: deploymentBlock - 1,
+      hash: "",
+      stored: false,
+    });
+    const from = kept.through + 1;
+    const previous = kept.hash;
+    try {
+      kept.ledger.append(logs);
+    } catch (error) {
+      await this.drop();
+      throw error;
     }
-    return out;
+    kept.through = through;
+    kept.hash = hash;
+    if (
+      kept.stored &&
+      this.store.append &&
+      (await this.store.append({ from, through, hash, previous, logs }))
+    )
+      return;
+    await this.store.replace({
+      includesDeferred: true,
+      chainId,
+      pool: lower(pool),
+      from: deploymentBlock,
+      through,
+      hash,
+      logs: kept.ledger.logs,
+    });
+    kept.stored = true;
   }
+}
+
+/** A page of raw logs, decoded and in chain order. */
+function decodeSorted(logs: Log[]): PoolEvent[] {
+  const out: PoolEvent[] = [];
+  for (const log of [...logs].sort(
+    (a, b) => a.blockNumber - b.blockNumber || a.index - b.index,
+  )) {
+    const event = decodePoolLog(log);
+    if (event) out.push(event);
+  }
+  return out;
 }

@@ -14,6 +14,7 @@
 import {
   PoolHistory,
   PositionWallet,
+  RateLimitedError,
   RelayerError,
   batchQuote,
   memoHash,
@@ -32,6 +33,7 @@ import {
 } from "@seal-pool/sdk/stark";
 import { checkMainnetFee } from "./relay-fee-ceiling";
 import { accountRpc, latestBlock } from "./rpc";
+import type { Provider } from "ethers";
 import { assertUnlocked } from "./storage";
 import { sealWalletStorage } from "./wallet-storage";
 import {
@@ -64,7 +66,9 @@ import {
   relayerUnreachable,
   viaRelayer,
 } from "./errors";
+import { CREATION_BLOCK_STEP } from "./account-creation-block";
 import { browserHistoryStore } from "./seal-history-store";
+import { openMemosOffThread } from "./memo-open";
 import { batchRouteOffered } from "./batch-settlement";
 
 /** The deployment's hash-based pool, or undefined on a network that has not moved to it. */
@@ -120,12 +124,22 @@ export function memoStoreFor(config: Config): Promise<MemoStore | undefined> {
       fetch: (input, init) =>
         fetch(input, { ...init, signal: AbortSignal.timeout(6_000) }),
     });
+    // A feed page carries up to 500 memos (about 1 MB).
+    const feedReader = relayClient({
+      ...options,
+      retryAfterLimitSeconds: 2,
+      fetch: (input, init) =>
+        fetch(input, { ...init, signal: AbortSignal.timeout(30_000) }),
+    });
     found = reader
       .info()
-      .then(() => ({
-        get: reader.memos.get,
-        put: relayClient(options).memos.put,
-      }))
+      .then(
+        (): MemoStore => ({
+          get: reader.memos.get,
+          put: relayClient(options).memos.put,
+          feed: feedReader.memos.feed,
+        }),
+      )
       .catch(() => {
         // One failed read (a phone waking, a dropped connection) is asked again next time.
         relayers.delete(key);
@@ -136,6 +150,8 @@ export function memoStoreFor(config: Config): Promise<MemoStore | undefined> {
   return found;
 }
 
+/** The memo store of each relayer and pool (`walletMemoStore`). */
+const walletStores = new Map<string, MemoStore>();
 /** How long a wallet's memo store waits, after the relayer couldn't be reached, to ask again. */
 const MEMO_STORE_RETRY_MS = 15_000;
 
@@ -154,14 +170,21 @@ export const memoUndelivered = (memo: string | undefined) =>
  * The memo store a wallet keeps for its lifetime, for its `memos` option. It asks `memoStoreFor`
  * at each read and each payment, again once MEMO_STORE_RETRY_MS has passed since the relayer last
  * couldn't be reached, so one failed relayer info read never leaves the wallet without a store.
- * - A read that can't reach the store fails; the scan reads it again later.
+ * - A read that can't reach the store fails; the scan reads it again later. To the feed's reader it
+ *   is a store that asks for a pause (`RateLimitedError`), so a short outage doesn't send a long
+ *   read to one request per memo.
+ * One per relayer and pool, so the wallets of a page share what they learn of its feed.
  * - A payment the funding wallet sends still goes out without the team's relayer: when its message
  *   can't be stored (the relayer can't be reached, or doesn't take it), it is sent without it and
  *   marked undelivered (`memoUndelivered`), and its receipt says to send the payment file.
  * None where the deployment names no relayer.
  */
 export function walletMemoStore(config: Config): MemoStore | undefined {
-  if (!config.sealPool || !config.relayerUrl) return undefined;
+  const seal = config.sealPool;
+  if (!seal || !config.relayerUrl) return undefined;
+  const key = `${config.chainId}:${seal.pool.toLowerCase()}:${config.relayerUrl}`;
+  const known = walletStores.get(key);
+  if (known) return known;
   let failedAt = Number.NEGATIVE_INFINITY;
   const reach = async () => {
     if (Date.now() - failedAt < MEMO_STORE_RETRY_MS) return undefined;
@@ -169,7 +192,7 @@ export function walletMemoStore(config: Config): MemoStore | undefined {
     if (!found) failedAt = Date.now();
     return found;
   };
-  return {
+  const wallet: MemoStore = {
     get: async (hash) => {
       const store = await reach();
       if (!store)
@@ -192,7 +215,102 @@ export function walletMemoStore(config: Config): MemoStore | undefined {
       if (stored) undeliveredMemos.delete(key);
       else undeliveredMemos.add(key);
     },
+    feed: async (after, limit) => {
+      const store = await reach();
+      if (!store?.feed) throw new RateLimitedError(MEMO_STORE_RETRY_MS / 1_000);
+      return store.feed(after, limit);
+    },
+    feedPoints: feedPoints(`seal-memo-feed:v1:${key}`),
   };
+  walletStores.set(key, wallet);
+  return wallet;
+}
+
+/**
+ * Where the relayer's memo feed meets blocks (`MemoStore.feedPoints`), kept on this device so a
+ * reload resumes its feed reads without searching for its place. Public: every reader of the
+ * relayer sees the same feed. Without storage they are found again on each load.
+ */
+function feedPoints(key: string): NonNullable<MemoStore["feedPoints"]> {
+  return {
+    load() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+        return Array.isArray(saved) ? saved : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    save(points) {
+      try {
+        localStorage.setItem(key, JSON.stringify(points));
+      } catch {
+        // Only a few requests are lost without it.
+      }
+    },
+  };
+}
+
+/**
+ * The block the account was made at, from its document, when it is this deployment's: logs before
+ * it hold none of its notes or payments (`PositionWalletOptions.startBlock`). None for an account
+ * restored from its words alone, which reads from the deployment, nor for a block that is not a
+ * multiple of `CREATION_BLOCK_STEP` (a development build's): asking for it would name the account.
+ */
+export function accountStartBlock(
+  config: Config,
+  vault: Pick<Session["vault"], "creationBlock">,
+): number | undefined {
+  const seal = config.sealPool;
+  const origin = vault.creationBlock;
+  if (
+    !seal ||
+    !origin ||
+    origin.chainId !== config.chainId ||
+    origin.deploymentId !== config.deploymentId ||
+    !Number.isSafeInteger(origin.number) ||
+    origin.number % CREATION_BLOCK_STEP !== 0 ||
+    origin.number <= seal.deploymentBlock
+  )
+    return undefined;
+  return origin.number;
+}
+
+const checkedStarts = new Map<string, Promise<number | undefined>>();
+
+/**
+ * `accountStartBlock`, used only while the chain still holds that block with the hash the account
+ * recorded: a chain that was reset, or an RPC that answered wrongly when the account was made,
+ * reads from the deployment instead. Checked once per page load; a failed read is tried again on
+ * the next wallet and reads from the deployment meanwhile.
+ */
+export async function verifiedStartBlock(
+  config: Config,
+  vault: Pick<Session["vault"], "creationBlock">,
+  provider: Pick<Provider, "getBlock"> = accountRpc(config),
+): Promise<number | undefined> {
+  const start = accountStartBlock(config, vault);
+  const origin = vault.creationBlock;
+  if (start === undefined || !origin) return undefined;
+  const hash = origin.hash.toLowerCase();
+  const key = `${config.chainId}:${config.deploymentId}:${start}:${hash}`;
+  let checked = checkedStarts.get(key);
+  if (!checked) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    checked = Promise.race([
+      provider.getBlock(start),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("Timed out")), 5_000);
+      }),
+    ])
+      .finally(() => clearTimeout(timer))
+      .then((block) =>
+        block?.hash?.toLowerCase() === hash ? start : undefined,
+      );
+    checkedStarts.set(key, checked);
+    checked.catch(() => checkedStarts.delete(key));
+  }
+  return checked.catch(() => undefined);
 }
 
 /**
@@ -609,10 +727,13 @@ export async function createSealWallet(
 ) {
   const seal = sealPoolOf(config);
   if (!seal) throw new Error("This network has no hash-based pool yet.");
-  const helpers = await loadHelpers();
   // Asked at each memo read and write: a relayer down while the wallet is built is asked again.
   const memos = walletMemoStore(config);
   void memoStoreFor(config);
+  const [helpers, startBlock] = await Promise.all([
+    loadHelpers(),
+    verifiedStartBlock(config, session.vault),
+  ]);
   const storage = await sealWalletStorage(session, {
     chainId: config.chainId,
     pool: seal.pool,
@@ -635,6 +756,8 @@ export async function createSealWallet(
     prove: browserProve(session, hooks),
     proofsVerifiedByProver: true,
     memos,
+    startBlock,
+    openMemos: openMemosOffThread,
     // Cancel stops an order waiting for the root it asked for, before it sends anything more.
     signal: hooks.signal,
     history: poolHistoryFor(config),

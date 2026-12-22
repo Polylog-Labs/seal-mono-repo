@@ -124,7 +124,41 @@ export interface MemoStore {
   get(memoHash: string): Promise<string | undefined>;
   /** Keeps a memo; the store indexes it by its own `keccak256`. */
   put(memo: string): Promise<void>;
+  /**
+   * The store's feed (`GET /memos/feed`): at most `limit` (500) backed memos after sequence
+   * `after`, in the order their events were indexed. A wallet reads new memos through it and asks
+   * by hash only for the logs it lacks. It asks for every page from where it starts, so a read
+   * says nothing about which payments are the reader's. A 429 rejects with `RateLimitedError`.
+   */
+  feed?(after: number, limit: number): Promise<MemoFeedPage>;
+  /**
+   * Where the feed's sequences meet blocks, kept between pages loads (public: the same for every
+   * reader). Without it they are found again on the first read of each page load.
+   */
+  feedPoints?: {
+    load(): readonly (readonly [number, number])[] | undefined;
+    save(points: readonly (readonly [number, number])[]): void;
+  };
 }
+
+/** One page of a memo store's feed (`MemoStore.feed`). */
+export interface MemoFeedPage {
+  entries: {
+    sequence: number;
+    memoHash: string;
+    /** The block of the log that binds it. */
+    block: number;
+    /** 0x hex; undefined when the bytes are not the memo `memoHash` binds. */
+    memo?: string;
+  }[];
+  /** The last sequence in `entries`, or `after` when there are none. */
+  next: number;
+  hasMore: boolean;
+  head: number;
+}
+
+/** Memos one feed page holds at most (the relayer's limit). */
+export const MEMO_FEED_PAGE = 500;
 
 /** Memo reads a wallet keeps in flight at once while it scans the pool's logs. */
 export const MEMO_READS_AT_ONCE = 8;
@@ -208,10 +242,116 @@ async function readMemoBytes(response: Response): Promise<Uint8Array> {
   return bytes;
 }
 
+/** A response body as text, refused past `max` bytes. */
+async function readBoundedText(response: Response, max: number) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("Missing response body");
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > max) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error("Oversized response");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, at);
+    at += chunk.length;
+  }
+  return new TextDecoder().decode(bytes);
+}
+
+const safe = (value: unknown, min = 0): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= min;
+
+/** A memo given as base64, as 0x hex when it is the memo `memoHash` binds. */
+function feedMemo(base64: unknown, memoHash: string): string | undefined {
+  if (typeof base64 !== "string" || base64.length > 4 * MEMO_BYTES) return;
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+  } catch {
+    return;
+  }
+  if (bytes.length !== MEMO_BYTES || hashOf(bytes) !== memoHash) return;
+  return `0x${bytesToHex(bytes)}`;
+}
+
+/**
+ * A feed page as `GET /memos/feed` answers it, checked: sequences after `after` in order, each
+ * memo's bytes against its hash (a memo that does not match is left out of the page's memos, so the
+ * wallet asks for it by hash).
+ */
+export function readMemoFeedPage(
+  body: unknown,
+  after: number,
+  limit = MEMO_FEED_PAGE,
+): MemoFeedPage {
+  const page = body as {
+    entries?: unknown;
+    next?: unknown;
+    hasMore?: unknown;
+    head?: unknown;
+  } | null;
+  if (
+    !page ||
+    !Array.isArray(page.entries) ||
+    page.entries.length > limit ||
+    !safe(page.next, after) ||
+    typeof page.hasMore !== "boolean" ||
+    !safe(page.head)
+  )
+    throw new Error("The memo feed answered an invalid page");
+  let last = after;
+  const entries = page.entries.map((entry: unknown) => {
+    const e = entry as {
+      sequence?: unknown;
+      memoHash?: unknown;
+      block?: unknown;
+      memo?: unknown;
+    } | null;
+    const memoHash =
+      typeof e?.memoHash === "string" ? e.memoHash.toLowerCase() : "";
+    if (
+      !safe(e?.sequence, last + 1) ||
+      !/^0x[0-9a-f]{64}$/.test(memoHash) ||
+      !safe(e?.block)
+    )
+      throw new Error("The memo feed answered an invalid page");
+    last = e.sequence as number;
+    const memo = feedMemo(e.memo, memoHash);
+    return {
+      sequence: last,
+      memoHash,
+      block: e.block as number,
+      ...(memo ? { memo } : {}),
+    };
+  });
+  if ((page.next as number) < last)
+    throw new Error("The memo feed answered an invalid page");
+  return {
+    entries,
+    next: page.next as number,
+    hasMore: page.hasMore,
+    head: page.head as number,
+  };
+}
+
 /**
  * The relayer's memo store over HTTP: `GET /memos/{memoHash}` and `PUT /memos/{memoHash}`, the
- * memo's 1,502 bytes as `application/octet-stream`. A memo is accepted only if it hashes to the
- * bound value, so a store can withhold a memo but never alter one.
+ * memo's 1,502 bytes as `application/octet-stream`, and `GET /memos/feed` (`MemoStore.feed`). A
+ * memo is accepted only if it hashes to the bound value, so a store can withhold a memo but never
+ * alter one.
  */
 export function httpMemoStore(
   base: string,
@@ -231,6 +371,28 @@ export function httpMemoStore(
       if (hashOf(bytes) !== hash.toLowerCase())
         throw new Error("Memo store returned a different memo");
       return `0x${bytesToHex(bytes)}`;
+    },
+    async feed(after, limit) {
+      const response = await request(
+        new URL(
+          `memos/feed?after=${after}&limit=${limit}`,
+          withSlash(base),
+        ).toString(),
+      );
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        if (response.status === 429)
+          throw new RateLimitedError(
+            retryAfterSeconds(response.headers.get("retry-after")),
+          );
+        throw new RelayerError(
+          response.status,
+          `Memo feed: ${response.status}`,
+        );
+      }
+      // About 2 KB a memo as base64 in JSON.
+      const text = await readBoundedText(response, limit * 2_200 + 4_096);
+      return readMemoFeedPage(JSON.parse(text), after, limit);
     },
     async put(memo) {
       const digits = memo.startsWith("0x") ? memo.slice(2) : memo;
@@ -616,6 +778,14 @@ export class RelayerError extends Error {
     readonly reason?: string,
   ) {
     super(message);
+  }
+}
+
+/** A store refused a read for now (429): ask again after `retryAfterSeconds`. */
+export class RateLimitedError extends RelayerError {
+  override name = "RateLimitedError";
+  constructor(readonly retryAfterSeconds?: number) {
+    super(429, "Relayer: 429");
   }
 }
 

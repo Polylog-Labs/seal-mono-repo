@@ -146,6 +146,8 @@ import type {
   TransactWitness,
 } from "./types.js";
 import { abortable, pause } from "./wait.js";
+import { NoteDiscovery } from "./discovery.js";
+import { readMemoFeed, type FeedRead } from "./memoFeed.js";
 import { spendingKeyPk } from "./poseidon1.js";
 
 /** A pool log that can carry a memo. */
@@ -364,6 +366,22 @@ export interface PositionWalletOptions {
   proofsVerifiedByProver?: true;
   /** The memo store: incoming payments are found by the `memoHash` of each action. */
   memos?: MemoStore;
+  /**
+   * The block the account was made at, when its document says so: logs before it hold none of its
+   * notes or payments, so note discovery and memo reads start there. The pool's tree still reads
+   * every leaf. A restore from the words alone knows no such block and starts at the deployment.
+   */
+  startBlock?: number;
+  /**
+   * Opens memos off the calling thread (the page's memo worker): the note each memo carries to
+   * this viewing key, or undefined, in order. Without it they are opened here.
+   */
+  openMemos?: (
+    viewing: { publicKey: Uint8Array; secretKey: Uint8Array },
+    chainId: bigint,
+    pool: string,
+    memos: readonly string[],
+  ) => Promise<(MemoNote | undefined)[]>;
   /** The pool's history, shared by every wallet of the pool. */
   history?: PoolHistory;
   /** Where a history the wallet makes itself keeps the pool's logs. */
@@ -622,6 +640,11 @@ export class PositionWallet {
   private readonly sk: number[];
   private busy = false;
   private last?: PoolView;
+  /** The notes the words rebuild, read once per log (`discovery.ts`). */
+  private readonly discovery: NoteDiscovery;
+  /** Stored notes' files and nullifiers, which never change: by what derives them. */
+  private readonly storedFiles = new Map<string, NoteFile>();
+  private readonly nullifiers = new Map<string, string>();
   private applying = Promise.resolve();
   private syncNeedsSave = false;
   // The saved cursor stops at the first unresolved log. While the wallet is
@@ -662,6 +685,14 @@ export class PositionWallet {
         provider: options.rpc,
         store: options.historyStore,
       });
+    this.discovery = new NoteDiscovery({
+      helpers,
+      words: this.keys.words,
+      chainId: options.chainId,
+      pool,
+      startBlock: options.startBlock,
+      nullifierOf: (file, cm, index) => this.nullifierOf(file, cm, index),
+    });
   }
 
   // ------------------------------------------------------------------- account
@@ -730,6 +761,9 @@ export class PositionWallet {
   // order so they also share one retry budget and save the newest cursor last.
   private async applyHistory(view: PoolView, rebuild = false) {
     const update = this.applying.then(async () => {
+      // The notes of the new logs, read a piece at a time; `notes(view)` then reads none. A
+      // failure is `notes`' to report.
+      await this.discovery.prepare(view, () => pause(0)).catch(() => undefined);
       if (rebuild) {
         this.state.memosScanned = 0;
         this.memoGaps = undefined;
@@ -784,24 +818,45 @@ export class PositionWallet {
     return this.last ?? this.sync();
   }
 
-  /** Incoming payments: the memo of each action, fetched by its `memoHash`, opened if it is ours. */
+  /** The first log of `view` at or after the account's creation block (`startBlock`). */
+  private firstLog(view: PoolView) {
+    const start = this.options.startBlock;
+    if (start === undefined) return 0;
+    let lo = 0;
+    let hi = view.logCount;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (view.log(mid).block < start) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+
+  /**
+   * Incoming payments: the memo of each action, opened if it is ours. With a feed
+   * (`MemoStore.feed`) memos are read from it 500 at a time, and by `memoHash` only for the logs it
+   * lacks; a feed that stops early (a 429) leaves the logs after what it covered for the next sync.
+   */
   private async scanMemos(view: PoolView, previous?: PoolView) {
     const store = this.options.memos;
     if (!store) return false;
     let changed = false;
-    const logs = view.logs;
-    let cursor = Math.min(this.state.memosScanned, logs.length);
+    const count = view.logCount;
+    let cursor = Math.max(
+      Math.min(this.state.memosScanned, count),
+      this.firstLog(view),
+    );
     let gaps =
-      this.memoGaps?.cursor === cursor && this.memoGaps.through <= logs.length
+      this.memoGaps?.cursor === cursor && this.memoGaps.through <= count
         ? this.memoGaps
         : undefined;
     // A reorganisation may replace a payment without changing the log count.
     // Compare the public prefix before reusing its read positions.
     if (previous && previous !== view) {
       const through = gaps?.through ?? cursor;
-      for (let i = 0; i < through; i++) {
-        const a = previous.logs[i];
-        const b = logs[i];
+      for (let i = view.sharedLogs(previous); i < through; i++) {
+        const a = i < previous.logCount ? previous.log(i) : undefined;
+        const b = view.log(i);
         if (
           a &&
           a.tx === b.tx &&
@@ -822,7 +877,7 @@ export class PositionWallet {
     const pending = gaps?.pending.slice(limit) ?? [];
     const carrying: { index: number; log: MemoLog }[] = [];
     const include = (index: number) => {
-      const log = logs[index];
+      const log = view.log(index);
       if (
         (log.event === "Transact" || log.event === "Consolidate") &&
         BigInt(log.memoHash) !== 0n
@@ -830,17 +885,49 @@ export class PositionWallet {
         carrying.push({ index, log });
     };
     for (const index of retry.sort((a, b) => a - b)) include(index);
-    for (let i = gaps?.through ?? cursor; i < logs.length; i++) include(i);
+    for (let i = gaps?.through ?? cursor; i < count; i++) include(i);
 
-    for (let start = 0; start < carrying.length; start += MEMO_WINDOW) {
-      const window = carrying.slice(start, start + MEMO_WINDOW);
-      const failed = new Set<number>();
-      const memos = await readMemos(
+    // The feed first, for more memos than one round of reads by hash takes (fewer take one round
+    // trip either way). Where it stopped early, the logs from the first it says nothing about wait.
+    let fed: FeedRead | undefined;
+    if (store.feed && carrying.length > MEMO_READS_AT_ONCE) {
+      fed = await readMemoFeed(
         store,
-        window.map(({ log }) => log.memoHash),
-        MEMO_READS_AT_ONCE,
-        (i) => failed.add(i),
+        new Set(carrying.map(({ log }) => log.memoHash)),
+        carrying.reduce((min, { log }) => Math.min(min, log.block), Infinity),
       );
+    }
+    // A 429 cuts the scan at the first log the feed said nothing about; without a feed, or after it
+    // failed, every memo it did not give is read by hash.
+    let through = count;
+    if (fed && !fed.complete && !fed.unavailable) {
+      const unknown = carrying.find(
+        ({ log }) => !fed!.memos.has(log.memoHash) && log.block >= fed!.through,
+      );
+      if (unknown) through = unknown.index;
+    }
+
+    let windows = 0;
+    const reading = carrying.filter(({ index }) => index < through);
+    for (let start = 0; start < reading.length; start += MEMO_WINDOW) {
+      const window = reading.slice(start, start + MEMO_WINDOW);
+      const memos: (string | undefined)[] = window.map(({ log }) =>
+        fed?.memos.get(log.memoHash),
+      );
+      const asked = window.flatMap((_, at) =>
+        memos[at] === undefined ? [at] : [],
+      );
+      const failed = new Set<number>();
+      if (asked.length) {
+        const read = await readMemos(
+          store,
+          asked.map((at) => window[at].log.memoHash),
+          MEMO_READS_AT_ONCE,
+          (i) => failed.add(asked[i]),
+        );
+        asked.forEach((at, i) => (memos[at] = read[i]));
+      } else if (windows++) await pause(0);
+      const opened = await this.openMemos(memos);
       for (const [at, { index, log }] of window.entries()) {
         // A sender can publish after mining. Revisit missing memos while the
         // log is in the live tail. A failed read at any age still needs a reply.
@@ -850,18 +937,21 @@ export class PositionWallet {
           (failed.has(at) || log.block > view.head.number - KEPT_DEPTH)
         )
           pending.push(index);
-        if (this.openMemo(log, memos[at])) changed = true;
+        if (this.takeMemo(log, opened[at])) changed = true;
       }
     }
-    const next = pending.reduce((n, index) => Math.min(n, index), logs.length);
-    this.memoGaps = pending.length
-      ? {
-          cursor: next,
-          through: logs.length,
-          pending,
-          retriedAt: retry.length ? view.head.hash : gaps?.retriedAt,
-        }
-      : undefined;
+    // Logs from `through` on are read again as new ones.
+    const waiting = pending.filter((index) => index < through);
+    const next = waiting.reduce((n, index) => Math.min(n, index), through);
+    this.memoGaps =
+      waiting.length || through < count
+        ? {
+            cursor: next,
+            through,
+            pending: waiting,
+            retriedAt: retry.length ? view.head.hash : gaps?.retriedAt,
+          }
+        : undefined;
     if (this.state.memosScanned !== next) {
       this.state.memosScanned = next;
       changed = true;
@@ -869,16 +959,35 @@ export class PositionWallet {
     return changed;
   }
 
-  /** Takes in the note `memo` announces, if it is ours and its log created it. */
-  private openMemo(log: MemoLog, memo: string | undefined): boolean {
-    // readMemos has already checked the hash against this log.
-    if (!memo) return false;
-    const note = openNoteMemo(
-      this.keys.viewing,
-      this.chainId,
-      this.poolAddress,
-      memo,
-    );
+  /** The notes `memos` carry to this account's viewing key, in order (undefined where none). */
+  private async openMemos(
+    memos: readonly (string | undefined)[],
+  ): Promise<(MemoNote | undefined)[]> {
+    const present = memos.flatMap((memo, at) => (memo ? [at] : []));
+    const out = new Array<MemoNote | undefined>(memos.length);
+    if (!present.length) return out;
+    const open = this.options.openMemos;
+    const notes = open
+      ? await open(
+          this.keys.viewing,
+          this.chainId,
+          this.poolAddress,
+          present.map((at) => memos[at]!),
+        )
+      : present.map((at) =>
+          openNoteMemo(
+            this.keys.viewing,
+            this.chainId,
+            this.poolAddress,
+            memos[at]!,
+          ),
+        );
+    present.forEach((at, i) => (out[at] = notes[i]));
+    return out;
+  }
+
+  /** Takes in the note a memo announces, if it is ours and its log created it. */
+  private takeMemo(log: MemoLog, note: MemoNote | undefined): boolean {
     if (!note) return false;
     const outputs = log.event === "Transact" ? log.cm : [log.cm];
     const cm = this.options.helpers.noteCommitment(
@@ -943,29 +1052,21 @@ export class PositionWallet {
 
   /** Every note the account holds or sent and may refund, spent or not. */
   notes(view: PoolView): HeldNote[] {
-    const { helpers } = this.options;
     const out = new Map<number, HeldNote>();
     const listed = new Set(view.positions.map((p) => BigInt(p)));
-    const rebuilt = helpers.rebuild(
-      this.words,
-      this.chainId,
-      this.poolAddress,
-      JSON.stringify(view.rebuildLogs()),
-    );
-    for (const { index, spent, note } of rebuilt.notes) {
-      if (!note.position || !note.shares || !note.cm) continue;
-      if (!listed.has(BigInt(note.position))) continue;
-      const pending = note.recipientPk !== undefined;
-      out.set(index, {
-        file: note,
-        position: positionHex(note.position),
-        shares: BigInt(note.shares),
-        index,
-        cm: lower(note.cm),
-        nf: this.nullifierOf(note, lower(note.cm), index),
-        spent,
-        kind: pending ? "refundable" : "note",
-        source: pending ? "link" : "words",
+    // Found once per log (`NoteDiscovery`); spent as this view says.
+    for (const found of this.discovery.found(view)) {
+      if (!listed.has(BigInt(found.position))) continue;
+      out.set(found.index, {
+        file: { ...found.file },
+        position: found.position,
+        shares: found.shares,
+        index: found.index,
+        cm: found.cm,
+        nf: found.nf,
+        spent: view.isSpent(found.nf),
+        kind: found.pending ? "refundable" : "note",
+        source: found.pending ? "link" : "words",
       });
     }
     const stored: [StoredNote, HeldNote["source"]][] = this.state.notes.map(
@@ -985,7 +1086,7 @@ export class PositionWallet {
         ]);
     for (const [record, origin] of stored) {
       if (!listed.has(BigInt(record.position))) continue;
-      const file = this.storedFile(record);
+      const file = this.storedFileOnce(record);
       // One record opens every leaf that holds its commitment: two equal payments to one request
       // are two notes with one record (`addNote` keeps one per commitment).
       for (const index of view.indicesOf(record.cm)) {
@@ -997,7 +1098,7 @@ export class PositionWallet {
           !(linkKey && out.get(index)!.kind === "refundable")
         )
           continue;
-        const nf = this.nullifierOf(file, lower(record.cm), index);
+        const nf = this.nullifierOnce(file, lower(record.cm), index);
         out.set(index, {
           file,
           position: positionHex(record.position),
@@ -1016,6 +1117,42 @@ export class PositionWallet {
       }
     }
     return [...out.values()].sort((a, b) => a.index - b.index);
+  }
+
+  /** `storedFile`, derived once per record content (a record can change in place). */
+  private storedFileOnce(record: StoredNote): NoteFile {
+    const key = JSON.stringify([
+      record.position,
+      record.shares,
+      record.cm,
+      record.blind,
+      record.sk,
+      record.pending,
+    ]);
+    let file = this.storedFiles.get(key);
+    if (!file) {
+      file = this.storedFile(record);
+      this.storedFiles.set(key, file);
+    }
+    return { ...file };
+  }
+
+  /** `nullifierOf`, derived once per opening, commitment and leaf. */
+  private nullifierOnce(file: NoteFile, cm: string, index: number) {
+    const key = JSON.stringify([
+      file.sk,
+      file.recipientPk,
+      file.refundPk,
+      file.rho,
+      cm,
+      index,
+    ]);
+    let nf = this.nullifiers.get(key);
+    if (!nf) {
+      nf = this.nullifierOf(file, cm, index);
+      this.nullifiers.set(key, nf);
+    }
+    return nf;
   }
 
   private storedFile(record: StoredNote): NoteFile {
@@ -1243,7 +1380,7 @@ export class PositionWallet {
   private async rootNow(view: PoolView, index: number): Promise<ProofRoot> {
     const committed = view.committedRoot(index + 1);
     if (committed) return { ...committed, fresh: false };
-    const leaves = view.leaves.length;
+    const leaves = view.leafCount;
     const [root, next]: [string, bigint] = await Promise.all([
       this.pool.currentRoot({ blockTag: view.head.number }),
       this.pool.nextIndex({ blockTag: view.head.number }),

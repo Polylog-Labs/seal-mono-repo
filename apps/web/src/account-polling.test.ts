@@ -20,7 +20,7 @@ function idleWallet() {
   const wallet = {
     pool: { nextIndex },
     sdk: { state: { inFlight: [], intents: [], legs: [] } },
-    view: { time: timestamp - 36, head: { number: 100 }, leaves: ["a", "b"] },
+    view: { time: timestamp - 36, head: { number: 100 }, leafCount: 2 },
   } as unknown as SealAccountWallet;
   return { wallet, tip, nextIndex, syncedAt: Date.now() - 15_000 };
 }
