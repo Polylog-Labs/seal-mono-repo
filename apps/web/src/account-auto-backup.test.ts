@@ -7,7 +7,11 @@ import {
 } from "./private-account";
 import { KDF_LIMITS, parseSealedAccountFile } from "./account-file";
 import { forgetBackupSecret, enableAutoBackup } from "./account-backup-keys";
-import { backupCurrent, backupState } from "./account-backup-status";
+import {
+  backupCurrent,
+  backupState,
+  recordBackup,
+} from "./account-backup-status";
 import {
   incomingPayments,
   kickAutoBackup,
@@ -280,7 +284,7 @@ it("sends a copy soon after a payment to this account is first seen", async () =
   expect(uploadBackup).toHaveBeenCalledTimes(2);
 });
 
-it("counts received, direct and payment-link notes, not RFQ proceeds", () => {
+it("counts received, direct, payment-link and saved RFQ notes", () => {
   const note = (byte: number, source: string) => ({
     position: "0x" + "10".repeat(32),
     shares: "1",
@@ -299,11 +303,55 @@ it("counts received, direct and payment-link notes, not RFQ proceeds", () => {
       ],
     },
   } as unknown as Session["vault"];
+  // A saved RFQ note paid a `request.rho` precommitment, which the words can't rebuild.
   expect([...incomingPayments(vault)].sort()).toEqual([
     `direct:0x${"2".repeat(64)}`,
     `link:0x${"3".repeat(64)}`,
     `received:0x${"1".repeat(64)}`,
+    `rfq:0x${"4".repeat(64)}`,
   ]);
+});
+
+it("sends one early copy of RFQ notes an earlier build saved without one", async () => {
+  // The earlier build's last copy was made before the trade.
+  recordBackup(session, Date.now(), "relayer");
+  session.vault.sealWallet = emptyPositionWalletState(
+    1n,
+    "0x" + "a1".repeat(20),
+  );
+  session.vault.sealWallet.notes.push({
+    position: "0x" + "10".repeat(32),
+    shares: "3",
+    cm: "0x" + "11".repeat(32),
+    blind: [1, 2, 3, 4, 5, 6, 7],
+    source: "rfq",
+  });
+  await saveVault(session);
+  // The next scheduled copy is far off, so only an early one goes out.
+  localStorage.setItem(
+    `seal:backup-due:${session.address.toLowerCase()}`,
+    String(Date.now() + 10 ** 9),
+  );
+  const timing = { relayer: () => 10 ** 9, soon: () => 5, tick: 10, store };
+  stop = startAutoBackup(config, session, timing);
+  await vi.waitFor(() =>
+    expect(backupState(session, "relayer").kind).toBe("current"),
+  );
+  expect(uploadBackup).toHaveBeenCalledTimes(1);
+
+  // Opened again after another change: the copy has the note, so the schedule holds.
+  stop();
+  session.vault.sealWallet.legs.push({
+    tradeHash: "0x" + "22".repeat(32),
+    deadline: 1,
+    nullifiers: [],
+    receives: "0x" + "33".repeat(32),
+  });
+  await saveVault(session);
+  expect(backupState(session, "relayer").kind).toBe("outdated");
+  stop = startAutoBackup(config, session, timing);
+  await pause(60);
+  expect(uploadBackup).toHaveBeenCalledTimes(1);
 });
 
 it("cancels an in-flight upload when turned off and still keeps the local copy", async () => {

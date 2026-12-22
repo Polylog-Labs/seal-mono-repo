@@ -5608,5 +5608,14 @@
   "Test network · USD values are for reference only.": "Test ağı · USD değerleri yalnızca referans amaçlıdır.",
   "Welcome back": "Tekrar hoş geldiniz",
   "Your account is encrypted on this device.": "Hesabınız bu cihazda şifrelenmiştir.",
-  "Use recovery words": "Kurtarma kelimelerini kullan"
+  "Use recovery words": "Kurtarma kelimelerini kullan",
+  "Nothing has been charged. It could still settle until {0}, so its funds stay held until then.": "Hiçbir ücret alınmadı. {0} zamanına kadar yine de tamamlanabilir, bu yüzden fonları o zamana kadar tutulur.",
+  "Send it now to settle it at once, for the normal fee. It spends the same funds, so it can’t pay twice.": "Normal ücretle hemen tamamlanması için şimdi gönderin. Aynı fonları harcadığı için iki kez ödeme yapamaz.",
+  "Not settled yet": "Henüz tamamlanmadı",
+  "This address has contract code. If it refuses ETH from the pool, the pool keeps the ETH for it, and only this contract can claim it. Confirm it accepts ETH, or your funds could be lost.": "Bu adreste sözleşme kodu var. Havuzdan gelen ETH’yi reddederse havuz ETH’yi onun için tutar ve yalnızca bu sözleşme talep edebilir. ETH kabul ettiğini doğrulayın, aksi takdirde fonlarınızı kaybedebilirsiniz.",
+  "Couldn’t check that this address accepts ETH from a batch, so only the direct route is offered. If it is a contract that refuses ETH, the pool keeps the ETH for it, and only that contract can claim it.": "Bu adresin bir toplu işlemden ETH kabul ettiği doğrulanamadı, bu yüzden yalnızca doğrudan yol sunuluyor. ETH’yi reddeden bir sözleşmeyse havuz ETH’yi onun için tutar ve yalnızca o sözleşme talep edebilir.",
+  "This is a SEAL deposit address for a token, and it can’t accept ETH: ETH withdrawn to it would stay in the pool for good. Withdraw to another address.": "Bu, bir token için SEAL yatırma adresidir ve ETH kabul edemez: buraya çekilen ETH kalıcı olarak havuzda kalır. Başka bir adrese çekin.",
+  "This address didn’t accept ETH with the 50,000 gas a batch gives it, so only the direct route is offered.": "Bu adres, toplu işlemin verdiği 50,000 gas ile ETH’yi kabul etmedi, bu yüzden yalnızca doğrudan yol sunuluyor.",
+  "Your free notes can’t pay this amount in one trade. Combine your notes or choose a smaller amount, then ask again.": "Serbest notlarınız bu tutarı tek işlemde ödeyemiyor. Notlarınızı birleştirin veya daha küçük bir tutar seçin, sonra tekrar isteyin.",
+  "The precommitment was not made for these notes: ask for a new quote": "Alım bilgisi bu notlar için oluşturulmadı: yeni bir teklif isteyin"
 }

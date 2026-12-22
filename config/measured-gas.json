@@ -111,9 +111,9 @@
   },
   "claimBatch": 8,
   "sources": {
-    "digest": "835f3f19d9a30426d1a83cef1936e23b492f66b40f49eb9223219d9a367205bb",
+    "digest": "6370e277a8946cfedda6ca183d5f1ea790f6ab0433c46201031f0c4d94f54951",
     "files": {
-      "releases/prover/seal-wasm/manifest.json": "7dcf3e2d696d7958e96943c19161a0ef0d3d46f41ce6d9304374c9ded927e7d6",
+      "releases/prover/seal-wasm/manifest.json": "a9d213865e458d567ff2680cb1fbaa03828a16e5a6eb8cc71b2a8df033801705",
       "seal-pool/packages/contracts/src/contracts/seal/adapters/CallAdapter.sol": "a5151935a7fa5da20a3b5eb6a41c22bb626ad36aaf3f96bc97b3a5ab5e21c849",
       "seal-pool/packages/contracts/src/contracts/seal/adapters/ConvertAdapter.sol": "eb9313c49d7d0ffc8a686eef6519db971610cdaeb8d0ee1af3c0704e198fd908",
       "seal-pool/packages/contracts/src/contracts/seal/adapters/DepositAdapter.sol": "eb91643f69158492da240e41279cf7c34b5bad92c3fcf059986e7e87245f98de",

@@ -148,20 +148,40 @@ describe("a batched action's wait", () => {
     });
   });
 
-  it("says every unsettled ending charged nothing, and can be sent now or cleared", () => {
+  it("keeps the funds of one the relayer dropped held until its deadline, as it could still settle", () => {
+    // The pool checks a skipped row again whenever its batch is sent again, and the relayer still
+    // holds a released slot's proof: until its deadline either can settle (#380).
     for (const wait of ["skipped", "released", "expired"] as const) {
       const shown = view(wait);
-      expect(shown.label).toBe("Not settled");
-      expect(shown.tone).toBe("ended");
-      expect(shown.text).toContain(
-        "Nothing was charged, and its funds are free again.",
-      );
+      expect(shown.label).toBe("Not settled yet");
+      expect(shown.tone).toBe("pending");
+      expect(shown.text.slice(1)).toEqual([
+        "Nothing has been charged. It could still settle until 3:12 PM, so its funds stay held until then.",
+        "Send it now to settle it at once, for the normal fee. It spends the same funds, so it can’t pay twice.",
+      ]);
       expect(shown.sendNow).toBe(true);
-      expect(shown.dismiss).toBe(true);
-      // Only the relayer says it was skipped or released: its proof is valid until the deadline.
-      expect(/could still settle/.test(shown.text.join(" "))).toBe(
-        wait !== "expired",
-      );
+      // Cleared, it would still hold its funds with nothing to say why.
+      expect(shown.dismiss).toBe(false);
+    }
+  });
+
+  it("says every unsettled ending charged nothing, and can be sent now or cleared", () => {
+    for (const wait of ["skipped", "released", "expired"] as const) {
+      for (const hold of ["released", "ended"] as const) {
+        const shown = batchWaitView(wait, { until: "3:12 PM", hold });
+        expect(shown.label).toBe("Not settled");
+        expect(shown.tone).toBe("ended");
+        expect(shown.text).toContain(
+          "Nothing was charged, and its funds are free again.",
+        );
+        expect(shown.sendNow).toBe(true);
+        expect(shown.dismiss).toBe(true);
+        // Freed early by an earlier build while the relayer held its proof: valid until the
+        // deadline. Ended on chain, it can't settle any more.
+        expect(/could still settle/.test(shown.text.join(" "))).toBe(
+          hold === "released" && wait !== "expired",
+        );
+      }
     }
     // Unknown to the relayer: it may still settle, so it isn't cleared.
     expect(view("unknown")).toMatchObject({ sendNow: true, dismiss: false });
@@ -258,6 +278,28 @@ describe("the batched actions listed", () => {
     expect(
       batchWaitRows([record({ released: true })], {}, {}, until)[0].wait,
     ).toBe("released");
+    // Skipped by the pool, its record still holding its notes: it waits for its deadline.
+    const [skipped] = batchWaitRows(
+      [record()],
+      {},
+      { [ID]: { wait: "skipped", reason: "aave_unavailable" } },
+      until,
+    );
+    expect(skipped.view).toMatchObject({
+      label: "Not settled yet",
+      sendNow: true,
+      dismiss: false,
+    });
+    expect(skipped.view.text[1]).toContain("until at 1700003600");
+    // Released by an earlier build, which freed its notes: it can be cleared.
+    expect(
+      batchWaitRows(
+        [record({ released: true })],
+        {},
+        { [ID]: { wait: "skipped" } },
+        until,
+      )[0].view,
+    ).toMatchObject({ label: "Not settled", dismiss: true });
     // Past its deadline the record has ended: it can't be sent now any more.
     const [expired] = batchWaitRows(
       [record({ state: "expired" })],

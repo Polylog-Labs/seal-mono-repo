@@ -48,10 +48,12 @@ const RETRY_MS = 30_000;
  * record the sync found settled (its outputs in the pool) or expired (its deadline passed with
  * its notes unspent) is final whatever the relayer said last or can't say now, and is no longer
  * followed. A settled one is reported once to `settled`, whether it settled while followed, while
- * the relayer couldn't be read, or while SEAL was closed; one that ended unsettled (skipped,
- * released, expired) once to `ended`. One ended unsettled stays listed while this device keeps
- * its label (`labels`), so its outcome is said until the person clears it; one sent now
- * (`sentNow`) is no longer listed.
+ * the relayer couldn't be read, or while SEAL was closed; one the relayer says ended unsettled
+ * (skipped, released, expired) to `ended`, and once more when the chain ends it. The relayer's
+ * word doesn't free its notes: the pool can still settle it until its deadline (#380), so it is
+ * listed, holding them, until the chain settles it, replaces it or passes its deadline. Then one
+ * that ended unsettled stays listed while this device keeps its label (`labels`), so its outcome
+ * is said until the person clears it; one sent now (`sentNow`) is no longer listed.
  */
 export function useBatchWaits({
   wallet,
@@ -68,7 +70,10 @@ export function useBatchWaits({
   /** The slot's deadline (Unix seconds) as the wait says it: "3:12 PM". */
   until: (deadline: number) => string;
   settled: (id: string, status?: RelayStatus) => void;
-  /** Its notes are free again: the relayer dropped it (`status`), or its deadline passed. */
+  /**
+   * The relayer dropped it (`status`): it holds its notes until its deadline. Or, with no
+   * `status`, the chain ended it: its deadline passed and its notes are free again.
+   */
   ended: (id: string, status?: RelayStatus) => void;
 }): BatchWaitRow[] {
   const [statuses, setStatuses] = useState<
@@ -143,9 +148,12 @@ export function useBatchWaits({
           if (controller.signal.aborted) return;
           set(status.state as BatchWait, status.reason);
           if (reported.current.has(id)) return;
+          // Not settled by the relayer: the slot can still settle until its deadline, so only the
+          // chain's word (above) ends it, and reports it settled if it does after all (#380).
+          if (status.state !== "settled")
+            return callbacks.current.ended(id, status);
           reported.current.add(id);
-          if (status.state === "settled") callbacks.current.settled(id, status);
-          else callbacks.current.ended(id, status);
+          callbacks.current.settled(id, status);
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
@@ -293,6 +301,11 @@ export function batchWaitRows(
     const view = batchWaitView(wait, {
       reason: status?.reason,
       until: deadline,
+      hold: isFinalInFlight(record.state)
+        ? "ended"
+        : record.released
+          ? "released"
+          : "open",
     });
     return {
       id: record.id,

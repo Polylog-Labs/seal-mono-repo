@@ -5715,5 +5715,14 @@
   "Test network · USD values are for reference only.": "Rede de teste · Os valores em USD são apenas para referência.",
   "Welcome back": "Que bom ter você de volta",
   "Your account is encrypted on this device.": "Sua conta está criptografada neste dispositivo.",
-  "Use recovery words": "Usar palavras de recuperação"
+  "Use recovery words": "Usar palavras de recuperação",
+  "Nothing has been charged. It could still settle until {0}, so its funds stay held until then.": "Nada foi cobrado. Ela ainda pode ser concluída até {0}, então os fundos ficam retidos até lá.",
+  "Send it now to settle it at once, for the normal fee. It spends the same funds, so it can’t pay twice.": "Envie agora para concluí-la de imediato, pela taxa normal. Ela gasta os mesmos fundos, então não pode pagar duas vezes.",
+  "Not settled yet": "Ainda não concluída",
+  "This address has contract code. If it refuses ETH from the pool, the pool keeps the ETH for it, and only this contract can claim it. Confirm it accepts ETH, or your funds could be lost.": "Este endereço tem código de contrato. Se ele recusar ETH do pool, o pool guarda o ETH para ele, e só este contrato pode resgatá-lo. Confirme que ele aceita ETH ou você poderá perder seus fundos.",
+  "Couldn’t check that this address accepts ETH from a batch, so only the direct route is offered. If it is a contract that refuses ETH, the pool keeps the ETH for it, and only that contract can claim it.": "Não foi possível verificar se este endereço aceita ETH de um lote, então só a rota direta é oferecida. Se for um contrato que recusa ETH, o pool guarda o ETH para ele, e só esse contrato pode resgatá-lo.",
+  "This is a SEAL deposit address for a token, and it can’t accept ETH: ETH withdrawn to it would stay in the pool for good. Withdraw to another address.": "Este é um endereço de depósito da SEAL para um token e não pode aceitar ETH: o ETH sacado para ele ficaria no pool para sempre. Saque para outro endereço.",
+  "This address didn’t accept ETH with the 50,000 gas a batch gives it, so only the direct route is offered.": "Este endereço não aceitou ETH com os 50,000 de gás que um lote dá a ele, então só a rota direta é oferecida.",
+  "Your free notes can’t pay this amount in one trade. Combine your notes or choose a smaller amount, then ask again.": "Suas notas livres não conseguem pagar este valor em um único trade. Combine suas notas ou escolha um valor menor e peça de novo.",
+  "The precommitment was not made for these notes: ask for a new quote": "O destino do recebimento não foi criado para estas notas: peça uma nova cotação"
 }

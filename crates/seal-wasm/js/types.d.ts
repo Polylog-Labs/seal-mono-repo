@@ -238,6 +238,7 @@ export interface Rebuilt {
 
 /**
  * The kinds of note secrets (docs/SPEC.md §1.2) of `noteSecret`: a deposit's, a request's or an
- * action's own output's `blind`, a pending payment's `rho`, or the `blind` of a credit.
+ * action's own output's `blind`, a pending payment's `rho`, or the `blind` of a credit. The
+ * index is the output slot for `output.rho`, the RFQ desk (below 8) for `credit.rho`, else 0.
  */
 export type NoteSecretKind = "deposit.rho" | "output.rho" | "payment.rho" | "credit.rho" | "request.rho";
