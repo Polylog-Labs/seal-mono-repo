@@ -272,4 +272,36 @@ theorem History.collectFor {t : Nat} {due : List Transfer} (run : History dep t 
   rintro next ⟨last, again⟩
   exact once { next with sender := payee } rfl ⟨last, claimFor_iff.mp again⟩
 
+/-- ETH available to the signed destination of a deposit-address rescue, after
+the submitter's fee. A zero gross amount or a fee covering it fails. -/
+def rescueQuote (s : State D) (payee : Addr) (balance fee : Nat) : Option Nat :=
+  let gross := balance + pendingOf s payee
+  if fee < gross then some (gross - fee) else none
+
+/-- A successful push moves the credit into the payee's ETH balance exactly
+once. Using the change in recorded deliveries as the balance increase, the
+rescue admits the same fees and pays the same net amount before and after. -/
+theorem claimFor_rescueQuote {payee : Addr} (ok : Step dep env s (.claimFor payee) s')
+    (balance fee : Nat) :
+    let received := sent s' payee - sent s payee
+    received = pendingOf s payee ∧ pendingOf s' payee = 0 ∧
+      rescueQuote s' payee (balance + received) fee = rescueQuote s payee balance fee ∧
+      ∀ net, rescueQuote s payee balance fee = some net →
+        0 < net ∧ net + fee = balance + received := by
+  have cleared : pendingOf s' payee = 0 := by
+    cases ok
+    have empty : s.pending.filter (fun _ => false) = [] := by simp
+    simp [pendingOf, deliverCredit, List.filter_filter, empty]
+  have amount := step ok payee
+  simp [accounted, owed, total, cleared] at amount
+  have received : sent s' payee - sent s payee = pendingOf s payee := by omega
+  refine ⟨received, cleared, ?_, ?_⟩
+  · simp [rescueQuote, received, cleared]
+  · intro net quote
+    dsimp [rescueQuote] at quote
+    split at quote
+    · have := Option.some.inj quote
+      omega
+    · contradiction
+
 end SealPool.Credits

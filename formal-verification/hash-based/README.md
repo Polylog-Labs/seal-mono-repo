@@ -35,14 +35,14 @@ payments and does not cover token code or reserve upgrades.
 ## What is modelled
 
 * **State** (`State.lean`): leaves, the commitment of each root (`rootTime`, where 0 is unknown),
-  spent nullifiers, shares per position, listed positions, the ETH credits for `claim`, the
+  spent nullifiers, shares per position, listed positions, deferred ETH credits, the
   pool's token and aToken balances. Three ghost fields record what the chain does not:
   the opening of each leaf (`notes`), every accepted proof with its extracted witness and time
   (`accepted`), and every payment (`payments`).
 * **Transitions** (`Step.lean`): one `Step` constructor per external function, which are
   `registerPosition`, `deposit`, `commitRoot`, `transact`, `transactForAction`, `consolidate`,
-  `settleVerified`, `claim` and `claimFor`, plus `donate` and `accrue` for balances raised from outside. A call
-  that reverts is no step.
+  `settleVerified`, `claim` and `claimFor`, plus `donate` and `accrue` for balances raised from
+  outside. A call that reverts is no step.
   * Adapters are callers: an adapter's transaction is a sequence of these steps with the
     adapter as `msg.sender`.
   * `Reachable` is the closure from the constructor's state, with nondecreasing time.
@@ -320,6 +320,13 @@ excludes a successful step if the payee rejects ETH. After delivery,
 `Credits.History.collectFor` rules out both an immediate claim by the payee
 and another push to that payee from any caller.
 
+For an ETH rescue, the deposit address counts its balance plus its outstanding
+credit. `Credits.claimFor_rescueQuote` proves that a successful push preserves
+the fee check and the amount available to the signed destination. It uses the
+change in recorded ETH deliveries as the increase in the address's balance.
+Whenever the fee passes, the net amount is positive and the two amounts sum to
+the balance plus the original credit.
+
 The model includes successful calls. It assumes the payment outcomes supplied by
 the environment. It does not verify external code, atomic rollback in the EVM,
 transaction inclusion or the generated verifier. Two Solidity tests exercise
@@ -416,7 +423,7 @@ comparison of the full state remain separate obligations. The Aave and early ref
 | 3 Assets by token | `AssetFlow.Trace.exactly`, `AssetFlow.Trace.liveBound` | **proved** for [completed payouts and remaining obligations](#underlying-assets-across-calls) |
 | 3 Partial redemptions | `AaveRate.Burns.bound`, `AaveRate.splitRoundTrip` | **proved** for [consecutive burns](#aave-share-pricing) with exact reserve debits |
 | 3 Idle backing | `Goal_backingIdle` | **proved** (`backingIdle`), no premise |
-| 3 ETH delivery | `Credits.History.exactly`, `Credits.History.collect` | **proved** for each [payee and history](#eth-delivery-and-claims) |
+| 3 ETH delivery | `Credits.History.exactly`, `Credits.History.collect`, `Credits.History.collectFor` | **proved** for each [payee and history](#eth-delivery-and-claims) |
 | 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |
 | 3 Aave rounding | `AaveRate.step`, `AaveRate.roundTrip`, `AfterCommit.quote`, `ScaledReserve.History.exit`, `ScaledReserve.debit_le` | **proved** for exact transfers, with a separate cumulative bound for the scaled fixture |
 | 3 Aave quotes | `QuoteArithmetic.deposit`, `QuoteArithmetic.redeem` | **proved** under the [input bounds](#aave-share-pricing) |
@@ -576,8 +583,10 @@ These results are about the model. They assume:
 * a conversion does not name the adapter as its own relayer. If it did, the fee would be
   redeposited for the owner too.
 
-The call adapter, route solver, deposit addresses, sponsored deposits and margin
-contracts have no theorems here.
+For deposit addresses the model covers only the ETH rescue calculation above.
+It excludes the proxy, signature checks, nonce, sweeps and external transfers.
+The call adapter, route solver, sponsored deposits and margin contracts have no
+theorems here.
 
 ## Circuit integrity and witness hiding
 
