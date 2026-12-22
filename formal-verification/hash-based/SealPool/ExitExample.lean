@@ -1,5 +1,7 @@
 import SealPool.PreparedExit
 import SealPool.Example
+import SealPool.AssetFlow
+import SealPool.SplitRedemption
 
 /-!
 # Non-vacuity of direct exit and claim
@@ -68,6 +70,40 @@ theorem deferredExit : DeferredExit termHash :=
 
 private def market : Deployment Term := { dep termHash with aaveEnabled := true, weth := 4 }
 private def yieldNote : Note Term := ⟨preA termHash, positionId 0 1, 100000000, 2⟩
+
+/-- With 100 units deposited, burning 40.5 million shares pays 40 units,
+then burning the remaining 59.5 million pays 59. One burn would pay 100. -/
+theorem splitDeposit :
+    ∃ funded last,
+      AssetFlow.Trace market 2 funded [.registerPosition 0 1, .deposit 0 100 (preA termHash) 1 0] ∧
+      AssetFlow.accounted 0 funded = 100 ∧
+      aaveAssets funded yieldNote.asset yieldNote.shares = 100 ∧
+      AaveRate.Burns market yieldNote.asset funded last yieldNote.shares 99 ∧
+      last.totalShares yieldNote.asset = 0 ∧ last.aBal 0 = 1 := by
+  have pos : ValidPosition market 0 1 :=
+    ⟨by decide, by decide, fun _ => ⟨rfl, by decide⟩⟩
+  have listed := AssetFlow.Trace.step (dep := market) (env := env 1 1)
+    .init (Nat.le_refl _) (Step.registerPosition rfl pos rfl rfl)
+  have deposited := AssetFlow.Trace.step (env := env 2 2)
+    (c := .deposit 0 100 (preA termHash) 1 0) listed (by decide)
+    (Step.deposit (by decide) (by decide) (termHash_ne_zero _) pos rfl (fun _ => rfl)
+      (by show (100000000 : Nat) ≠ 0; decide)
+      (by show (100000000 : Nat) ≤ MAX_SHARES; decide) (by show 0 + 1 ≤ MAX_LEAVES; decide))
+  let source {s calls} (_ : AssetFlow.Trace market 2 s calls) := s
+  let after (s : State Term) (supply reserve withdrawn : Nat) :=
+    { s with totalShares := upd s.totalShares yieldNote.asset supply,
+             aBal := upd s.aBal 0 reserve, bal := upd s.bal 0 withdrawn }
+  let mid := after (source deposited) 59500000 60 40
+  let last := after mid 0 1 99
+  refine ⟨_, last, deposited, deposited.exactly (t := 0) (by decide), rfl, ?_, ?_, ?_⟩
+  · refine .cons (env := env 3 2) (mid := mid) (next := mid)
+      (k := 40500000) (q := 40) (rest := 59500000) (paid := 59) ?_ rfl rfl
+      (.cons (env := env 4 2) (mid := last) (next := last)
+        (k := 59500000) (q := 59) (rest := 0) (paid := 0) ?_ rfl rfl .nil)
+    all_goals simp only [redeem, yieldNote, modeOf, tokenOf, positionId, aaveAssets, env, market,
+      source, mid, last, after, upd_same, initState, depositShares, VIRTUAL_SHARES] <;> rfl
+  · rfl
+  · rfl
 
 /-- Deposit 100 ETH units into Aave, accrue seven, then withdraw. The quote is
 ⌊100 · 108 / 101⌋ = 106. One unit remains in the reserve. The recipient's first

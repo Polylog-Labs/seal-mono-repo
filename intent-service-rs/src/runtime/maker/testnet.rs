@@ -194,12 +194,10 @@ fn maker_config(plan: &Plan, directory: &Path, program: &Path, rpc: &str) -> Res
         "deployment": directory.join("deployment.json"),
         "db": directory.join("wallet.json"),
         "keyFile": directory.join("account.key"),
-        // The Sepolia executor sponsors gas. A full-size quote may reserve both notes
-        // of its payout position until expiry. Other makers retain their normal rails.
+        // The Sepolia executor sponsors gas.
         "spreadBps": 0,
         "minEdgeBps": 0,
         "lastLookBps": 0,
-        "rails": {"maxQuotedShareBps": 10_000},
         "minShares": shares_per_token.to_string(),
         "maxShares": (shares_per_token * U256::from(TARGET_TOKENS)).to_string(),
         "quoteValiditySecs": 90,
@@ -943,7 +941,6 @@ mod tests {
             (maker.spread_bps, maker.min_edge_bps, maker.last_look_bps),
             (0, 0, 0)
         );
-        assert_eq!(maker.rails.max_quoted_share_bps, 10_000);
         assert!(maker.gas.is_none());
         assert_eq!(
             maker.db.as_deref(),
