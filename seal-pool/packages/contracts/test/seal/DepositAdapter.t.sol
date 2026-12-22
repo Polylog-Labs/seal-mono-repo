@@ -316,12 +316,23 @@ contract DepositAdapterTest is SealPoolBase {
         );
     }
 
-    function test_badPermitLength() public {
+    function test_badPermitLengthPreservesSignedRequestForRetry() public {
         DepositRequest memory request = buildRequest(0);
         bytes memory signature = signRequest(request);
+        bytes memory permit = permitOf(request);
+        uint256 permitNonce = permitToken.nonces(owner);
+        uint256 leaves = pool.nextIndex();
         vm.prank(relayer);
         vm.expectRevert(abi.encodeWithSelector(DepositAdapter.InvalidPermitLength.selector, 64));
         adapter.deposit(request, FEE, signature, new bytes(64));
+        assertEq(adapter.nonces(owner), request.nonce);
+        assertEq(permitToken.nonces(owner), permitNonce);
+        assertEq(pool.nextIndex(), leaves);
+
+        submit(request, FEE, signature, permit);
+        assertEq(adapter.nonces(owner), request.nonce + 1);
+        assertEq(permitToken.nonces(owner), permitNonce + 1);
+        assertEq(pool.nextIndex(), leaves + 1);
     }
 
     function test_noAllowance() public {
