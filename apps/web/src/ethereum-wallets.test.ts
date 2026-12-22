@@ -251,6 +251,22 @@ describe("merging copies past what a copy holds (#377)", () => {
     expect(Math.min(...left)).toBe(112);
   });
 
+  it("reads back after a wallet is removed from a list past 200", () => {
+    const kept = Array.from({ length: 201 }, (_, i) =>
+      importedKey(key(i + 1), 2),
+    );
+    // Before: 200 kept wallets and a removal, which readEthereumWallets calls damaged.
+    const left = withoutWallet(kept, kept[0].address, 3);
+    expect(readEthereumWallets(left)).toEqual(kept.slice(1));
+    // The same with an address added to 200 removals: the oldest one goes.
+    const removals = Array.from({ length: 200 }, (_, i) => removal(i + 1));
+    const added = importedKey(FIRST_KEY, 2);
+    const more = withWallet(removals, added);
+    expect(readEthereumWallets(more)).toEqual(more);
+    expect(more).toHaveLength(200);
+    expect(keptWallets(more)).toEqual([added]);
+  });
+
   it("keeps every kept wallet past 200, and then no removal", () => {
     const kept = Array.from({ length: 201 }, (_, i) =>
       importedKey(key(i + 1), 2),

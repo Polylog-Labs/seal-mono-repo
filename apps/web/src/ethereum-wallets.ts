@@ -260,6 +260,7 @@ export function mergeEthereumWallets(
  * bring its wallet back.
  */
 function withinLimit(records: EthereumWalletRecord[]) {
+  if (records.length <= MOST) return records;
   const removals = records
     .filter((record) => record.removedAt !== undefined)
     .sort(
@@ -300,30 +301,33 @@ export function withWallet(
   const same = (held: EthereumWalletRecord) =>
     held.address.toLowerCase() === record.address.toLowerCase();
   const removedAt = records?.find(same)?.removedAt ?? 0;
-  return [
+  return withinLimit([
     ...(records ?? []).filter((held) => !same(held)),
     { ...record, addedAt: Math.max(record.addedAt, removedAt + 1) },
-  ];
+  ]);
 }
 
-/** `records` with the wallet at `address` removed: its secret gone, its address remembered. */
+/** `records` with the wallet at `address` removed: its secret gone, its address remembered (within
+ * `withinLimit`). */
 export function withoutWallet(
   records: EthereumWalletRecord[] | undefined,
   address: string,
   now = Date.now(),
 ): EthereumWalletRecord[] {
-  return (records ?? []).map((record) =>
-    record.address.toLowerCase() !== address.toLowerCase() ||
-    record.removedAt !== undefined
-      ? record
-      : defined({
-          address: record.address,
-          kind: record.kind,
-          // A derived wallet's number stays taken, so the next new wallet is a new one.
-          index: record.kind === "derived" ? record.index : undefined,
-          addedAt: record.addedAt,
-          removedAt: Math.max(now, record.addedAt + 1),
-        }),
+  return withinLimit(
+    (records ?? []).map((record) =>
+      record.address.toLowerCase() !== address.toLowerCase() ||
+      record.removedAt !== undefined
+        ? record
+        : defined({
+            address: record.address,
+            kind: record.kind,
+            // A derived wallet's number stays taken, so the next new wallet is a new one.
+            index: record.kind === "derived" ? record.index : undefined,
+            addedAt: record.addedAt,
+            removedAt: Math.max(now, record.addedAt + 1),
+          }),
+    ),
   );
 }
 

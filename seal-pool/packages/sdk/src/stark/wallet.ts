@@ -1643,7 +1643,9 @@ export class PositionWallet {
       else {
         if (!options.signer) throw new Error("Give a signer or a relayer");
         // A holder can exit with the memo store offline. Only cover goes out for
-        // withdrawals and their consolidations. Recipient delivery must finish first.
+        // withdrawals and their consolidations. A payment waits for the store's `put`: one that
+        // rejects stops it, one that resolves lets it go. The web app's store resolves when it
+        // couldn't store the memo, and marks the payment undelivered (seal-wallet.ts).
         const publish = async () => this.options.memos?.put(options.memo);
         if (
           options.operation === "withdraw" ||
@@ -2658,15 +2660,18 @@ export class PositionWallet {
         prepared && prepared.request === request
           ? prepared
           : await this.proveIntent(request);
-      this.state.intents.push({
+      const record: IntentRecord = {
         id: placed.id,
         adapter: placed.adapter,
         intent: placed.intent,
         nullifiers: placed.nullifiers,
         receivePre: placed.terms.receivePrecommitment,
         expiresAt: Number(placed.terms.expiresAt),
+      };
+      this.state.intents.push(record);
+      await this.saveOrUndo(() => {
+        this.state.intents = this.state.intents.filter((i) => i !== record);
       });
-      await this.save();
       return placed;
     });
   }
@@ -2746,13 +2751,16 @@ export class PositionWallet {
         nonce,
       ),
     );
-    this.state.requests.push({
+    const record: PaymentRequest = {
       nonce,
       pre,
       purpose,
       ...(until ? { until } : {}),
+    };
+    this.state.requests.push(record);
+    await this.saveOrUndo(() => {
+      this.state.requests = this.state.requests.filter((r) => r !== record);
     });
-    await this.save();
     return {
       precommitment: pre,
       viewingPublicKey: this.keys.viewing.publicKey,
@@ -3243,6 +3251,20 @@ export class PositionWallet {
       view = out.view;
       return { ...out, proof: out.result, consolidations: [] };
     });
+  }
+
+  /**
+   * Saves, and takes back with `undo` what can't be saved: a refused record left in the state would
+   * be refused again with every later save, and an order nobody saved could still be published.
+   */
+  private async saveOrUndo(undo: () => void) {
+    try {
+      await this.save();
+    } catch (error) {
+      undo();
+      await this.save().catch(() => {});
+      throw error;
+    }
   }
 
   /** An attempt that sent nothing: a new record is forgotten, an earlier one put back as it was. */

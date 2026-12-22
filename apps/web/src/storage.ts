@@ -783,10 +783,14 @@ function envelopeLength(plaintext: string) {
  * (`replaceVault`) with nothing awaited in between.
  */
 export function assertSavable(source: AccountVault) {
+  if (envelopeLength(assertReadable(source)) > MAX_ACCOUNT_BYTES)
+    throw new VaultSizeError();
+}
+/** Throws for a record its own reader refuses; else what `source` saves, as plaintext. */
+export function assertReadable(source: AccountVault) {
   const vault = structuredClone(source);
   validateVaultRecords(vault);
-  if (envelopeLength(readableVault(vault)) > MAX_ACCOUNT_BYTES)
-    throw new VaultSizeError();
+  return readableVault(vault);
 }
 export async function encryptVault(source: AccountVault, key: CryptoKey) {
   // Later edits must not change what gets encrypted.

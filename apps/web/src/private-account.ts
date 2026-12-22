@@ -58,6 +58,7 @@ import {
 } from "./multichain-account";
 import {
   accountLocks,
+  assertReadable,
   assertSavable,
   assertUnlocked,
   decryptVault,
@@ -1143,7 +1144,16 @@ async function restoreAccount(
           );
           continue;
         }
-        document = mergeDocuments(document, copy, mergeAppRecords);
+        // One copy with an app record its reader refuses must not fail the merge of the others.
+        try {
+          if (entry) assertReadable(vaultOfEntry(session.vault, entry));
+          document = mergeDocuments(document, copy, mergeAppRecords);
+        } catch {
+          const damaged = en("This account file is damaged.");
+          if (index === undefined) throw new AccountFileError(damaged);
+          skippedCopies.set(index, damaged);
+          continue;
+        }
         merged++;
       }
       const mine = entryOf(document.pools, session.storageKey, pool);
@@ -1291,9 +1301,11 @@ export async function exportAccountFile(
   if (!record)
     throw new Error("This account’s access record is missing on this device.");
   // The file holds what this tab holds, so it is made even when that can't be saved here (a vault
-  // too large to save, storage refusing writes): it may be the way out.
+  // too large to save, storage refusing writes): it may be the way out. Not when it holds a record
+  // its own reader refuses: no restore would accept the file.
   await saveVault(session).catch((error) => {
     if (session.locked) throw error;
+    assertReadable(session.vault);
   });
   await savesSettled(session.storageKey);
   const digest = recoveryDigest(session.vault);

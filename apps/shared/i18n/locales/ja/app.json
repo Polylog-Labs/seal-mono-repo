@@ -5501,5 +5501,15 @@
   "Test network · USD values are for reference only.": "テストネット · USD 換算額は参考値です。",
   "Welcome back": "おかえりなさい",
   "Your account is encrypted on this device.": "アカウントはこの端末で暗号化されています。",
-  "Use recovery words": "リカバリーフレーズを使う"
+  "Use recovery words": "リカバリーフレーズを使う",
+  "Automatic backup has stopped": "自動バックアップが停止しました",
+  "Automatic backup is almost full": "自動バックアップの空きがほとんどありません",
+  "This account fills {percent}% of the space an automatic backup has. Keep a file or folder backup as well.": "このアカウントは、自動バックアップの容量の{percent}%を使用しています。ファイルまたはフォルダーにもバックアップを保管してください。",
+  "The address book holds 1,000 contacts.": "アドレス帳の連絡先が上限の1,000件に達しています。",
+  "This account file holds this network’s records for another deployment of SEAL, so they can’t be merged here.": "このアカウントファイルに含まれるこのネットワークの記録は、SEALの別のデプロイのものです。そのため、ここでは統合できません。",
+  "This backup copy belongs to another deployment of SEAL.": "このバックアップのコピーは、SEALの別のデプロイのものです。",
+  "The relayer’s message store can’t be reached. Try again in a moment.": "リレイヤーのメッセージストアに接続できません。しばらくしてからもう一度お試しください。",
+  "This account is nearly as large as a saved account can be, so new payments, swaps and orders are paused. Cancelling orders and withdrawing still work, and finished records leave the account after 30 days.": "このアカウントは保存できる最大サイズに近づいているため、新しい支払い、スワップ、注文を一時停止しています。注文のキャンセルと出金は引き続き利用できます。完了した記録は30日後にアカウントから削除されます。",
+  "The link's key doesn't open its payment": "リンクの鍵では、その支払いを開けません",
+  "The relayer's quote has no valid id": "リレイヤーの見積もりに有効なIDがありません"
 }

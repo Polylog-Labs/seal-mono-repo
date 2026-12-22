@@ -957,6 +957,49 @@ it("marks the backup outdated after account changes, not after a password change
   expect(passwordCheckDue(account.id)).toBe(false);
 });
 
+it("keeps a backup current when the account is reopened and its finished records age", async () => {
+  const { session } = await create();
+  const now = Date.now();
+  const { chainId, pool } = session.vault.sealWallet!;
+  const state = { ...sampleState(), chainId, pool };
+  // A cancellation that landed 29 days ago, and a quote whose hold ended an hour ago.
+  state.inFlight.push({
+    ...inFlightRecord(0xa0, "mined"),
+    operation: "split",
+    updatedAt: now - 29 * 86_400_000,
+    nullifiers: [h32(0x46), h32(0xa1)],
+  });
+  state.requests[1].until = Math.floor(now / 1000) - 3_600;
+  session.vault.sealWallet = state;
+  await saveVault(session);
+  recordBackup(session);
+  const reopened = async () => ({
+    ...session,
+    vault: await decryptVault(
+      (await readAccountStorage(session.storageKey))!,
+      session.encryptionKey,
+    ),
+  });
+  // Before: the save left out a landed payment's memo, so the reopened account read "outdated".
+  const next = await reopened();
+  expect(next.vault.sealWallet!.sent[0].memo).toBeUndefined();
+  expect(next.vault.sealWallet!.requests).toHaveLength(2);
+  expect(backupState(next).kind).toBe("current");
+  // Two days later both are past their cut-offs, and the next save leaves them out.
+  vi.spyOn(Date, "now").mockReturnValue(now + 2 * 86_400_000);
+  try {
+    await saveVault(session);
+    const later = await reopened();
+    expect(later.vault.sealWallet!.requests).toHaveLength(1);
+    expect(later.vault.sealWallet!.intents[0].cancelled).toBe(h32(0xa7));
+    expect(backupState(later).kind).toBe("current");
+    later.vault.sealWallet!.notes.pop();
+    expect(backupState(later).kind).toBe("outdated");
+  } finally {
+    vi.mocked(Date.now).mockRestore();
+  }
+});
+
 describe("one device password for every account", () => {
   /** A second account, made while the first is unlocked: it takes the held device key. */
   async function second(device: Parameters<typeof prepareNewAccount>[1]) {

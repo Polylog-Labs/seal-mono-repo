@@ -5715,5 +5715,15 @@
   "Test network · USD values are for reference only.": "Rede de teste · Os valores em USD são apenas para referência.",
   "Welcome back": "Que bom ter você de volta",
   "Your account is encrypted on this device.": "Sua conta está criptografada neste dispositivo.",
-  "Use recovery words": "Usar palavras de recuperação"
+  "Use recovery words": "Usar palavras de recuperação",
+  "Automatic backup has stopped": "O backup automático parou",
+  "Automatic backup is almost full": "O backup automático está quase cheio",
+  "This account fills {percent}% of the space an automatic backup has. Keep a file or folder backup as well.": "Esta conta ocupa {percent}% do espaço de um backup automático. Mantenha também um backup em arquivo ou pasta.",
+  "The address book holds 1,000 contacts.": "A agenda de endereços já tem 1,000 contatos.",
+  "This account file holds this network’s records for another deployment of SEAL, so they can’t be merged here.": "Este arquivo de conta contém os registros desta rede para outra implantação do SEAL, por isso eles não podem ser mesclados aqui.",
+  "This backup copy belongs to another deployment of SEAL.": "Esta cópia de backup pertence a outra implantação do SEAL.",
+  "The relayer’s message store can’t be reached. Try again in a moment.": "Não foi possível acessar o armazenamento de mensagens do relayer. Tente novamente em instantes.",
+  "This account is nearly as large as a saved account can be, so new payments, swaps and orders are paused. Cancelling orders and withdrawing still work, and finished records leave the account after 30 days.": "Esta conta está quase no tamanho máximo de uma conta salva, por isso novos pagamentos, swaps e ordens estão pausados. Cancelar ordens e sacar continuam funcionando, e os registros concluídos saem da conta após 30 dias.",
+  "The link's key doesn't open its payment": "A chave do link não abre o pagamento dele",
+  "The relayer's quote has no valid id": "A cotação do relayer não tem um id válido"
 }

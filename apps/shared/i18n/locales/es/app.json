@@ -5715,5 +5715,15 @@
   "Test network · USD values are for reference only.": "Red de prueba · Los valores en USD son solo de referencia.",
   "Welcome back": "Hola de nuevo",
   "Your account is encrypted on this device.": "Tu cuenta está cifrada en este dispositivo.",
-  "Use recovery words": "Usar palabras de recuperación"
+  "Use recovery words": "Usar palabras de recuperación",
+  "Automatic backup has stopped": "El respaldo automático se detuvo",
+  "Automatic backup is almost full": "El respaldo automático está casi lleno",
+  "This account fills {percent}% of the space an automatic backup has. Keep a file or folder backup as well.": "Esta cuenta ocupa el {percent}% del espacio que tiene un respaldo automático. Guarda también un respaldo en un archivo o una carpeta.",
+  "The address book holds 1,000 contacts.": "La libreta de direcciones ya tiene 1,000 contactos.",
+  "This account file holds this network’s records for another deployment of SEAL, so they can’t be merged here.": "Este archivo de cuenta contiene los registros de esta red para otro despliegue de SEAL, así que no se pueden fusionar aquí.",
+  "This backup copy belongs to another deployment of SEAL.": "Esta copia de respaldo pertenece a otro despliegue de SEAL.",
+  "The relayer’s message store can’t be reached. Try again in a moment.": "No se puede conectar con el almacén de mensajes del relayer. Inténtalo de nuevo en un momento.",
+  "This account is nearly as large as a saved account can be, so new payments, swaps and orders are paused. Cancelling orders and withdrawing still work, and finished records leave the account after 30 days.": "Esta cuenta casi alcanza el tamaño máximo de una cuenta guardada, así que los nuevos pagos, swaps y órdenes están en pausa. Cancelar órdenes y retirar sigue funcionando, y los registros terminados salen de la cuenta después de 30 días.",
+  "The link's key doesn't open its payment": "La clave del enlace no abre su pago",
+  "The relayer's quote has no valid id": "La cotización del relayer no tiene un id válido"
 }

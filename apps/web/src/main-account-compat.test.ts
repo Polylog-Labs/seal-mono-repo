@@ -3,7 +3,7 @@
  * compaction), and as that build read them back (test-support/main-account/write.ts). This build
  * reads both the same; its next save leaves out only what account-compaction.ts names.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { deriveRootKeys, vaultKeysFromPhrase } from "./account-root";
 import { importVaultKey } from "./account-file";
@@ -11,7 +11,13 @@ import { encodeAccountDocument, STACK } from "./account-document";
 import { decryptVault, encryptVault, poolEntryOf, vaultWords } from "./storage";
 import { readAccountFile } from "./private-account";
 import { RFQ_REQUEST_GRACE_SECONDS } from "./account-compaction";
+import {
+  backupState,
+  readLegacyRecoveryDigest,
+  recoveryDigest,
+} from "./account-backup-status";
 import { h32 } from "../test-support/pool-state";
+import type { Session } from "./types";
 
 const phrase = `${"abandon ".repeat(23)}art`;
 const fixture = (name: string) =>
@@ -44,6 +50,39 @@ describe("what main's build saved", () => {
         }),
       }),
     ).toBe(fixture("vault-read.json"));
+  });
+
+  it("keeps a backup main's build recorded current, also once this build saved the vault", async () => {
+    const { key, storageKey } = await open();
+    const read = await decryptVault(fixture("vault.json"), key);
+    // What main's `recoveryDigest` returned for this vault.
+    const recorded =
+      "0x1fc5afad68e74e048e95d95ae5d489b10cf12e33602c38ffc9db5d02c792f5e6";
+    expect(readLegacyRecoveryDigest(read)).toBe(recorded);
+    expect(recoveryDigest(read)).not.toBe(recorded);
+    const address = read.keys.accountId!;
+    const values = new Map([
+      [
+        `seal:backup-record:${address}`,
+        JSON.stringify({ savedAt: 1, heads: { [storageKey]: recorded } }),
+      ],
+    ]);
+    vi.stubGlobal("localStorage", {
+      getItem: (name: string) => values.get(name) ?? null,
+      setItem: (name: string, value: string) => void values.set(name, value),
+    });
+    try {
+      const session = (vault: typeof read) =>
+        ({ address, storageKey, vault }) as unknown as Session;
+      expect(backupState(session(read)).kind).toBe("current");
+      const again = await decryptVault(await encryptVault(read, key), key);
+      expect(readLegacyRecoveryDigest(again)).not.toBe(recorded);
+      expect(backupState(session(again)).kind).toBe("current");
+      again.sealWallet!.notes.pop();
+      expect(backupState(session(again)).kind).toBe("outdated");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("reads the account file as main read it", async () => {
