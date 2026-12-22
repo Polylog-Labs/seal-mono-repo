@@ -8,7 +8,7 @@
     },
     "measurements": {
       "file": "config/measured-gas.json",
-      "sourceDigest": "99667c8aa6760d084c621339a876c3774d9ba231712d063200487d3eb16c104f"
+      "sourceDigest": "d5a909754cbf742da9796fd55f4d94dcc1db093fb02328ff23c2b416e0f8117c"
     }
   },
   "entries": [
@@ -67,7 +67,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 80260
+        "nonzero": 77060
       },
       "label": "claim",
       "source": "hash-based-planning-budgets"
@@ -82,7 +82,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 81796
+        "nonzero": 79300
       },
       "label": "withdraw",
       "source": "hash-based-planning-budgets"
@@ -97,7 +97,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 81220
+        "nonzero": 82756
       },
       "label": "convert",
       "source": "hash-based-planning-budgets"
@@ -112,7 +112,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 170504
+        "nonzero": 170472
       },
       "label": "consolidate",
       "source": "hash-based-planning-budgets"
@@ -172,7 +172,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 80260
+        "nonzero": 77060
       },
       "label": "claim",
       "source": "hash-based-planning-budgets"
@@ -187,7 +187,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 81796
+        "nonzero": 79300
       },
       "label": "withdraw",
       "source": "hash-based-planning-budgets"
@@ -202,7 +202,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 81220
+        "nonzero": 82756
       },
       "label": "convert",
       "source": "hash-based-planning-budgets"
@@ -217,7 +217,7 @@
       "proofScheme": "hash-based",
       "calldata": {
         "zero": 0,
-        "nonzero": 170504
+        "nonzero": 170472
       },
       "label": "consolidate",
       "source": "hash-based-planning-budgets"
