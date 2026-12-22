@@ -167,6 +167,9 @@ const reasons: Record<string, string> = {
   daily_budget: en("The solver has reached its daily gas budget."),
   gas_limit: en("The intent exceeds the solver's current gas limit."),
   signing_paused: en("The solver has paused transaction signing."),
+  production_busy: en(
+    "The solver is handling requests on Ethereum and Base first.",
+  ),
   not_profitable_or_pricing_unavailable: en(
     "Waiting for gas costs and pricing to fit your signed execution fee.",
   ),
