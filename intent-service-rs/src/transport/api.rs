@@ -98,6 +98,12 @@ const MAX_WRITERS: usize = 16_384;
 /// (`HiddenServiceExportCircuitID haproxy`): the source address `fc00:dead:beef:4dad::/64`, with the
 /// circuit's global identifier in its last 32 bits.
 const TOR_CIRCUIT_PREFIX: [u16; 4] = [0xfc00, 0xdead, 0xbeef, 0x4dad];
+/// Memos one client uploaded that no indexed event binds yet, at once (#379). Each waits about a
+/// finalization for its event, and the store keeps at most 1,000 such uploads from everyone, so one
+/// client cannot crowd out the others.
+const CLIENT_UNCONFIRMED_MEMOS: usize = 32;
+/// The same for every onion client together, when they share one identity.
+const ONION_UNCONFIRMED_MEMOS: usize = 256;
 const BOOK_READS_PER_MINUTE: u32 = 300;
 const BOOK_ABUSE_PER_MINUTE: u32 = 600;
 const BOOK_TIMEOUT_SECONDS: u64 = 3600;
@@ -568,6 +574,48 @@ impl Api {
         }
         None
     }
+
+    /// Counts `client`'s upload of `hash`, a memo no indexed event binds yet, until `expires`.
+    /// Those an event binds by now (`bound`) or past their time no longer count. Refused while
+    /// the client has as many as it may, so one client's junk cannot take the store's room for
+    /// unconfirmed memos from the others.
+    pub(crate) fn hold_memo(
+        &self,
+        client: &Client,
+        hash: alloy::primitives::B256,
+        expires: u64,
+        now: u64,
+        bound: impl Fn(&alloy::primitives::B256) -> bool,
+    ) -> Option<Response> {
+        let limit = if client.onion {
+            ONION_UNCONFIRMED_MEMOS
+        } else {
+            CLIENT_UNCONFIRMED_MEMOS
+        };
+        let mut clients = self.clients.lock().expect("rate mutex");
+        let memos = &mut clients.entry(&client.identity, Instant::now()).memos;
+        memos.retain(|(held, until)| *until > now && !bound(held));
+        if memos.iter().any(|(held, _)| *held == hash) {
+            return None;
+        }
+        if memos.len() >= limit {
+            let first = memos.iter().map(|(_, until)| *until).min().unwrap_or(now);
+            return Some(retry_response(
+                first.saturating_sub(now).max(1),
+                "Too many unconfirmed memos from this client. Retry once their payments are confirmed, or send the payment file.",
+            ));
+        }
+        memos.push((hash, expires));
+        None
+    }
+
+    /// Stops counting an upload that was not stored, or that an event already backs.
+    pub(crate) fn release_memo(&self, client: &Client, hash: &alloy::primitives::B256) {
+        let mut clients = self.clients.lock().expect("rate mutex");
+        if let Some(budgets) = clients.clients.peek_mut(&client.identity) {
+            budgets.memos.retain(|(held, _)| held != hash);
+        }
+    }
 }
 pub(crate) fn fail(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"error":message}))).into_response()
@@ -756,6 +804,8 @@ struct ClientBudgets {
     writes: Option<Bucket>,
     rpc: Option<Bucket>,
     cooldowns: BTreeMap<(&'static str, Option<[u8; 32]>), Instant>,
+    /// The client's uploaded memos no indexed event bound yet, with when each expires.
+    memos: Vec<(alloy::primitives::B256, u64)>,
 }
 
 /// Request, write and cooldown state share the same per-client eviction boundary.
@@ -778,6 +828,7 @@ impl RateLimit {
                 writes: None,
                 rpc: None,
                 cooldowns: BTreeMap::new(),
+                memos: Vec::new(),
             })
     }
 

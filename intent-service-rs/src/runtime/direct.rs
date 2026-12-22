@@ -1973,8 +1973,9 @@ impl Engine {
         Ok(())
     }
     /// Stores a mined action's memos in the memo store, off the engine's queue: provisional until
-    /// the pool's history indexes the event that binds each. A failure costs only the automatic
-    /// delivery: the sender still holds the payment file, and may upload the memo itself.
+    /// the pool's history indexes the event that binds each, and outside the upload quota, since
+    /// this relayer saw the action mined. A failure costs only the automatic delivery: the sender
+    /// still holds the payment file, and may upload the memo itself.
     fn keep_transfer(&self, id: &str, memos: &[Value]) {
         let Some(store) = self.transfers.get().cloned() else {
             return;
@@ -1988,7 +1989,12 @@ impl Engine {
             let stored = async {
                 for memo in memos? {
                     store
-                        .put(primitives::keccak256(&memo), &memo, None, now())
+                        .put(
+                            primitives::keccak256(&memo),
+                            &memo,
+                            crate::storage::delivery::Source::Relayed,
+                            now(),
+                        )
                         .await?;
                 }
                 anyhow::Ok(())

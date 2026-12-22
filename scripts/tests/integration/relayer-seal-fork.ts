@@ -819,7 +819,10 @@ async function run() {
     } while (page.next && page.logs.length);
     return logs.length === poolLogs.length ? { page, logs } : undefined;
   });
+  // Decoded by this SDK, which reads `PayoutDeferred`: a snapshot without the mark is one an older
+  // wallet saved, and is read again from the deployment (Alice's withdrawals put Payouts in it).
   const snapshot = {
+    includesDeferred: true as const,
     chainId: Number(config.chainId),
     pool: pool.toLowerCase(),
     from: deploymentBlock,

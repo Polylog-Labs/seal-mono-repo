@@ -472,7 +472,8 @@ export interface DepositAddressStatus {
  *
  * 1. `GET /relay/rfq/makers` ({@link RfqMakers}): the pairs, from the taker's side.
  * 2. `POST /relay/rfq/quote` ({@link RfqQuoteRequest} → {@link RfqQuote}), with admission work.
- *    The quote holds the maker's notes until `validUntil`.
+ *    The quote holds none of the maker's notes: the first acceptance takes them, and a later
+ *    one is refused `busy` (429) while they are in flight.
  * 3. Prove the taker's leg as the SDK's `proveRfqLeg`: spend `sellShares` of `sellPosition`, pay
  *    output 0 to `makerNote`, and bind `recipient = adapter`, `actionHash = tradeHash`,
  *    `expiry = deadline`, with `relayer = 0` and `fee = 0`, or a fee to a relayer paid from an
