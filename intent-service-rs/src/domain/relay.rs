@@ -165,7 +165,7 @@ pub struct QuoteRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_seconds: Option<u64>,
     /// The action's notes are newer than every committed root: it proves against the pool's
-    /// current root, which its transaction commits inline, and the fee prices that commit.
+    /// current root. The fee covers the relayer's separate commitment before the spend.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub new_root: bool,
     /// `direct` when absent. `batch` is quoted only for `BATCH_OPERATIONS`, and answers
@@ -201,9 +201,9 @@ pub struct FeeNote {
 }
 
 /// Why a proof against the pool's current, uncommitted root is refused under a quote that did
-/// not price its inline commit (`newRoot`).
+/// not price its commitment (`newRoot`).
 pub const ROOT_FEE_UNPAID: &str =
-    "This proof commits the pool's root inline: ask for its quote with newRoot";
+    "This proof needs a root commitment. Request a quote with newRoot.";
 
 /// Why a batch slot paying ETH to an address with code is refused: the batch forwards 50,000 gas
 /// with the payout, and a recipient that needs more would find it waiting in the pool for a
@@ -226,7 +226,7 @@ pub struct Quote {
     pub fee: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fee_note: Option<FeeNote>,
-    /// `fee` prices the inline commit of the pool's current root (`QuoteRequest::new_root`): only
+    /// `fee` prices the commitment of the pool's current root (`QuoteRequest::new_root`): only
     /// such a quote's actions may prove against that root.
     pub new_root: bool,
     /// `batch` for a slot of the batch route; absent for the direct route.

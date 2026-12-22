@@ -19,8 +19,8 @@
  *    relayer's fee note when the fee is private, and the `deadline` every action binds as
  *    `expiry`.
  * 3. Prove each action against the newest committed root (`RootCommitted`) when it covers the
- *    notes, else against the pool's current root, which the transaction commits inline: ask
- *    that quote with `newRoot: true`, and its one `fee` also prices the commit's gas. A
+ *    notes. Otherwise use the pool's current root and request `newRoot: true`. The relayer
+ *    commits the root before the spend, and the one `fee` covers both transactions. A
  *    current-root proof under a quote without `newRoot` is refused (`root_fee_unpaid`); a root
  *    that is neither committed nor current (a leaf landed first) is refused as the pool would,
  *    `422 simulation_failed` with `reason: "UnknownRoot"`: prove again. Bind in `ctx`:
@@ -147,7 +147,7 @@ export interface QuoteRequest {
   feePosition: Bytes32;
   /** 1 to 600; 600 when absent. */
   timeoutSeconds?: number;
-  /** The notes are newer than every committed root: price the inline commit too. */
+  /** The notes are newer than every committed root: price the root commitment too. */
   newRoot?: boolean;
 }
 
@@ -199,7 +199,7 @@ export interface Quote {
   /** The precommitment output 2 pays: absent for `withdraw`, fresh for every quote. */
   feeNote?: { pre: Bytes32 };
   /**
-   * `fee` (and `networkCost.gas`) also price the inline commit of the pool's current root: the
+   * `fee` (and `networkCost.gas`) also price the commitment of the pool's current root: the
    * quote was asked with `newRoot`, and only its actions may prove against that root.
    */
   newRoot: boolean;

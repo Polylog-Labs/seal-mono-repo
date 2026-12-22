@@ -218,7 +218,7 @@ impl Vectors {
         quote
     }
 
-    /// A quote asked with `newRoot`: its one fee and its gas also price the inline commit.
+    /// A quote asked with `newRoot`: its one fee and its gas also price the root commitment.
     fn quote_new_root(&self, operation: &str, fee_position: U256, fee: &str, gas: u64) -> Quote {
         let mut quote = self.quote(operation, fee_position, fee, gas + ROOT_COMMIT_GAS);
         quote.id = fixed_hex(&format!("quote-{operation}-new-root"));
@@ -520,7 +520,7 @@ fn fixtures() -> BTreeMap<String, Value> {
     let withdraw = v.quote("withdraw", v.usdc, "250000", 4_500_000);
     let transfer = v.quote("transfer", v.usdc, "250000", 4_500_000);
     let consolidate = v.quote("consolidate", v.eth, "120000000000000", 9_100_000);
-    // Notes newer than every committed root: the fee prices the inline commit too.
+    // Notes newer than every committed root: the fee prices the root commitment too.
     let transfer_new_root = v.quote_new_root("transfer", v.usdc, "315700", 4_500_000);
     for (name, quote) in [
         ("withdraw", &withdraw),

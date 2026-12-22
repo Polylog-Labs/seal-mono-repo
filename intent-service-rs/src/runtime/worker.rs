@@ -311,7 +311,7 @@ pub async fn prepare_direct(
     // What executor lanes sharing a database reserve: the same for every lane, unlike
     // `nullifiers`, which each instance tags with its own key.
     let lane_keys: Vec<String> = all.iter().map(|n| lane_key(config, n)).collect();
-    // Whether the first action commits the pool's current root inline.
+    // Whether the first action needs the executor to commit the current root first.
     let mut commits = false;
     for (index, action) in checked.iter().enumerate() {
         let root = action.root();

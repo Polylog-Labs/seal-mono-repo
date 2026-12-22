@@ -96,6 +96,7 @@ async fn a_current_root_proof_under_a_quote_without_the_commit_is_refused() {
     let decision = evaluate(&c, &rpc, &q, &signer).await.unwrap();
     assert_eq!(decision["state"], "invalid");
     assert_eq!(decision["reason"], "root_fee_unpaid");
+    assert!(decision["message"].as_str().unwrap().contains("newRoot"));
     server.abort();
 }
 

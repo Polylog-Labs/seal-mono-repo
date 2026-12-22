@@ -151,7 +151,7 @@ impl PoolPosition {
     }
 }
 
-/// The most gas the inline commit of the pool's root adds to an action, and what a `newRoot`
+/// The most gas the commitment of the pool's root adds to an action, and what a `newRoot`
 /// quote prices for it without a measurement (`commitRoot` measures about 1.18M on a deep tree).
 pub const ROOT_COMMIT_GAS: u64 = 1_500_000;
 
@@ -1121,7 +1121,7 @@ impl Config {
             None => (self.fee_claim_gas, GasSource::Config),
         }
     }
-    /// Gas the inline commit of the pool's root adds to a `newRoot` quote: the measured
+    /// Gas the commitment of the pool's root adds to a `newRoot` quote: the measured
     /// `commitRoot` with the allowance, else `ROOT_COMMIT_GAS`, never above it.
     pub fn root_commit_gas(&self) -> (u64, GasSource) {
         let cap = ROOT_COMMIT_GAS;
