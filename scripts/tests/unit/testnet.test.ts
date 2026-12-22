@@ -235,6 +235,57 @@ test("Ethereum prices only tokens with a fee policy, by their underlying", () =>
   );
 });
 
+test("Base uses native USDC, canonical WETH and OP Stack fee inputs", () => {
+  const sample = syntheticDeployment();
+  const token = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+  const wrapped = "0x4200000000000000000000000000000000000006";
+  const deployment = {
+    ...sample,
+    chainId: 8453,
+    sealPool: {
+      ...sample.sealPool,
+      chainId: 8453,
+      weth: wrapped,
+      positions: [
+        sample.sealPool.positions[0],
+        ...[token, usdc].map((address) => ({
+          ...sample.sealPool.positions[2],
+          id: "0x" + BigInt(address).toString(16).padStart(64, "0"),
+          token: address,
+        })),
+      ],
+    },
+  };
+  const relay = relayerConfig(deployment, keys);
+  assert.equal(relay.mode, "simulate");
+  assert.deepEqual(Object.keys(relay.assets), [zero, token.toLowerCase()]);
+  assert.equal(relay.assets[zero].underlying, wrapped);
+  assert.equal(
+    relay.assets[token.toLowerCase()].usd[0].address,
+    "0x7e860098F58bBFC8648a4311b374B1D669a2bc6B",
+  );
+  assert.equal(relay.nativeUsd[0].maxAgeSeconds, 1320);
+  assert.equal(
+    relay.gasPriceOracle,
+    "0x420000000000000000000000000000000000000F",
+  );
+  assert.equal(
+    relay.sequencerUptimeFeed,
+    "0xBCF85224fc0756B9Fa45aA7892530B47e10b6433",
+  );
+  assert.throws(
+    () =>
+      relayerConfig(
+        {
+          ...deployment,
+          sealPool: { ...deployment.sealPool, weth },
+        },
+        keys,
+      ),
+    /Base WETH/,
+  );
+});
+
 test("a local deployment prices a test fee in every token", () => {
   const base = syntheticDeployment();
   const relay = relayerConfig(

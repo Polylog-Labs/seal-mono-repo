@@ -67,7 +67,7 @@ async fn run() -> anyhow::Result<()> {
         // bare file name has an empty one.
         env_path = env::current_dir()?.join(path);
         command = args.next().unwrap_or_else(|| "help".into());
-        if env_path.exists() || command != "setup" {
+        if env_path.exists() || !matches!(command.as_str(), "setup" | "init") {
             runtime::standalone::private_env(&env_path)?;
             dotenvy::from_path_override(&env_path).map_err(|_| {
                 anyhow::anyhow!(runtime::standalone::StartupFailure(
@@ -85,7 +85,17 @@ async fn run() -> anyhow::Result<()> {
             );
             println!("{path}");
         }
-        "init" => runtime::standalone::initialize(&env::current_dir()?)?,
+        "init" => runtime::standalone::initialize(&env::current_dir()?, &env_path)?,
+        "run-all" | "check-all" if !explicit_env => {
+            runtime::networks::supervise(args, command == "check-all").await?;
+        }
+        "network-worker" if explicit_env => {
+            let chain = args.next().unwrap_or_default().parse::<u64>()?;
+            let directory = PathBuf::from(args.next().unwrap_or_default());
+            let mut options = runtime::standalone::RunOptions::parse(args, None)?;
+            options.worker = Some(runtime::networks::Worker { chain, directory });
+            runtime::standalone::run(options, &env_path).await?;
+        }
         "setup" => {
             let mut execute = false;
             let mut source = None;
@@ -390,7 +400,7 @@ async fn run() -> anyhow::Result<()> {
             )?;
         }
         _ => println!(
-            "seal-intent-service [--env PRIVATE_ENV_FILE] setup [--execute] [--from-env EXISTING_ENV] | check-config | --env PRIVATE_ENV_FILE check-handover | init | [--env PRIVATE_ENV_FILE] run [--testnet|--testnet-if-supported] [--subsidize] | [--env PRIVATE_ENV_FILE] set FIELD=VALUE... | [--env PRIVATE_ENV_FILE] reset [--execute [--pool POOL_ADDRESS] [--mainnet]] | [--env PRIVATE_ENV_FILE] mirror | delivery-migrate | price-feeds | solver | validate | pin-code | keys PRIVATE_OUTPUT | export-fees PRIVATE_OUTPUT"
+            "seal-intent-service [--env PRIVATE_ENV_FILE] setup [--execute] [--from-env EXISTING_ENV] | check-config | --env PRIVATE_ENV_FILE check-handover | [--env PRIVATE_ENV_FILE] init | check-all DIRECTORY | run-all DIRECTORY [--testnet] [--subsidize] | [--env PRIVATE_ENV_FILE] run [--testnet|--testnet-if-supported] [--subsidize] | [--env PRIVATE_ENV_FILE] set FIELD=VALUE... | [--env PRIVATE_ENV_FILE] reset [--execute [--pool POOL_ADDRESS] [--mainnet]] | [--env PRIVATE_ENV_FILE] mirror | delivery-migrate | price-feeds | solver | validate | pin-code | keys PRIVATE_OUTPUT | export-fees PRIVATE_OUTPUT"
         ),
     }
     Ok(())

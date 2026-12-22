@@ -1,12 +1,14 @@
-//! The mainnet treasury: keeps the executor and the filler funded. While the executor holds enough
+//! The Ethereum and Base treasury: keeps the executor and the filler funded. While the executor holds enough
 //! ETH, the tokens it earns accumulate; when it runs low, they become ETH on Uniswap V3 in one
 //! transaction, and the reserve tops it up if that was not enough. `domain::treasury` decides what
 //! to do; this module reads the chain and sends.
 //!
 //! Each pass reads balances, plans, and runs the steps one at a time, each waiting for its receipt.
-//! Nothing is saved: a step whose transaction was dropped is planned again by the next pass from
-//! what the chain then shows. Executor transactions go through the relayer's engine like every
+//! Automatic gas wallets reserve their earned fees in the executor journal before broadcast.
+//! Executor transactions go through the relayer's engine like every
 //! other executor transaction, only while it is idle and has budget to spare for its users.
+
+mod gas_wallet;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -35,11 +37,14 @@ use super::{
 use crate::{
     config::{Config, uint},
     domain::treasury::{
-        self, Holding, Policy, Reserve, SWAP_DEADLINE_SECONDS, SWAP_ROUTER02_CODE_HASH, Snapshot,
-        Step, Withdrawal, allowanceCall, balanceOfCall, quoteExactInputCall,
+        self, Holding, Policy, Reserve, SWAP_DEADLINE_SECONDS, Snapshot, Step, Withdrawal,
+        allowanceCall, balanceOfCall, quoteExactInputCall,
     },
     domain::{abi::SealPool, stark::FeeKey},
-    storage::journal::private_dir,
+    storage::journal::{
+        earnings::{Credit, Swap},
+        private_dir,
+    },
     transport::{
         api::Api,
         rpc::{Head, Mined, Rpc, SimulationRevert, now, quantity},
@@ -64,6 +69,8 @@ const CLAIM_RETRY_SECONDS: u64 = 600;
 /// notes, peaks at about 660 MiB; this leaves room for the witness and the rest of the host. A
 /// host with less waits, and the notes stay safe in the pool.
 const CLAIM_MEMORY_BYTES: u64 = 800 << 20;
+/// The fee account's directory, beside the journal.
+const FEE_ACCOUNT: &str = "fee-account";
 
 /// The memory Linux says it can give a new program without swapping (`MemAvailable`). `None` on
 /// other systems, which are not checked.
@@ -255,14 +262,75 @@ impl Treasury {
             .await
             .map_err(|_| Delay("eth_price_unavailable"))?;
         let mut holdings = Vec::new();
-        for token in policy.watched() {
+        let mut watched = policy.watched();
+        let mut remaining = U256::MAX;
+        let earnings = if let Some(wallet) = policy.gas_wallet {
+            // Prefer an unwrap, then the direct USDC route. Never treat the executor's
+            // unrelated transfers or the solver's working balances as earned fees.
+            watched.sort_by_key(|token| {
+                if *token == policy.weth {
+                    0
+                } else if [treasury::BASE_USDC, treasury::ETHEREUM_USDC].contains(token) {
+                    1
+                } else {
+                    2
+                }
+            });
+            remaining = wallet
+                .wei(wallet.target_usd, eth_usd)?
+                .saturating_sub(executor);
+            Some(self.context.direct.view().earnings.available)
+        } else {
+            None
+        };
+        for token in watched {
             let owner = config.executor;
-            let balance = self
+            let earned = earnings.as_ref().map_or(U256::MAX, |fees| {
+                fees.get(&token).copied().unwrap_or_default()
+            });
+            if earned.is_zero() {
+                continue;
+            }
+            let mut balance = self
                 .rpc
                 .call(token, balanceOfCall { owner }, head)
                 .await
-                .unwrap_or_default();
-            let filler = match self.context.filler {
+                .unwrap_or_default()
+                .min(earned);
+            let earned = balance;
+            let price = match policy.tokens.get(&token) {
+                Some(entry) => self.rpc.price(&entry.usd, head).await.ok(),
+                None => None,
+            };
+            let mut allowance = U256::ZERO;
+            if !balance.is_zero() {
+                let spender = policy.router;
+                allowance = self
+                    .rpc
+                    .call(token, allowanceCall { owner, spender }, head)
+                    .await?;
+            }
+            if policy.gas_wallet.is_some() {
+                if token == policy.weth {
+                    balance =
+                        policy.within_allowance(balance.min(remaining), allowance, 18, eth_usd)?;
+                    remaining -= balance;
+                } else if let Some(entry) = policy.tokens.get(&token) {
+                    let Some(price) = price else {
+                        holdings.push(Holding {
+                            token,
+                            balance,
+                            ..Default::default()
+                        });
+                        continue;
+                    };
+                    let amount =
+                        policy.swap_amount(balance, remaining, entry.decimals, price, eth_usd)?;
+                    balance = policy.within_allowance(amount, allowance, entry.decimals, price)?;
+                }
+            }
+            // A gas wallet funds the solver's ETH, but never sweeps its ERC-20 balances.
+            let filler = match self.context.filler.filter(|_| policy.gas_wallet.is_none()) {
                 Some(owner) => self
                     .rpc
                     .call(token, balanceOfCall { owner }, head)
@@ -273,31 +341,38 @@ impl Treasury {
             let mut holding = Holding {
                 token,
                 balance,
+                earned,
+                allowance,
                 filler,
+                price,
                 ..Default::default()
             };
-            if !balance.is_zero() {
-                let spender = policy.router;
-                holding.allowance = self
-                    .rpc
-                    .call(token, allowanceCall { owner, spender }, head)
-                    .await?;
-            }
-            if let Some(entry) = policy.tokens.get(&token) {
-                holding.price = self.rpc.price(&entry.usd, head).await.ok();
-                if let Some(price) = holding.price.filter(|_| !balance.is_zero()) {
-                    // Legs follow each other through the same pools: quote them together.
-                    let mut together = U256::ZERO;
-                    for leg in treasury::legs(balance, entry.decimals, price, policy)? {
-                        together += leg;
-                        match self.quote(token, together, head).await {
-                            Some(quoted) => holding.quotes.push(quoted),
-                            None => {
-                                holding.quotes.clear();
-                                break;
-                            }
+            if let Some(entry) = policy.tokens.get(&token)
+                && let Some(price) = holding.price.filter(|_| !balance.is_zero())
+            {
+                // Legs follow each other through the same pools: quote them together.
+                let mut together = U256::ZERO;
+                for leg in treasury::legs(balance, entry.decimals, price, policy)? {
+                    together += leg;
+                    match self.quote(token, together, head).await {
+                        Some(quoted) => holding.quotes.push(quoted),
+                        None => {
+                            holding.quotes.clear();
+                            break;
                         }
                     }
+                }
+            }
+            if policy.gas_wallet.is_some()
+                && let (Some(entry), Some(price), Some(quoted)) = (
+                    policy.tokens.get(&token),
+                    holding.price,
+                    holding.quotes.last(),
+                )
+            {
+                let oracle = treasury::oracle_wei(balance, entry.decimals, price, eth_usd)?;
+                if treasury::min_out(*quoted, oracle, policy)?.is_some() {
+                    remaining = remaining.saturating_sub(oracle);
                 }
             }
             holdings.push(holding);
@@ -362,7 +437,7 @@ impl Treasury {
                 })
                 .collect::<Vec<_>>()
         };
-        let floor = policy.executor.floor().unwrap_or_default();
+        let floor = policy.floor(snapshot.eth_usd).unwrap_or_default();
         self.context.api.health.treasury(
             reserve.address(),
             json!({
@@ -382,6 +457,19 @@ impl Treasury {
     /// One pass: the number of transactions that completed.
     async fn pass(&mut self) -> Result<usize> {
         let head = self.rpc.head(&self.context.config).await?;
+        if let Some(pending) = self.context.direct.view().earnings.pending {
+            self.reconcile(&pending).await?;
+        }
+        match self.recover_claims().await {
+            Ok(()) => {
+                self.said.remove("claims");
+            }
+            // The claim's record stays, so the next pass looks again.
+            Err(error) => {
+                let reason = error.downcast_ref::<Delay>().map_or("unavailable", |d| d.0);
+                self.say("claims", "fee_claims_unrecovered", reason, json!({}));
+            }
+        }
         let snapshot = self.snapshot(&head).await?;
         let plan = treasury::plan(&snapshot, &self.context.policy)?;
         for (token, reason) in &plan.skipped {
@@ -389,7 +477,7 @@ impl Treasury {
         }
         let mut steps = 0;
         for step in &plan.steps {
-            match self.step(step, &head).await {
+            match self.step(step, &head, snapshot.eth_usd).await {
                 Ok(done) => steps += done,
                 // The next step goes on: a batch that cannot be sent still leaves the top-up.
                 Err(reason) => {
@@ -410,7 +498,7 @@ impl Treasury {
         log(
             "treasury_pass",
             json!({"steps":steps,"planned":plan.steps.len(),
-                "low":snapshot.executor < self.context.policy.executor.floor()?,
+                "low":snapshot.executor < self.context.policy.floor(snapshot.eth_usd)?,
                 "executorBalanceEth":eth(snapshot.executor),
                 "reserveBalanceEth":snapshot.reserve.map(eth),"fillerBalanceEth":snapshot.filler.map(eth)}),
         );
@@ -465,7 +553,12 @@ impl Treasury {
     }
 
     /// Runs one step to its receipts. The number of transactions that completed.
-    async fn step(&mut self, step: &Step, head: &Head) -> std::result::Result<usize, &'static str> {
+    async fn step(
+        &mut self,
+        step: &Step,
+        head: &Head,
+        eth_usd: U256,
+    ) -> std::result::Result<usize, &'static str> {
         let config = self.context.config.clone();
         let policy = self.context.policy.clone();
         match step {
@@ -494,10 +587,11 @@ impl Treasury {
                     return Ok(0);
                 };
                 self.gate()?;
+                let (floor, target) = policy.filler_band(eth_usd).map_err(|_| "invalid")?;
                 let funding = Funding {
-                    floor: policy.filler.floor().map_err(|_| "invalid")?,
-                    target: policy.filler.target().map_err(|_| "invalid")?,
-                    keep: policy.executor.floor().map_err(|_| "invalid")?,
+                    floor,
+                    target,
+                    keep: policy.floor(eth_usd).map_err(|_| "invalid")?,
                 };
                 let funded =
                     solver::top_up(&config, &self.rpc, &self.context.direct, filler, &funding)
@@ -634,33 +728,44 @@ impl Treasury {
         Ok(1)
     }
 
-    /// The router holds unlimited approvals, so it must be the pinned SwapRouter02.
+    /// Verify both Uniswap deployments before sending any token approval.
     async fn router_pinned(&mut self) -> std::result::Result<(), &'static str> {
         if self.router_pinned {
             return Ok(());
         }
-        let router = self.context.policy.router;
-        let code = self
-            .rpc
-            .request("eth_getCode", json!([router, "latest"]))
-            .await
-            .ok()
-            .and_then(|code| crate::crypto::decode(code.as_str()?).ok())
-            .ok_or("unavailable")?;
-        if keccak256(code) != SWAP_ROUTER02_CODE_HASH {
-            return Err("router_unpinned");
+        let (router, quoter) = treasury::code_hashes(self.context.config.chain_id);
+        for (address, expected) in [
+            (self.context.policy.router, router),
+            (self.context.policy.quoter, quoter),
+        ] {
+            let code = self
+                .rpc
+                .request("eth_getCode", json!([address, "latest"]))
+                .await
+                .ok()
+                .and_then(|code| crate::crypto::decode(code.as_str()?).ok())
+                .ok_or("unavailable")?;
+            if keccak256(code) != expected {
+                return Err("router_unpinned");
+            }
         }
         self.router_pinned = true;
         Ok(())
     }
 
-    /// Reads what the executor holds now and turns it into ETH: an unlimited approval for each
-    /// token the router has none for yet, then one `multicall` for everything.
+    /// Re-read balances and quotes, approve the planned inputs, then swap and unwrap atomically.
     async fn convert(&mut self) -> std::result::Result<usize, &'static str> {
         let config = self.context.config.clone();
         let policy = self.context.policy.clone();
         let head = self.rpc.head(&config).await.map_err(|_| "unavailable")?;
         let snapshot = self.snapshot(&head).await.map_err(|_| "unavailable")?;
+        if policy.gas_wallet.is_some()
+            && (snapshot.executor >= policy.refill_floor(&snapshot).map_err(|_| "invalid")?
+                || head.max_fee > uint(&policy.max_fee_per_gas_wei).map_err(|_| "invalid")?
+                || self.context.direct.view().earnings.pending.is_some())
+        {
+            return Ok(0);
+        }
         let batch = treasury::batch(&snapshot, &policy).map_err(|_| "invalid")?;
         for (token, reason) in &batch.skipped {
             self.skipped(*token, reason);
@@ -670,6 +775,12 @@ impl Treasury {
         }
         self.gate()?;
         self.router_pinned().await?;
+        let deadline = head.timestamp + SWAP_DEADLINE_SECONDS;
+        let data = treasury::batch_call(&policy, &batch, config.executor, deadline);
+        if policy.gas_wallet.is_some() {
+            self.check_swap_budget(&head, &snapshot, &batch, data.len())
+                .await?;
+        }
         let mut done = 0;
         for (token, amount) in &batch.approvals {
             let hash = self
@@ -684,9 +795,23 @@ impl Treasury {
             );
             done += 1;
         }
-        let deadline = head.timestamp + SWAP_DEADLINE_SECONDS;
-        let data = treasury::batch_call(&policy, &batch, config.executor, deadline);
-        let hash = self.send(policy.router, data).await?;
+        let hash = if policy.gas_wallet.is_some() {
+            self.gate()?;
+            self.context
+                .direct
+                .swap(
+                    Sponsored {
+                        to: policy.router,
+                        input: data,
+                        value: U256::ZERO,
+                    },
+                    batch.amounts(policy.weth),
+                )
+                .await
+                .map_err(|_| "swap_unavailable")?
+        } else {
+            self.send(policy.router, data).await?
+        };
         let symbol = |token: &Address| {
             policy
                 .tokens
@@ -707,6 +832,13 @@ impl Treasury {
                 "minOutWei":batch.min_total.to_string(),"oracleWei":batch.oracle_wei.to_string(),"hash":hash}),
         );
         let receipt = self.receipt(hash).await?;
+        if policy.gas_wallet.is_some() {
+            self.context
+                .direct
+                .resolve_swap(hash, false)
+                .await
+                .map_err(|_| "journal_unavailable")?;
+        }
         let received = unwrapped(&receipt, policy.weth, policy.router);
         for leg in &batch.legs {
             self.said.remove(&format!("{}", leg.token));
@@ -764,7 +896,7 @@ impl Treasury {
     }
 
     /// Values the fee notes not yet claimed, for `/relay/health`: USD by position.
-    async fn value_fee_notes(&mut self, cli: &Cli, head: &Head) -> Vec<(U256, U256)> {
+    async fn value_fee_notes(&mut self, cli: &Cli, head: &Head) -> Vec<(U256, U256, u64)> {
         let unclaimed = match self.unclaimed(cli).await {
             Ok(unclaimed) => unclaimed,
             Err(error) => {
@@ -798,7 +930,7 @@ impl Treasury {
                 None => None,
             };
             if let Some(value) = value {
-                values.push((*position, value));
+                values.push((*position, value, *notes));
                 total += value;
             }
             rows.push(json!({"position":B256::from(*position),"notes":notes,"shares":shares.to_string(),
@@ -831,16 +963,36 @@ impl Treasury {
         if now() < self.claim_at + policy.claim_interval_hours * 3600 {
             return Ok(0);
         }
+        // Whatever ends this attempt, the next one waits: each reads every fee note with `seal`.
+        self.retry_claim_later();
         let key = self.context.reserve_key.clone().ok_or("no_reserve")?;
         let cli = Cli::new(&self.context, &key)?;
+        self.valued_at = now();
         let values = self.value_fee_notes(&cli, head).await;
-        let positions = treasury::claimable(&values, &policy);
+        let priced = values.iter().map(|(p, v, _)| (*p, *v)).collect::<Vec<_>>();
+        let positions = treasury::claimable(&priced, &policy);
         if positions.is_empty() {
             return Ok(0);
         }
         // Proving on a host without the memory would push the relayer into swap, or be killed.
         if available_memory().is_some_and(|bytes| bytes < CLAIM_MEMORY_BYTES) {
             return Err("low_memory");
+        }
+        if policy.gas_wallet.is_some() {
+            // One position an interval limits claim costs. One that cannot be claimed now does
+            // not hold back the others.
+            let mut refused = "claim_cost";
+            for (position, value, notes) in values {
+                if !positions.contains(&position) {
+                    continue;
+                }
+                match self.claim_position(&cli, position, value, notes).await {
+                    Ok(0) => {}
+                    Ok(steps) => return Ok(steps),
+                    Err(reason) => refused = reason,
+                }
+            }
+            return Err(refused);
         }
         self.claim_at = now();
         let mut args = vec![
@@ -872,9 +1024,13 @@ impl Treasury {
     }
 
     /// A failed import or claim is tried again after `CLAIM_RETRY_SECONDS`, not a whole interval.
-    fn claim_failed(&mut self, positions: &[U256], stage: &str, error: String) {
+    fn retry_claim_later(&mut self) {
         let interval = self.context.policy.claim_interval_hours * 3600;
         self.claim_at = (now() + CLAIM_RETRY_SECONDS).saturating_sub(interval);
+    }
+
+    fn claim_failed(&mut self, positions: &[U256], stage: &str, error: String) {
+        self.retry_claim_later();
         let positions: Vec<B256> = positions.iter().map(|p| B256::from(*p)).collect();
         log(
             "fee_notes_claim_failed",
@@ -958,7 +1114,7 @@ impl Cli {
         let directory = context
             .journal
             .parent()
-            .map(|parent| parent.join("fee-account"))
+            .map(|parent| parent.join(FEE_ACCOUNT))
             .ok_or("no_state_directory")?;
         let deployment = directory.join("deployment.json");
         Self::deployment(&context.config, &context.policy, &directory, &deployment)

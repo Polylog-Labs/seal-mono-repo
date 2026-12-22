@@ -1,4 +1,4 @@
-.PHONY: build setup run run-testnet start reset check-config delivery-migrate postgres set-markup
+.PHONY: build setup run run-testnet run-all check-all start reset check-config delivery-migrate postgres set-markup
 .DEFAULT_GOAL := run
 
 # Optional host settings; keep private environment files outside Git.
@@ -16,7 +16,17 @@ build:
 
 # A relative INTENT_ENV_FILE is relative to this directory. Resolved by the shell, since make's
 # abspath splits paths that contain spaces.
-run run-testnet start: build
+run-all check-all:
+	@networks='$(INTENT_NETWORKS_DIR)'; case "$$networks" in ""|/*) ;; *) networks="$$PWD/$$networks" ;; esac; \
+	$(MAKE) -C .. $@ INTENT_NETWORKS_DIR="$$networks"
+
+ifneq ($(strip $(INTENT_NETWORKS_DIR)),)
+run start: run-all
+else
+run start: run-single
+endif
+.PHONY: run-single
+run-single run-testnet: build
 	@env_file='$(INTENT_ENV_FILE)'; case "$$env_file" in /*) ;; *) env_file="$$PWD/$$env_file" ;; esac; \
 	cd .. && sh intent-service-rs/run.sh "$$env_file" $(if $(filter run-testnet,$@),--testnet) $(INTENT_SUBSIDY_FLAG)
 

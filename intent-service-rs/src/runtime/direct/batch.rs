@@ -81,11 +81,15 @@ impl Engine {
             }
             BatchCommand::Settled {
                 fee_notes,
+                token_fees,
                 memos,
                 root_commits,
             } => {
                 let mut next = self.journal.data.clone();
                 next.fee_notes.extend(fee_notes);
+                for (id, credit) in token_fees {
+                    next.credit(Some(id), credit);
+                }
                 for hash in root_commits {
                     if let Some(charge) = next.charges.get_mut(&format!("{hash:#x}")) {
                         charge.root_commit = false;
@@ -246,6 +250,7 @@ impl Engine {
         let (cost, _) = self
             .batch_budget(call.gas, call.max_fee, U256::ZERO)
             .await?;
+        ensure!(!super::priority::waiting(), nonce::Delay("executor_busy"));
         let (raw, hash) = self.batch_sign(&call, latest)?;
         let raw = format!("0x{}", hex::encode(&raw));
         let signed_at = now();
