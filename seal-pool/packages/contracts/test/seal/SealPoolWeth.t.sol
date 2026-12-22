@@ -2,6 +2,7 @@
 pragma solidity ^0.8.28;
 
 import { SealPoolBase } from "./SealPoolBase.sol";
+import { RevertingReceiver } from "./mocks/Receivers.sol";
 import { SealPool, IWETH } from "../../src/contracts/seal/pool/SealPool.sol";
 import { IAaveV3 } from "../../src/contracts/seal/pool/IAaveV3.sol";
 
@@ -40,6 +41,25 @@ contract SealPoolWethTest is SealPoolBase {
         assertEq(relayer.balance, 0.01 ether);
         assertEq(pool.totalShares(ETH_AAVE), 0);
         assertEq(address(pool).balance, 0);
+    }
+
+    function test_unwrapped_credit_and_claim_preserve_idle_eth() public {
+        RevertingReceiver holder = new RevertingReceiver();
+        depositEth(alice, 2 ether);
+        uint256 shares = _depositEthAave(alice, 1 ether);
+        withdraw(ETH_AAVE, shares, address(holder), relayer, 0.1 ether);
+        assertEq(pool.totalShares(ETH_AAVE), 0);
+        assertEq(aWeth.balanceOf(address(pool)), 0);
+        assertEq(weth.balanceOf(address(pool)), 0);
+        assertEq(relayer.balance, 0.1 ether);
+        assertEq(pool.pending(address(holder)), 0.9 ether);
+        assertEq(address(pool).balance, 2.9 ether);
+        holder.setOpen(true);
+        holder.claimFrom(pool);
+        assertEq(address(holder).balance, 0.9 ether);
+        assertEq(pool.pending(address(holder)), 0);
+        assertEq(address(pool).balance, 2 ether);
+        assertEq(pool.totalShares(0), 2 ether);
     }
 
     function test_eth_aave_deposits_are_uncapped_and_separate_from_idle() public {

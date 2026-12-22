@@ -97,7 +97,6 @@
       }
     ],
     "maxOpenQuotes": 4,
-    "maxQuotedShareBps": 5000,
     "killSwitchWindowSecs": 3600,
     "killSwitchPauseSecs": 1800
   },

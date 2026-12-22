@@ -249,6 +249,9 @@ contract DepositAdapterTest is SealPoolBase {
     }
 
     function test_minShares() public {
+        uint256 balance = permitToken.balanceOf(owner);
+        bytes32 root = pool.currentRoot();
+        uint256 leaves = pool.nextIndex();
         DepositRequest memory request = buildRequest(0);
         request.minShares = AMOUNT - FEE + 1;
         bytes memory signature = signRequest(request);
@@ -257,6 +260,24 @@ contract DepositAdapterTest is SealPoolBase {
         vm.expectRevert(abi.encodeWithSelector(DepositAdapter.TooFewShares.selector, AMOUNT - FEE));
         adapter.deposit(request, FEE, signature, permit);
         assertEq(adapter.nonces(owner), 0, "a revert leaves the nonce unused");
+        assertEq(permitToken.nonces(owner), 0);
+        assertEq(permitToken.allowance(owner, address(adapter)), 0);
+        assertEq(permitToken.balanceOf(owner), balance);
+        assertEq(permitToken.balanceOf(relayer), 0);
+        assertEq(permitToken.balanceOf(address(pool)), 0);
+        assertEq(pool.totalShares(request.position), 0);
+        assertEq(pool.currentRoot(), root);
+        assertEq(pool.nextIndex(), leaves);
+        _assertClean();
+
+        // The same signed minimum can be met by charging one unit less.
+        (, uint256 shares) = submit(request, FEE - 1, signature, permit);
+        assertEq(shares, request.minShares);
+        assertEq(pool.nextIndex(), leaves + 1);
+        assertEq(adapter.nonces(owner), 1);
+        assertEq(permitToken.nonces(owner), 1);
+        assertEq(permitToken.balanceOf(relayer), FEE - 1);
+        _assertClean();
     }
 
     function test_malleableSignature() public {

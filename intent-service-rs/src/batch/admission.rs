@@ -7,12 +7,14 @@
 //! must be the ones sent, and `seal-stark batch-check` verifies the proof against the batch tag and
 //! those terms. Its nullifiers must be unspent and held by no other slot; its root known to the
 //! pool, or, under a `newRoot` quote, the pool's current root, which the engine then commits at
-//! once, before a later note can change it (admission itself sends nothing). Its
+//! once, before a later note can change it (admission itself sends nothing), while today's root
+//! commits no fee has paid for leave room in `rootCommitBudgetWei`. Its
 //! deadline must leave the longest aggregation, four blocks and five minutes in the queue. A
-//! refund must be able to settle before its deadline.
+//! refund must be able to settle before its deadline. An ETH payout to an address with code
+//! must arrive within the gas the pool forwards (`host::eth_payout_arrives`).
 
 use super::{
-    Slot, Status, Statuses, pricing,
+    Slot, Status, Statuses, host, pricing,
     prover::{self, Terms},
     settlement::Side,
     store::Store,
@@ -52,6 +54,9 @@ pub struct Admission {
     pub statuses: Statuses,
     /// Wakes the engine to commit a `newRoot` slot's root without waiting for the next block.
     pub wake: std::sync::Arc<tokio::sync::Notify>,
+    /// The executor's load (`direct::Load`): a `newRoot` slot is refused once root commits no
+    /// fee has paid for leave no room in `rootCommitBudgetWei` for its own.
+    pub load: Option<direct::SharedLoad>,
     /// `seal-stark batch-check` runs at most `CHECKS` at a time: a flood of batch submissions
     /// waits, then is refused, and never takes the cores direct sends need.
     checks: tokio::sync::Semaphore,
@@ -65,6 +70,21 @@ const CHECK_WAIT_SECONDS: u64 = 10;
 /// A refusal the API answers as a direct submission's.
 fn refuse(error: AdmissionError) -> anyhow::Error {
     error.into()
+}
+
+/// Whether root commits no fee has paid for today (`direct::Load::root_commit_wei`) leave room in
+/// `rootCommitBudgetWei` for one more at its signing cap. The executor rechecks with a
+/// fresh gas estimate before signing.
+pub(crate) fn root_commit_room(config: &Config, load: &direct::Load, head: &Head) -> bool {
+    let Ok(budget) = crate::config::uint(&config.root_commit_budget_wei) else {
+        return false;
+    };
+    let Ok(cap) = crate::config::uint(&config.max_fee_per_gas_wei) else {
+        return false;
+    };
+    let commit =
+        U256::from(config.root_commit_gas().0).saturating_mul(direct::sponsored_fee_cap(head, cap));
+    load.root_commit_wei.saturating_add(commit) <= budget
 }
 
 /// The public values a postcard `ClientProof` ends with: a length of 76, then each value as four
@@ -103,6 +123,7 @@ impl Admission {
             store,
             statuses,
             wake: Default::default(),
+            load: None,
             checks: tokio::sync::Semaphore::new(CHECKS),
         }
     }
@@ -238,6 +259,18 @@ impl Admission {
                     json!({"state":"invalid","route":"batch","reason":"root_fee_unpaid","message":relay::ROOT_FEE_UNPAID}),
                 );
             }
+            // Its root is committed at once, and paid for only if the slot settles: today's
+            // unpaid commits must leave room for this one.
+            if let Some(load) = &self.load {
+                let load = *load.lock().unwrap();
+                if !root_commit_room(config, &load, &head) {
+                    direct::log(
+                        "batch slot refused",
+                        json!({"slot":id,"reason":"root_commit_budget"}),
+                    );
+                    bail!(refuse(AdmissionError::Capacity));
+                }
+            }
             commit = true;
         }
         let refund_at = if values.refund() {
@@ -262,6 +295,7 @@ impl Admission {
             .iter()
             .find(|position| position.id == quote.fee_position)
             .ok_or_else(|| refuse(AdmissionError::Invalid))?;
+        let pays_eth = quote.operation == "withdraw" && position.token.is_zero();
         let slot = Slot {
             id: id.clone(),
             digest,
@@ -272,6 +306,7 @@ impl Admission {
             root,
             refund_at,
             aave: public && values.position() >> 160 == U256::from(1),
+            eth_payout_shares: pays_eth.then(|| values.public_out()),
             commit,
             root_commit: None,
             commitments: values.commitments(),
@@ -304,6 +339,15 @@ impl Admission {
             admitted_at: now,
             finished_at: None,
         };
+        if pays_eth
+            && !host::eth_payout_arrives(config, &self.rpc, &head, &slot)
+                .await
+                .map_err(|_| refuse(AdmissionError::RpcUnavailable))?
+        {
+            return Ok(
+                json!({"state":"invalid","route":"batch","reason":"payout_refused","message":relay::ETH_PAYOUT_REFUSED}),
+            );
+        }
         ensure!(
             !self.store.reserved(&nullifiers).await?,
             refuse(AdmissionError::InputsReserved)
