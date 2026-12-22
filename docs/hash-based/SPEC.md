@@ -3766,7 +3766,10 @@ only for the configured settlement contract's final call on Sepolia.
 
 The pool limits the gas it forwards to payees.
 * ETH payees get `BATCH_PAY_GAS = 50,000` gas and no return data is copied; a failed push is
-  credited to `pending` for `claim`.
+  credited to `pending`. The payee collects the credit with `claim`, or anyone pushes it to the
+  payee with `claimFor(payee)`, which forwards all remaining gas. A payee that rejects it keeps
+  the credit. This pays a contract that needs more gas than the batch gives and cannot call
+  `claim` itself.
 * For pool-paid ERC-20 transfers, `transfer` gets `BATCH_TOKEN_GAS = 100,000` gas, reads at most 32 bytes back, and must
   succeed (`TokenCallFailed`). Any ERC-20 can be deposited, so the token set of a batch is the
   aggregator's choice: a token whose transfer costs more than a standard one shrinks the margin;

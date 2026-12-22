@@ -4,6 +4,7 @@
 pragma solidity ^0.8.28;
 
 import { SealPoolBase } from "./SealPoolBase.sol";
+import { SealPool } from "../../src/contracts/seal/pool/SealPool.sol";
 import { TransactPV } from "../../src/contracts/seal/verifiers/TransactPV.sol";
 import { RevertingReceiver } from "./mocks/Receivers.sol";
 
@@ -26,11 +27,12 @@ contract PoolAccountingInvariantTest is SealPoolBase {
         vm.warp(1 weeks);
         actDeposit(false, 1 ether);
         actDeposit(true, 1 ether);
-        bytes4[] memory actions = new bytes4[](4);
+        bytes4[] memory actions = new bytes4[](5);
         actions[0] = this.actDeposit.selector;
         actions[1] = this.actWithdraw.selector;
         actions[2] = this.actClaim.selector;
         actions[3] = this.actDonate.selector;
+        actions[4] = this.actClaimFor.selector;
         targetContract(address(this));
         targetSelector(FuzzSelector({ addr: address(this), selectors: actions }));
     }
@@ -76,6 +78,24 @@ contract PoolAccountingInvariantTest is SealPoolBase {
         uint256 before = address(payee).balance;
         payee.setOpen(true);
         payee.claimFrom(pool);
+        payee.setOpen(false);
+        assertEq(address(payee).balance - before, deferred);
+        deferred = 0;
+    }
+
+    /// A third party pushes the credit: in full if the payee accepts ETH, otherwise it stays.
+    function actClaimFor(bool open) external {
+        if (deferred == 0) return;
+        uint256 before = address(payee).balance;
+        if (!open) {
+            vm.expectRevert(SealPool.TransferFailed.selector);
+            vm.prank(bob);
+            pool.claimFor(address(payee));
+            return;
+        }
+        payee.setOpen(true);
+        vm.prank(bob);
+        pool.claimFor(address(payee));
         payee.setOpen(false);
         assertEq(address(payee).balance - before, deferred);
         deferred = 0;

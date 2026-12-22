@@ -30,6 +30,13 @@
   },
   {
     "check": "arbitrary-send-eth",
+    "reason": "Pays a payee only its own deferred credit, cleared before the call under the reentrancy lock. A rejected payment reverts and the credit stays.",
+    "findings": {
+      "6879dd5761f07a47": "SealPool.claimFor(address)"
+    }
+  },
+  {
+    "check": "arbitrary-send-eth",
     "reason": "Sends only to the immutable wstETH address.",
     "findings": {
       "02651f4927d0aec3": "MarginLidoStaking.stake(uint256)"

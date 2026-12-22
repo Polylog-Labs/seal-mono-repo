@@ -148,7 +148,7 @@
       "RootTransact16P100Data2": "0x3abb556a40be476625f3873e0d39211277d3932008c20286244e4cbbc20afc31",
       "RootVerifierTransact16P100": "0x540ec400e9e6fcbe8facbd5a26c9cddc596ad4bed4a87983cdeb86eb5ac48ca9",
       "BatchSettlement": "0x35cb750f09451b3f555f29aaf2feacbd91ec91ad4e21c83f71629c9a372c0505",
-      "SealPool": "0xda6e192546644577954188b86908d536d629e5acc686c3cc239e445cc76ac081",
+      "SealPool": "0xfc255ba8b91c188119f6da1957d14329774f6e4c0199734f4fabfdb88a08e3c3",
       "IntentAdapter": "0xb382eb8061aa09d484ea3abfa3c03e1b4e9d8a5ffe8577b686856c0e500d723b",
       "RfqAdapter": "0x6c4e0b58ea6970df056d301ce836b991c8aa33f562e71a6b801adcfe9c724d4e",
       "DepositAdapter": "0x6e401727fa0488c3bab646a09a27a7a76da10c760edd8abe155b44834b1f3b3a",
