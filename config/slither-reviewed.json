@@ -180,6 +180,13 @@
     }
   },
   {
+    "check": "reentrancy-no-eth",
+    "reason": "Only the factory can call rescue, and it holds its lock throughout. The pool's claim pays only this address.",
+    "findings": {
+      "5fbc8ff5512db093": "SealDepositAddress.rescue(Rescue,bytes,address)"
+    }
+  },
+  {
     "check": "uninitialized-local",
     "reason": "Starts at zero on purpose.",
     "findings": {
