@@ -10,22 +10,22 @@ The [Osaka transaction cap](https://eips.ethereum.org/EIPS/eip-7825) is 16,777,2
 
 | Receipt                                                 |        Gas | Calldata (bytes) |
 | ------------------------------------------------------- | ---------: | ---------------: |
-| Deposit ETH, idle position                              |    180,501 |              164 |
+| Deposit ETH, idle position                              |    180,469 |              164 |
 | Commit the root over new notes                          |  1,028,702 |                4 |
-| Relayed claim, one note and a fee note                  |  4,312,064 |           80,260 |
-| Relayed payment, two notes and a fee note               |  4,528,200 |           83,140 |
-| Relayed withdrawal, two notes and a public fee          |  4,458,962 |           81,796 |
-| Convert idle ETH to Aave, two notes and a public fee    |  4,872,940 |           81,220 |
-| Convert Aave ETH to idle, two notes and a public fee    |  4,717,121 |           80,644 |
-| Consolidation of eight notes                            |  4,570,153 |           88,708 |
-| Relayed consolidation, fee transaction and merge        |  8,984,319 |          170,504 |
-| Three-member batch, four transactions                   | 15,598,676 |          217,968 |
+| Relayed claim, one note and a fee note                  |  4,239,218 |           77,060 |
+| Relayed payment, two notes and a fee note               |  4,526,474 |           83,140 |
+| Relayed withdrawal, two notes and a public fee          |  4,405,026 |           79,300 |
+| Convert idle ETH to Aave, two notes and a public fee    |  4,907,809 |           82,756 |
+| Convert Aave ETH to idle, two notes and a public fee    |  4,734,157 |           81,412 |
+| Consolidation of eight notes                            |  4,562,143 |           88,484 |
+| Relayed consolidation, fee transaction and merge        |  8,977,135 |          170,472 |
+| Three-member batch, four transactions                   | 15,596,738 |          217,968 |
 
-Measured with the default 22-query recursive prover at fork block 26,635,237. Repeat the run with `just measure-gas --block 26635237`. The receipt file pins the prover manifest and Solidity source digests. Proof randomness can change calldata length and gas consumption between runs. To isolate a contract change, replay the same calldata against both builds with the same fork state and EVM rules.
+Measured with the default 22-query recursive prover at fork block 26,678,783. Repeat the run with `just measure-gas --block 26678783`. The receipt file pins the prover manifest and Solidity source digests. Proof randomness can change calldata length and gas consumption between runs. To isolate a contract change, replay the same calldata against both builds with the same fork state and EVM rules.
 
 Each conversion starts with two ETH notes under a committed root. The adapter redeems the shares, pays the public fee, and deposits the remainder into the other position in the same transaction. The suite checks the payout, fee, new commitment, minted shares and resulting wallet balances in both directions. The separate root commitment above is a reference for spending recent deposits. Its cost can differ when included in a spend.
 
-With these receipts, the relayer prices a conversion at 5,603,881 gas. It takes the more expensive direction and adds its standard 15% allowance. The measurement run itself uses the executor's configured budget of 6,250,000 gas. The test requires at least 25% headroom over each measured receipt. The wallet keeps its independent 6,000,000 gas planning budget before markup and any root charge. For ETH fees the profitable relayer values the charge after markup in USDC, rounds up to the next micro-USDC and converts back to wei. The test reads both price feeds at the quoted block and checks the resulting fee against the payout.
+With these receipts, the relayer prices a conversion at 5,643,981 gas. It takes the more expensive direction and adds its standard 15% allowance. The measurement run itself uses the executor's configured budget of 6,250,000 gas. The test requires at least 25% headroom over each measured receipt. The wallet keeps its independent 6,000,000 gas planning budget before markup and any root charge. For ETH fees the profitable relayer values the charge after markup in USDC, rounds up to the next micro-USDC and converts back to wei. The test reads both price feeds at the quoted block and checks the resulting fee against the payout.
 
 ### Why a private action costs about 4.4 million gas
 
@@ -44,7 +44,7 @@ The root proof costs more to check than one user proof, so a batch pays off only
 | Quoted cohort of 4, default four-transaction route | 17,072,293 |      4,268,073 | Geth, Osaka |
 | Quoted cohort of 16 ETH withdrawals                | 20,473,047 |      1,279,565 | Geth, Osaka |
 
-The current direct withdrawal receipt uses 4,458,962 gas. Four similar withdrawals would consume about 17.8 million gas. The historical Geth measurement for 16 members is about 29% of the current direct withdrawal per member. The two-member benchmark costs more per member than a direct withdrawal. Repeat these cohort measurements for the selected build before setting a price. Under the Amsterdam rules that Sepolia runs, gas is priced differently: four members cost 22,253,151 gas against 20,790,880 for four direct withdrawals, and the cohort pays off from five. Every transaction in these routes stays under Ethereum's 16,777,216-gas transaction cap. A 16-member cohort is too large to verify in one transaction, so the verifier checks its Merkle paths in separate transactions first and then settles. Making the root proof is an operator's job: aggregating eight proofs took 36 to 49 seconds on an Apple M4 Pro with 24 GB, with a peak process footprint of about 22 GB, or 6.8 GB when the prover writes finished layers to temporary files and uses the mimalloc allocator.
+The current direct withdrawal receipt uses 4,405,026 gas. Four similar withdrawals would consume about 17.6 million gas. The historical Geth measurement for 16 members is about 29% of the current direct withdrawal per member. The two-member benchmark costs more per member than a direct withdrawal. Repeat these cohort measurements for the selected build before setting a price. Under the Amsterdam rules that Sepolia runs, gas is priced differently: four members cost 22,253,151 gas against 20,790,880 for four direct withdrawals, and the cohort pays off from five. Every transaction in these routes stays under Ethereum's 16,777,216-gas transaction cap. A 16-member cohort is too large to verify in one transaction, so the verifier checks its Merkle paths in separate transactions first and then settles. Making the root proof is an operator's job: aggregating eight proofs took 36 to 49 seconds on an Apple M4 Pro with 24 GB, with a peak process footprint of about 22 GB, or 6.8 GB when the prover writes finished layers to temporary files and uses the mimalloc allocator.
 
 The reference relayer submits one proof per transaction on the direct route. On its batch route it queues transfers and withdrawals and settles up to sixteen in one aggregated proof once their fees pay for it ([Intent service](../../intent-service-rs/README.md#batch-route)). A proof made for a batch uses a different hash inside the proof, so the wallet chooses the route before it proves. The split verification route has not had an independent cryptographic audit.
 
@@ -108,20 +108,20 @@ Use an Ethereum archive endpoint that serves token and reserve state at that blo
 
 ## Ethereum launch cost scenarios
 
-The table uses gas receipts from the mainnet fork at block 26,635,237, with the sixteen-member receipt from the Geth Osaka benchmark above. Each column gives the effective gas price and an illustrative ETH/USD price. The calculation is gas × gwei × ETH/USD ÷ 1 billion. Figures cover execution gas, including calldata, before relayer markup or a profit floor. The wallet obtains the executable quote before signing. [Fork measurements](../../config/measured-gas.json)
+The table uses gas receipts from the mainnet fork at block 26,678,783, with the sixteen-member receipt from the Geth Osaka benchmark above. Each column gives the effective gas price and an illustrative ETH/USD price. The calculation is gas × gwei × ETH/USD ÷ 1 billion. Figures cover execution gas, including calldata, before relayer markup or a profit floor. The wallet obtains the executable quote before signing. [Fork measurements](../../config/measured-gas.json)
 
 | Action | Gas | 1 gwei, $2,000/ETH | 5 gwei, $3,000/ETH | 20 gwei, $4,000/ETH |
 | --- | ---: | ---: | ---: | ---: |
-| Deposit ETH into its idle position | 180,501 | $0.36 | $2.71 | $14.44 |
+| Deposit ETH into its idle position | 180,469 | $0.36 | $2.71 | $14.44 |
 | Commit the root over new notes (separate transaction) | 1,028,702 | $2.06 | $15.43 | $82.30 |
-| Claim a payment through the relayer (one note, fee note) | 4,312,064 | $8.62 | $64.68 | $344.97 |
-| Pay through the relayer (two notes, fee note) | 4,528,200 | $9.06 | $67.92 | $362.26 |
-| Withdraw through the relayer (two notes, public fee) | 4,458,962 | $8.92 | $66.88 | $356.72 |
-| Convert idle ETH to Aave through the relayer (two notes) | 4,872,940 | $9.75 | $73.09 | $389.84 |
-| Convert Aave ETH to idle through the relayer (two notes) | 4,717,121 | $9.43 | $70.76 | $377.37 |
-| Merge 8 notes into one | 4,570,153 | $9.14 | $68.55 | $365.61 |
-| Merge through the relayer, including the fee transaction | 8,984,319 | $17.97 | $134.76 | $718.75 |
-| Three-member batch, per filled member | 5,199,559 | $10.40 | $77.99 | $415.96 |
+| Claim a payment through the relayer (one note, fee note) | 4,239,218 | $8.48 | $63.59 | $339.14 |
+| Pay through the relayer (two notes, fee note) | 4,526,474 | $9.05 | $67.90 | $362.12 |
+| Withdraw through the relayer (two notes, public fee) | 4,405,026 | $8.81 | $66.08 | $352.40 |
+| Convert idle ETH to Aave through the relayer (two notes) | 4,907,809 | $9.82 | $73.62 | $392.62 |
+| Convert Aave ETH to idle through the relayer (two notes) | 4,734,157 | $9.47 | $71.01 | $378.73 |
+| Merge 8 notes into one | 4,562,143 | $9.12 | $68.43 | $364.97 |
+| Merge through the relayer, including the fee transaction | 8,977,135 | $17.95 | $134.66 | $718.17 |
+| Three-member batch, per filled member | 5,198,913 | $10.40 | $77.98 | $415.91 |
 | Sixteen-member batch, per filled member (Geth Osaka) | 1,279,565 | $2.56 | $19.19 | $102.37 |
 
 A batch divides its cost among the members that actually settle. At the middle price a three-member batch costs more per member than an immediate withdrawal. Waiting for a well-filled sixteen-member cohort materially reduces that cost. The wallet offers a wait for eligible transfers and withdrawals when the quoted batch saves money. A swap executes on its own route. The release owner still needs to approve the public fee policy and high-gas threshold.

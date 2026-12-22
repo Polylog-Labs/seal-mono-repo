@@ -82,6 +82,7 @@ incremental root calculation against the full tree and pool transition.
 #print axioms SealPool.DirectExit.executeAt
 #print axioms SealPool.preparedWithdrawal
 #print axioms SealPool.Example.preparedAaveExit
+#print axioms SealPool.settlement_order
 #print axioms SealPool.Example.splitDeposit
 #print axioms SealPool.Example.deferredExit
 #print axioms SealPool.Example.deferredAaveExit

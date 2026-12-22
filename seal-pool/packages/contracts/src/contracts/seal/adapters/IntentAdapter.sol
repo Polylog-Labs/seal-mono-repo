@@ -384,13 +384,17 @@ contract IntentAdapter {
             uint256 available = address(this).balance - accruedFees[address(0)];
             // forge-lint: disable-next-line
             if (available < fillInfo.buyAmount) revert Underpaid(available, fillInfo.buyAmount);
-            accruedFees[address(0)] += fee;
+        } else {
+            _collectBuyTokens(token, fillInfo.buyAmount);
+        }
+
+        // Only funded fills accrue a fee. Reserve it before approving or depositing the credit.
+        accruedFees[token] += fee;
+        if (token == address(0)) {
             // forge-lint: disable-next-item
             (commitment, shares) =
                 pool.deposit{value: credit}(address(0), credit, terms.receivePrecommitment, mode, bytes32(0));
         } else {
-            _collectBuyTokens(token, fillInfo.buyAmount);
-            accruedFees[token] += fee;
             // The pool consumes exactly the allowance for the owner's credit.
             // forge-lint: disable-next-line
             if (!TokenCalls.approve(token, address(pool), credit)) revert TokenCallFailed();
