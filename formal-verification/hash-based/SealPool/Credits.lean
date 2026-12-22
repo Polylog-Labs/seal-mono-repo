@@ -304,4 +304,62 @@ theorem claimFor_rescueQuote {payee : Addr} (ok : Step dep env s (.claimFor paye
       omega
     · contradiction
 
+/-- Pool part of an ETH rescue after the request has been validated. The
+deposit address calls claim only for a nonzero credit. -/
+def collectIfPending (dep : Deployment D) (env : Env) (s : State D) (payee : Addr)
+    (paid : State D) : Prop :=
+  if pendingOf s payee = 0 then paid = s
+  else Step dep { env with sender := payee } s .claim paid
+
+/-- Checking the fee before a possible claim admits exactly the same pool
+states and net amounts as collecting first and measuring the ETH received.
+The second check uses the payment log and never reads the outstanding credit. -/
+theorem rescue_order (payee : Addr) (balance fee net : Nat) :
+    (rescueQuote s payee balance fee = some net ∧ collectIfPending dep env s payee s') ↔
+      (collectIfPending dep env s payee s' ∧
+        let gross := balance + (sent s' payee - sent s payee)
+        fee < gross ∧ net = gross - fee) := by
+  rw [and_comm]
+  apply and_congr_right
+  intro collect
+  have received : sent s' payee - sent s payee = pendingOf s payee := by
+    unfold collectIfPending at collect
+    split at collect
+    · rename_i empty
+      simp [collect, empty]
+    · exact (claimFor_rescueQuote (claimFor_iff.mpr collect) balance fee).1
+  by_cases below : fee < balance + pendingOf s payee <;>
+    simp [rescueQuote, received, below, eq_comm]
+
+/-- In a reachable pool, this stage succeeds exactly for a positive net
+amount accounting for the balance and the entire credit. A payee with
+no credit need not accept an ETH push from the pool. -/
+theorem rescueReady_iff {t : Nat} (hr : Reachable dep t s) (later : t ≤ env.now)
+    (payee : Addr) (balance fee net : Nat) :
+    (∃ paid, rescueQuote s payee balance fee = some net ∧ collectIfPending dep env s payee paid) ↔
+      0 < net ∧ net + fee = balance + pendingOf s payee ∧
+        (pendingOf s payee = 0 ∨ env.pushFails payee = false) := by
+  have quote : rescueQuote s payee balance fee = some net ↔
+      0 < net ∧ net + fee = balance + pendingOf s payee := by
+    by_cases below : fee < balance + pendingOf s payee
+    · simp only [rescueQuote, below, ite_true, Option.some.injEq]
+      omega
+    · have impossible : ¬(0 < net ∧ net + fee = balance + pendingOf s payee) := by omega
+      simp [rescueQuote, below, impossible]
+  constructor
+  · rintro ⟨paid, amount, collect⟩
+    obtain ⟨positive, full⟩ := quote.mp amount
+    refine ⟨positive, full, ?_⟩
+    unfold collectIfPending at collect
+    split at collect
+    · exact Or.inl (by assumption)
+    · cases collect with
+      | claim _ accepts _ => exact Or.inr accepts
+  · rintro ⟨positive, full, ok⟩
+    have amount := quote.mpr ⟨positive, full⟩
+    by_cases empty : pendingOf s payee = 0
+    · exact ⟨s, amount, by simp [collectIfPending, empty]⟩
+    obtain ⟨paid, step, _⟩ := claimForReady hr later empty (ok.resolve_left empty)
+    exact ⟨paid, amount, by simpa [collectIfPending, empty] using claimFor_iff.mp step⟩
+
 end SealPool.Credits

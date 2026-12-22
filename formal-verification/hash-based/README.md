@@ -324,8 +324,11 @@ For an ETH rescue, the deposit address counts its balance plus its outstanding
 credit. `Credits.claimFor_rescueQuote` proves that a successful push preserves
 the fee check and the amount available to the signed destination. It uses the
 change in recorded ETH deliveries as the increase in the address's balance.
-Whenever the fee passes, the net amount is positive and the two amounts sum to
-the balance plus the original credit.
+`Credits.rescue_order` proves that quoting first and collecting first admit
+the same pool states and net payouts, including when there is no credit.
+`Credits.rescueReady_iff` characterizes the result for a reachable pool.
+The fee and a positive net payout must sum to the balance plus the credit.
+Only an address with outstanding credit needs to accept a pool payment.
 
 The model includes successful calls. It assumes the payment outcomes supplied by
 the environment. It does not verify external code, atomic rollback in the EVM,
@@ -583,8 +586,9 @@ These results are about the model. They assume:
 * a conversion does not name the adapter as its own relayer. If it did, the fee would be
   redeposited for the owner too.
 
-For deposit addresses the model covers only the ETH rescue calculation above.
-It excludes the proxy, signature checks, nonce, sweeps and external transfers.
+For deposit addresses the model covers the ETH rescue quote and optional pool
+claim. It excludes the proxy, signature checks, nonce, sweeps and outgoing
+transfers to the submitter and recipient.
 The call adapter, route solver, sponsored deposits and margin contracts have no
 theorems here.
 
