@@ -2348,7 +2348,7 @@ mod tests {
     #[test]
     fn a_new_sepolia_pool_replaces_old_addresses_and_keeps_the_executor() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        let run = Run::read(&root.join(DEFAULT_RUN)).unwrap();
+        let run = Run::selected(root).unwrap();
         let seal = &run.deployment["sealPool"];
         let old_pool = Address::with_last_byte(0x91);
         let old_factory = Address::with_last_byte(0x92);
