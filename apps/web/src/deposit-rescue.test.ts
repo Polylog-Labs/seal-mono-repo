@@ -6,6 +6,7 @@ import {
   keccak256,
   recoverAddress,
   toBeHex,
+  toQuantity,
   verifyTypedData,
 } from "ethers";
 import {
@@ -68,7 +69,7 @@ function network(
 ) {
   const calls: { to: string; data: string }[] = [];
   const reader = {
-    getNetwork: async () => ({ chainId }),
+    send: async () => toQuantity(chainId),
     getBlock: async () => ({ number: 7, timestamp: 1_900_000_000 }),
     getCode: async (address: string) =>
       getAddress(address) === factory
@@ -205,7 +206,7 @@ describe("a rescue", () => {
     await expect(
       rescue(network(away, { refuse: notRegistered }).reader, away),
     ).rejects.toThrow(
-      "This address comes from an older deposit-address contract, which recovers funds only on Sepolia. Funds sent to it on chain 42161 can’t be recovered on-chain.",
+      "This address comes from an older deposit-address contract, which recovers funds only on Sepolia. Funds sent to it on chain 42161 can’t be recovered now.",
     );
     // At home the same refusal isn't put down to the factory's age.
     await expect(
@@ -219,7 +220,7 @@ describe("a rescue", () => {
     await expect(
       rescue(network(away, { factory: false }).reader, away),
     ).rejects.toThrow(
-      `No deposit-address contract is at ${factory} on chain 42161, so funds sent to this address there can’t be recovered on-chain.`,
+      `No deposit-address contract is at ${factory} on chain 42161, so funds sent to this address on that chain can’t be recovered now.`,
     );
   });
 

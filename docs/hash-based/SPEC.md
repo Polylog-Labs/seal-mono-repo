@@ -1653,7 +1653,10 @@ deployed, an ETH address accepts ETH from anyone, and an ERC-20 address accepts 
 pool. So a mistaken ETH transfer from a wallet or an exchange to a deployed ERC-20 address fails at
 its sender, but a SEAL ETH withdrawal to it succeeds: the ETH stays at the address and the rescuer
 can move it. If the pool still defers a payout to the address (`pool.pending`, collected with
-`claim`), an ETH rescue claims it first.
+`claim`), an ETH rescue claims it first. Both hold for addresses from a factory deployed from this
+source. An address keeps the implementation of the factory that issued it, and earlier factories
+lack both: their deployed ERC-20 addresses refuse ETH from the pool too, and a payout deferred to
+one cannot be claimed.
 
 A deployed address is an ERC-1167 proxy that delegates every call, and a cold delegate call costs
 2,600 gas (EIP-2929), more than the 2,300-gas stipend of Solidity's `transfer` and `send`. So once
@@ -1675,7 +1678,8 @@ there the position may not be registered or its token may have no code. Sweeps a
 still refuse such terms (`PositionNotRegistered`), but the rescuer can move anything else sent
 there. The bound token still stays, and a bound token with no code counts as a zero balance. The
 signature's domain uses the chain where the rescue runs. The rescuer key is the one in the terms,
-which the wallet derives with the chain that issued the address (§1.2).
+which the wallet derives with the chain that issued the address (§1.2). Earlier factories run the
+`argsOf` checks in `rescue` too, so they rescue only where the position is registered.
 
 **ECDSA exception** (the second, after §4.8). The rescue's `ecrecover` is allowed only in
 `seal-pool/packages/contracts/src/contracts/seal/deposit-addresses/SealDepositAddress.sol` (the `ECDSA_ALLOWED` list of `scripts/hash-based/audit.sh`, which

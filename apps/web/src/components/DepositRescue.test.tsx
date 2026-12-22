@@ -1,9 +1,37 @@
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import {
+  BrowserProvider,
+  JsonRpcSigner,
+  ZeroHash,
+  getAddress,
+  toBeHex,
+  toQuantity,
+  verifyTypedData,
+  type TransactionRequest,
+} from "ethers";
+import {
+  DEPOSIT_ADDRESS_FACTORY,
+  DEPOSIT_RESCUE_TYPES,
+  depositRescueDomain,
+  type DepositAddress,
+} from "@seal-pool/sdk";
 import mock from "../../test-support/sepolia-config.json";
+import { phraseFromEntropy, vaultKeysFromPhrase } from "../account-root";
 import { validateConfig } from "../config";
+import {
+  depositFactories,
+  exchangeDepositDeriver,
+  exchangeDepositFees,
+} from "../exchange-deposit";
+import { accountRpc } from "../rpc";
 import type { AccountVault } from "../types";
-import { DepositRescue } from "./DepositRescue";
+import { DepositRescue, reviewOrSend } from "./DepositRescue";
+
+vi.mock("../rpc", async (original) => ({
+  ...(await original<typeof import("../rpc")>()),
+  accountRpc: vi.fn(),
+}));
 
 const config = validateConfig(mock);
 const position = config.walletDeployment!.positions.find(
@@ -11,14 +39,13 @@ const position = config.walletDeployment!.positions.find(
 )!;
 
 describe("deposit recovery", () => {
-  it("asks where the funds arrived and says which addresses another network can recover", () => {
-    const html = renderToStaticMarkup(
-      <DepositRescue
-        config={config}
-        vault={{} as AccountVault}
-        position={position}
-      />,
+  const render = (Rescue: typeof DepositRescue) =>
+    renderToStaticMarkup(
+      <Rescue config={config} vault={{} as AccountVault} position={position} />,
     );
+
+  it("asks where the funds arrived and says which addresses another network can recover", () => {
+    const html = render(DepositRescue);
     expect(html).toContain("Network where it arrived");
     expect(html).toMatch(
       new RegExp(
@@ -29,8 +56,187 @@ describe("deposit recovery", () => {
       '<option value="wallet">Another network: the one your wallet is on</option>',
     );
     expect(html).toContain(
-      "On another network, only addresses from the newer deposit-address contract can be recovered. Funds sent on another network to an address from an older contract can’t be recovered on-chain there.",
+      "On another network, only addresses from the newer deposit-address contract can be recovered, and only where that contract is deployed. Other funds sent there can’t be recovered now.",
     );
     expect(html).toContain("Review recovery");
+  });
+
+  it("offers no other network in the app, whose wallet stays on the account's", async () => {
+    vi.resetModules();
+    vi.doMock("../platform/shell", () => ({
+      appShell: true,
+      iPhoneApp: () => false,
+    }));
+    try {
+      const html = render((await import("./DepositRescue")).DepositRescue);
+      expect(html).toContain("Review recovery");
+      expect(html).not.toContain("Another network");
+      expect(html).not.toContain("On another network");
+    } finally {
+      vi.doUnmock("../platform/shell");
+      vi.resetModules();
+    }
+  });
+});
+
+describe("reviewing and sending a rescue", () => {
+  const home = config.chainId;
+  const away = 42_161;
+  const token = getAddress(toBeHex(0x0bad, 20));
+  const to = getAddress(toBeHex(0x7e57, 20));
+  const [factory] = depositFactories(config);
+  let vault: AccountVault;
+  let deposit: DepositAddress;
+
+  beforeEach(async () => {
+    const { keys } = await vaultKeysFromPhrase(
+      phraseFromEntropy(new Uint8Array(32).fill(7)),
+    );
+    vault = { keys } as AccountVault;
+    const derive = await exchangeDepositDeriver(
+      config,
+      vault,
+      position,
+      exchangeDepositFees(position)!,
+      { recover: factory },
+    );
+    deposit = await derive(0);
+    vi.mocked(accountRpc).mockReturnValue(
+      network({ chainId: home }) as unknown as ReturnType<typeof accountRpc>,
+    );
+  });
+
+  /** ethers' own provider over a wallet or node on `state.chainId`, which can change. */
+  function network(state: { chainId: number }) {
+    return new BrowserProvider(
+      {
+        request: async ({ method, params }) => {
+          switch (method) {
+            case "eth_chainId":
+              return toQuantity(state.chainId);
+            case "eth_getBlockByNumber":
+              return {
+                hash: ZeroHash,
+                parentHash: ZeroHash,
+                number: "0x7",
+                timestamp: toQuantity(1_900_000_000),
+                nonce: "0x0000000000000000",
+                difficulty: "0x0",
+                gasLimit: "0x0",
+                gasUsed: "0x0",
+                miner: to,
+                extraData: "0x",
+                transactions: [],
+              };
+            case "eth_getCode":
+              return getAddress((params as string[])[0]) === factory
+                ? "0x6080"
+                : "0x";
+            case "eth_call":
+              return DEPOSIT_ADDRESS_FACTORY.encodeFunctionResult("rescue", [
+                deposit.address,
+                5n,
+              ]);
+            default:
+              throw new Error(`Unexpected ${method}`);
+          }
+        },
+      },
+      "any",
+    );
+  }
+
+  /** A connected wallet on `chainId`, and one press of the button on `where`. */
+  function connected(where: "home" | "wallet", chainId: number) {
+    const state = { chainId };
+    const signer = new JsonRpcSigner(network(state), to);
+    const send = vi
+      .spyOn(signer, "sendTransaction")
+      .mockResolvedValue({ hash: "0x5e17", wait: async () => null } as never);
+    const press = (quote?: Parameters<typeof reviewOrSend>[3]) =>
+      reviewOrSend(
+        { config, vault, position, signer },
+        { source: deposit.address, token, destination: to, network: where },
+        0,
+        quote,
+      );
+    const review = async () => {
+      const result = await press();
+      if (!("quote" in result)) throw new Error("Sent without a review");
+      return result.quote;
+    };
+    return { state, send, press, review };
+  }
+
+  it("needs a wallet to read another network", async () => {
+    await expect(
+      reviewOrSend(
+        { config, vault, position },
+        { source: deposit.address, token, destination: to, network: "wallet" },
+        0,
+      ),
+    ).rejects.toThrow(
+      "Connect a wallet on the network where the funds arrived.",
+    );
+  });
+
+  it("refuses the account's network as another one, and sees the switch at once", async () => {
+    const { state, review } = connected("wallet", home);
+    await expect(review()).rejects.toThrow(
+      `Your wallet is on ${config.chainName}. Switch it to the network where the funds arrived, or choose ${config.chainName}.`,
+    );
+    state.chainId = away;
+    expect(await review()).toEqual({
+      source: deposit.address,
+      token,
+      to,
+      amount: 5n,
+      nonce: 0n,
+      chainId: BigInt(away),
+    });
+  });
+
+  it("sends the reviewed rescue, signed for the wallet's network", async () => {
+    const { send, press, review } = connected("wallet", away);
+    const quote = await review();
+    expect(send).not.toHaveBeenCalled();
+    expect(await press(quote)).toEqual({ hash: "0x5e17" });
+    expect(send).toHaveBeenCalledTimes(1);
+    const sent = send.mock.calls[0][0] as TransactionRequest;
+    expect(sent).toMatchObject({ chainId: BigInt(away), to: factory });
+    const [, request, signature] = DEPOSIT_ADDRESS_FACTORY.decodeFunctionData(
+      "rescue",
+      sent.data!,
+    );
+    expect(request.toObject()).toMatchObject({ token, to, fee: 0n, nonce: 0n });
+    expect(
+      verifyTypedData(
+        depositRescueDomain(BigInt(away), deposit.address),
+        DEPOSIT_RESCUE_TYPES,
+        request.toObject(),
+        signature,
+      ),
+    ).toBe(deposit.terms.rescuer);
+  });
+
+  it("reviews again instead of sending when the wallet changed network", async () => {
+    const { state, send, press, review } = connected("wallet", away);
+    const quote = await review();
+    state.chainId = 10;
+    expect(await press(quote)).toEqual({ quote: { ...quote, chainId: 10n } });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("sends on the account's network only from a wallet that is on it", async () => {
+    const { state, send, press, review } = connected("home", away);
+    const quote = await review();
+    expect(quote.chainId).toBe(BigInt(home));
+    await expect(press(quote)).rejects.toThrow(
+      "Switch the connected wallet to the recovery network.",
+    );
+    expect(send).not.toHaveBeenCalled();
+    state.chainId = home;
+    expect(await press(quote)).toEqual({ hash: "0x5e17" });
+    expect(send.mock.calls[0][0]).toMatchObject({ chainId: BigInt(home) });
   });
 });

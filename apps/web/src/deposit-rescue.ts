@@ -10,7 +10,7 @@
  * network without the factory, or an older factory that checks its registry during rescue, can't
  * recover funds there, and the person is told so.
  */
-import { AbiCoder, getAddress, type Provider } from "ethers";
+import { AbiCoder, getAddress, type BrowserProvider } from "ethers";
 import {
   DEPOSIT_ADDRESS,
   DEPOSIT_ADDRESS_FACTORY,
@@ -56,9 +56,16 @@ export async function findRescueAddress(
 
 /** What a rescue reads, on the network where it runs. */
 export type RescueReader = Pick<
-  Provider,
-  "getNetwork" | "getBlock" | "getCode" | "call"
+  BrowserProvider,
+  "send" | "getBlock" | "getCode" | "call"
 >;
+
+/**
+ * The chain `reader` is on now. After a wallet switches networks, the first `getNetwork()` of
+ * ethers still answers with the previous one.
+ */
+export const currentChain = async (reader: Pick<BrowserProvider, "send">) =>
+  BigInt(await reader.send("eth_chainId", []));
 
 export interface RescuePlan {
   source: string;
@@ -142,11 +149,11 @@ export async function prepareRescue(options: {
       "Use Sweep for the asset assigned to this deposit address.",
     );
   }
-  const [block, network] = await Promise.all([
+  const [block, current] = await Promise.all([
     reader.getBlock("latest"),
-    reader.getNetwork(),
+    currentChain(reader),
   ]);
-  if (!block || network.chainId !== chainId)
+  if (!block || current !== chainId)
     throw new Error("Could not verify the recovery network.");
   const [factoryCode, code] = await Promise.all([
     reader.getCode(factory, block.number),
@@ -155,7 +162,7 @@ export async function prepareRescue(options: {
   if (factoryCode === "0x") {
     if (away)
       throw new Error(
-        `No deposit-address contract is at ${factory} on chain ${chainId}, so funds sent to this address there can’t be recovered on-chain.`,
+        `No deposit-address contract is at ${factory} on chain ${chainId}, so funds sent to this address on that chain can’t be recovered now.`,
       );
     throw new Error(
       `${homeName} has no deposit-address contract at ${factory}.`,
@@ -194,7 +201,7 @@ export async function prepareRescue(options: {
     const name = rescueRevert(error);
     if (away && name && REGISTRY_ERRORS.has(name))
       throw new Error(
-        `This address comes from an older deposit-address contract, which recovers funds only on ${homeName}. Funds sent to it on chain ${chainId} can’t be recovered on-chain.`,
+        `This address comes from an older deposit-address contract, which recovers funds only on ${homeName}. Funds sent to it on chain ${chainId} can’t be recovered now.`,
       );
     if (name === "NothingToRescue")
       throw new Error("This deposit address holds none of the selected asset.");
