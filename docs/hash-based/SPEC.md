@@ -1128,6 +1128,13 @@ in underlying units and `S` is the position's share supply. Reject a zero quote,
 a fee `F > Q` or a missing recipient for a positive net payout. Idle payouts remain
 one underlying unit per share.
 
+The pool checks the quote, split rounding and each positive reserve payee
+before reducing the position's share supply. Both reserve withdrawals see
+the reduced supply. The ETH route also burns before withdrawing WETH.
+For a batch, the supply bound is checked outside the row's self-call.
+The burn and reserve calls run together inside it. The pool records the
+spend only after that call succeeds, so a skipped row can be retried.
+
 For ERC-20 Aave positions the reserve pays each positive leg directly. The pool
 checks both the withdrawal return value and the beneficiary's exact token balance
 increase. Neither the pool nor the reserve's aToken can be a beneficiary of a

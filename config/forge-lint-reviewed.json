@@ -36,8 +36,8 @@
     "sha256": "fbae0a340e4bb83adc3d4e0d464341b81f3114200bedb3a4fb3343132822648d"
   },
   "reentrancy-no-eth": {
-    "count": 24,
-    "sha256": "07639ede64e3578ecf280d71cdded7291e7f4d6288289e0aa6190b25a57c028a"
+    "count": 23,
+    "sha256": "df6401dbe1ea7b2b9669b6040aa22caf360003ee88f93e695c0c85bff126adeb"
   },
   "require-revert-in-loop": {
     "count": 72,

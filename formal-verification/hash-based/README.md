@@ -191,6 +191,13 @@ The axiom report above includes the general theorem and the concrete Aave exampl
 
 ### Underlying assets across calls
 
+[SettlementOrder.lean](SealPool/SettlementOrder.lean) proves that for a
+nonzero public output, recording the spend and paying out in either order
+gives the same final state or the same failure in the atomic model. This
+lets the model record first even when a batch waits for reserve success.
+The theorem does not describe intermediate EVM calls, gas, or split rounding.
+The Solidity tests observe the share supply during each withdrawal.
+
 [AssetFlow.lean](SealPool/AssetFlow.lean) records the calls leading to each
 reachable state. For each token, including ETH, `AssetFlow.Trace.exactly`
 proves the following equality from construction through any finite sequence
