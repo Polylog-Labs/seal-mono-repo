@@ -228,7 +228,6 @@ contract SealDepositAddress {
         if (block.timestamp > request.deadline) revert RescueExpired();
         if (request.nonce != rescueNonce) revert InvalidNonce();
         if (_recover(rescueDigest(request), signature) != config.rescuer) revert InvalidSignature();
-        ++rescueNonce;
         _validateRescueDestination(request.token, request.to, boundToken);
         if (request.token == address(0)) _claimPoolCredit();
 
@@ -236,6 +235,7 @@ contract SealDepositAddress {
         amount = _balance(request.token);
         if (amount == 0) revert NothingToRescue();
         if (request.fee >= amount) revert FeeNotBelowAmount(request.fee, amount);
+        ++rescueNonce;
         // The submitter is paid first. Both payments revert if the bound balance falls.
         if (request.fee != 0) _pay(request.token, payee, request.fee);
         _pay(request.token, request.to, amount - request.fee);

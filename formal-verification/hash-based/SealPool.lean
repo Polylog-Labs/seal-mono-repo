@@ -44,6 +44,7 @@ import SealPool.ShareRows
 import SealPool.ConsolidateRows
 import SealPool.SpendBinding
 import SealPool.History
+import SealPool.SettlementOrder
 import SealPool.SettlementRoots
 import SealPool.Authorization
 import SealPool.SingleSpending
