@@ -427,7 +427,7 @@ comparison of the full state remain separate obligations. The Aave and early ref
 | 3 Aave backing | `Goal_backingAave` | **proved** (`backingAave`), for every state |
 | 3 Aave rounding | `AaveRate.step`, `AaveRate.roundTrip`, `AfterCommit.quote`, `ScaledReserve.History.exit`, `ScaledReserve.debit_le` | **proved** for exact transfers, with a separate cumulative bound for the scaled fixture |
 | 3 Aave quotes | `QuoteArithmetic.deposit`, `QuoteArithmetic.redeem` | **proved** under the [input bounds](#aave-share-pricing) |
-| 4 Payouts | `Goal_payoutsBound` | **proved** (`payoutsBound`); with `CtxBinding`, `paidTo_intended` says the payee is the context the prover bound |
+| 4 Payouts | `Goal_payoutsBound` | **proved** (`payoutsBound`). Claims deliver the full ETH credit to its owner. With `CtxBinding`, `paidTo_intended` identifies the payee in the proof context. |
 | 4 Batch fees | `BatchPayout.settlement` | **proved** for [amounts per token and payee](#batch-payments) |
 | 5 Exit: the note is unspent | `Goal_exitUnspent` | **proved** (`exitUnspent`) |
 | 5 Exit: no operator | `Goal_exitLive` | **proved** (`exitLive`), with a concrete witness (`DirectExit.valid`) |

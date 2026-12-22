@@ -107,16 +107,16 @@ def Goal_backingAave (_dep : Deployment D) : Prop :=
 def PaidTo (env : Env) (a : CtxArgs) (p : Payment) : Prop :=
   p.payee = a.recipient ∨ (p.payee = relayerOr a.relayer env.sender ∧ p.amount = a.fee)
 
-/-- The payments a call may make: to the recipient or relayer of a context its accepted
-statement binds, or the caller's own credit. -/
+/-- A call pays the recipient or relayer bound by an accepted statement, or
+delivers the owner's full ETH credit without deferring it again. -/
 def PaymentBound (dep : Deployment D) (env : Env) (s : State D) :
     Call D → Payment → Prop
   | .transact st a _, p => st.ctx = dep.ctxHash a ∧ PaidTo env a p
   | .transactForAction st a _, p =>
     st.ctx = dep.ctxHash { a with recipient := env.sender } ∧ PaidTo env { a with recipient := env.sender } p
   | .settleVerified slots, p => ∃ sl ∈ slots, sl.st.ctx = dep.ctxHash sl.side.ctx ∧ PaidTo env sl.side.ctx p
-  | .claimFor payee, p => p.payee = payee ∧ p.amount = pendingOf s payee
-  | .claim, p => p.payee = env.sender ∧ p.amount = pendingOf s env.sender
+  | .claimFor payee, p => p = ⟨0, payee, pendingOf s payee, false⟩
+  | .claim, p => p = ⟨0, env.sender, pendingOf s env.sender, false⟩
   | _, _ => False
 
 /-- **Goal 4, payouts.** Every payment goes to a party, and a fee in an amount, bound into an
