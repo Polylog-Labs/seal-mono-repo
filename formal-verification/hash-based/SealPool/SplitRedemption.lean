@@ -11,7 +11,7 @@ of the same total number of shares.
 namespace SealPool.AaveRate
 
 variable {D : Type} [DecidableEq D] {dep : Deployment D} {env : Env}
-  {s s' last : State D} {id shares assets : Nat}
+  {s s' start last : State D} {id shares assets : Nat}
 
 /-- Record actual calls to the model's redemption function. Between burns
 other fields may change freely, but this supply and reserve must stay fixed. -/
@@ -73,17 +73,24 @@ theorem Burns.bound (run : Burns dep id s last shares assets) (mode : modeOf id 
   omega
 
 /-- Any number of partial redemptions of at most the newly minted shares
-returns at most the deposit in total, including any fees. -/
+returns at most the deposit in total, including any fees. The burns may start
+from any state with the supply and reserve the deposit left: a pool call
+appends its notes and nullifiers before it redeems. -/
 theorem splitRoundTrip {token amount hint : Nat} {pre : D}
     (deposit : Step dep env s (.deposit token amount pre 1 hint) s')
-    (run : Burns dep (positionId token 1) s' last shares assets)
+    (supply : start.totalShares (positionId token 1) = s'.totalShares (positionId token 1))
+    (reserve : start.aBal (tokenOf (positionId token 1)) = s'.aBal (tokenOf (positionId token 1)))
+    (run : Burns dep (positionId token 1) start last shares assets)
     (limit : shares ≤ depositShares s token amount 1) : assets ≤ amount := by
   have valid : token < 2 ^ 160 := by
     cases deposit with
     | deposit _ _ _ pos _ _ _ _ _ => exact pos.1
   have mode : modeOf (positionId token 1) = 1 := by
     rw [modeOf, positionId, Nat.one_mul, Nat.add_div_right _ (by decide), Nat.div_eq_of_lt valid]
-  exact Nat.le_trans (run.bound mode) (Nat.le_trans
+  have quote := run.bound mode
+  unfold aaveAssets at quote
+  rw [supply, reserve] at quote
+  exact Nat.le_trans quote (Nat.le_trans
     (Nat.div_le_div_right (Nat.mul_le_mul_right _ limit)) (roundTrip deposit))
 
 end SealPool.AaveRate

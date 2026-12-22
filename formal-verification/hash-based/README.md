@@ -195,7 +195,7 @@ of successful calls.
 
     completed payouts including fees + pending ETH credits
       + idle shares + remaining Aave balance
-      = deposits in both modes + reserve interest
+      = deposits in both modes + reserve interest and donated aTokens
 
 The left side counts a failed ETH push as a credit until the payee claims it.
 For other tokens the credit term is zero. A donation to the idle balance
@@ -222,7 +222,8 @@ state between deposit and quote. These calculations use natural numbers.
 to partial redemptions. `AaveRate.Burns.bound` proves that their gross sum
 cannot exceed the initial quote for the same total share count. Between
 burns, the position's supply and reserve balance must stay unchanged.
-`AaveRate.splitRoundTrip` applies this to at most the shares just minted.
+`AaveRate.splitRoundTrip` applies this to at most the shares just minted,
+from any state with the supply and reserve that the deposit left.
 In [the example](SealPool/ExitExample.lean), one burn returns 100 units.
 Two burns return 40 and 59, leaving one in the reserve. This models the
 redemption calculation with exact debits. The scaled reserve analysis
