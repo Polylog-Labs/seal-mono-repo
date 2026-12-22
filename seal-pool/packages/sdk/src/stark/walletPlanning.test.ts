@@ -16,7 +16,7 @@ import { type PoolEvent, PoolView } from "./history.js";
 import { otherMode, type PoolPosition, positionId } from "./position.js";
 import { nodeProve, type TransactWitness } from "./types.js";
 import type { PositionActionRelay } from "./relay.js";
-import { loadNodeProver } from "./testProver.js";
+import { loadNodeProver, treeRoot } from "./testProver.js";
 import {
   emptyPositionWalletState,
   type IntentRequest,
@@ -120,13 +120,20 @@ function account(
         ...at,
         index: logs.length,
         event: "RootCommitted",
-        root: toBeHex(123, 32),
+        root: treeRoot(
+          helpers,
+          state.notes.map((n) => n.cm),
+        ),
         leaves: committed,
       });
   }
   const view = new PoolView(
     { number: 1, hash: toBeHex(2, 32), timestamp: 1_000 },
     logs,
+  );
+  const everyRoot = treeRoot(
+    helpers,
+    state.notes.map((n) => n.cm),
   );
   const sync = vi.spyOn(wallet.history, "sync").mockResolvedValue(view);
   function commitAll() {
@@ -138,7 +145,7 @@ function account(
           index: 0,
           tx: toBeHex(4, 32),
           event: "RootCommitted",
-          root: toBeHex(124, 32),
+          root: everyRoot,
           leaves: amounts.length,
         },
       ]),

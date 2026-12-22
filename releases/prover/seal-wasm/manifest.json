@@ -7,28 +7,28 @@
   "compilerHost": "aarch64-apple-darwin",
   "files": {
     "pkg-threads/seal_wasm.js": {
-      "bytes": 32367,
-      "sha256": "4a2963194e9eb9654bff2174b5722e3b32fd4e30f162cb64142280489e1e8813"
+      "bytes": 36889,
+      "sha256": "d31a899d9225398979be75d4e02be0f4b0558289c5ea0eec9dd94e06da4e8956"
     },
     "pkg-threads/seal_wasm_bg.wasm": {
-      "bytes": 2989362,
-      "sha256": "83408ab945fbeaa0f8b49823b6564cfb84b4eabe7ede98ae20f361bd63389d76"
+      "bytes": 3056494,
+      "sha256": "50693711cfb4073329cc6e5cb655e88cde3356183917f0ea673cf1204e752ca3"
     },
     "pkg-threads/snippets/wasm-bindgen-rayon-38edf6e439f6d70d/src/workerHelpers.js": {
       "bytes": 4559,
       "sha256": "ed749a26f4e3d2a26f16274b7e18c0606c7b4ec5d9876f799d5c075ff42796e7"
     },
     "pkg/seal_wasm.js": {
-      "bytes": 27579,
-      "sha256": "80bf2865b4c33a81f5212b0383428500b56ea842b651844a0c87cdc036f3407f"
+      "bytes": 32209,
+      "sha256": "91afa6451f9e50ec7628d8827c13312af19e84ac1c35c8b7e46b666d1364e36c"
     },
     "pkg/seal_wasm_bg.wasm": {
-      "bytes": 2543208,
-      "sha256": "a79b2e42dfc3b93068e43b2560139e57e6586eadf090d7865d9225f2f0a979a3"
+      "bytes": 2616908,
+      "sha256": "9c47fb86261d97f71b1b4d41df57719034732201b0c960396449bc537652a90e"
     }
   },
   "sources": {
-    "crates/Cargo.lock": "3a26fe5797125d025af7f6b3b56ae4242b09d910b8a8bde47032248a7602339a",
+    "crates/Cargo.lock": "cbd815947ee6a04aeea1dfed1d0686789d0938b96ba6c7ba503b29df261ade86",
     "crates/Cargo.toml": "eb65a859fa72daff7791c86c2107e9eb8c475125ade577cb5aa022500d07ffd1",
     "crates/rust-toolchain.toml": "17638b9b334b9c88565e37e34374a6fcb1fe2985c503ddb63aed43b4cbdbbf95",
     "crates/seal-agg/Cargo.toml": "711f2fd7caf44998f529b22cecd9ec23b993af7f2d558d6e10fe584e38b26cce",
@@ -71,16 +71,17 @@
     "crates/seal-air/src/trace/transact.rs": "06402bab7ee105e3b8d6ed8dff82b78face2bb301a0a6f967663dcfa8563c13c",
     "crates/seal-air/src/transact.rs": "2a0f7f8eeecf0e912a85bd6922cb783014e16b819a93e601b2320c1aabf909d9",
     "crates/seal-client/Cargo.toml": "c9c21a617a16d52f61a2be54bbabda275595b470656e98afb356b14fea384ae5",
-    "crates/seal-client/src/codec.rs": "cc3d6bc4c9d9244a3bb6b547457336ad484dee96ac7ce7f273200eefabd4d3eb",
-    "crates/seal-client/src/consolidate.rs": "84d895a7b8f4d4b44b19f7ac08e1875f1317c9b998236a61fb32c80e04c0d2d0",
-    "crates/seal-client/src/lib.rs": "cdc2ff35dd938dd4831d0a5fa4912fb551886510b9ef6dba33aa5006a1f5b14d",
+    "crates/seal-client/src/codec.rs": "623a380f809ab77b04e8202cdca4b024dc9bcd1908416a6036bcfc92e4f1b94b",
+    "crates/seal-client/src/consolidate.rs": "74624d688e3bcb0e1b0377ed075dd7e6e981b7c1a54b762876caba2d6c31d66d",
+    "crates/seal-client/src/lib.rs": "d81e04ae6fc8bf77c72476051588df5f4af688906737ad74b76fcb02f1456664",
+    "crates/seal-client/src/membership.rs": "8cc56eaecad43be8ef29e85df423fee5262e6da62647a6bfbf0e2503f11737fc",
     "crates/seal-client/src/memo.rs": "3db15e8af4063f53042261275b0ff9651e7b1b1f76e10dd00de48c6a26d335e1",
-    "crates/seal-client/src/notes.rs": "0bb39a1b65e18af82333622fb0634b19c5c178c522e2b2ac4afe7235584b7056",
+    "crates/seal-client/src/notes.rs": "2773405542590a0e66fc152039738e46ff9f16f373cefad5fe266df61faa4dc8",
     "crates/seal-client/src/sdk.rs": "02bcad40c16c9289cb6dfd6c12a63b2b8f372f60bd0dadf379803a87525644de",
     "crates/seal-client/src/tests_rng.rs": "1c76e324ec1ca67581d261f64af972b97ab71e8da13a1cba69f96bafb81e8b4f",
-    "crates/seal-client/src/transact.rs": "0260650b80f07215a10d03b2761c8b6293b48f1a84b4e1a9cf31a3563160c8cf",
+    "crates/seal-client/src/transact.rs": "26aa9c6781cee0c3b9a2f7146c8caf72a228279d06f0eed70a64b65b7f76ef7c",
     "crates/seal-client/src/words.rs": "abd1c1754a682890e8c77d1d85db39d0078ea5da84918eb1e461cde554796053",
-    "crates/seal-client/src/words/tests.rs": "cd42ec04186cd522fb0f220e4e6d131ef99e6577559dcd2133706eaafd0b2265",
+    "crates/seal-client/src/words/tests.rs": "76c8a4c96c7f113fb3ee0c8ff340d307aeb4221417ba8fa3bc1b16857c43fe50",
     "crates/seal-core/Cargo.toml": "2a3ffb147f4143d1aea52b52d82c1dc62cfcfecacea8222bb6335a6fadc2d50d",
     "crates/seal-core/src/bip39-english.txt": "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda",
     "crates/seal-core/src/config.rs": "523ab84d1180ec0edc80fb367a72cbe3ea678f69bf2bd248f6b3f9525b0a0631",
@@ -124,15 +125,15 @@
     "crates/seal-core/src/trace/consolidate.rs": "923aa849b3a059c1c855a6d1b12af37bda801ada8e1e0f911484bd7479fdef2a",
     "crates/seal-core/src/trace/mod.rs": "9fccfc0d45c12c90915bb1232f079c195a23a0b8bb899ecd8a326f638be81258",
     "crates/seal-core/src/trace/transact.rs": "d0ff9d908f6a18d88e167e904fe3d14ca7258ba30831402858b0876fc29e61ae",
-    "crates/seal-core/src/tree.rs": "b51db80436ad0c63c7f35a51ea7e2e131eb30aafcba452a739eb50ea2f2e8b72",
+    "crates/seal-core/src/tree.rs": "7be4eef0d81cda258d1cec0fdef40253b5ec21235185bd2deff958997361d557",
     "crates/seal-core/src/verify.rs": "53efcfb92d6f6fd2fa425a269c0aeb1a3cca880b78d367047bdcf70a741dd10d",
     "crates/seal-core/tests/hash.rs": "aa696a1fb251b838e35f5ef3973faacc43a6498624b309b760f2fd7b6fbda57f",
     "crates/seal-core/tests/verify.rs": "88a175c0e3e86a5ec602aba18b0a44a24888b8005e7186ab2673e60c45c8e1f5",
     "crates/seal-stark-cli/Cargo.toml": "4a7133491747f8675720e9a8423398d56439758e654c98850a82d178fd7160cc",
     "crates/seal-stark-cli/src/main.rs": "37f2411549d9b4b55ea364da1ae602f2dd433120411b292e3a81bc6a213f76e8",
-    "crates/seal-wasm/Cargo.toml": "d5a3314b53be9af057256a2569c6a1552f0fa501768402ad2091fceb4d22510e",
-    "crates/seal-wasm/js/types.d.ts": "11778d797bd083e37982fae55ed954e5df122d652888ca29a9777ce5d9a58239",
-    "crates/seal-wasm/src/lib.rs": "d8dbc505ca1716b105d7d7894f1848ce51bbc6beecac1c0a563f385717feb730",
+    "crates/seal-wasm/Cargo.toml": "743c16bb99fd59495f8ccb9ec9bb4c6aa02482ece82b6e805171737fac037671",
+    "crates/seal-wasm/js/types.d.ts": "94f38e9e462036885285a92d2c36135ea8d5c84b6b9294b20c103e5bc0b9647f",
+    "crates/seal-wasm/src/lib.rs": "151a0ed59b4bdbb0a303235b48a525feec31cee0b9872cd9a2bbc38aa35bfb63",
     "crates/seal-wasm/src/tests_witness.rs": "f084dd485900c0a8f84a4247dd9fc1008f7ee497bf33f07c90a541943a4dda05",
     "scripts/build/release-stark-prover.ts": "c74740fb61779379f1518c73b4f73baf2621a5595edcfe3279c8d74a6ec81e77",
     "scripts/hash-based/wasm.sh": "82f0c0bf8a95cb0245e8e8764a1ca10266935c57235247df53a35e6206df4670",

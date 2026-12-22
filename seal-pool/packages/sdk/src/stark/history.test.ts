@@ -260,8 +260,6 @@ describe("wallet logs from the compiled pool ABI", () => {
       { event: "Transact", cm: [word(11), word(12), word(13)] },
       { event: "Consolidate", hint: word(91), cm: word(14) },
     ]);
-    expect(view.witnessLeaves(0)).toEqual([]);
-    expect(() => view.witnessLeaves(7)).toThrow(/history has not read/);
   });
 
   it("recovers the complete page if the first deposit data was truncated", async () => {

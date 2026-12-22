@@ -1,6 +1,70 @@
 /* @ts-self-types="./seal_wasm.d.ts" */
 
 /**
+ * `new PoolTree()`: the pool's tree, kept between proofs (#370). `append(leaves)` adds the pool's
+ * next commitments (hex, in leaf order); `membership(leaves, indices)` gives the root of the
+ * tree of the first `leaves` of them and the path of each of `indices`: the `root` and
+ * `paths` of a witness (SPEC §7.2), whatever the tree holds after them.
+ */
+export class PoolTree {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        PoolTreeFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_pooltree_free(ptr, 0);
+    }
+    /**
+     * Appends the pool's next commitments (0x-hex, in leaf order); a leaf that is not a digest
+     * appends none of them.
+     * @param {string[]} leaves
+     */
+    append(leaves) {
+        const ptr0 = passArrayJsValueToWasm0(leaves, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.pooltree_append(this.__wbg_ptr, ptr0, len0);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * The leaves appended so far.
+     * @returns {number}
+     */
+    get length() {
+        const ret = wasm.pooltree_length(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+    /**
+     * `{root, paths}`: the root of the tree of the first `leaves` leaves and, in order, the path
+     * of each of `indices` (32 siblings from the leaf up).
+     * @param {number} leaves
+     * @param {number[]} indices
+     * @returns {Membership}
+     */
+    membership(leaves, indices) {
+        const val2 = +leaves;
+        const ptr0 = passArray32ToWasm0(indices, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.pooltree_membership(this.__wbg_ptr, val2, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return takeFromExternrefTable0(ret[0]);
+    }
+    constructor() {
+        const ret = wasm.pooltree_new();
+        this.__wbg_ptr = ret;
+        PoolTreeFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+}
+if (Symbol.dispose) PoolTree.prototype[Symbol.dispose] = PoolTree.prototype.free;
+
+/**
  * `accountPk(words)`: `pk` of the account of the 24 recovery words (SPEC §1.2), as hex.
  * @param {string} words
  * @returns {string}
@@ -442,6 +506,32 @@ export function scope(chainId, pool) {
 }
 
 /**
+ * `sparseMembership(indices, cms)`: `{root, paths}` of the tree that holds only `cms` at
+ * `indices` (distinct) and zeros elsewhere, the tree of a statement's key proof (SPEC §4.16).
+ * @param {number[]} indices
+ * @param {string[]} cms
+ * @returns {Membership}
+ */
+export function sparseMembership(indices, cms) {
+    let ptr0, len0, ptr1, len1;
+    try {
+        ptr0 = passArray32ToWasm0(indices, wasm.__wbindgen_malloc);
+        len0 = WASM_VECTOR_LEN;
+        ptr1 = passArrayJsValueToWasm0(cms, wasm.__wbindgen_malloc);
+        len1 = WASM_VECTOR_LEN;
+    } catch (e) {
+        if (ptr1) { wasm.__externref_drop_slice(ptr1, len1); wasm.__wbindgen_free(ptr1, len1 * 4, 4); }
+        if (ptr0) { wasm.__wbindgen_free(ptr0, len0 * 4, 4); }
+        throw e;
+    }
+    const ret = wasm.sparseMembership(ptr0, len0, ptr1, len1);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return takeFromExternrefTable0(ret[0]);
+}
+
+/**
  * `verifyBatch(proof, publicValues)`: whether the batch client proof (0x-hex `ClientProof`
  * bytes) proves exactly these 76 public values under `P100_BATCH`: the relayer's admission
  * check of the proof (`seal-stark batch-check`).
@@ -526,6 +616,14 @@ function __wbg_get_imports() {
             const ret = Error(getStringFromWasm0(arg0, arg1));
             return ret;
         },
+        __wbg___wbindgen_string_get_7ce8eee7fd327545: function(arg0, arg1) {
+            const obj = arg1;
+            const ret = typeof(obj) === 'string' ? obj : undefined;
+            var ptr1 = isLikeNone(ret) ? 0 : passStringToWasm0(ret, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+            var len1 = WASM_VECTOR_LEN;
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 1, len1, true);
+            getDataViewMemory0().setInt32((arg0 >>> 0) + 4 * 0, ptr1, true);
+        },
         __wbg___wbindgen_throw_4c88d8bf264fd984: function(arg0, arg1) {
             throw new Error(getStringFromWasm0(arg0, arg1));
         },
@@ -564,6 +662,10 @@ function __wbg_get_imports() {
     };
 }
 
+const PoolTreeFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_pooltree_free(ptr, 1));
+
 function addToExternrefTable0(obj) {
     const idx = wasm.__externref_table_alloc();
     wasm.__wbindgen_externrefs.set(idx, obj);
@@ -573,6 +675,14 @@ function addToExternrefTable0(obj) {
 function getArrayU8FromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
+}
+
+let cachedDataViewMemory0 = null;
+function getDataViewMemory0() {
+    if (cachedDataViewMemory0 === null || cachedDataViewMemory0.buffer.detached === true || (cachedDataViewMemory0.buffer.detached === undefined && cachedDataViewMemory0.buffer !== wasm.memory.buffer)) {
+        cachedDataViewMemory0 = new DataView(wasm.memory.buffer);
+    }
+    return cachedDataViewMemory0;
 }
 
 function getStringFromWasm0(ptr, len) {
@@ -613,6 +723,16 @@ function passArray32ToWasm0(arg, malloc) {
     const ptr = malloc(arg.length * 4, 4) >>> 0;
     getUint32ArrayMemory0().set(arg, ptr / 4);
     WASM_VECTOR_LEN = arg.length;
+    return ptr;
+}
+
+function passArrayJsValueToWasm0(array, malloc) {
+    const ptr = malloc(array.length * 4, 4) >>> 0;
+    for (let i = 0; i < array.length; i++) {
+        const add = addToExternrefTable0(array[i]);
+        getDataViewMemory0().setUint32(ptr + 4 * i, add, true);
+    }
+    WASM_VECTOR_LEN = array.length;
     return ptr;
 }
 
@@ -693,6 +813,7 @@ function __wbg_finalize_init(instance, module) {
     wasmInstance = instance;
     wasm = instance.exports;
     wasmModule = module;
+    cachedDataViewMemory0 = null;
     cachedUint32ArrayMemory0 = null;
     cachedUint8ArrayMemory0 = null;
     wasm.__wbindgen_start();

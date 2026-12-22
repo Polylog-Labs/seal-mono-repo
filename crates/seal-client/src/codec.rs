@@ -115,13 +115,9 @@ pub fn parse_leaves<'a>(lines: impl IntoIterator<Item = &'a str>) -> Result<Vec<
     Ok(at.into_iter().map(|x| x.1).collect())
 }
 
-/// The tree of `leaves`.
+/// The tree of `leaves`, built a level at a time (`Tree::from_leaves`).
 pub fn tree_of(leaves: &[Digest]) -> Tree {
-    let mut tree = Tree::new();
-    for l in leaves {
-        tree.insert(*l);
-    }
-    tree
+    Tree::from_leaves(leaves.to_vec())
 }
 
 /// An optional address (zero when absent).

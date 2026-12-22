@@ -5,7 +5,7 @@
 // prover's own `rebuild` over the settlement's logs.
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { JsonRpcProvider, ZeroHash, getAddress, toBeHex } from "ethers";
-import { loadNodeProver } from "./testProver.js";
+import { loadNodeProver, treeRoot } from "./testProver.js";
 import { PoolView, type PoolEvent } from "./history.js";
 import { rfqTakerLeg, type RfqQuote } from "./market.js";
 import { RFQ_DESKS, rfqTradeHash } from "./rfq.js";
@@ -41,8 +41,6 @@ const WETH = {
 const word = (n: number) => toBeHex(n, 32);
 const NOW = 1_000_000;
 const SETTLED = word(0x5e7);
-/** The root the stub pool reports; the prover's own is put in its place (not what's tested). */
-const ROOT = word(0x7007);
 
 const registered: PoolEvent[] = [USDC, WETH].map((p, i) => ({
   event: "PositionRegistered",
@@ -106,7 +104,11 @@ function walletOver(
       new PoolView({ number: 9, hash: word(9), timestamp: NOW }, logs()),
   );
   (w as unknown as { pool: unknown }).pool = {
-    currentRoot: async () => ROOT,
+    currentRoot: async () =>
+      treeRoot(
+        h,
+        logs().flatMap((l) => (l.event === "Deposit" ? [l.cm] : [])),
+      ),
     nextIndex: async () =>
       BigInt(logs().filter((l) => l.event === "Deposit").length),
   };
@@ -196,7 +198,7 @@ function recording() {
   const prove = (async (kind: "transact", witness: never) => {
     const reply = await nodeProve(h)(kind, witness);
     seen.proved = reply.result as TransactResult;
-    return { ...reply, result: { ...reply.result, root: ROOT } };
+    return reply;
   }) as Prove;
   return { prove, seen };
 }
