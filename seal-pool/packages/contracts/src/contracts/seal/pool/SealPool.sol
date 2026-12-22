@@ -363,7 +363,6 @@ contract SealPool {
             shares = mode == MODE_IDLE ? _depositIdle(token, amount) : _depositAave(id, token, amount);
         }
 
-        if (shares == 0) revert ZeroShares();
         totalShares[id] += shares;
         cm = _noteCommitment(id, shares, pre);
         uint256 index = _insert(cm);
@@ -388,6 +387,7 @@ contract SealPool {
         address reserve = _reserve(token);
         address aToken = _aToken(reserve);
         shares = amount * (totalShares[id] + VIRTUAL_SHARES) / (IERC20Min(aToken).balanceOf(address(this)) + 1);
+        if (shares == 0) revert ZeroShares();
         if (shares > MAX_SHARES) revert AmountTooLarge();
         uint256 idleBefore;
         if (token == address(0)) {
@@ -785,21 +785,20 @@ contract SealPool {
         batch.feeDue += fee;
     }
 
-    /// A failed reserve call unwinds both legs. Supply checks and burns stay outside the catch.
+    /// Insufficient supply invalidates the whole batch. A reserve failure rolls back only this row.
     function _batchRedeem(uint256 id, uint256 shares, BatchSlot calldata slot) private returns (bool, uint256) {
         uint256 supply = _checkedSupply(id, shares);
-        uint256 assets = shares;
         if (Position.mode(id) == MODE_AAVE) {
-            // Only this locked pool may perform the bounded self-call. Burn shares only after both legs succeed.
+            // Keep the share burn and both reserve payments in the same rollback scope.
             // forge-lint: disable-next-line
             try this.redeemBatchAave(id, shares, slot) returns (uint256 paid) {
-                assets = paid;
+                return (true, paid);
             } catch {
                 return (false, 0);
             }
         }
         totalShares[id] = supply - shares;
-        return (true, assets);
+        return (true, shares);
     }
 
     /// Bound gas and return data per payee. Failed ETH pushes become claimable credits.
@@ -859,12 +858,12 @@ contract SealPool {
         if (mode == MODE_IDLE) {
             assets = shares;
             _validatePayout(assets, fee, recipient);
+            totalShares[id] = supply - shares;
         } else if (mode == MODE_AAVE && address(aavePool) != address(0)) {
-            assets = _redeemAave(token, shares, supply, recipient, relayer, fee);
+            assets = _redeemAave(id, shares, supply, recipient, relayer, fee);
         } else {
             revert BadMode();
         }
-        totalShares[id] = supply - shares;
         // The lock remains held while recording the actual redemption and delivering the payout.
         // forge-lint: disable-next-line
         emit Payout(id, shares, assets, recipient, relayer, fee);
@@ -901,37 +900,46 @@ contract SealPool {
         }
     }
 
-    function _payFromReserve(address token, address payee, uint256 amount) private {
-        if (amount == 0) return;
+    function _validateReservePayee(address token, address payee) private view {
         if (payee == address(0)) revert ZeroRecipient();
         if (payee == address(this) || payee == aTokenOf[token]) revert InvalidAavePayee();
-        _withdrawExact(token, payee, amount);
     }
 
     /// One gross quote at the pre-burn rate. Aave accrues once per block. With distinct payees
     /// a second withdrawal uses the same liquidity index as the first.
     function _redeemAave(
-        address token,
+        uint256 id,
         uint256 shares,
         uint256 supply,
         address recipient,
         address relayer,
         uint256 fee
     ) private returns (uint256 assets) {
+        address token = Position.token(id);
         assets = _aaveQuote(token, shares, supply);
         if (assets == 0) revert AaveRedeemsZero();
         _validatePayout(assets, fee, recipient);
+        if (token != address(0)) {
+            if (recipient == relayer) {
+                // One reserve withdrawal pays both legs. Keep the original fee in the caller's event.
+                fee = 0;
+            } else if (fee != 0 && assets > fee) {
+                assets = _splitAssets(token, assets, fee);
+            }
+            if (assets > fee) _validateReservePayee(token, recipient);
+            if (fee != 0) _validateReservePayee(token, relayer);
+        }
+
+        // The quote uses the old supply. Any delivery failure also reverts this burn.
+        totalShares[id] = supply - shares;
         if (token == address(0)) {
             _withdrawExact(address(weth), address(this), assets);
             // The locked pool accepts the unwrap only from its configured WETH.
             // forge-lint: disable-next-line
             weth.withdraw(assets);
-        } else if (recipient == relayer) {
-            _payFromReserve(token, recipient, assets);
         } else {
-            if (fee != 0 && assets > fee) assets = _splitAssets(token, assets, fee);
-            _payFromReserve(token, recipient, assets - fee);
-            _payFromReserve(token, relayer, fee);
+            if (assets > fee) _withdrawExact(token, recipient, assets - fee);
+            if (fee != 0) _withdrawExact(token, relayer, fee);
         }
     }
 
@@ -939,7 +947,7 @@ contract SealPool {
     /// Reverting unwinds both payments before the caller skips the row.
     function redeemBatchAave(uint256 id, uint256 shares, BatchSlot calldata slot) external returns (uint256) {
         if (msg.sender != address(this) || !locked) revert OnlySelf();
-        return _redeemAave(Position.token(id), shares, totalShares[id], slot.recipient, slot.relayer, slot.fee);
+        return _redeemAave(id, shares, totalShares[id], slot.recipient, slot.relayer, slot.fee);
     }
 
     /// Individual ETH payouts forward available gas. A rejection defers payment without undoing the spend.
