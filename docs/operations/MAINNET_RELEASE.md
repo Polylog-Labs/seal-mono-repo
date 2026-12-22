@@ -24,16 +24,18 @@ Formal verification does not gate launch. The [Lean model](../../formal-verifica
 
 ## Release candidate
 
+Follow the [0.5.0-rc-0 rollout plan](#pool-rollout) for Sepolia, Ethereum and Base.
+
 The default prover in `0.4.0-default` uses 16 slots, 22 root queries and 24 bits of query grinding. All occupancies use the same key, including batches with only four or eight real slots. The eight-slot Rust fixture is a separate reference.
 
 Run `just check-ethereum-build` on the candidate. It regenerates the verifier from the committed key, checks the prover, proof prefix and gas catalog, and checks all creation hashes and size limits against the Ethereum profile. Save the report with the full commit ID. This local check needs no RPC or signer.
 
-Run `just check-launch-freeze`. The `0.5.0-rc-0` baseline is `b6aec9711fde5018591da07ab9a03bfc5bb0cc78`. It covers the contracts, prover, verifier key and selected SDK sources. The comparison runs locally without an RPC or Safe address.
+Run `just check-launch-freeze`. The `0.5.0-rc-0` baseline is `1f3eb41488a1ffb8da2b2886ee162d8fb7fe7c1a`. It covers the contracts, prover, verifier key and selected SDK sources. The comparison runs locally without an RPC or Safe address.
 
-To reproduce the source comparison from the previous freeze, run
+The frozen inputs changed in six Solidity files covering the pool, adapters, deposit addresses and margin. The prover, verifier key and frozen SDK inputs are unchanged. To reproduce the comparison from the previous freeze, run
 
 ```sh
-just compare-release-sources 5dabec6c4a7d3faabfde969382424448d9b930ff b6aec9711fde5018591da07ab9a03bfc5bb0cc78
+just compare-release-sources b6aec9711fde5018591da07ab9a03bfc5bb0cc78 1f3eb41488a1ffb8da2b2886ee162d8fb7fe7c1a
 ```
 
 If the check reports changes, compare the pinned commit with the proposed release using `just compare-release-sources "$reviewed" "$candidate"`. Review the changes before updating the pin. A matching source tree leaves the gate records above unchanged. Use the matching binaries and key on [Sepolia](SEPOLIA_SANDBOX.md).
@@ -166,3 +168,70 @@ The [relayer](../../intent-service-rs/src/batch/host.rs) permits up to 24 millio
 ## Rollback
 
 For rollback, restore a verified wallet release against its matching pool. Drain writers before changing the relayer binary, preserve the encrypted journals and reconcile pending nonces and receipts before resuming. Preserve backup reads and existing generations during recovery. A site rollback cannot undo an on-chain deployment or an executed Safe transaction.
+
+## Pool rollout
+
+Use a single merged revision for each rehearsal and its deployment. Record the
+commit, chain ID, origin height and hash, tool versions, prover manifest digest
+and creation hashes with the results. Compare the [frozen sources](#release-candidate)
+before moving the baseline. If another change lands, repeat the affected
+checks from the [launch table](#launch-gates).
+
+### Rehearse the candidate
+
+1. Run `just check-launch-freeze`, `just check-ethereum-build`, `just test` and
+   `just formally-verify`. Run `just test-contracts-release 26678783` with an
+   Ethereum archive RPC in `ETH_RPC_URL`. Keep the receipt measurements with
+   their matching sources and prover.
+2. Run `just test-aave-forks both` and `just test-production-deployment` once
+   with `ethereum` and once with `base`. Record the direct and batch Aave
+   payouts, deferred ETH, retries, journal recovery and Safe activation results.
+   Follow the [chain-1 rehearsals](MAINNET_REHEARSALS.md) for exits across all
+   twelve positions, including a restored holder with the relayer offline.
+3. Run `just test-sepolia-fork` followed by `just test-sepolia-amsterdam`.
+   Repeat at the same origin with an independent provider as described in
+   [Sepolia operations](SEPOLIA_SANDBOX.md#verify-the-default-prover).
+
+### Replace the Sepolia pool
+
+1. Preserve the prior deployment files, service revision, proof files and
+   wallet for direct exits. Record the old pool, factory and pending credits.
+   Notes, deferred ETH and funded deposit addresses stay with their original
+   contracts. Stop accepting work on the old pool before switching services.
+   Reconcile outstanding transactions and maker orders against that pool.
+2. Follow the [deployment procedure](SEPOLIA_SANDBOX.md#deployment) on chain
+   11155111. Check the public preflight, then the operator preflight. Use a
+   fresh private directory for this deployment and reuse it on every retry.
+   Verify swap liquidity and reserve funding. Compare the finalized receipts,
+   runtime hashes, dependencies and all twelve positions on two providers.
+3. Submit the three reviewed files in `config/sepolia` together in an address
+   update PR. Exclude keys, signed journals and operator endpoints. Build the
+   wallet with `just build-testnet`. Test service startup against the candidate
+   files, preserving the executor identity and database. Check whether the
+   installation overrides the repository deployment directory.
+4. After the address PR merges, pull the merged revision on the VPS and restart
+   the existing service with `make run`. Follow the [health checks](SEPOLIA_SANDBOX.md#switch-an-existing-sepolia-relayer).
+   Check the commit, chain, pool, factory, signer and dispenser before promoting
+   the wallet. Exercise funded deposits, a relayed transfer, a withdrawal and
+   recovery with the release wallet. Save this evidence separately from forks.
+5. If acceptance fails, stop new work, reconcile the new journal, restore the
+   previous wallet and service together and keep both pools accessible for
+   withdrawals. Never discard a journal or reset the database to switch pools.
+
+### Ethereum and Base
+
+Keep separate run directories, budgets, RPC pairs, manifests and Safe
+transactions. The [deployment guide](../../scripts/deploy/README.md) covers
+plan hashes, fee limits, signing and restart. Live deployment and Safe
+activation are separate decisions for each chain.
+
+| Network | Deployment plan | Activation and readback |
+| --- | --- | --- |
+| Ethereum (1) | Use the Ethereum profile and deploy with listings closed. Compare the deployer, manager, dependencies and creation hashes. | Verify all 12 positions with `just check-ethereum-candidate` before signing and after finalized activation. Follow the [Ethereum procedure](#opening-deposits). |
+| Base (8453) | Use the Base profile, budget for L1 data fees and verify native USDC. Qualify a Base wallet and exit path separately from the Ethereum hosted build. | Check the 7 positions with `just check-base-candidate` before signing and after finalized activation. Follow the [Base procedure](../../scripts/deploy/README.md#verify-and-activate). |
+
+For each chain compare the candidate, ordered calls, Safe nonce and transaction
+hash against two finalized RPC views. Keep the original unsigned file and
+nonce for the post-activation comparison. Regenerate approvals if the plan
+changes. After finalization, compare the wallet, service pins and receipts
+with the verified deployment before directing users to it.
