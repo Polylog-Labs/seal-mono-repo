@@ -147,10 +147,42 @@ class SepoliaCandidate(unittest.TestCase):
         self.assertEqual(len(self.inputs[0]["contracts"]), 28)
         self.assertEqual(len(self.inputs[1]["sealPool"]["positions"]), 12)
 
-    def test_previous_factory_requires_its_own_receipt_and_pins(self):
+    def fresh_pool(self):
         journal, app, relay = self.inputs
-        prior = journal["previousDepositAddresses"]
         config = app["sealPool"]
+        if prior := journal.pop("previousDepositAddresses", None):
+            del config["previousDepositAddressFactory"], config["previousDepositAddressImplementation"]
+            for doc in (app, config, relay):
+                for role in ("factory", "implementation"):
+                    del doc["codeHashes"][prior[role]["address"]]
+        return journal, app, relay
+
+    def test_a_fresh_pool_has_no_previous_factory(self):
+        _, app, _ = self.fresh_pool()
+        self.check()
+        for field in ("previousDepositAddressFactory", "previousDepositAddressImplementation"):
+            with patch.dict(app["sealPool"], {field: "0x" + "11" * 20}), self.assertRaises(ValueError):
+                self.check()
+
+    def test_previous_factory_requires_its_own_receipt_and_pins(self):
+        # Exercise a replacement even when the public records describe a fresh pool.
+        journal, app, relay = self.fresh_pool()
+        config = app["sealPool"]
+        current = next(tx for tx in journal["transactions"] if tx["step"] == "SealDepositAddressFactory")
+        creation = dict(block=current["block"] - 1, hash="0x" + "aa" * 32)
+        factory = dict(name="SealDepositAddressFactory", address="0x" + "11" * 20,
+                       codeHash="0x" + "bb" * 32, **creation)
+        implementation = dict(name="SealDepositAddress", address="0x" + "22" * 20,
+                              codeHash="0x" + "cc" * 32, createdBy=factory["name"], **creation)
+        prior = dict(factory=factory, implementation=implementation,
+                     transaction=dict(step=factory["name"], address=factory["address"], **creation))
+        journal["previousDepositAddresses"] = prior
+        config["previousDepositAddressFactory"] = factory["address"]
+        config["previousDepositAddressImplementation"] = implementation["address"]
+        for doc in (app, config, relay):
+            for item in (factory, implementation):
+                doc["codeHashes"][item["address"]] = item["codeHash"]
+        self.check()
         with patch.dict(config, previousDepositAddressFactory=config["depositAddressFactory"]), self.assertRaises(ValueError):
             self.check()
         with patch.dict(prior["transaction"], block=0), self.assertRaises(ValueError):
@@ -158,19 +190,10 @@ class SepoliaCandidate(unittest.TestCase):
         with patch.dict(prior["implementation"], hash="other"), self.assertRaises(ValueError):
             self.check()
         for doc in (app, config, relay):
-            with patch.dict(doc["codeHashes"]), self.assertRaises(ValueError):
-                del doc["codeHashes"][prior["factory"]["address"]]
-                self.check()
-
-    def test_a_fresh_pool_has_no_previous_factory(self):
-        journal, app, relay = self.inputs
-        prior = journal.pop("previousDepositAddresses")
-        config = app["sealPool"]
-        del config["previousDepositAddressFactory"], config["previousDepositAddressImplementation"]
-        for doc in (app, config, relay):
-            for role in ("factory", "implementation"):
-                del doc["codeHashes"][prior[role]["address"]]
-        self.check()
+            for item in (factory, implementation):
+                with patch.dict(doc["codeHashes"]), self.assertRaises(ValueError):
+                    del doc["codeHashes"][item["address"]]
+                    self.check()
 
     def test_default_run_checks_finality_and_explicit_rehearsals_select_their_records(self):
         default = audit.audit_options([])
@@ -286,27 +309,47 @@ class SepoliaResponses(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, r"^Sepolia RPC transport failed \(curl exit 22\)$"):
                 audit.rpc([("eth_chainId", [])])
 
+    def test_runtime_reads_fit_three_call_providers_and_keep_registry_order(self):
+        addresses = [f"0x{i:040x}" for i in range(8)]
+        calls = [("eth_getCode", [address, "0x10"]) for address in addresses]
+        groups = []
+
+        def serve(*args, **kwargs):
+            batch = json.loads(kwargs["input"])
+            self.assertLessEqual(len(batch), 3)
+            self.assertEqual([item["id"] for item in batch], list(range(len(batch))))
+            groups.append([(item["method"], item["params"]) for item in batch])
+            replies = [{"jsonrpc": "2.0", "id": item["id"], "result": item["params"][0]}
+                       for item in reversed(batch)]
+            return CompletedProcess([], 0, stdout=json.dumps(replies))
+
+        with patch.dict(os.environ, ETHEREUM_SEPOLIA_RPC="https://rpc.invalid"), \
+                patch.object(audit.subprocess, "run", side_effect=serve):
+            self.assertEqual(audit.rpc(calls), addresses)
+        self.assertEqual(groups, [calls[:3], calls[3:6], calls[6:]])
+
     @patch("time.sleep")
     def test_only_null_receipts_are_read_again_and_returned_to_their_original_entries(self, pause):
         calls = [("eth_getTransactionReceipt", [name]) for name in ("a", "b", "c", "d")]
         calls.append(("eth_getBlockByNumber", ["0xa", False]))
         # The node returns the batch out of order. A JSON-RPC error is not a null result.
         first = [{"jsonrpc": "2.0", "id": i, "result": result} for i, result in
-                 [(4, None), (2, {"transactionHash": "c"}), (3, None), (0, None)]]
+                 [(2, {"transactionHash": "c"}), (0, None)]]
         first.append({"jsonrpc": "2.0", "id": 1, "error": {"code": -1}})
+        tail = [{"jsonrpc": "2.0", "id": i, "result": None} for i in (1, 0)]
         second = [{"jsonrpc": "2.0", "id": 1, "result": {"transactionHash": "d"}},
                   {"jsonrpc": "2.0", "id": 0, "result": None}]
         with patch.dict(os.environ, ETHEREUM_SEPOLIA_RPC="https://rpc.invalid"), \
                 patch.object(audit.subprocess, "run") as send:
             third = [{"jsonrpc": "2.0", "id": 0, "error": {"code": -1}}]
-            send.side_effect = rpc_replies(first, second, third)
+            send.side_effect = rpc_replies(first, tail, second, third)
             results = audit.rpc(calls)
         self.assertEqual(results, [None, None, {"transactionHash": "c"}, {"transactionHash": "d"}, None])
-        self.assertEqual(send.call_count, 3)
+        self.assertEqual(send.call_count, 4)
         self.assertEqual(pause.call_count, 2)
-        final = json.loads(send.call_args_list[2].kwargs["input"])
+        final = json.loads(send.call_args_list[3].kwargs["input"])
         self.assertEqual(final, [dict(jsonrpc="2.0", id=0, method=calls[0][0], params=calls[0][1])])
-        followup = json.loads(send.call_args_list[1].kwargs["input"])
+        followup = json.loads(send.call_args_list[2].kwargs["input"])
         self.assertEqual([(item["id"], item["method"], item["params"]) for item in followup],
                          [(0, *calls[0]), (1, *calls[3])])
 
