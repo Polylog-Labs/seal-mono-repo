@@ -2728,6 +2728,92 @@ pub(crate) mod tests {
         server.abort();
     }
 
+    /// A fee swap's budget charge and its reserved tokens are one journal entry.
+    #[tokio::test]
+    async fn a_swap_keeps_its_charge_and_its_reserved_fees_across_a_restart() {
+        use crate::{
+            domain::treasury::{GasWallet, Policy},
+            storage::journal::earnings::Credit,
+        };
+        let mut config = support::config();
+        let policy = Policy {
+            gas_wallet: Some(GasWallet {
+                floor_usd: 8,
+                target_usd: 15,
+                reserve_usd: 3,
+                filler_floor_usd: 1,
+                filler_target_usd: 3,
+            }),
+            ..Policy::default()
+        };
+        let router = policy.router;
+        config.treasury = Some(policy);
+        let (mut engine, chain, server, root) =
+            engine_fixture(config, db::lazy_pool(OFFLINE).unwrap()).await;
+        let day = now() / 86400;
+        let token = primitives::Address::with_last_byte(5);
+        let units = primitives::U256::from;
+        let credit = Credit {
+            token,
+            amount: units(100),
+        };
+        engine
+            .execute(ExecutorCall::Credit(
+                primitives::B256::repeat_byte(3),
+                credit,
+            ))
+            .await
+            .unwrap();
+        let swap = Sponsored {
+            to: router,
+            value: primitives::U256::ZERO,
+            input: vec![1, 2, 3].into(),
+        };
+        let amounts = Amounts::from([(token, units(60))]);
+        let hash = engine
+            .execute(ExecutorCall::Send(swap, Some(amounts.clone())))
+            .await
+            .unwrap();
+        let key = format!("{hash:#x}");
+        let charge = engine.journal.data.charges[&key].clone();
+        let reopen = || Journal::load(root.join("journal.bin"), [9; 32], "test".into()).unwrap();
+        engine.journal = reopen();
+        let data = &engine.journal.data;
+        assert_eq!(data.charges[&key], charge);
+        assert_eq!(data.budgets[&day.to_string()], charge.wei);
+        let earnings = data.earnings.as_ref().unwrap();
+        assert_eq!(earnings.available[&token], units(40));
+        let pending = earnings.pending.as_ref().unwrap();
+        assert_eq!((pending.hash, &pending.amounts), (hash, &amounts));
+        // Its receipt settles the charge and leaves the reservation to the treasury, which
+        // resolves it once. A revert returns the tokens and keeps what the gas cost.
+        chain
+            .receipts
+            .lock()
+            .unwrap()
+            .insert(key.clone(), receipt(&key, 90_000));
+        chain.latest_nonce.store(1, Ordering::SeqCst);
+        engine.reconcile_charges().await;
+        engine
+            .execute(ExecutorCall::Resolve(hash, true))
+            .await
+            .unwrap();
+        engine.journal = reopen();
+        let data = &engine.journal.data;
+        assert_eq!(data.budgets[&day.to_string()], "90000");
+        let earnings = data.earnings.as_ref().unwrap();
+        assert!(earnings.pending.is_none());
+        assert_eq!(earnings.available[&token], units(100));
+        assert!(
+            engine
+                .execute(ExecutorCall::Resolve(hash, true))
+                .await
+                .is_err()
+        );
+        fs::remove_dir_all(root).unwrap();
+        server.abort();
+    }
+
     #[tokio::test]
     async fn a_new_root_spend_is_signed_only_after_the_relayer_commits_its_root() {
         let (mut engine, chain, server, root) =
