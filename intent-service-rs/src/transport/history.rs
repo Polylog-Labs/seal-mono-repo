@@ -59,11 +59,7 @@ struct Kept {
     served: Option<(u64, B256)>,
     /// The last finalized block read, and its hash. Past `served` once the logs are full.
     through: Option<(u64, B256)>,
-    /// The block of the first `Transact` or `Consolidate` that binds each memo hash, in the order
-    /// they were read, from the first the memo store has not promoted yet.
-    memos: Vec<(B256, u64)>,
-    /// How many memo hashes were read before the first in `memos`.
-    memos_before: usize,
+    /// First finalized block binding each memo, including blocks beyond the page limit.
     memo_blocks: BTreeMap<B256, u64>,
 }
 
@@ -182,8 +178,12 @@ impl History {
         let kept = self.kept.read().expect("pool history");
         Some(json!({
             "through": kept.served.map(|(height, _)| height),
-            "delayed": kept.delayed || kept.logs.len() >= self.max_logs,
+            "delayed": kept.delayed || self.pages_full(&kept),
         }))
+    }
+
+    fn pages_full(&self, kept: &Kept) -> bool {
+        kept.logs.len() >= self.max_logs || kept.served != kept.through
     }
 
     async fn read_finalized(&self, rpc: &Rpc, first: u64) -> Result<()> {
@@ -193,7 +193,7 @@ impl History {
                 let kept = self.kept.read().expect("pool history");
                 (
                     kept.through.map_or(first, |(block, _)| block + 1),
-                    kept.logs.len() >= self.max_logs,
+                    self.pages_full(&kept),
                 )
             };
             if next > finalized {
@@ -214,16 +214,24 @@ impl History {
             };
             let mut kept = self.kept.write().expect("pool history");
             for log in &logs {
-                if let Some(memo) = memo_hash(log)
-                    && !kept.memo_blocks.contains_key(&memo)
-                {
-                    kept.memo_blocks.insert(memo, log.block);
-                    kept.memos.push((memo, log.block));
+                if let Some(memo) = memo_hash(log) {
+                    kept.memo_blocks.entry(memo).or_insert(log.block);
                 }
             }
             if !full {
-                kept.logs.extend(logs);
-                kept.served = Some((to, hash));
+                if let Some(overflow) = logs.get(self.max_logs - kept.logs.len()) {
+                    // Stop before the first block that cannot fit. Later blocks still contribute
+                    // their memo bindings, but a page must never imply that it covers a gap.
+                    let count = logs.partition_point(|log| log.block < overflow.block);
+                    if count > 0 {
+                        let last = &logs[count - 1];
+                        kept.served = Some((last.block, last.block_hash));
+                        kept.logs.extend(logs.into_iter().take(count));
+                    }
+                } else {
+                    kept.logs.extend(logs);
+                    kept.served = Some((to, hash));
+                }
             }
             kept.through = Some((to, hash));
         }
@@ -308,16 +316,6 @@ impl History {
             .memo_blocks
             .get(memo)
             .copied()
-    }
-    /// The memo hashes bound after the first `from` read, with their blocks, and how many there
-    /// are in all: what the memo store promotes. The first `from` are promoted, and forgotten
-    /// here; `memo_block` still finds them.
-    pub fn memos_from(&self, from: usize) -> (Vec<(B256, u64)>, usize) {
-        let mut kept = self.kept.write().expect("pool history");
-        let done = from.saturating_sub(kept.memos_before).min(kept.memos.len());
-        kept.memos.drain(..done);
-        kept.memos_before += done;
-        (kept.memos.clone(), kept.memos_before + kept.memos.len())
     }
     /// The logs after block `after`: whole blocks, about `limit` of them. `None` when the pool's
     /// first block isn't known.
@@ -438,6 +436,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_full_history_never_splits_a_block_or_skips_it_to_keep_a_later_one() {
+        use std::sync::atomic::Ordering;
+        let pool = support::config().pool;
+        let (rpc, chain, server) = support::mock().await;
+        chain.block_number.store(10, Ordering::SeqCst);
+        chain.payment_logs.lock().unwrap().extend([
+            log(pool, 1, 0, Some(901)),
+            log(pool, 2, 0, Some(902)),
+            log(pool, 2, 1, Some(902)),
+        ]);
+        let history = History::new(pool, Some(1)).with_max_logs(2);
+        history.refresh(&rpc).await.unwrap();
+        chain.block_number.store(11, Ordering::SeqCst);
+        chain
+            .payment_logs
+            .lock()
+            .unwrap()
+            .push(log(pool, 11, 0, Some(911)));
+        history.refresh(&rpc).await.unwrap();
+        let page = history.page(0, 10).unwrap();
+        assert_eq!((page.through, page.logs.len()), (Some(1), 1));
+        assert_eq!(page.hash, Some(page.logs[0].block_hash));
+        assert_eq!(
+            history.status(),
+            Some(json!({"through": 1, "delayed":true}))
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
     async fn memos_are_read_past_the_pages_cap() {
         use alloy::sol_types::SolEvent;
         use std::sync::atomic::Ordering;
@@ -482,14 +510,8 @@ mod tests {
         let memo = B256::with_last_byte;
         assert_eq!(history.memo_block(&memo(2)), Some(span + 1));
         assert_eq!(history.memo_block(&memo(3)), Some(2 * span + 3));
-        assert_eq!(
-            history.memos_from(0),
-            (
-                vec![(memo(1), 5), (memo(2), span + 1), (memo(3), 2 * span + 3)],
-                3
-            )
-        );
-        // Newer ones follow; the promoted ones leave the queue, not the index.
+        assert_eq!(history.memo_block(&memo(1)), Some(5));
+        // Later refreshes keep reading from the last indexed range.
         chain.block_number.store(4 * span, Ordering::SeqCst);
         chain
             .payment_logs
@@ -497,8 +519,7 @@ mod tests {
             .unwrap()
             .push(bind(3 * span + 7, 0, 4, false));
         history.refresh(&rpc).await.unwrap();
-        assert_eq!(history.memos_from(3), (vec![(memo(4), 3 * span + 7)], 4));
-        assert_eq!(history.memos_from(4), (vec![], 4));
+        assert_eq!(history.memo_block(&memo(4)), Some(3 * span + 7));
         assert_eq!(history.memo_block(&memo(1)), Some(5));
         assert_eq!(history.page(0, 100).unwrap().through, Some(span));
         server.abort();

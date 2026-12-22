@@ -1009,3 +1009,21 @@ async fn the_first_acceptance_takes_the_last_note_and_the_second_may_retry() {
     let legs = setup.desk.wallet.legs.lock().unwrap();
     assert_eq!(legs[0].notes, legs[1].notes);
 }
+
+#[tokio::test]
+async fn checking_an_acceptance_reserves_a_concurrent_leg() {
+    let setup = setup(false, |cfg| cfg["maxConcurrentLegs"] = json!(1)).await;
+    let (first, _, _) = setup.quote("first").await;
+    let (second, _, leg) = setup.quote("second").await;
+    // The first acceptance has released the desk lock to check the chain.
+    setup
+        .desk
+        .lock()
+        .quotes
+        .get_mut(&first.quote_id)
+        .unwrap()
+        .accepted = true;
+    let refused = setup.accept("bob", &second, &leg).await.unwrap_err();
+    assert_eq!((refused.status, refused.code), (429, "busy"));
+    assert!(!setup.desk.lock().quotes[&second.quote_id].accepted);
+}

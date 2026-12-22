@@ -1709,7 +1709,8 @@ impl<W: Wallet, C: Chain, S: Settler> Desk<W, C, S> {
     }
 
     fn live_legs(&self, state: &DeskState) -> usize {
-        state.trades.values().filter(|r| r.live.is_some()).count()
+        // An acceptance already occupies a slot while it waits for the chain checks.
+        self.holding(state).count()
     }
 
     /// Shares of `position` that trades in flight may pay out.

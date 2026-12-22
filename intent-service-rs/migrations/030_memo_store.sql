@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS seal_delivery.state (
 );
 ALTER TABLE seal_delivery.state DROP CONSTRAINT IF EXISTS state_version_check;
 INSERT INTO seal_delivery.state(id, version) VALUES (true, 2)
-  ON CONFLICT (id) DO UPDATE SET version = 2, total_bytes = 0;
+  ON CONFLICT (id) DO UPDATE SET version = 2;
 -- A memo is provisional (expires_at set) until an indexed Transact or Consolidate binds its hash;
 -- then it is backed (expires_at null) and joins the feed (sequence set, in the order it was backed).
 -- relayed: the relayer stored it for an action it submitted, so it is outside the upload quota.
@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS seal_delivery.memos (
   CHECK ((expires_at IS NULL) = (sequence IS NOT NULL))
 );
 ALTER TABLE seal_delivery.memos ADD COLUMN IF NOT EXISTS relayed boolean NOT NULL DEFAULT false;
+-- Reconcile upgrades without resetting the configured limit or forgetting stored data.
+-- Include the same per-row allowance as STORED_BYTES in storage/delivery.rs.
+UPDATE seal_delivery.state SET total_bytes=(SELECT count(*) FROM seal_delivery.memos)*(1502+256) WHERE id;
 CREATE SEQUENCE IF NOT EXISTS seal_delivery.memo_sequence;
 CREATE INDEX IF NOT EXISTS memos_expiry ON seal_delivery.memos(expires_at) WHERE expires_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS memos_uploads ON seal_delivery.memos(stored_at) WHERE expires_at IS NOT NULL AND NOT relayed;

@@ -13,7 +13,6 @@ use crate::{
     transport::{
         api::Api,
         archive::{self, Peer},
-        history::History,
         rpc::now,
     },
 };
@@ -42,10 +41,16 @@ pub async fn run(api: Arc<Api>) {
     let mut tick = time::interval(Duration::from_secs(FOLLOW_SECONDS));
     tick.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
     let mut ticks = 0u64;
-    let mut promoted = 0usize;
     loop {
         tick.tick().await;
-        promoted = promote(&api.history, &store, promoted).await;
+        match store.promote(|hash| api.history.memo_block(hash)).await {
+            Ok(0) => {}
+            Ok(count) => log("memos backed", json!({"memos":count})),
+            Err(_) => log(
+                "memo promotion delayed",
+                json!({"reason":"database unavailable"}),
+            ),
+        }
         if ticks.is_multiple_of(EXPIRE_SECONDS / FOLLOW_SECONDS) {
             match store.expire(now()).await {
                 Ok(0) => {}
@@ -69,30 +74,6 @@ pub async fn run(api: Arc<Api>) {
             }
         }
         ticks += 1;
-    }
-}
-
-/// Promotes the memos the history bound after the first `promoted`, however far past its pages it
-/// reads. Returns how many the store has taken: where the next pass starts.
-async fn promote(history: &History, store: &Store, promoted: usize) -> usize {
-    let (bound, total) = history.memos_from(promoted);
-    if bound.is_empty() {
-        return total;
-    }
-    match store.promote(&bound).await {
-        Ok(count) => {
-            if count > 0 {
-                log("memos backed", json!({"memos":count}));
-            }
-            total
-        }
-        Err(_) => {
-            log(
-                "memo promotion delayed",
-                json!({"reason":"database unavailable"}),
-            );
-            promoted
-        }
     }
 }
 
@@ -133,7 +114,7 @@ mod tests {
         domain::{abi::SealPool, relay::MEMO_BYTES},
         storage::delivery::SCHEMA,
         tests::{postgres::Database, support},
-        transport::rpc,
+        transport::{history::History, rpc},
     };
     use alloy::{
         primitives::{B256, Bytes, keccak256},
@@ -187,21 +168,57 @@ mod tests {
                 data.into(),
             ),
         ]);
+        // A receipt can be processed after the indexer has already read its block.
+        let mut late = memo.clone();
+        late[1] = 10;
+        let late_hash = keccak256(&late);
+        let mut late_data = vec![0; 32 * 5];
+        late_data[32 * 4..].copy_from_slice(late_hash.as_slice());
+        chain.payment_logs.lock().unwrap().push(log(
+            2 * span + 2,
+            SealPool::Transact::SIGNATURE_HASH,
+            late_data.into(),
+        ));
         let history = History::new(config.pool, Some(1)).with_max_logs(1);
         history.refresh(&rpc).await.unwrap();
         assert_eq!(
             history.status(),
             Some(serde_json::json!({"through": span, "delayed": true}))
         );
-        assert_eq!(promote(&history, &store, 0).await, 1);
+        assert_eq!(
+            store
+                .promote(|hash| history.memo_block(hash))
+                .await
+                .unwrap(),
+            1
+        );
         let feed = store.feed(0, 10).await.unwrap();
         assert_eq!(feed.entries.len(), 1);
         assert_eq!(
             (feed.entries[0].memo_hash, feed.entries[0].block),
             (hash, (2 * span + 1) as i64)
         );
-        // Nothing new: the next pass starts where this one ended.
-        assert_eq!(promote(&history, &store, 1).await, 1);
+        store
+            .put(late_hash, &late, Source::Relayed, now())
+            .await
+            .unwrap();
+        assert_eq!(
+            store
+                .promote(|hash| history.memo_block(hash))
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            store
+                .promote(|hash| history.memo_block(hash))
+                .await
+                .unwrap(),
+            0
+        );
+        let next = store.feed(feed.next, 10).await.unwrap();
+        assert_eq!(next.entries.len(), 1);
+        assert_eq!(next.entries[0].memo_hash, late_hash);
         server.abort();
     }
 }

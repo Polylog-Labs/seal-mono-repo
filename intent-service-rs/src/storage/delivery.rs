@@ -27,8 +27,8 @@ pub const SCHEMA: &str = include_str!("../../migrations/030_memo_store.sql");
 pub const PROVISIONAL_SECONDS: u64 = 3_600;
 /// Uploaded memos kept provisional at once, about 1.5 MB.
 pub const MAX_PROVISIONAL: i64 = 1_000;
-/// Hashes per query when the memo store looks for the provisional memos a history promotes.
-const PROMOTE_CHUNK: usize = 1_000;
+/// The stored bytes per memo, including its row and index allowance (see migration 030).
+const STORED_BYTES: i64 = MEMO_BYTES as i64 + 256;
 /// Counts this process's promotions, so a feed read waiting at the head wakes at once. A write by
 /// another process sharing the database is seen when the wait ends.
 static STORED: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::channel(0).0);
@@ -82,6 +82,27 @@ pub enum Source {
     Relayed,
     /// Anyone's upload: provisional, one of at most [`MAX_PROVISIONAL`].
     Uploaded,
+}
+
+async fn delete_expired(tx: &tokio_postgres::Transaction<'_>, now: i64) -> Result<u64> {
+    Ok(tx
+        .execute(
+            "DELETE FROM seal_delivery.memos WHERE expires_at <= $1",
+            &[&now],
+        )
+        .await?)
+}
+
+// The caller holds the state row lock until the memo changes and their cost commit together.
+async fn account_rows(tx: &tokio_postgres::Transaction<'_>, delta: i64) -> Result<()> {
+    if delta != 0 {
+        tx.execute(
+            "UPDATE seal_delivery.state SET total_bytes=total_bytes+$1 WHERE id",
+            &[&(delta * STORED_BYTES)],
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -148,11 +169,8 @@ impl Store {
             .await?;
         ensure!(state.get::<_, i32>(0) == 2, "Missing memo schema");
         let now_db = i64::try_from(now)?;
-        tx.execute(
-            "DELETE FROM seal_delivery.memos WHERE expires_at IS NOT NULL AND expires_at <= $1",
-            &[&now_db],
-        )
-        .await?;
+        let expired = delete_expired(&tx, now_db).await?;
+        let mut delta = -i64::try_from(expired)?;
         let hash = memo_hash.as_slice();
         let existing = tx
             .query_opt(
@@ -174,16 +192,18 @@ impl Store {
                 None
             }
             (Some(row), Source::Relayed) if row.get::<_, Option<i64>>(0).is_some() => {
-                tx.execute(
-                    "UPDATE seal_delivery.memos SET relayed=true WHERE memo_hash=$1",
-                    &[&hash],
-                )
-                .await?;
-                row.get::<_, Option<i64>>(0)
+                // An upload may have waited almost an hour before the transaction was mined.
+                // Give its receipt a full finalization window. Replaying a receipt cannot extend it.
+                let receipt_expiry = now_db + PROVISIONAL_SECONDS as i64;
+                let updated = tx.query_opt(
+                    "UPDATE seal_delivery.memos SET relayed=true, expires_at=GREATEST(expires_at, $2)
+                     WHERE memo_hash=$1 AND NOT relayed RETURNING expires_at",
+                    &[&hash, &receipt_expiry],
+                ).await?;
+                updated.as_ref().unwrap_or(&row).get::<_, Option<i64>>(0)
             }
             (Some(row), _) => row.get::<_, Option<i64>>(0),
             (None, source) => {
-                let added = MEMO_BYTES as i64 + 256;
                 if source == Source::Uploaded {
                     // The oldest uploads make room, never a relayed or backed memo.
                     let waiting: i64 = tx
@@ -207,15 +227,16 @@ impl Store {
                             .await?;
                     }
                 }
-                let freed = i64::try_from(evicted)? * added;
-                ensure!(
-                    state
-                        .get::<_, i64>(1)
-                        .checked_sub(freed)
-                        .and_then(|n| n.checked_add(added))
-                        .is_some_and(|n| n <= state.get::<_, i64>(2)),
-                    "Memo storage limit reached"
-                );
+                delta += 1 - i64::try_from(evicted)?;
+                if delta > 0 {
+                    ensure!(
+                        state
+                            .get::<_, i64>(1)
+                            .checked_add(STORED_BYTES)
+                            .is_some_and(|n| n <= state.get::<_, i64>(2)),
+                        "Memo storage limit reached"
+                    );
+                }
                 let (expires, block) = match source {
                     Source::Bound(block) => (None, Some(i64::try_from(block)?)),
                     Source::Relayed | Source::Uploaded => {
@@ -229,15 +250,11 @@ impl Store {
                     &[&hash, &memo, &now_db, &expires, &block, &(source == Source::Relayed)],
                 )
                 .await?;
-                tx.execute(
-                    "UPDATE seal_delivery.state SET total_bytes=GREATEST(total_bytes-$2,0)+$1 WHERE id",
-                    &[&added, &freed],
-                )
-                .await?;
                 promoted = block.is_some();
                 expires
             }
         };
+        account_rows(&tx, delta).await?;
         tx.commit().await?;
         if promoted {
             STORED.send_modify(|count| *count += 1);
@@ -249,38 +266,49 @@ impl Store {
             evicted,
         })
     }
-    /// Promotes the provisional memos these indexed events bind, as `(memoHash, block)`, in their
-    /// order. Returns how many were promoted. A restart hands over every memo hash since the pool's
-    /// first block, so the provisional ones are looked up a chunk at a time.
-    pub async fn promote(&self, bound: &[(B256, u64)]) -> Result<u64> {
-        let mut promoted = 0;
-        let client = self.pool.get().await?;
-        for chunk in bound.chunks(PROMOTE_CHUNK) {
-            let hashes: Vec<&[u8]> = chunk.iter().map(|(hash, _)| hash.as_slice()).collect();
-            let waiting: std::collections::HashSet<Vec<u8>> = client
-                .query(
-                    "SELECT memo_hash FROM seal_delivery.memos
-                     WHERE expires_at IS NOT NULL AND memo_hash=ANY($1)",
-                    &[&hashes],
-                )
-                .await?
-                .iter()
-                .map(|row| row.get(0))
-                .collect();
-            for (hash, block) in chunk {
-                if !waiting.contains(hash.as_slice()) {
-                    continue;
-                }
-                promoted += client
-                    .execute(
-                        "UPDATE seal_delivery.memos SET expires_at=NULL, block=$2,
-                           sequence=nextval('seal_delivery.memo_sequence')
-                         WHERE memo_hash=$1 AND expires_at IS NOT NULL",
-                        &[&hash.as_slice(), &i64::try_from(*block)?],
-                    )
-                    .await?;
+    /// Check the provisional rows, including receipts that arrived after their logs were indexed.
+    /// The work depends on the memos still waiting, even immediately after a restart.
+    pub async fn promote(&self, block_for: impl Fn(&B256) -> Option<u64>) -> Result<u64> {
+        let mut client = self.pool.get().await?;
+        let waiting = client
+            .query(
+                "SELECT memo_hash FROM seal_delivery.memos WHERE expires_at IS NOT NULL",
+                &[],
+            )
+            .await?;
+        let mut hashes = Vec::new();
+        let mut blocks = Vec::new();
+        for row in &waiting {
+            let hash: &[u8] = row.get(0);
+            if let Some(block) = block_for(&B256::try_from(hash)?) {
+                hashes.push(hash);
+                blocks.push(i64::try_from(block)?);
             }
         }
+        if hashes.is_empty() {
+            return Ok(0);
+        }
+        // Serialize allocation of feed sequences with put() and other promoters. Otherwise a
+        // reader might advance past a lower sequence that has not committed yet.
+        let tx = client.transaction().await?;
+        tx.query_one(
+            "SELECT id FROM seal_delivery.state WHERE id FOR UPDATE",
+            &[],
+        )
+        .await?;
+        let promoted = tx
+            .execute(
+                "WITH bound AS MATERIALIZED (
+               SELECT hash, height, nextval('seal_delivery.memo_sequence') AS seq
+               FROM unnest($1::bytea[], $2::bigint[]) AS events(hash, height)
+               ORDER BY height, hash
+             )
+             UPDATE seal_delivery.memos SET expires_at=NULL, block=bound.height, sequence=bound.seq
+             FROM bound WHERE memo_hash=bound.hash AND expires_at IS NOT NULL",
+                &[&hashes, &blocks],
+            )
+            .await?;
+        tx.commit().await?;
         if promoted > 0 {
             STORED.send_modify(|count| *count += 1);
         }
@@ -288,19 +316,16 @@ impl Store {
     }
     /// Deletes provisional memos past their time. Returns how many went.
     pub async fn expire(&self, now: u64) -> Result<u64> {
-        let client = self.pool.get().await?;
-        let gone = client
-            .execute(
-                "DELETE FROM seal_delivery.memos WHERE expires_at IS NOT NULL AND expires_at <= $1",
-                &[&i64::try_from(now)?],
-            )
-            .await?;
-        client
-            .execute(
-                "UPDATE seal_delivery.state SET total_bytes=(SELECT count(*) FROM seal_delivery.memos)*$1 WHERE id",
-                &[&(MEMO_BYTES as i64 + 256)],
-            )
-            .await?;
+        let mut client = self.pool.get().await?;
+        let tx = client.transaction().await?;
+        tx.query_one(
+            "SELECT id FROM seal_delivery.state WHERE id FOR UPDATE",
+            &[],
+        )
+        .await?;
+        let gone = delete_expired(&tx, i64::try_from(now)?).await?;
+        account_rows(&tx, -i64::try_from(gone)?).await?;
+        tx.commit().await?;
         Ok(gone)
     }
     /// A memo by its hash, backed or provisional and unexpired.
@@ -416,7 +441,10 @@ mod tests {
                 .await
                 .is_err()
         );
-        assert_eq!(store.promote(&[(hash, 9)]).await.unwrap(), 1);
+        assert_eq!(
+            store.promote(|h| (*h == hash).then_some(9)).await.unwrap(),
+            1
+        );
         let feed = store.feed(0, 10).await.unwrap();
         assert_eq!(feed.entries.len(), 1);
         assert_eq!(feed.entries[0].memo_hash, hash);
@@ -434,6 +462,86 @@ mod tests {
             .await
             .unwrap();
         assert!(again.backed);
+    }
+
+    #[tokio::test]
+    #[ignore = "Starts a disposable loopback PostgreSQL; set SEAL_TEST_PG_BIN"]
+    async fn expiry_and_schema_upgrades_preserve_the_storage_budget() {
+        let database = Database::start();
+        let store = Store {
+            pool: database.pool(),
+        };
+        let db = store.pool.get().await.unwrap();
+        db.batch_execute(SCHEMA).await.unwrap();
+        let size = MEMO_BYTES as i64 + 256;
+        db.execute(
+            "UPDATE seal_delivery.state SET max_bytes=$1 WHERE id",
+            &[&size],
+        )
+        .await
+        .unwrap();
+        let (first, bytes) = memo(7);
+        store
+            .put(first, &bytes, Source::Uploaded, 100)
+            .await
+            .unwrap();
+        // The upload expires just as another payment arrives, before the next cleanup tick.
+        let (second, bytes) = memo(8);
+        store
+            .put(second, &bytes, Source::Relayed, 100 + PROVISIONAL_SECONDS)
+            .await
+            .unwrap();
+        assert_eq!(store.get(first, 101).await.unwrap(), None);
+        db.batch_execute(SCHEMA).await.unwrap();
+        let row = db
+            .query_one(
+                "SELECT total_bytes, max_bytes FROM seal_delivery.state WHERE id",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!((row.get::<_, i64>(0), row.get::<_, i64>(1)), (size, size));
+        assert_eq!(
+            store.expire(100 + 2 * PROVISIONAL_SECONDS).await.unwrap(),
+            1
+        );
+        assert_eq!(
+            db.query_one("SELECT total_bytes FROM seal_delivery.state WHERE id", &[])
+                .await
+                .unwrap()
+                .get::<_, i64>(0),
+            0
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "Starts a disposable loopback PostgreSQL; set SEAL_TEST_PG_BIN"]
+    async fn a_relayed_memo_waits_for_finality_from_the_receipt() {
+        let database = Database::start();
+        let store = Store {
+            pool: database.pool(),
+        };
+        store
+            .pool
+            .get()
+            .await
+            .unwrap()
+            .batch_execute(SCHEMA)
+            .await
+            .unwrap();
+        let (hash, bytes) = memo(7);
+        store
+            .put(hash, &bytes, Source::Uploaded, 100)
+            .await
+            .unwrap();
+        let mined = 100 + PROVISIONAL_SECONDS - 5;
+        let receipt = store
+            .put(hash, &bytes, Source::Relayed, mined)
+            .await
+            .unwrap();
+        assert_eq!(receipt.expires_at, Some(mined + PROVISIONAL_SECONDS));
+        assert_eq!(store.expire(mined + 6).await.unwrap(), 0);
+        assert_eq!(store.get(hash, mined + 6).await.unwrap(), Some(bytes));
     }
 
     /// A memo that is not `memo(byte)`'s: `n` in its bytes.
@@ -522,7 +630,13 @@ mod tests {
         );
         assert_eq!(count(&store, "relayed").await, 2);
         // The relayed memos are promoted like any other, and the accounted bytes follow the rows.
-        assert_eq!(store.promote(&[(relayed, 9), (kept, 9)]).await.unwrap(), 2);
+        assert_eq!(
+            store
+                .promote(|h| [relayed, kept].contains(h).then_some(9))
+                .await
+                .unwrap(),
+            2
+        );
         let rows = count(&store, "true").await;
         let total: i64 = store
             .pool
