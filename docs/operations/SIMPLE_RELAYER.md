@@ -72,12 +72,14 @@ An example override for a reviewed provider follows.
 
 **Roots.** A proof names a root that holds its notes. When the newest committed root
 (`RootCommitted`) holds them, it names that root and its transaction pays no commit. Otherwise it
-names the pool's current root, and the pool commits that root inside the same transaction
-(`transact` and `consolidate` call `commitRoot` when the root is the current one). Nothing waits,
-and there is no keeper, no timer and no root route. The one root transaction the relayer sends
-of its own is for a batch slot over the current root, whose own transaction comes later: it
-commits that root at once, before another note can change it
-([Batch settlement](RELAYER.md#batch-settlement)). A client whose notes are newer than every committed root asks its quote with
+names the pool's current root, which the pool would commit inside the same transaction
+(`transact` and `consolidate` call `commitRoot` when the root is the current one). The relayer
+never signs such a spend, since a note landing first would revert it for good: it sends
+`commitRoot` from its executor first and signs the spend once the pool knows the root, a block or
+two later. There is no keeper, no timer and no root route. The relayer's root transactions are
+these commits and the commits for batch slots over the current root, whose own transactions come
+later ([Batch settlement](RELAYER.md#batch-settlement)); `rootCommitBudgetWei` bounds what those no
+fee has paid for cost a day. A client whose notes are newer than every committed root asks its quote with
 `"newRoot": true`; the quote's one `fee` (and `networkCost.gas`) then also covers `commitRoot`'s
 gas, measured with the 15% allowance (1,182,802 for the [current receipt](COSTS.md#measured-receipts), at most 1,500,000), at the quote's own
 gas price, markup and conversion. The signed quote includes the root in `networkCost.executionWei`,
@@ -88,7 +90,7 @@ quote without it is refused (`root_fee_unpaid`). A root that is neither committe
 (a leaf landed between the proof and the submission) is refused as the pool would refuse it,
 `422 {"error": "simulation_failed", "reason": "UnknownRoot"}`, and the client proves again
 against the new current root. A consolidation's fee transact and its consolidation name one root:
-the first commits it, the second finds it committed, and the commit is priced once.
+the relayer's one commit serves both, and it is priced once.
 
 **Memo store.** Every action binds `memoHash = keccak256(memo)` of a 1,502-byte memo kept off
 chain. The relayer keeps the memos of the actions it sends once each is mined, and accepts
@@ -452,8 +454,8 @@ the private `.env` (`INTENT_ENV_FILE`, `.env` at the repository root by default)
 That file keeps only the pricing and limits the operator chose, under
 `overrides`. These settings are `serviceMarkupBps`, `serviceMarkupBpsByOperation`,
 `minimumProfitWei`, `quoteSeconds`, `maxBlockAgeSeconds`, `gasHeadroomBps`,
-`maxFeePerGasWei`, `maxTransactionWei`, `dailyBudgetWei`, `feeClaimGas`,
-`unsignedBytes`, `confirmations` and `workDifficulty`. Each one without an
+`maxFeePerGasWei`, `maxTransactionWei`, `dailyBudgetWei`, `rootCommitBudgetWei`,
+`feeClaimGas`, `unsignedBytes`, `confirmations` and `workDifficulty`. Each one without an
 override takes the running release's default, so a relayer follows a new default
 without operator action. `make init` saves none of them. Identity, keys, the
 deployment and the other settings stay where they always were.
@@ -523,8 +525,8 @@ it and did not execute it. Only this 65-byte EIP-712 signature is accepted.
    an RFQ pair that settles within minutes never waits behind slower work. While
    an executor transaction is unmined they wait for it, since each would only
    defer again on its nonce. Intents deferred for `signing_paused`,
-   `daily_budget` or `insufficient_balance` are rechecked by the 15-second tick
-   instead. Before executing one later, the service removes it from PostgreSQL.
+   `daily_budget`, `root_commit_budget` or `insufficient_balance` are rechecked by the
+   15-second tick instead. Before executing one later, the service removes it from PostgreSQL.
    If deletion cannot be confirmed, it does not broadcast. Expired deferred
    intents are removed.
 
@@ -564,6 +566,11 @@ binaries cannot read the new format. For a rollback, use a compatible build
 with the **latest** journal. Never delete a journal or restore an earlier
 copy to free a nonce. Even a valid older backup may omit signed transactions
 or spending reservations.
+
+This version also records pending gas charges. A build from before `rootCommitBudgetWei`
+can stop at startup on an incremental journal entry with an unknown `charges` field.
+If that happens, restart the compatible build with the same directory and journal.
+To adjust the cap, change `rootCommitBudgetWei` in the policy overrides.
 
 Each save normally appends the changes to the encrypted checkpoint and
 syncs them before updating two authenticated commit markers. The service

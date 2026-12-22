@@ -186,9 +186,11 @@ pub async fn plan(
         );
         let cancel_hash = keccak256(crypto::decode(candidate)?);
         if let Some(receipt) = worker::transaction_receipt(config, rpc, cancel_hash, &head).await? {
-            return Ok(Plan::Status(
-                json!({"state":if receipt["state"] == "confirmed" {"cancelled"} else {"receipt_pending"},"hash":hash,"cancellationHash":cancel_hash}),
-            ));
+            let mut status = json!({"state":if receipt["state"] == "confirmed" {"cancelled"} else {"receipt_pending"},"hash":hash,"cancellationHash":cancel_hash});
+            if let Some(fee) = receipt.get("feeWei") {
+                status["feeWei"] = fee.clone();
+            }
+            return Ok(Plan::Status(status));
         }
     }
     if rejected && signed["nonceConsumed"] == true {
