@@ -6,6 +6,7 @@ import {
   LOG_SPAN,
   PoolHistory,
   decodePoolLog,
+  appendedSnapshot,
   memoryHistoryStore,
 } from "./history.js";
 
@@ -312,6 +313,98 @@ describe("wallet logs from the compiled pool ABI", () => {
   );
 });
 
+describe("a reset during a read", () => {
+  it("waits for it, and the next read starts from the deployment", async () => {
+    const { history, store, getBlock, getLogs, first, second } = fixture();
+    await history.sync();
+    getBlock.mockImplementation(async (tag: number | "latest") => {
+      const number = tag === "latest" ? latest + 10 : tag;
+      return { number, hash: word(number), timestamp: 1_700_000_000 + number };
+    });
+    let answer!: () => void;
+    const asked = new Promise<void>((reading) => {
+      getLogs.mockImplementationOnce(() => {
+        reading();
+        return new Promise((resolve) => (answer = () => resolve([])));
+      });
+    });
+    const poll = history.sync();
+    await asked;
+    const reset = history.reset();
+    const after = reset.then(() => history.sync());
+    answer();
+    expect((await poll).leaves).toEqual([word(10), word(11)]);
+    expect((await after).leaves).toEqual([word(10), word(11)]);
+    expect(getLogs).toHaveBeenLastCalledWith({
+      address: pool,
+      fromBlock: deploymentBlock,
+      toBlock: latest + 10,
+    });
+    expect((await store.load())?.logs).toEqual(
+      [first, second].map((log) => decodePoolLog(log)),
+    );
+  });
+
+  it("holds back a sync asked for before it ends", async () => {
+    const { history, store } = fixture();
+    await history.sync();
+    let cleared!: () => void;
+    vi.spyOn(store, "clear").mockImplementationOnce(
+      () => new Promise((resolve) => (cleared = resolve)),
+    );
+    const replace = vi.spyOn(store, "replace");
+    const reset = history.reset();
+    const sync = history.sync();
+    await vi.waitFor(() => expect(cleared).toBeDefined());
+    expect(replace).not.toHaveBeenCalled();
+    cleared();
+    await reset;
+    expect((await sync).leaves).toEqual([word(10), word(11)]);
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a chunk for the kept snapshot", () => {
+  it("joins it only at the same block of the same fork", () => {
+    const kept = {
+      chainId: 1,
+      pool,
+      from: deploymentBlock,
+      through: 150,
+      hash: word(150),
+      logs: [],
+    };
+    const chunk = {
+      from: 151,
+      through: 160,
+      hash: word(160),
+      previous: word(150),
+      logs: [],
+    };
+    expect(appendedSnapshot(kept, chunk)).toEqual({
+      ...kept,
+      through: 160,
+      hash: word(160),
+    });
+    // Another page kept blocks 101 to 150 of a fork since dropped: the caller writes it whole.
+    expect(
+      appendedSnapshot({ ...kept, hash: word(9) }, chunk),
+    ).toBeUndefined();
+    expect(
+      appendedSnapshot(kept, { ...chunk, from: 101, previous: word(100) }),
+    ).toBeUndefined();
+    // Kept through the same block or further: left as it is.
+    const further = { ...kept, through: 160, hash: word(160) };
+    expect(appendedSnapshot(further, chunk)).toBe(further);
+    expect(
+      appendedSnapshot({ ...further, hash: word(9) }, chunk),
+    ).toBeUndefined();
+    expect(
+      appendedSnapshot({ ...further, through: 170, hash: word(170) }, chunk),
+    ).toMatchObject({ through: 170 });
+  });
+});
+
 describe("a cold download", () => {
   it("keeps each deep page as it arrives, so a failed download resumes after it", async () => {
     const head = deploymentBlock + 1_000;
@@ -373,6 +466,7 @@ describe("a cold download", () => {
       from: head - KEPT_DEPTH + 1,
       through: head + 10 - KEPT_DEPTH,
       hash: word(head + 10 - KEPT_DEPTH),
+      previous: word(head - KEPT_DEPTH),
       logs: [decodePoolLog(later)],
     });
     expect((await store.load())?.logs).toHaveLength(3);

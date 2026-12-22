@@ -64,6 +64,7 @@ import {
   relayerUnreachable,
   viaRelayer,
 } from "./errors";
+import { CREATION_BLOCK_STEP } from "./account-creation-block";
 import { browserHistoryStore } from "./seal-history-store";
 import { openMemosOffThread } from "./memo-open";
 import { batchRouteOffered } from "./batch-settlement";
@@ -178,7 +179,8 @@ function feedPoints(key: string): NonNullable<MemoStore["feedPoints"]> {
 /**
  * The block the account was made at, from its document, when it is this deployment's: logs before
  * it hold none of its notes or payments (`PositionWalletOptions.startBlock`). None for an account
- * restored from its words alone, which reads from the deployment.
+ * restored from its words alone, which reads from the deployment, nor for a block that is not a
+ * multiple of `CREATION_BLOCK_STEP` (a development build's): asking for it would name the account.
  */
 export function accountStartBlock(
   config: Config,
@@ -192,6 +194,7 @@ export function accountStartBlock(
     origin.chainId !== config.chainId ||
     origin.deploymentId !== config.deploymentId ||
     !Number.isSafeInteger(origin.number) ||
+    origin.number % CREATION_BLOCK_STEP !== 0 ||
     origin.number <= seal.deploymentBlock
   )
     return undefined;

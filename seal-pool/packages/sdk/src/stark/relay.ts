@@ -127,8 +127,8 @@ export interface MemoStore {
   /**
    * The store's feed (`GET /memos/feed`): at most `limit` (500) backed memos after sequence
    * `after`, in the order their events were indexed. A wallet reads new memos through it and asks
-   * by hash only for the logs it lacks. Every reader asks for the same pages, so a read says
-   * nothing about which payments are the reader's. A 429 rejects with `RateLimitedError`.
+   * by hash only for the logs it lacks. It asks for every page from where it starts, so a read
+   * says nothing about which payments are the reader's. A 429 rejects with `RateLimitedError`.
    */
   feed?(after: number, limit: number): Promise<MemoFeedPage>;
   /**

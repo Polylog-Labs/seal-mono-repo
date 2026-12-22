@@ -458,6 +458,33 @@ describe("a feed that fails", () => {
   });
 });
 
+describe("a feed that never ends", () => {
+  it("does not hold a sync: its memos are read by hash", async () => {
+    const pool = testPool(31);
+    const address = walletOn(pool).paymentAddress();
+    const memos = memoryMemoStore();
+    for (let i = 0; i < MEMO_READS_AT_ONCE; i++)
+      await memos.put(pool.otherMemo().memo);
+    const paid = pool.directPayment(address, 5n, randomBlind());
+    await memos.put(paid.memo);
+    pool.mine(KEPT_DEPTH + 1);
+    const feed = vi.fn(
+      async (after: number): Promise<MemoFeedPage> => ({
+        entries: [],
+        next: after + 1,
+        hasMore: true,
+        head: Number.MAX_SAFE_INTEGER,
+      }),
+    );
+    const w = walletOn(pool, {
+      memos: { get: memos.get, put: memos.put, feed },
+    });
+    await w.sync();
+    expect(feed).toHaveBeenCalledTimes(1);
+    expect(w.state.notes.map((n) => n.cm)).toEqual([paid.cm]);
+  });
+});
+
 describe("the account's view key", () => {
   it("opens memos through the injected opener", async () => {
     const pool = testPool(19);

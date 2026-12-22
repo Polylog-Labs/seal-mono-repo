@@ -166,7 +166,7 @@ describe("pool history on this device", () => {
     await store.replace(snapshot);
     expect((await raw()).chunks).toHaveLength(2);
     const put = vi.spyOn(IDBObjectStore.prototype, "put");
-    let through = snapshot.through;
+    let { through, hash } = snapshot;
     let leaf = logs.length;
     const all = [...logs];
     for (let round = 0; round < 3; round++) {
@@ -177,25 +177,39 @@ describe("pool history on this device", () => {
         from: through + 1,
         through: added.at(-1)!.block + 2,
         hash: `0x${round + 1}`.padEnd(66, "0"),
+        previous: hash,
         logs: added,
       };
       expect(await store.append!(chunk)).toBe(true);
       all.push(...added);
-      through = chunk.through;
+      ({ through, hash } = chunk);
     }
-    // A chunk again over blocks it holds adds only what is newer.
-    expect(
-      await store.append!({ from: 10, through, hash: ZeroHash, logs: all }),
-    ).toBe(true);
-    // A chunk after a gap is refused: the caller writes the whole history.
+    // Blocks it holds already are left as they are.
     expect(
       await store.append!({
-        from: through + 2,
-        through: through + 3,
-        hash: ZeroHash,
-        logs: [],
+        from: 10,
+        through,
+        hash,
+        previous: ZeroHash,
+        logs: all,
       }),
-    ).toBe(false);
+    ).toBe(true);
+    // A chunk after a gap, over some blocks it holds or on another fork is refused: the caller
+    // writes the whole history.
+    for (const [from, previous] of [
+      [through + 2, hash],
+      [through, hash],
+      [through + 1, ZeroHash],
+    ] as const)
+      expect(
+        await store.append!({
+          from,
+          through: through + 3,
+          hash: ZeroHash,
+          previous,
+          logs: [],
+        }),
+      ).toBe(false);
     // Only the last chunk and the ones after it were written.
     const written = put.mock.calls
       .map(([, key]) => key)
@@ -239,6 +253,7 @@ describe("pool history on this device", () => {
         from: 11,
         through: 12,
         hash: ZeroHash,
+        previous: ZeroHash,
         logs: [deposit(12, 1)],
       }),
     ).toBe(true);

@@ -1,5 +1,6 @@
 import {
   appendedSnapshot,
+  chunkFit,
   type PoolEvent,
   type PoolHistoryChunk,
   type PoolHistorySnapshot,
@@ -194,10 +195,11 @@ export function browserHistoryStore(
           const request = heads.get(key);
           request.onsuccess = () => {
             const head = request.result as Head | undefined;
-            if (!head || head.through < chunk.from - 1) return;
+            const fit = chunkFit(head, chunk);
+            if (!head || !fit) return;
             appended = true;
-            if (head.through >= chunk.through) return;
-            const logs = chunk.logs.filter((log) => log.block > head.through);
+            if (fit === "holds") return;
+            const { logs } = chunk;
             const next: Head = {
               ...head,
               through: chunk.through,

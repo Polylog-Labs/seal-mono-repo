@@ -98,6 +98,8 @@ export interface PoolHistoryChunk {
   /** Its last block, whose hash is `hash`: the snapshot's new `through`. */
   through: number;
   hash: string;
+  /** The hash of the block before `from`: the `hash` of the snapshot the chunk continues. */
+  previous: string;
   logs: PoolEvent[];
 }
 /** Where the history of one pool is kept between syncs. */
@@ -107,13 +109,34 @@ export interface PoolHistoryStore {
   replace(snapshot: PoolHistorySnapshot): Promise<void>;
   /**
    * Adds `chunk` to the kept snapshot and moves its checkpoint to `chunk.through`, in one write.
-   * Logs of blocks the snapshot already holds are skipped (another page of the same pool kept them
-   * first). Resolves false and keeps nothing when no snapshot is kept or it ends before
-   * `chunk.from - 1`: the history then replaces the snapshot whole. A store without `append` is
-   * replaced whole on every sync.
+   * A snapshot that already goes further is left as it is (another page of the same pool kept more).
+   * Resolves false and keeps nothing when no snapshot is kept or it does not end at the block the
+   * chunk continues (`chunkFit`): the history then replaces the snapshot whole. A store without
+   * `append` is replaced whole on every sync.
    */
   append?(chunk: PoolHistoryChunk): Promise<boolean>;
   clear(): Promise<void>;
+}
+
+/**
+ * How `chunk` fits a kept snapshot: it `follows` it, the snapshot `holds` its blocks already, or
+ * undefined when neither is certain. Two pages may have kept blocks of different forks, so blocks
+ * are joined only where both name the same one by hash.
+ */
+export function chunkFit(
+  kept: Pick<PoolHistorySnapshot, "through" | "hash"> | undefined,
+  chunk: PoolHistoryChunk,
+): "follows" | "holds" | undefined {
+  if (!kept) return undefined;
+  if (kept.through === chunk.from - 1 && kept.hash === chunk.previous)
+    return "follows";
+  // One that goes further is checked by its own hash when it is read.
+  if (
+    kept.through > chunk.through ||
+    (kept.through === chunk.through && kept.hash === chunk.hash)
+  )
+    return "holds";
+  return undefined;
 }
 
 /**
@@ -124,16 +147,14 @@ export function appendedSnapshot(
   kept: PoolHistorySnapshot | undefined,
   chunk: PoolHistoryChunk,
 ): PoolHistorySnapshot | undefined {
-  if (!kept || kept.through < chunk.from - 1) return undefined;
-  if (kept.through >= chunk.through) return kept;
+  const fit = chunkFit(kept, chunk);
+  if (!kept || !fit) return undefined;
+  if (fit === "holds") return kept;
   return {
     ...kept,
     through: chunk.through,
     hash: chunk.hash,
-    logs: [
-      ...kept.logs,
-      ...chunk.logs.filter((log) => log.block > kept.through),
-    ],
+    logs: [...kept.logs, ...chunk.logs],
   };
 }
 
@@ -605,6 +626,7 @@ interface Kept {
 export class PoolHistory {
   private readonly store: PoolHistoryStore;
   private running?: Promise<PoolView>;
+  private resetting?: Promise<void>;
   /** Read from the store once, then extended by each sync. */
   private kept?: Kept;
   private loaded = false;
@@ -614,17 +636,31 @@ export class PoolHistory {
 
   /** Every log through the head, and the view they give. Concurrent calls share one read. */
   sync(): Promise<PoolView> {
-    this.running ??= this.read().finally(() => {
+    this.running ??= (
+      this.resetting?.then(() => this.read()) ?? this.read()
+    ).finally(() => {
       this.running = undefined;
     });
     return this.running;
   }
 
-  /** Drops the kept history: the next sync reads every log from the deployment again. */
+  /**
+   * Drops the kept history: the next sync reads every log from the deployment again. A read under
+   * way adds to the kept logs, so it ends first, and a sync asked for meanwhile waits for the reset.
+   */
   async reset() {
-    this.kept = undefined;
-    this.loaded = true;
-    await this.store.clear();
+    const before = [this.resetting, this.running];
+    const reset = Promise.allSettled(before).then(() => {
+      this.loaded = true;
+      return this.drop();
+    });
+    const settled = reset
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.resetting === settled) this.resetting = undefined;
+      });
+    this.resetting = settled;
+    await reset;
   }
 
   /** Forgets every kept log, here and in the store. */
@@ -730,6 +766,7 @@ export class PoolHistory {
       stored: false,
     });
     const from = kept.through + 1;
+    const previous = kept.hash;
     try {
       kept.ledger.append(logs);
     } catch (error) {
@@ -741,7 +778,7 @@ export class PoolHistory {
     if (
       kept.stored &&
       this.store.append &&
-      (await this.store.append({ from, through, hash, logs }))
+      (await this.store.append({ from, through, hash, previous, logs }))
     )
       return;
     await this.store.replace({

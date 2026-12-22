@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { toBeHex, type Provider } from "ethers";
 import {
   CREATION_BLOCK_MARGIN,
+  CREATION_BLOCK_STEP,
   readCreationBlock,
 } from "./account-creation-block";
 import { KDF_LIMITS } from "./account-file";
@@ -12,7 +13,7 @@ import type { AccountVault, Config } from "./types";
 
 // The chain the app's RPC answers, and the order of block reads and word generation.
 const chain = vi.hoisted(() => ({
-  head: 10_000,
+  head: 120_000,
   fail: false,
   order: [] as string[],
 }));
@@ -63,9 +64,9 @@ async function created() {
 }
 
 describe("an account's creation block", () => {
-  it("is recorded for fresh words, from a block read before they exist", async () => {
+  it("is recorded for fresh words, from a rounded block read before they exist", async () => {
     const account = await created();
-    const number = chain.head - CREATION_BLOCK_MARGIN;
+    const number = 2 * CREATION_BLOCK_STEP;
     expect(account.fresh).toBe(true);
     expect(account.vault.creationBlock).toEqual({
       chainId: config.chainId,
@@ -82,6 +83,41 @@ describe("an account's creation block", () => {
     expect(await verifiedStartBlock(config, account.vault, provider)).toBe(
       number,
     );
+  });
+
+  it("is the last multiple deep enough and after the deployment", async () => {
+    const at = async (head: number, deploymentBlock: number) => {
+      const asked: unknown[] = [];
+      const block = await readCreationBlock(
+        {
+          ...config,
+          sealPool: { ...config.sealPool!, deploymentBlock },
+        },
+        {
+          getBlock: async (tag) => {
+            asked.push(tag);
+            const number = tag === "latest" ? head : Number(tag);
+            return { number, hash: hashOf(number) } as never;
+          },
+        },
+      );
+      return { number: block?.number, asked };
+    };
+    const step = CREATION_BLOCK_STEP;
+    expect(await at(3 * step + CREATION_BLOCK_MARGIN, 100)).toEqual({
+      number: 3 * step,
+      asked: ["latest", 3 * step],
+    });
+    expect((await at(3 * step + CREATION_BLOCK_MARGIN - 1, 100)).number).toBe(
+      2 * step,
+    );
+    // Never at or below the deployment: such an account reads from it, and asks for no block.
+    for (const deployment of [2 * step, 2 * step + 1])
+      expect(await at(3 * step - 1, deployment)).toEqual({
+        number: undefined,
+        asked: ["latest"],
+      });
+    expect((await at(10, 0)).number).toBeUndefined();
   });
 
   it("is never recorded for words a person brings: a restore reads from the deployment", async () => {
@@ -136,27 +172,45 @@ describe("an account's creation block", () => {
           hash,
         },
       }) as Pick<AccountVault, "creationBlock">;
-    expect(await verifiedStartBlock(config, origin(500), provider)).toBe(500);
+    const step = CREATION_BLOCK_STEP;
+    expect(await verifiedStartBlock(config, origin(step), provider)).toBe(step);
     // A reset chain, or an RPC that answered wrongly when the account was made.
     expect(
-      await verifiedStartBlock(config, origin(501, hashOf(9)), provider),
+      await verifiedStartBlock(config, origin(2 * step, hashOf(9)), provider),
     ).toBeUndefined();
     // An RPC that fails now: from the deployment, and asked again next time.
     const down = {
       getBlock: () => Promise.reject(new Error("down")),
     } as unknown as Pick<Provider, "getBlock">;
-    expect(await verifiedStartBlock(config, origin(502), down)).toBeUndefined();
-    expect(await verifiedStartBlock(config, origin(502), provider)).toBe(502);
+    expect(
+      await verifiedStartBlock(config, origin(3 * step), down),
+    ).toBeUndefined();
+    expect(await verifiedStartBlock(config, origin(3 * step), provider)).toBe(
+      3 * step,
+    );
+    // A block a development build recorded unrounded is its account's own: never asked for.
+    chain.order = [];
+    expect(
+      await verifiedStartBlock(config, origin(step + 1), provider),
+    ).toBeUndefined();
+    expect(chain.order).toEqual([]);
     // Another deployment's block, or one at or before this deployment's.
     expect(
       await verifiedStartBlock(
         { ...config, deploymentId: "another" },
-        origin(503),
+        origin(step),
         provider,
       ),
     ).toBeUndefined();
     expect(
-      await verifiedStartBlock(config, origin(100), provider),
+      await verifiedStartBlock(
+        {
+          ...config,
+          sealPool: { ...config.sealPool!, deploymentBlock: step },
+        },
+        origin(step),
+        provider,
+      ),
     ).toBeUndefined();
   });
 
