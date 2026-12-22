@@ -176,7 +176,7 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
             )?;
         }
         config.validate()?;
-        let Some(control) = worker.ready(&config).await? else {
+        let Some(control) = worker.ready(&config, env_file).await? else {
             return Ok(());
         };
         Some(control)

@@ -1524,7 +1524,7 @@ impl Solver {
         cap: u64,
         head: &Head,
     ) -> Result<Option<Sent>> {
-        let _lease = super::priority::enter()?;
+        let _lease = super::priority::enter();
         let operator = self.signer.address();
         let Some(estimate) = self.simulate(to, &data, cap, head).await? else {
             return Ok(None);

@@ -6,8 +6,14 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet, env, fs, net::SocketAddr, os::unix::fs::PermissionsExt, path::PathBuf,
-    process::Stdio, time::Duration,
+    collections::{BTreeMap, BTreeSet},
+    env, fs,
+    net::SocketAddr,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{Arc, Mutex},
+    time::Duration,
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -24,7 +30,7 @@ const USAGE: StartupFailure = StartupFailure(
 
 /// Only local resource identities cross the socket. No RPC endpoint, key or connection string
 /// is sent back to the supervisor or printed.
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct Resources {
     bind: SocketAddr,
     config: PathBuf,
@@ -141,6 +147,16 @@ impl Resources {
         })
     }
 
+    /// Whether a rechecked worker is the one that ran `before`. It may name more signers: its
+    /// first run creates a missing solver or reserve key and saves it in its environment.
+    fn resumes(&self, before: &Self) -> bool {
+        let known = Self {
+            signers: before.signers.clone(),
+            ..self.clone()
+        };
+        before.signers.is_subset(&self.signers) && known == *before
+    }
+
     fn distinct(&self, other: &Self) -> Result<()> {
         ensure!(
             self.chain != other.chain
@@ -163,14 +179,33 @@ impl Resources {
     }
 }
 
+/// Accepts a rechecked worker with the resources it had, apart from keys it has created since.
+/// Those are held to the same separation from every other network as at startup.
+fn readmit(workers: &Mutex<BTreeMap<u64, Resources>>, next: &Resources) -> bool {
+    let mut workers = workers.lock().expect("worker resources");
+    let accepted = workers
+        .get(&next.chain)
+        .is_some_and(|before| next.resumes(before))
+        && workers
+            .values()
+            .filter(|other| other.chain != next.chain)
+            .all(|other| next.distinct(other).is_ok());
+    if accepted {
+        workers.insert(next.chain, next.clone());
+    }
+    accepted
+}
+
 pub(crate) struct Worker {
     pub chain: u64,
+    /// Holds the supervisor's socket until this worker has connected.
     pub directory: PathBuf,
 }
 
 impl Worker {
     /// All three workers reach this barrier before any one may open its journal or sign.
-    pub async fn ready(&self, config: &Config) -> Result<Option<UnixStream>> {
+    /// The priority file is beside `env_file`, in the directory the three networks share.
+    pub async fn ready(&self, config: &Config, env_file: &Path) -> Result<Option<UnixStream>> {
         ensure!(
             self.chain == config.chain_id,
             StartupFailure("Wrong chain for this worker.")
@@ -179,7 +214,6 @@ impl Worker {
         let resources = Resources::current(config).context(StartupFailure(
             "Check this worker's SEAL_BIND, database URLs, state directory and public origin.",
         ))?;
-        priority::join(self.directory.join("priority"), self.chain)?;
         let mut control = UnixStream::connect(self.directory.join(self.chain.to_string())).await?;
         control.write_all(&serde_json::to_vec(&resources)?).await?;
         control.shutdown().await?;
@@ -188,6 +222,10 @@ impl Worker {
             return Ok(None); // check-all or a sibling's failed preflight
         }
         ensure!(start == [1], "Invalid supervisor command");
+        // After the barrier, so check-all leaves the directory as it found it.
+        priority::join(env_file.with_file_name(priority::FILE), self.chain).context(
+            StartupFailure("Cannot open .priority in the networks directory. Check its owner."),
+        )?;
         Ok(Some(control))
     }
 }
@@ -206,7 +244,6 @@ struct Launch {
     executable: PathBuf,
     env_file: PathBuf,
     chain: u64,
-    runtime: PathBuf,
     flags: Vec<String>,
 }
 
@@ -217,7 +254,7 @@ struct Service {
 }
 
 impl Launch {
-    fn command(&self) -> Command {
+    fn command(&self, runtime: &Path) -> Command {
         let mut command = Command::new(&self.executable);
         command.env_clear().stdin(Stdio::null()).kill_on_drop(true);
         // In particular, never inherit another network's run selector, gas subsidy or keys.
@@ -244,7 +281,7 @@ impl Launch {
             .arg(&self.env_file)
             .arg("network-worker")
             .arg(self.chain.to_string())
-            .arg(&self.runtime);
+            .arg(runtime);
         if self.chain == 11155111 {
             command.args(&self.flags);
         }
@@ -252,12 +289,14 @@ impl Launch {
     }
 
     async fn prepare(&self) -> Result<Service> {
-        let socket = self.runtime.join(self.chain.to_string());
-        if socket.try_exists()? {
-            fs::remove_file(&socket)?;
-        }
-        let listener = UnixListener::bind(&socket)?;
-        let mut child = self.command().spawn()?;
+        // Socket paths are short. The directory is needed only until the worker connects, so a
+        // restart weeks later does not depend on one that /tmp cleaning has removed.
+        let runtime = tempfile::Builder::new()
+            .prefix("seal-")
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in("/tmp")?;
+        let listener = UnixListener::bind(runtime.path().join(self.chain.to_string()))?;
+        let mut child = self.command(runtime.path()).spawn()?;
         let (control, resources) = tokio::select! {
             _ = child.wait() => anyhow::bail!(StartupFailure("A worker failed its local checks. No networks started.")),
             accepted = time::timeout(Duration::from_secs(30), async {
@@ -293,18 +332,12 @@ pub(crate) async fn supervise(mut args: impl Iterator<Item = String>, check: boo
     let directory = PathBuf::from(args.next().context(USAGE)?);
     let flags = args.collect::<Vec<_>>();
     super::standalone::RunOptions::parse(flags.iter().cloned(), None)?;
-    let runtime = tempfile::Builder::new()
-        .prefix("seal-")
-        .permissions(fs::Permissions::from_mode(0o700))
-        .tempdir_in("/tmp")?;
-    fs::File::create_new(runtime.path().join("priority"))?;
     let mut workers: Vec<(Launch, Service)> = Vec::new();
     for (name, chain) in NETWORKS {
         let launch = Launch {
             executable: env::current_exe()?,
             env_file: directory.join(format!("{name}.env")),
             chain,
-            runtime: runtime.path().to_path_buf(),
             flags: flags.clone(),
         };
         eprintln!("Checking {name} configuration");
@@ -324,10 +357,17 @@ pub(crate) async fn supervise(mut args: impl Iterator<Item = String>, check: boo
     }
     // A failed Sepolia RPC must not take the two production workers down. Recheck an exited
     // worker before restarting it, requiring the same resources selected at startup.
+    let resources = Arc::new(Mutex::new(
+        workers
+            .iter()
+            .map(|(_, worker)| (worker.resources.chain, worker.resources.clone()))
+            .collect::<BTreeMap<_, _>>(),
+    ));
     let (stop, stopping) = tokio::sync::watch::channel(false);
     let mut tasks = JoinSet::new();
     for (launch, mut worker) in workers {
         let mut stopping = stopping.clone();
+        let resources = resources.clone();
         tasks.spawn(async move {
             let mut delay = 1;
             loop {
@@ -353,7 +393,7 @@ pub(crate) async fn supervise(mut args: impl Iterator<Item = String>, check: boo
                         result = launch.prepare() => result,
                     };
                     if let Ok(next) = next
-                        && next.resources == worker.resources
+                        && readmit(&resources, &next.resources)
                     {
                         worker = next;
                         break;
@@ -377,4 +417,47 @@ pub(crate) async fn supervise(mut args: impl Iterator<Item = String>, check: boo
         StartupFailure("Network supervisor stopped unexpectedly.")
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloy::primitives::Address;
+
+    fn resources(chain: u64, signers: &[u8]) -> Resources {
+        Resources {
+            bind: SocketAddr::from(([127, 0, 0, 1], 8000 + (chain % 1000) as u16)),
+            config: format!("/{chain}/relayer.json").into(),
+            state: format!("/{chain}/state").into(),
+            databases: BTreeSet::from([Sha256::digest(chain.to_string()).into()]),
+            owned: None,
+            origin: None,
+            signers: signers
+                .iter()
+                .map(|n| Address::with_last_byte(*n))
+                .collect(),
+            chain,
+        }
+    }
+
+    #[test]
+    fn a_worker_restarts_with_the_keys_its_first_run_created_and_nothing_else_changed() {
+        let (ethereum, sepolia) = (resources(1, &[1, 2]), resources(11155111, &[7]));
+        let workers = Mutex::new(BTreeMap::from([(1, ethereum), (11155111, sepolia)]));
+        // Unchanged, then with a reserve key created by the first run.
+        assert!(readmit(&workers, &resources(1, &[1, 2])));
+        assert!(readmit(&workers, &resources(1, &[1, 2, 3])));
+        // The new key is part of the worker from then on.
+        assert!(!readmit(&workers, &resources(1, &[1, 2])));
+        // A key this network's sibling holds is refused, one created since startup included.
+        assert!(!readmit(&workers, &resources(1, &[1, 2, 3, 7])));
+        assert!(!readmit(&workers, &resources(11155111, &[7, 3])));
+        assert!(readmit(&workers, &resources(11155111, &[7, 8])));
+        // A replaced signer or any other changed resource is another worker.
+        assert!(!readmit(&workers, &resources(1, &[1, 3, 4])));
+        let mut moved = resources(1, &[1, 2, 3]);
+        moved.state = "/elsewhere".into();
+        assert!(!readmit(&workers, &moved));
+        assert!(!readmit(&workers, &resources(8453, &[9])));
+    }
 }

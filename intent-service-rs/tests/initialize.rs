@@ -740,6 +740,8 @@ fn three_network_preflight_is_local_and_rejects_shared_resources() {
             assert!(!text.contains(&vars["SEAL_EXECUTOR_PRIVATE_KEY"]));
             assert!(!Path::new(&vars["SEAL_JOURNAL_PATH"]).exists());
         }
+        // The networks directory is left as it was: no lock file and no created key.
+        assert!(!root.join(".priority").exists());
         (output.status.success(), text)
     };
     let (ok, text) = check();

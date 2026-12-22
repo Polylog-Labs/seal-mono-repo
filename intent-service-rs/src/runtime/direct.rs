@@ -605,7 +605,7 @@ impl Direct {
     }
     pub async fn submit(&self, request: Value) -> Result<Value> {
         let (sender, receiver) = oneshot::channel();
-        let lease = priority::enter()?;
+        let lease = priority::enter();
         let permit = self
             .sender
             .try_reserve()
@@ -653,7 +653,7 @@ impl Direct {
     async fn executor_call(&self, call: ExecutorCall) -> Result<primitives::B256> {
         let (sender, receiver) = oneshot::channel();
         let lease = if matches!(call, ExecutorCall::Send(_, _)) {
-            priority::enter()?
+            priority::enter()
         } else {
             None
         };
@@ -667,7 +667,7 @@ impl Direct {
     pub async fn batch(&self, command: BatchCommand) -> Result<BatchSent> {
         let (sender, receiver) = oneshot::channel();
         let lease = match command {
-            BatchCommand::Send(_) => priority::enter()?,
+            BatchCommand::Send(_) => priority::enter(),
             _ => None,
         };
         self.batch
@@ -1806,7 +1806,7 @@ impl Engine {
                 if priority::waiting() {
                     return Ok(());
                 }
-                let _lease = priority::enter()?;
+                let _lease = priority::enter();
                 self.evaluate(id, entry).await?;
             }
             entry = self.journal.data.records[id].clone();

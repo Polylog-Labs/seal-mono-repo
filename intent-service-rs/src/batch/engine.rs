@@ -660,7 +660,7 @@ impl<H: Host> Engine<H> {
                         if crate::runtime::priority::waiting() {
                             return Ok(());
                         }
-                        let _lease = crate::runtime::priority::enter()?;
+                        let _lease = crate::runtime::priority::enter();
                         let started = self.host.now();
                         self.aggregating_since.store(started, Ordering::Relaxed);
                         let result = self.aggregate_keeping_up(&batch.slots, &slots).await;
