@@ -1369,7 +1369,7 @@ const TRANSACT_GAS: u64 = 6_000_000;
 const CONSOLIDATE_GAS: u64 = 12_000_000;
 
 /// The operator's own settings: they carry over when an executor moves to another pool.
-const OPERATOR_FIELDS: [&str; 34] = [
+const OPERATOR_FIELDS: [&str; 35] = [
     "depositScreening",
     "batch",
     "overrides",
@@ -1393,6 +1393,7 @@ const OPERATOR_FIELDS: [&str; 34] = [
     "maxFeePerGasWei",
     "maxTransactionWei",
     "dailyBudgetWei",
+    "rootCommitBudgetWei",
     "feeClaimGas",
     "archivePeers",
     "intentPeers",
@@ -1537,7 +1538,7 @@ fn apply_settings(saved: &Value, assignments: &[String]) -> Result<(Value, Vec<C
         ensure!(
             FIELDS.contains(&field),
             StartupFailure(
-                "Supported settings are depositScreening, serviceMarkupBps, serviceMarkupBpsByOperation, minimumProfitWei, quoteSeconds, maxBlockAgeSeconds, gasHeadroomBps, maxFeePerGasWei, maxTransactionWei, dailyBudgetWei, feeClaimGas, unsignedBytes, confirmations and workDifficulty."
+                "Supported settings are depositScreening, serviceMarkupBps, serviceMarkupBpsByOperation, minimumProfitWei, quoteSeconds, maxBlockAgeSeconds, gasHeadroomBps, maxFeePerGasWei, maxTransactionWei, dailyBudgetWei, rootCommitBudgetWei, feeClaimGas, unsignedBytes, confirmations and workDifficulty."
             )
         );
         ensure!(
@@ -1552,7 +1553,11 @@ fn apply_settings(saved: &Value, assignments: &[String]) -> Result<(Value, Vec<C
                     "serviceMarkupBpsByOperation is a JSON object of basis points by operation, such as {\"transfer\":500}."
                 ))?
             )),
-            ("minimumProfitWei" | "maxFeePerGasWei" | "maxTransactionWei" | "dailyBudgetWei", _) => {
+            (
+                "minimumProfitWei" | "maxFeePerGasWei" | "maxTransactionWei" | "dailyBudgetWei"
+                | "rootCommitBudgetWei",
+                _,
+            ) => {
                 Some(json!(
                     config::uint(text)
                         .context(StartupFailure("The value must be a whole number of wei."))?

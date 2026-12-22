@@ -23,6 +23,20 @@ contract SealPoolSharesTest is SealPoolBase {
         token.mint(address(aave), supplied * (next - idx) / idx + 1);
     }
 
+    /// Same exact-debit example as SealPool.Example.splitDeposit at the par index.
+    function test_partial_redemptions_match_lean_example() public {
+        uint256 issued = depositToken(alice, 100, 1);
+        assertEq(issued, 100_000_000);
+        assertEq(pool.previewRedeem(id, issued), 100);
+        withdraw(id, 40_500_000, recipient, relayer, 0);
+        assertEq(token.balanceOf(recipient), 40);
+        assertEq(pool.previewRedeem(id, 59_500_000), 59);
+        withdraw(id, 59_500_000, recipient, relayer, 0);
+        assertEq(token.balanceOf(recipient), 99);
+        assertEq(pool.totalShares(id), 0);
+        assertEq(aToken.balanceOf(address(pool)), 1);
+    }
+
     function test_yield_accrues_to_holders() public {
         uint256 a = depositToken(alice, 100e18, 1);
         accrue(1000); // +10%
