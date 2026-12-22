@@ -513,7 +513,13 @@ contract BatchSettlementTest is SealPoolBase {
         uint256 scaled = aToken.scaledBalanceOf(address(pool));
         vm.expectCall(address(aave), abi.encodeCall(IAaveV3.withdraw, (address(token), 1, relayer)), 1);
         vm.expectCall(address(aave), abi.encodeCall(IAaveV3.withdraw, (address(token), 2, relayer)), 1);
+        uint256 initial = pool.totalShares(aaveToken);
+        aave.observeSupply(aaveToken);
         settle(publicValues, slots);
+        assertEq(aave.supplyAtWithdrawal(0), initial - 10e6);
+        assertEq(aave.supplyAtWithdrawal(1), initial - 10e6);
+        assertEq(aave.supplyAtWithdrawal(2), initial - 21e6);
+        assertEq(aave.supplyAtWithdrawal(3), initial - 21e6);
         assertEq(token.balanceOf(fresh(1)), 9);
         assertEq(token.balanceOf(fresh(2)), 9);
         assertEq(token.balanceOf(relayer), 3);
