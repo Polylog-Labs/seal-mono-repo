@@ -603,8 +603,16 @@ mod tests {
     }
 
     /// Proves `witness` as a transfer, or with `consolidation` as a consolidation, under fixed
-    /// seeds: the proof bytes and public values.
+    /// seeds: the proof bytes and public values. On one thread: when another crate of the build
+    /// turns on Plonky3's `parallel`, the proof-of-work search returns whichever nonce a thread
+    /// finds first, and one witness proves to different bytes each time.
     fn seeded_proof(witness: &str, consolidation: bool) -> (Vec<u8>, Vec<u32>) {
+        let one = rayon::ThreadPoolBuilder::new().num_threads(1).build();
+        one.unwrap()
+            .install(|| seeded_proof_here(witness, consolidation))
+    }
+
+    fn seeded_proof_here(witness: &str, consolidation: bool) -> (Vec<u8>, Vec<u32>) {
         use rand::SeedableRng;
         use seal_client::transact::transact;
         let config = PROFILE.config_with_rngs(StdRng::seed_from_u64(7), StdRng::seed_from_u64(8));
