@@ -635,9 +635,9 @@ impl Wallet {
     /// Submits a direct transact to the pool; a raw-key account records its change.
     pub async fn submit(&mut self, t: &Transacted) -> Result<B256> {
         let (_, data) = pool_calldata(&t.proved, &t.ctx);
-        let tx = self.send(self.chain.pool, data, U256::ZERO).await?;
+        // Saved first: stopped between the send and the save, the change could not be spent.
         self.after(t, "change")?;
-        Ok(tx)
+        self.send(self.chain.pool, data, U256::ZERO).await
     }
 
     /// Records what the words do not rebuild of a proved transact: a raw-key account's change.
@@ -679,7 +679,8 @@ impl Wallet {
         let proved = self.prove_consolidation(&req)?;
         let c = &proved.value;
         let data = consolidate_calldata(&c.proved, &c.ctx);
-        let tx = self.send(self.chain.pool, data, U256::ZERO).await?;
+        // Saved before the send, which can be cut short after its broadcast: nothing else holds the
+        // merged note's blinding. A saved note that never reaches the chain is not counted.
         if self.keys.account().is_none() {
             let (pos, shares) = c.merged.note.expect("merged note");
             self.state.add_note(NoteRecord {
@@ -691,7 +692,9 @@ impl Wallet {
                 pending: None,
                 source: "consolidated".into(),
             });
+            self.save()?;
         }
+        let tx = self.send(self.chain.pool, data, U256::ZERO).await?;
         let view = self.sync().await?;
         let total: u128 = notes.iter().map(|n| n.shares).sum();
         Ok((
