@@ -14,7 +14,7 @@ namespace SealPool.AssetFlow
 
 variable {D : Type} {dep : Deployment D} {env : Env} {s s' : State D} {t : Nat}
 
-/-- Deposits in either mode and reserve interest, in underlying units. -/
+/-- Deposits in either mode, reserve interest and donated aTokens, in underlying units. -/
 def funding (t : Addr) : Call D → Nat
   | .deposit token amount _ _ _ | .accrue token amount => if t = token then amount else 0
   | _ => 0
