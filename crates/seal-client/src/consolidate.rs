@@ -11,22 +11,19 @@ use rand::RngExt;
 use rand::rngs::StdRng;
 use serde::Deserialize;
 
-use crate::codec::{
-    addr, addr_word, fe_list, hex, keccak, opt_addr, parse_leaves, pv_digest, tree_of, u_word,
-};
+use crate::codec::{addr, addr_word, fe_list, hex, keccak, opt_addr, pv_digest, u_word};
+use crate::membership::{Membership, Merkle};
 use crate::memo;
 use crate::notes::{NoteFile, NoteJson, Spend};
 use crate::transact::{DIGEST_LEN, Proved, append_bytes};
 use crate::words::pool_account;
 use seal_core::config::{DirectConfig, Profile};
 use seal_core::evm::{Verifier, encode_proof};
-use seal_core::hash::Digest;
 use seal_core::keys::{HINT_BYTES, Hint, Op, PoolAccount};
 use seal_core::note::{Note, random_digest};
 use seal_core::prove::{prove_consolidate_with_config, verify_consolidate};
 use seal_core::statement::{TransactCtx, scope};
 use seal_core::trace::consolidate::{ConsolidateWitness, Input, Output, input_nullifier};
-use seal_core::tree::Tree;
 
 /// Inputs of `ConsolidateAir<8, 1>` (SPEC §6.1).
 pub const N_IN: usize = 8;
@@ -104,7 +101,7 @@ pub struct Plan {
 /// `output.rho` of the first nullifier, and the context binds the hint (SPEC §1.2,
 /// §4.13).
 pub fn plan(
-    tree: &Tree,
+    tree: &impl Merkle,
     inputs: &[Spend],
     ctx: &TransactCtx,
     memo: Option<&[u8]>,
@@ -189,7 +186,7 @@ pub fn plan(
 pub fn prove_plan(
     p: &Profile,
     config: &DirectConfig,
-    tree: &Tree,
+    tree: &impl Merkle,
     spends: &[Spend],
     plan: Plan,
 ) -> Result<Consolidated> {
@@ -234,7 +231,7 @@ pub fn prove_plan(
 pub fn prove_consolidation(
     p: &Profile,
     config: &DirectConfig,
-    tree: &Tree,
+    tree: &impl Merkle,
     inputs: &[Spend],
     ctx: &TransactCtx,
     rng: &mut StdRng,
@@ -308,7 +305,8 @@ pub struct ConsolidateRequest {
     pub inputs: Vec<NoteFile>,
     /// The leaf index of each input (SPEC §1.5: the nullifier binds it).
     pub indices: Vec<u32>,
-    pub leaves: Vec<Digest>,
+    /// The pool's leaves under the root to prove against, or the root and the inputs' paths.
+    pub membership: Membership,
     pub ctx: TransactCtx,
     /// The memo whose keccak256 is `ctx.memo_hash`, delivered off chain (SPEC §4.13), if given.
     pub memo: Option<Vec<u8>>,
@@ -325,7 +323,9 @@ struct ConsolidateJson {
     #[serde(rename = "in")]
     inputs: Vec<NoteJson>,
     in_index: Vec<u32>,
-    leaves: Vec<String>,
+    leaves: Option<Vec<String>>,
+    root: Option<String>,
+    paths: Option<Vec<Vec<String>>>,
     chain_id: u64,
     pool: String,
     relayer: Option<String>,
@@ -348,13 +348,13 @@ impl ConsolidateRequest {
             .map(|w| pool_account(w, j.chain_id, pool))
             .transpose()?;
         Ok(ConsolidateRequest {
+            membership: Membership::from_witness(j.leaves, j.root, j.paths, &j.in_index)?,
             indices: j.in_index,
             inputs: j
                 .inputs
                 .iter()
                 .map(NoteFile::from_json)
                 .collect::<Result<_>>()?,
-            leaves: parse_leaves(j.leaves.iter().map(String::as_str))?,
             ctx: TransactCtx {
                 chain_id: j.chain_id,
                 pool,
@@ -379,17 +379,16 @@ pub fn consolidate(
     req: &ConsolidateRequest,
     rng: &mut StdRng,
 ) -> Result<Consolidated> {
-    let inputs = Spend::all(&req.inputs, &req.indices, &req.leaves)?;
-    let tree = tree_of(&req.leaves);
+    let inputs = Spend::all(&req.inputs, &req.indices, &req.membership)?;
     let plan = plan(
-        &tree,
+        &req.membership,
         &inputs,
         &req.ctx,
         req.memo.as_deref(),
         req.words.as_ref(),
         rng,
     )?;
-    prove_plan(p, config, &tree, &inputs, plan)
+    prove_plan(p, config, &req.membership, &inputs, plan)
 }
 
 #[cfg(test)]

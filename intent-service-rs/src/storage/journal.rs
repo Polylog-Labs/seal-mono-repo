@@ -1,6 +1,7 @@
 //! The executor's AES-GCM journal. Never reset a wallet's nonce or signed bytes.
 
 mod delta;
+pub(crate) mod earnings;
 mod log;
 
 use super::super::{config::Config, crypto};
@@ -109,6 +110,10 @@ pub struct Data {
     pub budgets: BTreeMap<String, String>,
     pub records: BTreeMap<String, Record>,
     pub fee_notes: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) earnings: Option<earnings::Earnings>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) credited: BTreeMap<String, bool>,
     /// The batch route's transaction in flight (`runtime::direct::BatchCall`): its signed bytes,
     /// nonce, hash, cost and every earlier fee of the same nonce, saved before it is broadcast.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -123,6 +128,7 @@ impl Data {
     /// A direct transaction receipt cannot establish that they finished.
     pub fn needs_original_deployment(&self) -> bool {
         self.batch.is_some()
+            || self.earnings.as_ref().is_some_and(|e| e.pending.is_some())
             || self.rfq_bundle.is_some()
             || self.nonce_repair.is_some()
             || self.records.values().any(Record::pending_follow_up)
@@ -310,6 +316,8 @@ impl Journal {
                     budgets: BTreeMap::new(),
                     records: BTreeMap::new(),
                     fee_notes: BTreeMap::new(),
+                    earnings: None,
+                    credited: BTreeMap::new(),
                     batch: None,
                     charges: BTreeMap::new(),
                 },
@@ -364,6 +372,8 @@ impl Journal {
         );
         ensure!(identity != self.data.identity, "Unchanged deployment");
         next.identity = identity;
+        next.earnings = None;
+        next.credited.clear();
         next.fee_notes.clear(); // Notes belong to the archived pool, not the new one.
         self.store(next)
     }

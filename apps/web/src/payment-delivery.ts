@@ -30,6 +30,21 @@ export async function confirmAction(
   return delivered;
 }
 
+/**
+ * After a payment the funding wallet sent: whether its message is still missing from the memo
+ * store. One sent while the store couldn't be reached (`undelivered`, seal-wallet.ts
+ * `memoUndelivered`) is uploaded now if the store is back. Otherwise the payment stays
+ * undelivered, and its receipt says to send the recipient the payment file.
+ */
+export async function walletPaymentUndelivered(
+  store: () => Promise<MemoStore | undefined>,
+  memo: string | undefined,
+  undelivered: (memo: string | undefined) => boolean,
+) {
+  if (!memo || !undelivered(memo)) return false;
+  return (await deliverMemo(await store(), memo, { reads: 1 })) === "missing";
+}
+
 /** How often, and how long apart, the memo store is read for a payment's message. */
 const READS = 8;
 const READ_GAP_MS = 1_500;

@@ -2,6 +2,7 @@ import { currentLocale, t } from "../../shared/i18n/core";
 import { useEffect, useState } from "react";
 import { onVaultSaved } from "./storage";
 import { accountDigest, encode, type Json } from "./account-codec";
+import { compactPoolState } from "./account-compaction";
 import { encodePoolState, holdsRecords } from "./account-document";
 import type { AccountVault, Session } from "./types";
 
@@ -74,15 +75,29 @@ function write(
  * What a restore needs and the words and the chain can't give back: the pool state's records
  * (account-document.ts), contacts and Ethereum wallets. The memo scan position comes back
  * from the chain. Final in-flight records only describe what happened.
+ *
+ * Taken of the state with everything a save ever leaves out already gone (account-compaction.ts,
+ * however old it must be), so neither a reopened account nor a record that ages makes a backup look
+ * out of date.
  */
 export function recoveryDigest(vault: AccountVault) {
+  return digestOf(
+    vault,
+    vault.sealWallet && compactPoolState(vault.sealWallet, Infinity),
+  );
+}
+/** The digest builds before the compaction recorded: of the state as the open account holds it. */
+export const readLegacyRecoveryDigest = (vault: AccountVault) =>
+  digestOf(vault, vault.sealWallet);
+
+function digestOf(vault: AccountVault, pool: AccountVault["sealWallet"]) {
   const material: Record<string, Json> = {};
-  if (holdsRecords(vault.sealWallet)) {
+  if (holdsRecords(pool)) {
     const {
       memosScanned: _scan,
       inFlight,
       ...state
-    } = encodePoolState(vault.sealWallet!) as Record<string, Json>;
+    } = encodePoolState(pool!) as Record<string, Json>;
     material.state = {
       ...state,
       inFlight: (inFlight as { state: string }[]).filter(
@@ -134,6 +149,29 @@ export function forgetBackupRecord(id: string, destination: BackupDestination) {
   changed();
 }
 
+/**
+ * Records an earlier build's backup under today's digest while the vault still matches it: once
+ * saved again, compacted, it no longer would. Tells no listener, since this runs in a render.
+ */
+function upgradeHead(
+  session: Session,
+  destination: BackupDestination,
+  record: BackupRecord,
+  digest: string,
+) {
+  try {
+    localStorage.setItem(
+      recordKey(session.address, destination),
+      JSON.stringify({
+        ...record,
+        heads: { ...record.heads, [session.storageKey]: digest },
+      }),
+    );
+  } catch {
+    /* As above. */
+  }
+}
+
 export function backupState(
   session: Session | null | undefined,
   destination: BackupDestination = "file",
@@ -142,7 +180,15 @@ export function backupState(
   const record = read(session.address, destination);
   if (!record) return { kind: "none" };
   const current = recoveryDigest(session.vault);
-  const captured = record.heads[session.storageKey];
+  let captured = record.heads[session.storageKey];
+  if (
+    captured &&
+    captured !== current &&
+    captured === readLegacyRecoveryDigest(session.vault)
+  ) {
+    captured = current;
+    upgradeHead(session, destination, record, current);
+  }
   // A network copy with nothing in it holds nothing the file lacks.
   return {
     kind:

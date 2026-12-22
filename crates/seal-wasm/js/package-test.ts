@@ -83,8 +83,10 @@ const HELPERS = [
   "rebuild",
   "requestPre",
   "scope",
+  "sparseMembership",
   "verifyConsolidate",
   "verifyTransact",
+  "PoolTree",
 ];
 const pk = node.accountPk(WORDS);
 check(/^0x[0-9a-f]{64}$/.test(pk), "accountPk");
@@ -95,6 +97,11 @@ for (const name of HELPERS) {
 check(loaded.accountPk(WORDS) === pk, "loadHelpers: accountPk");
 check(loaded.depositNote(WORDS, CHAIN_ID, POOL).pk === pk, "loadHelpers: depositNote");
 check(loaded.verifyTransact("0x00", new Array(76).fill(0)) === false, "loadHelpers: verifyTransact refuses a bad proof");
+const tree = new loaded.PoolTree();
+tree.append([`0x${"00".repeat(31)}01`, `0x${"00".repeat(31)}02`]);
+const m = tree.membership(2, [1]);
+check(tree.length === 2 && m.paths.length === 1 && m.paths[0].length === 32, "PoolTree");
+check(node.sparseMembership([0, 1], [`0x${"00".repeat(31)}01`, `0x${"00".repeat(31)}02`]).root === m.root, "sparseMembership");
 const sc = loaded.scope(CHAIN_ID, POOL);
 check(JSON.stringify(sc) === JSON.stringify(node.scope(CHAIN_ID, POOL)) && sc.length === 5, "scope");
 const blind = node.noteSecret(WORDS, CHAIN_ID, POOL, "request.rho", "0x000102030405060708090a0b0c0d0e0f", 0);

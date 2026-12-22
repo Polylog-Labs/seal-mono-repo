@@ -527,7 +527,7 @@ secret(kind, nonce, index, n) = elems(R, "seal.secret", "seal.secret|<kind>|<cha
 | `deposit.rho` | deposit | 0 | 7 | `blind` of a deposited note: direct, sponsored (§4.8), or swept from a deposit address (§4.12) |
 | `output.rho` | action | output slot `i` | 7 | `blind` of output `i` when it is a note of the actor's own key: the change, a split's other note, an unused zero-share output (§2.1), a consolidation's output (`i = 0`) |
 | `payment.rho` | action | 0 | 7 | `rho` of a pending payment in output 0 (§1.7) |
-| `credit.rho` | action | 0 | 7 | `blind` of the note credited to the actor by the action: an intent's `receivePrecommitment` (§4.3), a conversion's `ownerPrecommitment` (§4.11), or the note an RFQ counterparty pays (§4.4) |
+| `credit.rho` | action | 0; RFQ `1 ≤ i < 8` | 7 | `blind` of the note credited to the actor by the action: an intent's `receivePrecommitment` (§4.3), a conversion's `ownerPrecommitment` (§4.11), or the note an RFQ counterparty pays (§4.4) |
 | `request.rho` | request | 0 | 7 | `blind` of a `pre` handed to a payer |
 
 | Nonce | Spelling | Source |
@@ -1312,6 +1312,27 @@ Each leg's ctx is `(recipient = adapter, relayer, fee, actionHash = tradeHash, m
 hint, expiry = deadline)`. Each party supplies its own `memoHash` and `hint`. Both
 proofs bind the same `tradeHash`, which can be computed before either proof is made.
 
+**Receive precommitment.** A party picks its leg's inputs before it hands out the
+precommitment the counterparty pays. That precommitment is a `credit.rho` owner of its first
+input, `out(TAG_PRE ‖ pk ‖ secret(credit.rho, a:<nf0>, i, 7))` with `nf0` that input's nullifier
+(§1.2) and `1 ≤ i < RFQ_DESKS = 8`. Its leg then spends that note as input 0, and its hint
+(op 0x09, §4.13) lets the words rebuild the note it receives (§4.14). Index 0 is never handed
+out: it is the `receivePrecommitment` of an intent over the same note (§4.3), which is public.
+
+A precommitment is handed out once. Two requests that carried the same value could be linked by
+it, also by two counterparties (desks) that compare them. The wallet's `rfqReceive` picks the
+inputs, asks 1 to 7 desks for one trade, and gives each an index of that first input it has not
+given out before. It records the index in the account document first
+(`docs/protocol/ACCOUNT_STATE.md`), so a reload doesn't give it out again. Two copies of an
+account that have not merged since can each give out the same index.
+
+Once a note's seven indices are given out, each further desk gets a `request.rho` precommitment
+(§1.2) with a random nonce. The words don't rebuild a note paid to one: `proveRfqLeg` saves it in
+the account document, and a restore needs a copy of that document made since. `proveRfqLeg`
+refuses a precommitment that is neither one of these requests nor a `credit.rho` owner of its
+leg's inputs. A party that hands out precommitments before it chooses inputs, as the hosted maker
+and the command-line wallet do, uses `request.rho` too, as earlier wallet builds did.
+
 **`settle(makerLeg, takerLeg, terms)`**, open to anyone:
 1. Check `now ≤ deadline` and `makerNote ≠ takerNote`.
 2. Check the notes: `makerLeg.cmOut[0] = takerNote` and `takerLeg.cmOut[0] = makerNote`.
@@ -1635,7 +1656,7 @@ initcode = 0x61 ‖ uint16(len(args) + 45) ‖ 0x3d81600a3d39f3363d3d373d3d3d363
 address  = CREATE2(factory, salt = 0, keccak256(initcode))
 feeCap(amount) = min(maxFee, ⌊amount · maxFeeBps / 10000⌋)
 ```
-The factory validates the **terms** in `argsOf` before predicting or deploying an address.
+The factory validates the **terms** in `argsOf` before predicting an address or sweeping it.
 The precommitment must be nonzero and canonical (§1.4), `maxFeeBps ≤ 1000` (10%) and
 `rescuer ≠ 0`. The position must match `pool.positionId(token, mode)` and be registered by
 the pool manager (`pool.registered`, §4.9, `PositionNotRegistered`). The registry is add-only.
@@ -1646,8 +1667,22 @@ cap at Aave cannot block a sweep after the sender has funded the address.
 the address received before), then the address deposits its whole balance of the position's
 token (ETH for token 0) less `fee` with `pool.deposit(token, net, precommitment, mode, hint)` and pays
 `fee` to the caller. `fee < amount` and `fee ≤ feeCap(amount)`; ERC-20 approval exactly `net`,
-reset to 0 after; no residue may remain. An ETH address accepts ETH; a deployed ERC-20 address
-refuses ETH, so a mistaken withdrawal fails at its sender.
+reset to 0 after; no residue may remain.
+
+**ETH.** Before its first sweep or rescue an address has no code and accepts ETH from anyone. Once
+deployed, an ETH address accepts ETH from anyone, and an ERC-20 address accepts ETH only from the
+pool. So a mistaken ETH transfer from a wallet or an exchange to a deployed ERC-20 address fails at
+its sender, but a SEAL ETH withdrawal to it succeeds: the ETH stays at the address and the rescuer
+can move it. If the pool still defers a payout to the address (`pool.pending`, collected with
+`claim`), an ETH rescue claims it first. Both hold for addresses from a factory deployed from this
+source. An address keeps the implementation of the factory that issued it, and earlier factories
+lack both: their deployed ERC-20 addresses refuse ETH from the pool too, and a payout deferred to
+one cannot be claimed.
+
+A deployed address is an ERC-1167 proxy that delegates every call, and a cold delegate call costs
+2,600 gas (EIP-2929), more than the 2,300-gas stipend of Solidity's `transfer` and `send`. So once
+an ETH address has been swept, a stipend payment to it fails at its sender, unless the
+implementation is already warm in that transaction. Senders that forward gas are not affected.
 
 **`rescue(terms, request, signature)`** moves a token sent by mistake: the rescuer's EIP-712
 signature (domain `SEAL Deposit Address`, version `1`, chain id, the address) over
@@ -1656,6 +1691,16 @@ consumed before any token call; deadline. It never moves the bound token (ETH fo
 address), never pays the zero address, the address, the pool, the factory, the implementation
 or the token itself, and the bound balance may not fall. So a correct deposit has one way out,
 the pool, whoever holds any key. Signatures: 65 bytes `r ‖ s ‖ v`, low `s`, `v ∈ {27, 28}`.
+
+Rescue derives the address from `abi.encode(terms)` alone and checks only `rescuer ≠ 0`, then the
+signature. CREATE2 binds every term, so it skips the registry and mode checks of `argsOf`. A
+factory deployed at the same address on another chain gives the same deposit addresses, and
+there the position may not be registered or its token may have no code. Sweeps and predictions
+still refuse such terms (`PositionNotRegistered`), but the rescuer can move anything else sent
+there. The bound token still stays, and a bound token with no code counts as a zero balance. The
+signature's domain uses the chain where the rescue runs. The rescuer key is the one in the terms,
+which the wallet derives with the chain that issued the address (§1.2). Earlier factories run the
+`argsOf` checks in `rescue` too, so they rescue only where the position is registered.
 
 **ECDSA exception** (the second, after §4.8). The rescue's `ecrecover` is allowed only in
 `seal-pool/packages/contracts/src/contracts/seal/deposit-addresses/SealDepositAddress.sol` (the `ECDSA_ALLOWED` list of `scripts/hash-based/audit.sh`, which
@@ -1670,10 +1715,10 @@ The gas figures below average eight runs with a warm pool and factory in
 
 | Flow | Gas |
 |---|---|
-| First sweep, ERC-20 idle (deploys the address) | 235,399 |
-| Later sweep, ERC-20 idle | 157,795 |
-| First sweep, ETH idle | 209,566 |
-| First rescue, ERC-20 (deploys the address) | 135,042 |
+| First sweep, ERC-20 idle (deploys the address) | 235,691 |
+| Later sweep, ERC-20 idle | 158,066 |
+| First sweep, ETH idle | 209,613 |
+| First rescue, ERC-20 (deploys the address) | 131,762 |
 
 The first USDC idle sweep used 266,251 gas on the Ethereum fork at block 26,614,174.
 A sweep appends a leaf like any deposit (§4.7). `commitRoot` is separate.
@@ -1851,7 +1896,7 @@ change (1) and the relayer's fee note (2), §2.1.
 | 0x05 | refund of pending inputs | change | – | output 1 |
 | 0x06 | intent (§4.3) | change | – | output 1; the fill's credit (`credit.rho`) |
 | 0x08 | conversion (§4.11) | change | – | output 1; the credit (`credit.rho`) |
-| 0x09 | RFQ leg (§4.4) | change | value received | output 1; the counterparty's output 0 (`credit.rho`) |
+| 0x09 | RFQ leg (§4.4) | change | value received | output 1; the counterparty's output 0 (`credit.rho`, a desk's index) |
 | 0x0c | consolidation (§6) | merged value | – | the output |
 
 * An output of the actor's key that the table does not list holds 0 shares (§2.1), with the
@@ -1960,8 +2005,10 @@ account record can provide it. See the [account format and restore procedure](..
      `commitment(out(TAG_PRE ‖ pk ‖ secret(credit.rho, a:<nf0>, 0, 7)), position, shares)`, with
      that event's position and shares.
    * **RFQ** (op 0x09): another `Transact` of the same transaction whose output 0 equals
-     `commitment(pre, position, b)`, with `pre` from `credit.rho` as above, for a candidate
-     position. Its index is that event's `firstIndex`.
+     `commitment(pre, position, b)`, with `pre = out(TAG_PRE ‖ pk ‖ secret(credit.rho, a:<nf0>,
+     i, 7))` for an index `i < RFQ_DESKS` (§4.4), for a candidate position. Its index is that
+     event's `firstIndex`. A leg that received at a `request.rho` precommitment (§4.4) is not
+     rebuilt: its account document holds that note.
 6. **Spent status.** Check for the note's nullifier (§1.5 and §1.7) in
    `Transact` and `Consolidate` events. Its absence means the note is unspent.
    The owner must also satisfy the spending relation. The wallet separately
@@ -1970,9 +2017,10 @@ account record can provide it. See the [account format and restore procedure](..
    containing the note that is at least seven days old (§1.7).
 
 * **Cost.** One HKDF per action and per deposit, then a few Poseidon1 hashes per candidate
-  position for the hints that open. Measured: `seal-stark recover` over 100,000 other accounts'
-  `Transact` events (a 56 MB logs file) takes 0.85 s and 216 MB on one core of an Apple M4
-  Pro, most of it parsing the JSON.
+  position for the hints that open, and for an RFQ leg's hint up to `RFQ_DESKS` `credit.rho`
+  owners. Measured: `seal-stark recover` over 100,000 other accounts' `Transact` events (a
+  56 MB logs file) takes 0.85 s and 216 MB on one core of an Apple M4 Pro, most of it parsing
+  the JSON.
 * **Additional records.** Payments from other accounts require the openings
   described above. Refunding a payment to another account's key requires the
   recipient public key (§4.13). The chain does not record unsubmitted actions.
@@ -2032,8 +2080,8 @@ values used).
 `noteCommitment`) and requires `leaves[leaf] = cm` in the pool's logs through `asOf.block`.
 
 **Key proofs.** One transact proof per one or two ordinary notes of one position:
-* witness: the notes as inputs at their real leaf indices; `leaves` holds those notes and zeros
-  elsewhere; `memoHash = digest`; `recipient`, `relayer`, `fee`, `actionHash`, `hint` zero;
+* witness: the notes as inputs at their real leaf indices, with the `root` and `paths` of the tree
+  that holds those notes and zeros elsewhere (`sparseMembership`, §7.3); `memoHash = digest`; `recipient`, `relayer`, `fee`, `actionHash`, `hint` zero;
   `expiry = 0`; outputs the default zero-value ones;
 * the verifier runs `verifyTransact`, requires `ctx = transactCtx(0, 0, 0, 0, digest, 0, 0)`,
   `scope` the pool's, `refund = 0`, `publicOut = 0`, and `root` equal to the root of the tree that
@@ -2671,7 +2719,7 @@ strings, `chainId` a `bigint`:
 | Export | Value |
 |---|---|
 | `accountPk(words)` | `pk` of the account |
-| `noteSecret(words, chainId, pool, kind, nonce, index)` | `secret(kind, nonce, index, 7)`: a `blind`, or a pending payment's `rho` (`payment.rho`). `nonce` is 16 bytes for `deposit.rho` and `request.rho`, else `nf[0]`; `index` is the output slot of `output.rho`, else 0 |
+| `noteSecret(words, chainId, pool, kind, nonce, index)` | `secret(kind, nonce, index, 7)`: a `blind`, or a pending payment's `rho` (`payment.rho`). `nonce` is 16 bytes for `deposit.rho` and `request.rho`, else `nf[0]`; `index` is the output slot of `output.rho`, the RFQ index of `credit.rho` (below 8, §4.4), else 0 |
 | `requestPre(words, chainId, pool, nonce)` | the `pre` handed to a payer for request `q:<nonce>` (`request.rho`) |
 | `precommitment(pk, blind)` | `pre` (§1.4) |
 | `pendPre(recipientPk, refundPk, rho)` | `pendPre` (§1.7) |
@@ -2723,7 +2771,8 @@ One JSON object: the flags of the CLI command in camelCase, with the note files 
 |---|---|---|---|
 | `in` | 1–2 note files | 1–8 ordinary note files | as `seal-stark note` / `seal-stark pending` / `seal-stark deposit --out` write them: `sk[8]`, `blind[7]`, `position`, `shares`; a pending note adds `recipientPk`, `refundPk`, `rho[7]` (§1.7); `pk`, `pre`, `cm` are checked when present |
 | `inIndex` | ✓ | ✓ | the leaf index of each `in` note, in order; the prover checks that the leaf holds the note's commitment. One commitment can sit at several leaves (two deposits of one amount through one deposit address): separate notes whose nullifiers bind the index (§1.5). The CLI's `--index N`, one per `--in`, may be left out when each commitment sits at one leaf |
-| `leaves` | ✓ | ✓ | the lines of the `--leaves` file: `INDEX CM [CM...]`, every index from 0 once |
+| `root`, `paths` | ✓ | ✓ | the root the proof names, and each `in` note's path to it in order: 32 sibling digests from the leaf up. The prover checks that each path leads from the note's commitment at its `inIndex` to `root`. The witness stays the same size as the pool grows (#370) |
+| `leaves` | instead of `root`, `paths` | instead of `root`, `paths` | the lines of the `--leaves` file: `INDEX CM [CM...]`, every index from 0 once; the prover proves against the root of the tree of them |
 | `toPre`, `toShares` | optional | – | output 0; without them, a zero-share note to self |
 | `feePre`, `feeShares` | optional | – | output 2, the relayer's private fee note (§2.1); without them, a zero-share note to self |
 | `refund` | optional (`false`) | – | refund pending inputs with the sender's key instead of claiming them (§1.7) |
@@ -2755,6 +2804,16 @@ Both result types also include the following fields.
 * with `words`: `hint` is derived from the account and outputs, and for a transact with `toSelf`,
   `toPendingPk` or `toLink` `paymentNote` (the account's copy of output 0, to spend or refund
   it), with `toLink` also `linkNote` (the link's one-time key and opening, for the payee).
+
+`new PoolTree()` is the pool's tree, which a client keeps between proofs: `append(leaves)` adds
+the pool's next commitments in leaf order (about one compression per leaf), and
+`membership(leaves, indices)` returns `{root, paths}` for the tree of the first `leaves` of them,
+whatever the tree holds after them: the `root` and `paths` of a witness. The SDK keeps one per
+pool, appends only the leaves since its last proof, builds it again from the leaves when they no
+longer continue it or its root is not the one the proof names, and refuses the logs when the
+root still differs (`seal-pool/packages/sdk/src/stark/poolTree.ts`). `sparseMembership(indices,
+cms)` returns `{root, paths}` of the tree that holds only `cms` at `indices`, a key proof's
+(§4.16).
 
 `rebuild` (and `seal-stark recover`) reads `{positions, logs}`: the listed position words and the
 `Deposit` (`tx`, `position`, `cm`, `index`, `shares`, `hint`), `Transact` (`tx`, `nf[2]`,
@@ -3682,7 +3741,14 @@ Any account can send each transaction. Each public fee goes to that slot's bound
   under the same certificate if it becomes eligible at or before its expiry.
   For example, an unknown root can be committed while it is still current. See
   `test_skipped_rows_can_settle_under_the_same_certificate` in
-  `seal-pool/packages/contracts/test/seal/SealPoolBatch.t.sol`.
+  `seal-pool/packages/contracts/test/seal/SealPoolBatch.t.sol`. An Aave row
+  skipped while Aave can't pay, and a refund skipped for its young root, can
+  settle the same way (`test_aave_skip_settles_later`,
+  `test_early_refund_skip_settles_later` in `BatchSettlement.t.sol`). An
+  expired or spent row never can. So the wallet keeps the notes of a slot the
+  relayer reports skipped or released until the chain settles it, spends its
+  nullifiers or passes its expiry, and proves it again only over the same
+  nullifiers, so at most one of the two can settle.
 
 **Bounded payouts.** Apply the gas rules for the target chain and fork (§0).
 Where EIP-8037 applies,

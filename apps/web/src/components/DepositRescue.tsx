@@ -1,16 +1,26 @@
 import { LifeBuoy } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import { Contract, ZeroAddress, getAddress, type Signer } from "ethers";
-import { DEPOSIT_ADDRESS_ABI,
-  DEPOSIT_ADDRESS_FACTORY_ABI,
-  encodeDepositRescue,
-  signDepositRescue } from "@seal-pool/sdk";
+import {
+  ZeroAddress,
+  getAddress,
+  type BrowserProvider,
+  type Signer,
+} from "ethers";
 import type { PoolPosition } from "../types";
 import {
   depositFactories,
   exchangeDepositDeriver,
   exchangeDepositFees,
 } from "../exchange-deposit";
+import {
+  RESCUE_SEARCHED,
+  RescueNotFoundError,
+  currentChain,
+  findRescueAddress,
+  prepareRescue,
+  type RescuePlan,
+} from "../deposit-rescue";
+import { appShell } from "../platform/shell";
 import { accountRpc } from "../rpc";
 import type { AccountVault, Config } from "../types";
 import { en, say, t } from "../../../shared/i18n/core";
@@ -26,19 +36,36 @@ type Props = {
   children?: ReactNode;
 };
 
+/**
+ * Where the funds arrived: the network that issued the address (the account's), or another one, which
+ * the connected wallet must be on. The app reads and simulates there through the wallet.
+ */
+export type RescueNetwork = "home" | "wallet";
+
 type Fields = {
   /** Unset until typed: the address on screen. */
   source?: string;
   token: string;
   destination: string;
+  network: RescueNetwork;
 };
 
-/** Addresses searched at a time, across every asset's. */
-const SEARCHED = 500;
-class NotFoundError extends Error {}
+const providerOf = (signer?: Signer) =>
+  (signer?.provider ?? undefined) as BrowserProvider | undefined;
 
 async function review(props: Props, fields: Fields, from: number) {
   const { config, vault } = props;
+  const home = BigInt(config.chainId);
+  // On another network the app has no RPC of its own: it reads through the connected wallet.
+  const wallet =
+    fields.network === "wallet" ? providerOf(props.signer) : undefined;
+  if (fields.network === "wallet" && !wallet)
+    throw new Error("Connect a wallet on the network where the funds arrived.");
+  const chainId = wallet ? await currentChain(wallet) : home;
+  if (wallet && chainId === home)
+    throw new Error(
+      `Your wallet is on ${config.chainName}. Switch it to the network where the funds arrived, or choose ${config.chainName}.`,
+    );
   // The account's addresses for every asset, the one on screen first: an address alone doesn't
   // say which it was issued for.
   const positions = [
@@ -61,6 +88,7 @@ async function review(props: Props, fields: Fields, from: number) {
     )
   )
     throw new Error("Choose a wallet address that can receive this asset.");
+  // Derived with the account's network, which issued every address, wherever the funds arrived.
   const derivers = await Promise.all(
     factories.flatMap((factory) =>
       positions.map(async ({ position, fees }) => ({
@@ -71,70 +99,74 @@ async function review(props: Props, fields: Fields, from: number) {
       })),
     ),
   );
-  for (let i = 0; i < SEARCHED * derivers.length; i++) {
-    const index = from + Math.floor(i / derivers.length);
-    const { factory, derive } = derivers[i % derivers.length];
-    const deposit = await derive(index);
-    if (getAddress(deposit.address) !== source) continue;
-    const rpc = accountRpc(config);
-    const contract = new Contract(factory, DEPOSIT_ADDRESS_FACTORY_ABI, rpc);
-    const block = await rpc.getBlock("latest");
-    if (!block || Number((await rpc.getNetwork()).chainId) !== config.chainId)
-      throw new Error("Could not verify the recovery network.");
-    const at = { blockTag: block.number };
-    if (getAddress(await contract.addressOf(deposit.terms, at)) !== source)
-      throw new Error("The factory derives a different deposit address.");
-    if (token === getAddress(deposit.token))
-      throw new Error(
-        "Use Sweep for the asset assigned to this deposit address.",
-      );
-    const amount: bigint =
-      token === ZeroAddress
-        ? await rpc.getBalance(source, block.number)
-        : await new Contract(
-            token,
-            ["function balanceOf(address) view returns(uint256)"],
-            rpc,
-          ).balanceOf(source, at);
-    if (amount === 0n)
-      throw new Error("This deposit address holds none of the selected asset.");
-    const nonce: bigint =
-      (await rpc.getCode(source, block.number)) === "0x"
-        ? 0n
-        : await new Contract(source, DEPOSIT_ADDRESS_ABI, rpc).rescueNonce(at);
-    return {
-      deposit,
-      source,
-      token,
-      to,
-      amount,
-      nonce,
-      timestamp: block.timestamp,
-      factory,
-    };
+  const { factory, deposit } = await findRescueAddress(derivers, source, from);
+  return prepareRescue({
+    reader: wallet ?? accountRpc(config),
+    chainId,
+    home,
+    homeName: config.chainName,
+    factory,
+    deposit,
+    token,
+    to,
+  });
+}
+
+type Quote = Pick<
+  RescuePlan,
+  "source" | "token" | "to" | "amount" | "nonce" | "chainId"
+>;
+const sameQuote = (quote: Quote, next: Quote) =>
+  quote.source === next.source &&
+  quote.to === next.to &&
+  quote.token === next.token &&
+  quote.amount === next.amount &&
+  quote.nonce === next.nonce &&
+  quote.chainId === next.chainId;
+
+/**
+ * One press of the button: reviews the rescue again and, only if it is still the `quote` on screen,
+ * sends it. Otherwise it returns what to show instead.
+ */
+export async function reviewOrSend(
+  props: Props,
+  fields: Fields,
+  from: number,
+  quote?: Quote,
+): Promise<{ quote: Quote } | { hash: string }> {
+  const next = await review(props, fields, from);
+  if (!quote || !props.signer || !sameQuote(quote, next)) {
+    const { source, token, to, amount, nonce, chainId } = next;
+    return { quote: { source, token, to, amount, nonce, chainId } };
   }
-  throw new NotFoundError(
-    `Not one of this account’s first ${from + SEARCHED} addresses for any asset. Check the address, or search further.`,
-  );
+  const wallet = providerOf(props.signer);
+  if (!wallet || (await currentChain(wallet)) !== next.chainId)
+    throw new Error("Switch the connected wallet to the recovery network.");
+  const response = await props.signer.sendTransaction({
+    chainId: next.chainId,
+    to: next.factory,
+    data: next.data,
+  });
+  await response.wait();
+  return { hash: response.hash };
 }
 
 export function DepositRescue(props: Props) {
   const [fields, setFields] = useState<Fields>({
     token: "",
     destination: "",
+    network: "home",
   });
-  const [quote, setQuote] =
-    useState<
-      Pick<
-        Awaited<ReturnType<typeof review>>,
-        "source" | "token" | "to" | "amount" | "nonce"
-      >
-    >();
+  const [quote, setQuote] = useState<Quote>();
   const [busy, setBusy] = useState(false);
   /** Where the next search starts, after one that found nothing. */
   const [from, setFrom] = useState(0);
   const [message, setMessage] = useState("");
-  function change(field: keyof Fields, value: string) {
+  const home = props.config.chainName;
+  function change<Field extends keyof Fields>(
+    field: Field,
+    value: Fields[Field],
+  ) {
     setFields((all) => ({ ...all, [field]: value }));
     setQuote(undefined);
     setFrom(0);
@@ -144,47 +176,16 @@ export function DepositRescue(props: Props) {
     setBusy(true);
     setMessage("");
     try {
-      const next = await review(props, fields, from);
-      if (
-        !quote ||
-        !props.signer ||
-        quote.source !== next.source ||
-        quote.to !== next.to ||
-        quote.token !== next.token ||
-        quote.amount !== next.amount ||
-        quote.nonce !== next.nonce
-      ) {
-        const { source, token, to, amount, nonce } = next;
-        setQuote({ source, token, to, amount, nonce });
+      const result = await reviewOrSend(props, fields, from, quote);
+      if ("quote" in result) {
+        setQuote(result.quote);
         return;
       }
-      const chainId = BigInt(props.config.chainId);
-      if ((await props.signer.provider?.getNetwork())?.chainId !== chainId)
-        throw new Error("Switch the connected wallet to the recovery network.");
-      const request = {
-        token: next.token,
-        to: next.to,
-        fee: 0n,
-        nonce: next.nonce,
-        deadline: BigInt(next.timestamp + 900),
-      };
-      const signature = signDepositRescue(
-        next.deposit.rescuer.privateKey,
-        chainId,
-        next.source,
-        request,
-      );
-      const response = await props.signer.sendTransaction({
-        chainId,
-        to: next.factory,
-        data: encodeDepositRescue(next.deposit.terms, request, signature),
-      });
-      await response.wait();
       setQuote(undefined);
-      setMessage(en`Recovery confirmed. Transaction ${response.hash}`);
+      setMessage(en`Recovery confirmed. Transaction ${result.hash}`);
     } catch (error) {
       setQuote(undefined);
-      if (error instanceof NotFoundError) setFrom(from + SEARCHED);
+      if (error instanceof RescueNotFoundError) setFrom(from + RESCUE_SEARCHED);
       setMessage(
         error instanceof Error ? error.message : en("Recovery failed."),
       );
@@ -192,6 +193,9 @@ export function DepositRescue(props: Props) {
       setBusy(false);
     }
   }
+  // Another network is read through the wallet, so it is connected before the review.
+  const needsWallet =
+    !props.signer && (Boolean(quote) || fields.network === "wallet");
   return (
     <details className="deposit-rescue">
       <summary
@@ -223,6 +227,37 @@ export function DepositRescue(props: Props) {
             onChange={(event) => change("source", event.target.value)}
           />
         </label>
+        {/* The app's own wallet stays on the account's network (app-wallet.ts). */}
+        {!appShell && (
+          <>
+            <label>
+              {t("Network where it arrived")}
+              <select
+                value={fields.network}
+                onChange={(event) =>
+                  change(
+                    "network",
+                    event.currentTarget.value === "wallet" ? "wallet" : "home",
+                  )
+                }
+              >
+                <option value="home">
+                  {t("{network}, where this address was issued", {
+                    network: home,
+                  })}
+                </option>
+                <option value="wallet">
+                  {t("Another network: the one your wallet is on")}
+                </option>
+              </select>
+            </label>
+            <p className="fine-print">
+              {t(
+                "On another network, only addresses from the newer deposit-address contract can be recovered, and only where that contract is deployed. Other funds sent there can’t be recovered now. The app checks before you confirm.",
+              )}
+            </p>
+          </>
+        )}
         <label>
           {t("Token sent")}
           <input
@@ -248,13 +283,16 @@ export function DepositRescue(props: Props) {
               {
                 amount: quote.amount.toString(),
                 token: quote.token === ZeroAddress ? "ETH" : quote.token,
-                network: props.config.chainName,
+                network:
+                  quote.chainId === BigInt(props.config.chainId)
+                    ? home
+                    : t("chain {id}", { id: quote.chainId.toString() }),
                 address: quote.to,
               },
             )}
           </p>
         )}
-        {quote && !props.signer ? (
+        {needsWallet ? (
           <button
             type="button"
             className="button secondary full-width"

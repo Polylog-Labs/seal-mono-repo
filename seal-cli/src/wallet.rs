@@ -14,8 +14,9 @@ use alloy::{
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use p3_field::PrimeField32;
 use seal_client::{
-    codec::digest_of,
+    codec::{digest_of, tree_of},
     consolidate::{ConsolidateRequest, Consolidated, consolidate, consolidate_calldata},
+    membership::Membership,
     notes::{NoteFile, PendingOpening, Position, Spend},
     transact::{
         DerivedPayment, FromWords, Proved, TransactRequest, Transacted, pool_calldata, transact,
@@ -569,7 +570,7 @@ impl Wallet {
         Ok(TransactRequest {
             inputs: inputs.iter().map(|n| n.file.clone()).collect(),
             indices: inputs.iter().map(|n| n.index).collect(),
-            leaves: view.leaves[..leaves as usize].to_vec(),
+            membership: Membership::Leaves(tree_of(&view.leaves[..leaves as usize])),
             to,
             fee_to: None,
             refund,
@@ -635,9 +636,9 @@ impl Wallet {
     /// Submits a direct transact to the pool; a raw-key account records its change.
     pub async fn submit(&mut self, t: &Transacted) -> Result<B256> {
         let (_, data) = pool_calldata(&t.proved, &t.ctx);
-        let tx = self.send(self.chain.pool, data, U256::ZERO).await?;
+        // Saved first: stopped between the send and the save, the change could not be spent.
         self.after(t, "change")?;
-        Ok(tx)
+        self.send(self.chain.pool, data, U256::ZERO).await
     }
 
     /// Records what the words do not rebuild of a proved transact: a raw-key account's change.
@@ -671,7 +672,7 @@ impl Wallet {
         let req = ConsolidateRequest {
             inputs: notes.iter().map(|n| n.file.clone()).collect(),
             indices: notes.iter().map(|n| n.index).collect(),
-            leaves: view.leaves[..leaves as usize].to_vec(),
+            membership: Membership::Leaves(tree_of(&view.leaves[..leaves as usize])),
             ctx: self.ctx(&view),
             memo: None,
             words: self.keys.account().copied(),
@@ -679,7 +680,8 @@ impl Wallet {
         let proved = self.prove_consolidation(&req)?;
         let c = &proved.value;
         let data = consolidate_calldata(&c.proved, &c.ctx);
-        let tx = self.send(self.chain.pool, data, U256::ZERO).await?;
+        // Saved before the send, which can be cut short after its broadcast: nothing else holds the
+        // merged note's blinding. A saved note that never reaches the chain is not counted.
         if self.keys.account().is_none() {
             let (pos, shares) = c.merged.note.expect("merged note");
             self.state.add_note(NoteRecord {
@@ -691,7 +693,9 @@ impl Wallet {
                 pending: None,
                 source: "consolidated".into(),
             });
+            self.save()?;
         }
+        let tx = self.send(self.chain.pool, data, U256::ZERO).await?;
         let view = self.sync().await?;
         let total: u128 = notes.iter().map(|n| n.shares).sum();
         Ok((

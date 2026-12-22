@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { JsonRpcProvider, toBeHex } from "ethers";
 import { SEAL_POOL } from "./abi.js";
-import { loadNodeProver } from "./testProver.js";
+import { loadNodeProver, treeRoot } from "./testProver.js";
 import { PoolView, type PoolEvent } from "./history.js";
 import { RelayerError, type PositionActionRelay } from "./relay.js";
 import { InsufficientSharesError } from "./planner.js";
@@ -61,7 +61,19 @@ const pool = (leaves: number, ...roots: number[]) =>
       }),
     ),
   ]);
-const currentOf = (leaves: number) => hex(0xc000 + leaves);
+/** The pool's root over its first `leaves` deposits: the tree a proof's witness names. */
+const roots = new Map<number, string>();
+const currentOf = (leaves: number) => {
+  let root = roots.get(leaves);
+  if (!root) {
+    root = treeRoot(
+      h,
+      Array.from({ length: leaves }, (_, i) => hex(0x1000 + i)),
+    );
+    roots.set(leaves, root);
+  }
+  return root;
+};
 
 /** A wallet whose syncs read `views` in turn, over a pool contract that answers from them. */
 function wallet(
@@ -157,8 +169,9 @@ describe("the root a proof names", () => {
     // A deposit lands before the relayer simulates: the proof's root is left behind.
     const later = pool(65, 59);
     const prove = vi.fn(
-      async (_kind: string, witness: { leaves: string[] }) => {
-        const count = witness.leaves[0].split(" ").length - 1;
+      async (_kind: string, witness: { root: string; paths: string[][] }) => {
+        expect(witness.paths).toHaveLength(1);
+        const count = witness.root === currentOf(65) ? 65 : 64;
         return {
           result: {
             root: currentOf(count),

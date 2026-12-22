@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sha256 } from "@noble/hashes/sha2.js";
-import { concatBytes, utf8ToBytes } from "@noble/hashes/utils.js";
+import { bytesToHex, concatBytes, utf8ToBytes } from "@noble/hashes/utils.js";
 import { memoHash } from "./memo.js";
 import { satisfiesWork } from "../admission.js";
 import {
@@ -17,6 +17,7 @@ import {
   retryAfterSeconds,
   retryingFetch,
 } from "./relay.js";
+import { xwingPublicKey } from "../xwing.js";
 import {
   BATCH_TAG,
   MAX_RELAY_BATCH_PROOF_BYTES,
@@ -477,6 +478,19 @@ describe("a relay client pricing the inline commit", () => {
     expect(first.quoteId).toBe(quoteOf(false).id);
   });
 
+  it("refuses a quote whose id the account can't keep with the action (#383)", async () => {
+    for (const id of ["q".repeat(201), "", "a b", 42, undefined]) {
+      const { request } = scripted([() => ok({ ...quoteOf(false), id })]);
+      await expect(
+        client(request).quote("transfer", FEE_POSITION),
+      ).rejects.toThrow("The relayer's quote has no valid id");
+    }
+    const { request } = scripted([() => ok(quoteOf(false))]);
+    await expect(
+      client(request).quote("transfer", FEE_POSITION),
+    ).resolves.toMatchObject({ id: "ab".repeat(32) });
+  });
+
   it("refuses a quote that prices another case", async () => {
     const { request } = scripted([() => ok(quoteOf(false))]);
     await expect(
@@ -639,6 +653,54 @@ describe("a relay client on the batch route", () => {
       client(request).batchQuotes("consolidate", FEE_POSITION),
     ).rejects.toThrow("The relayer does not batch consolidate");
     expect(calls).toHaveLength(0);
+  });
+
+  it("fails a submission the relayer answers as invalid", async () => {
+    const proof = {
+      method: "batch",
+      proof: "0x" + "11".repeat(64),
+      publicValues: "0x" + "22".repeat(32),
+      recipient: POOL,
+      relayer: info.relayer,
+      fee: "0",
+      actionHash: BATCH_TAG,
+      memoHash: "0x" + "44".repeat(32),
+      hint: "0x" + "55".repeat(32),
+      expiry: 1_800_003_600,
+    };
+    for (const [refusal, message] of [
+      [
+        { reason: "payout_refused", message: "This recipient cannot take ETH" },
+        "This recipient cannot take ETH",
+      ],
+      [{ reason: "root_fee_unpaid" }, "The relayer refused this action"],
+    ] as const) {
+      const quotes = grid();
+      const key = xwingPublicKey(new Uint8Array(32).fill(1), "submission");
+      for (const { quote } of quotes.quotes)
+        quote.submissionKey = "0x" + bytesToHex(key);
+      const { request } = scripted([
+        () => ok(quotes),
+        () => ok({ state: "invalid", route: "batch", ...refusal }),
+      ]);
+      const relayer = client(request);
+      const relay = relayer.relay(
+        batchQuote(
+          await relayer.batchQuotes("transfer", FEE_POSITION),
+          8,
+          3600,
+        )!,
+        { timeoutSeconds: 3600 },
+      );
+      await expect(
+        relay.submit("transfer", proof as never, "0x" + "07".repeat(1502)),
+      ).rejects.toMatchObject({
+        name: "RelayerError",
+        httpStatus: 422,
+        reason: refusal.reason,
+        message,
+      });
+    }
   });
 
   it("never sends a route for a direct quote, and refuses a batch quote there", async () => {

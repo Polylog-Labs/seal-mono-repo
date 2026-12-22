@@ -39,6 +39,7 @@ import type {
   BatchSlotResult,
   ConsolidateResult,
   ConsolidateWitness,
+  Membership,
   NoteFile,
   NoteSecretKind,
   Rebuilt,
@@ -933,6 +934,18 @@ export interface StarkHelpers {
   verifyConsolidate(proof: string, publicValues: number[]): boolean;
   /** Whether a batch slot's `ClientProof` bytes prove exactly its 76 public values (§A.1). */
   verifyBatch(proof: string, publicValues: number[]): boolean;
+  /**
+   * A new, empty pool tree, kept between proofs: it gives each witness its `root` and the inputs'
+   * `paths` instead of every leaf (§7.2).
+   */
+  PoolTree: new () => {
+    readonly length: number;
+    append(leaves: string[]): void;
+    membership(leaves: number, indices: number[]): Membership;
+    free(): void;
+  };
+  /** The root and paths of a key proof's tree, which holds only its notes (§4.16). */
+  sparseMembership(indices: number[], cms: string[]): Membership;
 }
 
 async function checkedRuntime(path: string): Promise<ArrayBuffer> {
@@ -974,6 +987,8 @@ export function loadHelpers(signal?: AbortSignal): Promise<StarkHelpers> {
       verifyTransact: seal.verifyTransact,
       verifyConsolidate: seal.verifyConsolidate,
       verifyBatch: seal.verifyBatch,
+      PoolTree: seal.PoolTree,
+      sparseMembership: seal.sparseMembership,
     } satisfies StarkHelpers;
   })();
   helpers.catch(() => {

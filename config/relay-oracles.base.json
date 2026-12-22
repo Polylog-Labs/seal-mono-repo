@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "chainId": "8453",
+  "networkFees": {
+    "model": "base",
+    "gasPriceOracle": "0x420000000000000000000000000000000000000F",
+    "sequencerUptimeFeed": "0xBCF85224fc0756B9Fa45aA7892530B47e10b6433"
+  },
+  "nativeUsd": {
+    "address": "0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70",
+    "decimals": 8,
+    "maxAgeSeconds": 1320,
+    "referenceName": "ETH / USD",
+    "heartbeatSeconds": 1200,
+    "deviationPercent": 0.15
+  },
+  "assets": {
+    "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913": {
+      "decimals": 6,
+      "symbol": "USDC",
+      "usd": {
+        "address": "0x7e860098F58bBFC8648a4311b374B1D669a2bc6B",
+        "decimals": 8,
+        "maxAgeSeconds": 95040,
+        "referenceName": "USDC / USD",
+        "heartbeatSeconds": 86400,
+        "deviationPercent": 0.3
+      }
+    },
+    "0x4200000000000000000000000000000000000006": {
+      "decimals": 18,
+      "symbol": "WETH",
+      "nativeWrapped": true
+    },
+    "0xc1CBa3fCea344f92D9239c08C0568f6F2F0ee452": {
+      "decimals": 18,
+      "symbol": "wstETH",
+      "usd": [
+        {
+          "address": "0x43a5C292A453A3bF3606fa856197f09D7B74251a",
+          "decimals": 18,
+          "maxAgeSeconds": 95040,
+          "referenceName": "WSTETH / ETH",
+          "heartbeatSeconds": 86400,
+          "deviationPercent": 0.5
+        },
+        {
+          "address": "0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70",
+          "decimals": 8,
+          "maxAgeSeconds": 1320,
+          "referenceName": "ETH / USD",
+          "heartbeatSeconds": 1200,
+          "deviationPercent": 0.15
+        }
+      ]
+    }
+  }
+}

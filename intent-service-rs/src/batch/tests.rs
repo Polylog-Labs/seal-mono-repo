@@ -1340,6 +1340,7 @@ impl Host for Fake {
                 fee_notes,
                 memos,
                 root_commits,
+                ..
             } => {
                 if chain.record_fails {
                     chain.record_fails = false;
