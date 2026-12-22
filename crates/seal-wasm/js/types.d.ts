@@ -68,16 +68,37 @@ export interface WitnessCtx {
 export type Leaves = string[];
 
 /**
+ * A root and the path of each input's leaf to it (32 sibling digests, from the leaf up), in
+ * `inIndex` order: what `PoolTree.membership` and `sparseMembership` return, and what a
+ * witness may give instead of `leaves` (docs/SPEC.md §7.2). The prover checks that each path
+ * leads from the input's commitment to `root`.
+ */
+export interface Membership {
+  root: string;
+  paths: string[][];
+}
+
+/**
+ * Where the inputs sit in the pool: every leaf under the root the proof names (`leaves`), or
+ * that root and the inputs' paths (`root` and `paths`, a `Membership`), which stay the same
+ * size as the pool grows. Give one of the two, not both.
+ */
+export interface PoolWitness {
+  leaves?: Leaves;
+  root?: string;
+  paths?: string[][];
+}
+
+/**
  * A transfer or withdraw (`proveTransact`). With `words`, the change and the notes to self
  * derive from the words and the first nullifier, and the context binds the action's hint
  * (docs/SPEC.md §1.2, §4.13).
  */
-export interface TransactWitness extends WitnessCtx, FromWords {
+export interface TransactWitness extends WitnessCtx, FromWords, PoolWitness {
   /** One or two funded notes of one position. */
   in: NoteFile[];
   /** The leaf index of each `in` note: one commitment can sit at several leaves. */
   inIndex: number[];
-  leaves: Leaves;
   /** Output 0's precommitment; without it, output 0 is a zero-share note to self. */
   toPre?: string;
   /** With `words`, instead of `toPre`: output 0 as the account's own note (a split). */
@@ -120,11 +141,10 @@ export interface TransactWitness extends WitnessCtx, FromWords {
  * A consolidation of 1..8 ordinary notes of one key and one position into one
  * (`proveConsolidate`).
  */
-export interface ConsolidateWitness extends WitnessCtx, FromWords {
+export interface ConsolidateWitness extends WitnessCtx, FromWords, PoolWitness {
   in: NoteFile[];
   /** The leaf index of each `in` note: one commitment can sit at several leaves. */
   inIndex: number[];
-  leaves: Leaves;
 }
 
 /** What both provers return. */

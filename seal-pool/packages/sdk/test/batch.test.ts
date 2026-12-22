@@ -20,6 +20,7 @@ import {
   pool,
   note,
   relayOf,
+  rootOf,
   SENT_TX,
   wallet,
 } from "./support/withdrawal.js";
@@ -615,7 +616,7 @@ describe("the root a batch slot names", () => {
       ...committed.map(
         (leaves, i): PoolEvent => ({
           event: "RootCommitted",
-          root: hex(leaves === 64 ? 1 : 0x100 + i),
+          root: rootOf(leaves),
           leaves,
           block: 2 + i,
           index: 0,
@@ -637,10 +638,8 @@ describe("the root a batch slot names", () => {
     });
     expect(prove.mock.calls[0][0]).toBe("batch");
     expect(currentRoot).not.toHaveBeenCalled();
-    // The prover named the newest root (hex(1), over all 64 leaves): the wallet checks it.
-    expect(prove.mock.calls[0][1]).toMatchObject({
-      leaves: view.witnessLeaves(64),
-    });
+    // The witness names the newest root, over all 64 leaves: the wallet checks it.
+    expect(prove.mock.calls[0][1]).toMatchObject({ root: rootOf(64) });
   });
 
   it("waits an hour at most when only the pool's current root holds its notes", async () => {

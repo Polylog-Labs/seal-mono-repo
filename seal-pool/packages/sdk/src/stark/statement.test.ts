@@ -21,7 +21,6 @@ import {
   keyProofWitness,
   parseStatement,
   rowsInScope,
-  sparseLeaves,
   statementActivity,
   statementDigest,
   type Statement,
@@ -270,11 +269,17 @@ describe("key proofs", () => {
     const shares = "1000000";
     const cm = cmOf(shares);
     const leaf = 5;
-    const witness = keyProofWitness(CHAIN, POOL, `0x${"11".repeat(32)}`, [
-      { file: { sk, blind: BLIND, position: USDC.id, shares }, leaf, cm },
-    ]);
+    const input = (at: number) => [
+      { file: { sk, blind: BLIND, position: USDC.id, shares }, leaf: at, cm },
+    ];
+    const witness = keyProofWitness(h, CHAIN, POOL, `0x${"11".repeat(32)}`, input(leaf));
     expect(witness.expiry).toBe(0);
-    expect(sparseLeaves([{ leaf, cm }])[0].split(" ")).toHaveLength(leaf + 2);
+    // The root of a tree that holds only the note and its path: 32 siblings at any leaf.
+    expect(witness.leaves).toBeUndefined();
+    expect(witness.paths).toHaveLength(1);
+    expect(witness.paths![0]).toHaveLength(32);
+    const far = keyProofWitness(h, CHAIN, POOL, `0x${"11".repeat(32)}`, input(2 ** 31));
+    expect(JSON.stringify(far.paths).length).toBe(JSON.stringify(witness.paths).length);
     const r = h.proveTransact(JSON.stringify(witness)) as { proof: string; publicValues: number[] };
     expect(h.verifyTransact(r.proof, r.publicValues)).toBe(true);
     expect(pvDigest(r.publicValues, 8)).toBe(h.nullifier(sk, cm, leaf, scope).toLowerCase());

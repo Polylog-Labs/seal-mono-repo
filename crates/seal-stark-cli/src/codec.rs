@@ -97,15 +97,16 @@ pub fn read_leaves(path: &str) -> Result<Vec<Digest>> {
 
 /// The tree of the leaves of `path`: one digest per line, in insertion order.
 pub fn read_leaf_list(path: &str) -> Result<Tree> {
-    let mut tree = Tree::new();
     let text = read(path)?;
     if text.lines().any(|line| line.split_whitespace().count() > 1) {
         return Ok(seal_client::codec::tree_of(&parse_leaves(text.lines())?));
     }
-    for l in text.lines().filter(|l| !l.trim().is_empty()) {
-        tree.insert(digest(l)?);
-    }
-    Ok(tree)
+    let leaves = text
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(digest)
+        .collect::<Result<Vec<_>>>()?;
+    Ok(Tree::from_leaves(leaves))
 }
 
 #[cfg(test)]

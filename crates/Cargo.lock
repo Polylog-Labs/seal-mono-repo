@@ -1593,6 +1593,7 @@ dependencies = [
  "p3-field",
  "p3-maybe-rayon",
  "rand",
+ "rayon",
  "seal-agg",
  "seal-client",
  "seal-core",

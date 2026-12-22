@@ -56,6 +56,7 @@ import {
 } from "./abi.js";
 import { convertHash } from "./convert.js";
 import { payoutAssets, readPayoutQuote } from "./payout.js";
+import { poolMembership } from "./poolTree.js";
 import {
   KEPT_DEPTH,
   PoolHistory,
@@ -1341,6 +1342,22 @@ export class PositionWallet {
     return relay.requote(true);
   }
 
+  /**
+   * The root a proof names and each input's path to it, from the pool's tree the helpers keep
+   * between proofs (#370): checked against `root`, so a view whose leaves the root does not
+   * hold is refused before proving.
+   */
+  private membership(view: PoolView, root: ProofRoot, indices: number[]) {
+    return poolMembership(
+      this.options.helpers,
+      `${this.chainId}:${lower(this.poolAddress)}`,
+      view.leaves,
+      root,
+      indices,
+      this.options.signal?.(),
+    );
+  }
+
   private expiry(view: PoolView, relay?: PositionActionRelay) {
     // A relayed action binds the quote's deadline exactly.
     if (relay) return Number(relay.deadline);
@@ -1482,7 +1499,7 @@ export class PositionWallet {
         words: this.words,
         in: inputs.map((n) => n.file),
         inIndex: inputs.map((n) => n.index),
-        leaves: view.witnessLeaves(root.leaves),
+        ...(await this.membership(view, root, inputs.map((n) => n.index))),
         ...(relay ? { relayer: getAddress(relay.executor) } : {}),
         ...(relay?.fee
           ? {
@@ -1871,7 +1888,7 @@ export class PositionWallet {
         words: this.words,
         in: notes.map((n) => n.file),
         inIndex: notes.map((n) => n.index),
-        leaves: view.witnessLeaves(root.leaves),
+        ...(await this.membership(view, root, notes.map((n) => n.index))),
         memo,
         ...(relay ? { relayer: getAddress(relay.executor) } : {}),
       });
