@@ -108,18 +108,18 @@
       "site": {
         "cid": "bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi",
         "count": 10,
-        "bytes": 5657664,
-        "sha256sums": "9df15493bc9e60ea5dd95f412ba1ebfd45bce6da5a73f7728cb3ba23999df63c",
+        "bytes": 5793602,
+        "sha256sums": "1965ccc69a8ccc605bddb9282e7c103f7a75573dfb27f3c9587fde2f9f152132",
         "files": {
           "app-é.js": "872981fae168516bd2bc4b299dd15fe46bd21a4d4145694332376df30ba60cfe",
           "index.html": "fe26c59e91ac8de694b2531dc3bdc1b7faf471d3d7e4e00870af60f5f22897cb",
-          "prover/3d8af0e5d9c9ccb4/manifest.json": "9222a89a0925c6a59ff7b62fa9f78ad0da0848628921f124afc5ec24d9418bba",
-          "prover/3d8af0e5d9c9ccb4/pkg-threads/seal_wasm.js": "06fbd064dc972886c7475e878f91c083c9f91224163c1c0343c8bf7e1738d64d",
-          "prover/3d8af0e5d9c9ccb4/pkg-threads/seal_wasm_bg.wasm": "46d5f9dae61a10af3188c866cde1cfe8cc4ad28011f0529f9ddbe9649a92807f",
-          "prover/3d8af0e5d9c9ccb4/pkg-threads/snippets/wasm-bindgen-rayon-38edf6e439f6d70d/src/workerHelpers.js": "ed749a26f4e3d2a26f16274b7e18c0606c7b4ec5d9876f799d5c075ff42796e7",
-          "prover/3d8af0e5d9c9ccb4/pkg/seal_wasm.js": "0f21e6437dfd0a6d9d020fa3d2b3707f0c8f18479611abd274681eb589405555",
-          "prover/3d8af0e5d9c9ccb4/pkg/seal_wasm_bg.wasm": "c1dd3d0547ec27983be659837ca18df94a2b048ae340fbbe690802d60972ed10",
-          "prover/3d8af0e5d9c9ccb4/stark-prover.js": "cdb610e0d5f9a5e33d88bc1d428fd49693d63042d7150dcdeaab6b46aab7b937",
+          "prover/1cb8df6a05d2e183/manifest.json": "ac7e77a00d1d907ac1101131887708bb3953bb9673c842fb1eb3057f8964bc1c",
+          "prover/1cb8df6a05d2e183/pkg-threads/seal_wasm.js": "a854df8757254baa24b918b9830d2ac24844c370d28df1fe1aa027af07287825",
+          "prover/1cb8df6a05d2e183/pkg-threads/seal_wasm_bg.wasm": "fe7062a64a5ecdc0576ea9784d38b7dd91834bdf21573785ba05259cf105ffc2",
+          "prover/1cb8df6a05d2e183/pkg-threads/snippets/wasm-bindgen-rayon-38edf6e439f6d70d/src/workerHelpers.js": "ed749a26f4e3d2a26f16274b7e18c0606c7b4ec5d9876f799d5c075ff42796e7",
+          "prover/1cb8df6a05d2e183/pkg/seal_wasm.js": "3ea90ebe070da3290f41730b2ece191a7bc92c66da8960ae8dad08170cf8c04b",
+          "prover/1cb8df6a05d2e183/pkg/seal_wasm_bg.wasm": "ef9ccd876caefe7627c0a5b4dc97735cc6cee769beae7fe8f9e7ca341dfa686a",
+          "prover/1cb8df6a05d2e183/stark-prover.js": "cdb610e0d5f9a5e33d88bc1d428fd49693d63042d7150dcdeaab6b46aab7b937",
           "testnet-config.json": "c048f7f2f95745ae91cebadf03c9e3c7618d8dad33c9bd4637344f3945c5fd9d"
         }
       },
@@ -319,15 +319,15 @@
         }
       ],
       "prover": {
-        "path": "prover/3d8af0e5d9c9ccb4/manifest.json",
-        "sha256": "9222a89a0925c6a59ff7b62fa9f78ad0da0848628921f124afc5ec24d9418bba",
+        "path": "prover/1cb8df6a05d2e183/manifest.json",
+        "sha256": "ac7e77a00d1d907ac1101131887708bb3953bb9673c842fb1eb3057f8964bc1c",
         "files": {
-          "prover/3d8af0e5d9c9ccb4/pkg-threads/seal_wasm.js": "06fbd064dc972886c7475e878f91c083c9f91224163c1c0343c8bf7e1738d64d",
-          "prover/3d8af0e5d9c9ccb4/pkg-threads/seal_wasm_bg.wasm": "46d5f9dae61a10af3188c866cde1cfe8cc4ad28011f0529f9ddbe9649a92807f",
-          "prover/3d8af0e5d9c9ccb4/pkg-threads/snippets/wasm-bindgen-rayon-38edf6e439f6d70d/src/workerHelpers.js": "ed749a26f4e3d2a26f16274b7e18c0606c7b4ec5d9876f799d5c075ff42796e7",
-          "prover/3d8af0e5d9c9ccb4/pkg/seal_wasm.js": "0f21e6437dfd0a6d9d020fa3d2b3707f0c8f18479611abd274681eb589405555",
-          "prover/3d8af0e5d9c9ccb4/pkg/seal_wasm_bg.wasm": "c1dd3d0547ec27983be659837ca18df94a2b048ae340fbbe690802d60972ed10",
-          "prover/3d8af0e5d9c9ccb4/stark-prover.js": "cdb610e0d5f9a5e33d88bc1d428fd49693d63042d7150dcdeaab6b46aab7b937"
+          "prover/1cb8df6a05d2e183/pkg-threads/seal_wasm.js": "a854df8757254baa24b918b9830d2ac24844c370d28df1fe1aa027af07287825",
+          "prover/1cb8df6a05d2e183/pkg-threads/seal_wasm_bg.wasm": "fe7062a64a5ecdc0576ea9784d38b7dd91834bdf21573785ba05259cf105ffc2",
+          "prover/1cb8df6a05d2e183/pkg-threads/snippets/wasm-bindgen-rayon-38edf6e439f6d70d/src/workerHelpers.js": "ed749a26f4e3d2a26f16274b7e18c0606c7b4ec5d9876f799d5c075ff42796e7",
+          "prover/1cb8df6a05d2e183/pkg/seal_wasm.js": "3ea90ebe070da3290f41730b2ece191a7bc92c66da8960ae8dad08170cf8c04b",
+          "prover/1cb8df6a05d2e183/pkg/seal_wasm_bg.wasm": "ef9ccd876caefe7627c0a5b4dc97735cc6cee769beae7fe8f9e7ca341dfa686a",
+          "prover/1cb8df6a05d2e183/stark-prover.js": "cdb610e0d5f9a5e33d88bc1d428fd49693d63042d7150dcdeaab6b46aab7b937"
         },
         "batchRootKey": {
           "path": "seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key",
@@ -336,17 +336,17 @@
       },
       "binaries": []
     },
-    "digest": "8d5836450023ff239d907c0bff1c1d5c95605321ebc4cc6c0c77e454066b24b2",
+    "digest": "b3549f5a9dfab7c51b9ddc064bbc803d1582f2ca891deae370075b977a3e29ff",
     "signatures": [
       {
         "signer": "alice",
         "scheme": "eip191",
-        "signature": "0x3c45867ac591e3cf4d594ab64f0335fbce4381a7f1e8a390aac05466806617d43b68db48919a8e2ee67920db88ac5b767e211e36f5da74c5b6e4c69d878b99d41c"
+        "signature": "0x992f5bbb57009545d191d4b0d1fe3b7922fa1af850c4fc2c5ae446dec25744ff2a8d2106e25ee2835ed0b43a0375af2e8257826dfffac363e37da98ef538869e1b"
       },
       {
         "signer": "bob",
         "scheme": "ed25519",
-        "signature": "cd38d10f323684447413c5080f6981f38e00af06ca9f35986ff940e74c3141a22f71da318eeaea65f2417c8eb3db0ce9999a275b9bd1fb43901633f1b27d1d0f"
+        "signature": "9d20077276a50c3d6ae721c24c8d7b2c1fb74e84ceab89d8c2f346b7e4cb64846793f6fe51ba659b852997ec55e729dff263fa5954570ffc9648bc894bc93e0e"
       }
     ]
   },
@@ -354,23 +354,23 @@
     "alice": {
       "signer": "alice",
       "scheme": "eip191",
-      "signature": "0x3c45867ac591e3cf4d594ab64f0335fbce4381a7f1e8a390aac05466806617d43b68db48919a8e2ee67920db88ac5b767e211e36f5da74c5b6e4c69d878b99d41c"
+      "signature": "0x992f5bbb57009545d191d4b0d1fe3b7922fa1af850c4fc2c5ae446dec25744ff2a8d2106e25ee2835ed0b43a0375af2e8257826dfffac363e37da98ef538869e1b"
     },
     "bob": {
       "signer": "bob",
       "scheme": "ed25519",
-      "signature": "cd38d10f323684447413c5080f6981f38e00af06ca9f35986ff940e74c3141a22f71da318eeaea65f2417c8eb3db0ce9999a275b9bd1fb43901633f1b27d1d0f"
+      "signature": "9d20077276a50c3d6ae721c24c8d7b2c1fb74e84ceab89d8c2f346b7e4cb64846793f6fe51ba659b852997ec55e729dff263fa5954570ffc9648bc894bc93e0e"
     },
     "carol": {
       "signer": "carol",
       "scheme": "ed25519",
-      "signature": "IdFxHAptG1AT/GHpTcakNP5+Wn2+0pQyTEF9A2Y95l9zoN9vhNzb5gzThgoieAFRwqeOvloLZz09CRze0G/2DQ=="
+      "signature": "LtCqTW8rOiJLicGxUGaT9D5ZtH+eTCT8dV89Pq3TD1GWgQ9ZqyeoWtQ1IlMd8wM2aV7EyiZkJOgpZ9CNssgvBA=="
     },
     "mallory": {
       "signer": "mallory",
       "scheme": "ed25519",
-      "signature": "4986fac1d12d762c20c319383cf2c430d6f980c5bc21b2803738d35220a77bcd9b86b4b0ee09ef6c3c964cdd504d9c8b531d5a45842f005eb255ca548d0e1e09"
+      "signature": "9e4b4e3d99bf26d47983fcce13001f3b26e1332f058cd7944f05b60b011fa2c1e51a175e10c7a5aacab8f029bf0ed3b8c875517396adc9f01bbcb0fed2364d01"
     }
   },
-  "message": "seal-release-manifest-v2:8d5836450023ff239d907c0bff1c1d5c95605321ebc4cc6c0c77e454066b24b2"
+  "message": "seal-release-manifest-v2:b3549f5a9dfab7c51b9ddc064bbc803d1582f2ca891deae370075b977a3e29ff"
 }
