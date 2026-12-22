@@ -19,7 +19,9 @@ use crate::notes::{PendingOpening, Position};
 use crate::words::pool_account;
 use seal_core::F;
 use seal_core::hash::Digest;
-use seal_core::keys::{Account, DEPOSIT_NONCE_BYTES, Hint, Kind, Nonce, Op, PoolAccount};
+use seal_core::keys::{
+    Account, DEPOSIT_NONCE_BYTES, Hint, Kind, Nonce, Op, PoolAccount, RFQ_DESKS,
+};
 use seal_core::note::{Owner, commitment, nullifier as note_nullifier, pk};
 use seal_core::pending::{PendingNote, pending_nullifier as pend_nullifier};
 use seal_core::statement::scope as pool_scope;
@@ -78,7 +80,8 @@ pub fn account_pk(words: &str) -> Result<String> {
 
 /// `secret(kind, nonce, index, 7)` of the account of `words` on one pool (SPEC §1.2): the
 /// `blind` of a precommitment, or for `payment.rho` the `rho` of a pending payment. `index` is
-/// the output slot for `output.rho` and 0 for every other kind.
+/// the output slot for `output.rho`, the RFQ desk (below `RFQ_DESKS`; 0 for an intent's or a
+/// conversion's credit) for `credit.rho`, and 0 for every other kind.
 pub fn note_secret(
     words: &str,
     chain_id: u64,
@@ -91,7 +94,10 @@ pub fn note_secret(
     if k == Kind::OutputRho && index >= OUTPUT_SLOTS {
         bail!("an output slot is 0, 1 or 2");
     }
-    if k != Kind::OutputRho && index != 0 {
+    if k == Kind::CreditRho && index >= RFQ_DESKS {
+        bail!("the index of credit.rho is an RFQ desk, below {RFQ_DESKS}");
+    }
+    if k != Kind::OutputRho && k != Kind::CreditRho && index != 0 {
         bail!("the index of {kind} is 0");
     }
     let a = pool_account(words, chain_id, addr(pool)?)?;
@@ -446,6 +452,28 @@ mod tests {
         c
     }
 
+    /// Each kind takes the indices it has: output slots, RFQ desks for `credit.rho`, else 0.
+    #[test]
+    fn note_secret_indices() {
+        let words = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon art";
+        let pool = "0x00000000000000000000000000000000000000a1";
+        let nf0 = format!("0x{}", "11".repeat(32));
+        let secret = |kind: &str, index: u8| note_secret(words, 1, pool, kind, &nf0, index);
+        let desks: Vec<_> = (0..RFQ_DESKS)
+            .map(|i| secret("credit.rho", i).unwrap())
+            .collect();
+        assert!(
+            desks
+                .iter()
+                .enumerate()
+                .all(|(i, d)| desks[..i].iter().all(|e| e != d))
+        );
+        assert!(secret("credit.rho", RFQ_DESKS).is_err());
+        assert!(secret("output.rho", OUTPUT_SLOTS - 1).is_ok());
+        assert!(secret("output.rho", OUTPUT_SLOTS).is_err());
+        assert!(secret("payment.rho", 1).is_err());
+    }
+
     /// The committed file is what `seal-stark gen-sdk-vectors` writes.
     #[test]
     fn vectors_are_fresh() {
@@ -536,7 +564,8 @@ mod tests {
     fn bad_inputs_are_refused() {
         let w = PHRASES[0];
         assert!(note_secret(w, CHAIN_ID, POOL, "output.rho", NF0, 3).is_err());
-        assert!(note_secret(w, CHAIN_ID, POOL, "credit.rho", NF0, 1).is_err());
+        assert!(note_secret(w, CHAIN_ID, POOL, "credit.rho", NF0, RFQ_DESKS).is_err());
+        assert!(note_secret(w, CHAIN_ID, POOL, "payment.rho", NF0, 1).is_err());
         assert!(note_secret(w, CHAIN_ID, POOL, "deposit.rho", NF0, 0).is_err());
         assert!(note_secret(w, CHAIN_ID, POOL, "output.rho", DEPOSIT_NONCE, 0).is_err());
         assert!(note_secret(w, CHAIN_ID, POOL, "blind", NF0, 0).is_err());

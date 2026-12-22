@@ -66,6 +66,9 @@ const HINT_VALUES_MAX: usize = HINT_BODY - 2 - HINT_CHECK;
 /// A deposit nonce, and the tag after it in a deposit hint.
 pub const DEPOSIT_NONCE_BYTES: usize = 16;
 const DEPOSIT_TAG_BYTES: usize = HINT_BODY - DEPOSIT_NONCE_BYTES;
+/// How many counterparties (desks) one RFQ trade may ask (SPEC §4.4): desk `i` pays the
+/// `credit.rho` owner of index `i` of the leg's first input, and a rebuild tries each.
+pub const RFQ_DESKS: u8 = 8;
 
 /// A malformed phrase, or a value that does not fit a hint.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -282,8 +285,8 @@ pub enum Kind {
     OutputRho,
     /// `rho` of the pending payment in output 0 (action nonce, index 0).
     PaymentRho,
-    /// `blind` of the note credited by an intent, a conversion or an RFQ counterparty (action
-    /// nonce, index 0).
+    /// `blind` of the note credited by an intent or a conversion (action nonce, index 0), or by
+    /// RFQ desk `i` (index `i < RFQ_DESKS`).
     CreditRho,
     /// `blind` of a `pre` handed to a payer (request nonce, index 0).
     RequestRho,
@@ -604,10 +607,19 @@ impl PoolAccount {
         self.owner(Kind::OutputRho, Nonce::action(nf0), slot)
     }
 
-    /// The owner of the note an intent, a conversion or an RFQ counterparty credits for the
-    /// action `nf0` (`credit.rho`).
+    /// The owner of the note an intent or a conversion credits for the action `nf0`
+    /// (`credit.rho`, index 0): RFQ desk 0's.
     pub fn credit_owner(&self, nf0: &Digest) -> Result<Owner, KeyError> {
         self.owner(Kind::CreditRho, Nonce::action(nf0), 0)
+    }
+
+    /// The owner RFQ desk `desk` pays for the leg whose first nullifier is `nf0` (`credit.rho`,
+    /// index `desk`, SPEC §4.4). Each desk asked for one trade gets its own.
+    pub fn rfq_owner(&self, nf0: &Digest, desk: u8) -> Result<Owner, KeyError> {
+        if desk >= RFQ_DESKS {
+            return Err(KeyError("an RFQ desk index is below 8"));
+        }
+        self.owner(Kind::CreditRho, Nonce::action(nf0), desk)
     }
 
     /// The spending key of the payment link funded by the action `nf0`.

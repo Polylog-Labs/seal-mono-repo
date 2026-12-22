@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { getAddress } from "ethers";
 import { PoolView, type PoolEvent } from "../src/stark/history.js";
-import type { RelayStatus } from "../src/stark/relay.js";
+import { RelayerError, type RelayStatus } from "../src/stark/relay.js";
 import { BATCH_TAG } from "../src/stark/relayEnvelope.js";
 import {
   BATCHABLE_OPERATIONS,
@@ -20,6 +20,7 @@ import {
   pool,
   note,
   relayOf,
+  rootOf,
   SENT_TX,
   wallet,
 } from "./support/withdrawal.js";
@@ -220,7 +221,34 @@ describe("a withdrawal on the batch route", () => {
     });
   });
 
-  it("frees its notes when the relayer drops the slot", async () => {
+  it("is not queued when the relayer refuses it, and holds its notes until its deadline", async () => {
+    const { w } = wallet();
+    const refusal = new RelayerError(422, "Refused", "payout_refused");
+    await expect(
+      w.withdraw(
+        undefined,
+        USDC.id,
+        40n,
+        RECIPIENT,
+        0n,
+        relayOf(
+          "batch",
+          5n,
+          vi.fn(async () => {
+            throw refusal;
+          }),
+        ),
+      ),
+    ).rejects.toBe(refusal);
+    // The relayer still holds the proof: as after any refused submission, only the chain frees them.
+    const [record] = w.inFlight();
+    expect(record).toMatchObject({ state: "submitted", route: "batch" });
+    expect(record.released).toBeUndefined();
+    expect(reservedByInFlight([record], 2000n)).toContain(record.nullifiers[0]);
+    expect(reservedByInFlight([record], 2001n).size).toBe(0);
+  });
+
+  it("keeps its notes until its deadline when the relayer drops the slot", async () => {
     const { w } = wallet();
     const queued = await w.withdraw(
       undefined,
@@ -254,8 +282,13 @@ describe("a withdrawal on the batch route", () => {
       expect.any(Object),
     );
     expect(seen).toEqual(["aggregating"]);
-    expect(w.inFlight()[0].released).toBe(true);
-    expect(reservedByInFlight(w.state.inFlight, 1000n).size).toBe(0);
+    // The pool could still settle it until its deadline (#380): its notes stay held until then.
+    const [record] = w.inFlight();
+    expect(record.released).toBeUndefined();
+    expect(reservedByInFlight(w.state.inFlight, 1000n).size).toBeGreaterThan(0);
+    expect(
+      reservedByInFlight(w.state.inFlight, record.deadline + 1n).size,
+    ).toBe(0);
   });
 });
 
@@ -337,14 +370,18 @@ describe("following or resending an existing withdrawal", () => {
     const relay = relayOf("batch", 5n);
     const save = w.options.save;
     const stopped = new Error("wallet closed after save");
+    let open = true;
     w.options.save = async (state) => {
-      await save(state);
+      if (open) await save(state);
+      open = false;
       throw stopped;
     };
     await expect(
       w.withdraw(undefined, USDC.id, 40n, RECIPIENT, 0n, relay),
     ).rejects.toBe(stopped);
     expect(relay.submit).not.toHaveBeenCalled();
+    // Nothing was sent, so this wallet doesn't hold the proof as in flight (#383).
+    expect(w.inFlight()).toEqual([]);
     const reopened = new PositionWallet({
       ...w.options,
       save,
@@ -579,7 +616,8 @@ describe("two batch slots of one wallet", () => {
       { state: "settled", transactionHash: hex(0xbb) },
     ]);
     const records = new Map(w.inFlight().map((r) => [r.id, r]));
-    expect(records.get(a)?.released).toBe(true);
+    // Skipped, slot A still holds note 61 until the chain ends it: the direct send spent it.
+    expect(records.get(a)?.released).toBeUndefined();
     expect(records.get(b)).toMatchObject({
       state: "broadcast",
       transactionHash: hex(0xbb),
@@ -615,7 +653,7 @@ describe("the root a batch slot names", () => {
       ...committed.map(
         (leaves, i): PoolEvent => ({
           event: "RootCommitted",
-          root: hex(leaves === 64 ? 1 : 0x100 + i),
+          root: rootOf(leaves),
           leaves,
           block: 2 + i,
           index: 0,
@@ -637,10 +675,8 @@ describe("the root a batch slot names", () => {
     });
     expect(prove.mock.calls[0][0]).toBe("batch");
     expect(currentRoot).not.toHaveBeenCalled();
-    // The prover named the newest root (hex(1), over all 64 leaves): the wallet checks it.
-    expect(prove.mock.calls[0][1]).toMatchObject({
-      leaves: view.witnessLeaves(64),
-    });
+    // The witness names the newest root, over all 64 leaves: the wallet checks it.
+    expect(prove.mock.calls[0][1]).toMatchObject({ root: rootOf(64) });
   });
 
   it("waits an hour at most when only the pool's current root holds its notes", async () => {

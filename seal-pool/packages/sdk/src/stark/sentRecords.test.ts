@@ -5,9 +5,10 @@ import { JsonRpcProvider, toBeHex } from "ethers";
 import { encodeSealAddress } from "./address.js";
 import { PoolView, type PoolEvent } from "./history.js";
 import { SENT_GRACE_SECONDS } from "./inFlight.js";
+import { spendingKeyPk } from "./poseidon1.js";
 import { memoHash, wordKeys } from "./memo.js";
 import { RelayerError, type PositionActionRelay } from "./relay.js";
-import { loadNodeProver } from "./testProver.js";
+import { loadNodeProver, treeRoot } from "./testProver.js";
 import {
   PositionWallet,
   emptyPositionWalletState,
@@ -28,7 +29,6 @@ const USDC = {
   symbol: "USDC",
   decimals: 6,
 } as const;
-const ROOT = hex(0x500);
 const TX = hex(0x600);
 const to = encodeSealAddress({
   pk: h.accountPk(THEM),
@@ -38,6 +38,8 @@ const to = encodeSealAddress({
 /** An account holding one 100-share deposit; proving is faked, every commitment is real. */
 function account() {
   const deposit = h.depositNote(ME, CHAIN, POOL);
+  const deposited = h.noteCommitment(USDC.id, "100", deposit.pre!);
+  const ROOT = treeRoot(h, [deposited]);
   const logs: PoolEvent[] = [
     {
       event: "PositionRegistered",
@@ -51,7 +53,7 @@ function account() {
     {
       event: "Deposit",
       positionId: USDC.id,
-      cm: h.noteCommitment(USDC.id, "100", deposit.pre!),
+      cm: deposited,
       leaf: 0,
       amount: "100",
       shares: "100",
@@ -103,13 +105,16 @@ function account() {
         .notes(await wallet.sync())
         .find((n) => n.index === witness.inIndex[0])!.nf;
       const shares = witness.toShares!;
+      const linkSk = [1, 2, 3, 4, 5, 6, 7, 8];
       const opening = {
-        recipientPk: witness.toPendingPk ?? h.accountPk(THEM),
+        recipientPk:
+          witness.toPendingPk ??
+          (witness.toLink ? spendingKeyPk(linkSk) : h.accountPk(THEM)),
         refundPk: wallet.pk,
         rho: witness.toPendingPk
           ? h.noteSecret(ME, CHAIN, POOL, "payment.rho", nf, 0)
           : [7, 6, 5, 4, 3, 2, 1],
-        sk: [1, 2, 3, 4, 5, 6, 7, 8],
+        sk: linkSk,
       };
       const pre =
         witness.toPre ??
@@ -387,7 +392,11 @@ it("a link whose key was altered doesn't shut out the genuine one", async () => 
     relay(land),
   );
   const { wallet: holder } = account();
-  await holder.importPayment({ ...file, linkSk: [8, 7, 6, 5, 4, 3, 2, 1] });
+  // Only a key of the note's recipient key opens it (#383).
+  await expect(
+    holder.importPayment({ ...file, linkSk: [8, 7, 6, 5, 4, 3, 2, 1] }),
+  ).rejects.toThrow("The link's key doesn't open its payment");
+  expect(holder.state.notes).toEqual([]);
   await holder.importPayment(file);
   expect(holder.state.notes.map((n) => n.sk)).toEqual([file.linkSk]);
 });

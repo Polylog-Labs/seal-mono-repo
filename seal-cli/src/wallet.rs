@@ -14,8 +14,9 @@ use alloy::{
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use p3_field::PrimeField32;
 use seal_client::{
-    codec::digest_of,
+    codec::{digest_of, tree_of},
     consolidate::{ConsolidateRequest, Consolidated, consolidate, consolidate_calldata},
+    membership::Membership,
     notes::{NoteFile, PendingOpening, Position, Spend},
     transact::{
         DerivedPayment, FromWords, Proved, TransactRequest, Transacted, pool_calldata, transact,
@@ -569,7 +570,7 @@ impl Wallet {
         Ok(TransactRequest {
             inputs: inputs.iter().map(|n| n.file.clone()).collect(),
             indices: inputs.iter().map(|n| n.index).collect(),
-            leaves: view.leaves[..leaves as usize].to_vec(),
+            membership: Membership::Leaves(tree_of(&view.leaves[..leaves as usize])),
             to,
             fee_to: None,
             refund,
@@ -671,7 +672,7 @@ impl Wallet {
         let req = ConsolidateRequest {
             inputs: notes.iter().map(|n| n.file.clone()).collect(),
             indices: notes.iter().map(|n| n.index).collect(),
-            leaves: view.leaves[..leaves as usize].to_vec(),
+            membership: Membership::Leaves(tree_of(&view.leaves[..leaves as usize])),
             ctx: self.ctx(&view),
             memo: None,
             words: self.keys.account().copied(),

@@ -2,8 +2,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import deployment from "../test-support/fork-deployment";
 import relayInfo from "../../../scripts/tests/fixtures/relayer-wire/hash-based/info.json";
 import transferQuote from "../../../scripts/tests/fixtures/relayer-wire/hash-based/quote-transfer.json";
+import { RateLimitedError } from "@seal-pool/sdk/stark";
 import { RelayerDownError } from "./errors";
-import { fundsRelay, memoStoreFor } from "./seal-wallet";
+import { fundsRelay, memoStoreFor, walletMemoStore } from "./seal-wallet";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -48,6 +49,55 @@ it("a stalled relayer read releases the account and the next refresh can reconne
   expect(deadlines).toHaveLength(3);
   deadlines[2].abort();
   await expect(read).rejects.toMatchObject({ name: "AbortError" });
+});
+
+it("a wallet built while the relayer was down reaches its memo store once it is back (#383)", async () => {
+  const config = { ...deployment, relayerUrl: "https://down.example.test" };
+  let up = false;
+  const memo = "0x" + "ab".repeat(40);
+  const stored = new Map<string, string>();
+  vi.stubGlobal("fetch", async (input: string, init?: RequestInit) => {
+    if (!up) throw new TypeError("Failed to fetch");
+    if (input.endsWith("/relay/info"))
+      return Response.json({
+        stack: "hash-based",
+        chainId: String(config.chainId),
+        pool: config.sealPool.pool,
+      });
+    const hash = input.split("/").at(-1)!;
+    if (init?.method === "PUT" || init?.method === "POST") {
+      stored.set(hash, memo);
+      return Response.json({ ok: true });
+    }
+    if (input.includes("/memos/feed"))
+      return Response.json({ entries: [], next: 0, head: 0, hasMore: false });
+    return stored.has(hash)
+      ? Response.json({ memo: stored.get(hash) })
+      : new Response(null, { status: 404 });
+  });
+  let now = 1_000_000;
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  const store = walletMemoStore(config)!;
+  expect(store).toBeDefined();
+  // Before: the wallet kept no store for its lifetime, so a payment's memo was never sent.
+  await expect(store.get("0x" + "11".repeat(32))).rejects.toThrow(
+    "message store can’t be reached",
+  );
+  // A long read waits for the relayer instead of turning to one request per memo.
+  await expect(store.feed!(0, 500)).rejects.toBeInstanceOf(RateLimitedError);
+  up = true;
+  // Asked again only after a pause.
+  await expect(store.get("0x" + "11".repeat(32))).rejects.toThrow(
+    "message store can’t be reached",
+  );
+  now += 15_000;
+  await expect(store.get("0x" + "11".repeat(32))).resolves.toBeUndefined();
+  await expect(store.feed!(0, 500)).resolves.toMatchObject({ hasMore: false });
+  // Every wallet of the page shares it, and what it learned of the feed.
+  expect(walletMemoStore({ ...config } as never)).toBe(store);
+  expect(walletMemoStore({ ...config, relayerUrl: undefined } as never)).toBe(
+    undefined,
+  );
 });
 
 it("a long relayer throttle cannot block the balance until the next minute", async () => {

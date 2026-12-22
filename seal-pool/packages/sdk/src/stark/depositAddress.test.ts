@@ -20,6 +20,7 @@ import {
   depositAddressNonce,
   depositAddressOf,
   depositAddressRescuer,
+  depositAddressTermsOf,
   depositFeeCap,
   depositRescueDigest,
   depositRescueDomain,
@@ -78,6 +79,33 @@ const expectedTerms = {
 };
 
 describe("exchange deposits", () => {
+  it("reads a deployed address's terms from its clone code, and nothing from other code", () => {
+    const implementation = depositAddressImplementation(factory);
+    // OpenZeppelin 5.2 `Clones`: the runtime its initcode returns (`cloneInitCode` past its
+    // 10-byte constructor), the terms as immutable arguments.
+    const clone = (target: string, args = depositAddressArgs(terms)) =>
+      `0x363d3d373d3d3d363d73${target.slice(2)}5af43d82803e903d91602b57fd5bf3${args.slice(2)}`;
+    const read = depositAddressTermsOf(clone(implementation), implementation);
+    expect(read).toEqual({ ...terms, rescuer: getAddress(terms.rescuer) });
+    expect(positionOf(read!.position).token).toBe(token);
+    // Case doesn't matter; another implementation's clone, a cut one, an account or a 7702
+    // delegation is not a deposit address of this deployment.
+    expect(
+      depositAddressTermsOf(
+        clone(implementation).toUpperCase().replace("0X", "0x"),
+        implementation,
+      ),
+    ).toEqual(read);
+    for (const code of [
+      clone(getAddress(`0x${"11".repeat(20)}`)),
+      clone(implementation).slice(0, -2),
+      `${clone(implementation)}00`,
+      "0x",
+      `0xef0100${implementation.slice(2)}`,
+    ])
+      expect(depositAddressTermsOf(code, implementation)).toBeUndefined();
+  });
+
   it("recovers an older Aave address with the Rust nonce and recovery hint", () => {
     const previous = recoverDepositAddress(legacy);
     expect(previous.address).toBe("0x9Fb8CfA66f4Ce47d946d0126C7c720957456ab60");

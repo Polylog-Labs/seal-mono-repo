@@ -56,6 +56,8 @@ import { rememberAccount } from "./account-access";
 import { readSchedule } from "./auto-collect";
 import { readBatchSlots } from "./batch-settlement";
 import { readEthereumWallets } from "./ethereum-wallets";
+import { compactPoolState } from "./account-compaction";
+import { en } from "../../shared/i18n/core";
 
 /**
  * A device vault: this browser's copy of one deployment of an account, encrypted under the vault
@@ -281,11 +283,12 @@ function persistedVault(vault: AccountVault) {
     stack: STACK,
     root: vault.keys.root,
   };
+  // Records that are final and needed for nothing stay out (account-compaction.ts).
   if (vault.sealWallet)
     saved.pool = encodePoolEntry({
       chainId: vault.sealWallet.chainId,
       pool: vault.sealWallet.pool,
-      state: vault.sealWallet,
+      state: compactPoolState(vault.sealWallet),
     });
   for (const field of SAVED_FIELDS)
     if (vault[field] !== undefined) saved[field] = vault[field];
@@ -297,6 +300,16 @@ async function openedVault(
   saved: unknown,
   currentKeys?: AccountVault["keys"],
 ): Promise<AccountVault> {
+  const record = savedRecord(saved);
+  const keys =
+    currentKeys ??
+    (await vaultKeysFromPhrase(phraseFromEntropy(record.root as Uint8Array)))
+      .keys;
+  return vaultOfRecord(record, keys);
+}
+
+/** A saved vault's fields, checked for what a vault may hold. */
+function savedRecord(saved: unknown) {
   if (!saved || typeof saved !== "object" || Array.isArray(saved))
     throw new Error("Invalid account");
   const record = saved as Record<string, unknown>;
@@ -308,9 +321,14 @@ async function openedVault(
     record.root.length !== 32
   )
     throw new Error("Invalid account");
-  const keys =
-    currentKeys ??
-    (await vaultKeysFromPhrase(phraseFromEntropy(record.root))).keys;
+  return record;
+}
+
+/** The vault a saved record holds, with the keys its root derives. */
+function vaultOfRecord(
+  record: Record<string, unknown>,
+  keys: AccountVault["keys"],
+): AccountVault {
   const { stack: _stack, root: _root, pool, newerRecords, ...rest } = record;
   const vault = {
     // Sorted again: an app update may know a record the version that saved it didn't.
@@ -709,6 +727,7 @@ export async function openIndependentAccount(
       sequence,
     );
     if (absorbed.entry) absorbedEntries.set(session, absorbed.entry);
+    if (saved) savedBytes.set(session, saved.length);
     return session;
   } catch (error) {
     release();
@@ -734,10 +753,10 @@ function validateActivityRecipients(vault: AccountVault) {
  * What the vault saves, checked with the reader that opens it: a record the reader refuses fails
  * this save and the last good copy stays, instead of replacing it with one that can't be opened.
  */
-async function readableVault(vault: AccountVault) {
+function readableVault(vault: AccountVault) {
   const plaintext = stringify(persistedVault(vault));
   try {
-    checkVault(await openedVault(parse(plaintext), vault.keys));
+    checkVault(vaultOfRecord(savedRecord(parse(plaintext)), vault.keys));
   } catch (cause) {
     throw new Error(
       "The account holds a record it couldn't read back, so nothing was saved. The last saved copy is unchanged.",
@@ -745,6 +764,33 @@ async function readableVault(vault: AccountVault) {
     );
   }
   return plaintext;
+}
+
+/** The length of a vault envelope around `plaintext`: base64 of its UTF-8 bytes and GCM tag. */
+function envelopeLength(plaintext: string) {
+  const bytes = new TextEncoder().encode(plaintext).length + 16;
+  return JSON.stringify({
+    format: VAULT_FORMAT,
+    stack: STACK,
+    iv: "A".repeat(16),
+    ciphertext: "A".repeat(4 * Math.ceil(bytes / 3)),
+  }).length;
+}
+
+/**
+ * Throws as `saveVault` would for `source`, and writes nothing: a record its reader refuses, or a
+ * vault over MAX_ACCOUNT_BYTES. Synchronous, so a merge is checked and put in place
+ * (`replaceVault`) with nothing awaited in between.
+ */
+export function assertSavable(source: AccountVault) {
+  if (envelopeLength(assertReadable(source)) > MAX_ACCOUNT_BYTES)
+    throw new VaultSizeError();
+}
+/** Throws for a record its own reader refuses; else what `source` saves, as plaintext. */
+export function assertReadable(source: AccountVault) {
+  const vault = structuredClone(source);
+  validateVaultRecords(vault);
+  return readableVault(vault);
 }
 export async function encryptVault(source: AccountVault, key: CryptoKey) {
   // Later edits must not change what gets encrypted.
@@ -754,7 +800,7 @@ export async function encryptVault(source: AccountVault, key: CryptoKey) {
   const ciphertext = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv, additionalData: VAULT_AAD },
     key,
-    new TextEncoder().encode(await readableVault(vault)),
+    new TextEncoder().encode(readableVault(vault)),
   );
   const encrypted = JSON.stringify({
     format: VAULT_FORMAT,
@@ -775,6 +821,33 @@ export class VaultSizeError extends Error {
     this.name = "VaultSizeError";
   }
 }
+
+/**
+ * Room a saved vault keeps below MAX_ACCOUNT_BYTES for what must always save: an order's
+ * cancellation, a withdrawal, a claim, a sync. An action in flight holds its proof (about 200 KB
+ * saved) until it lands, so this fits several at once.
+ */
+export const ACCOUNT_HEADROOM_BYTES = 1_000_000;
+
+/** A new payment, order or swap refused because the saved account is within its headroom. */
+export class AccountNearlyFullError extends Error {
+  constructor() {
+    super(
+      en(
+        "This account is nearly as large as a saved account can be, so new payments, swaps and orders are paused. Cancelling orders and withdrawing still work, and finished records leave the account after 30 days.",
+      ),
+    );
+    this.name = "AccountNearlyFullError";
+  }
+}
+
+/** The size of each session's last saved vault, for its headroom (`ACCOUNT_HEADROOM_BYTES`). */
+const savedBytes = new WeakMap<Session, number>();
+/** The size of the vault `session` last saved or opened, if known. */
+export const savedVaultBytes = (session: Session) => savedBytes.get(session);
+/** Whether `session`'s saved vault is within its headroom: only what must always save goes in. */
+export const withinHeadroom = (session: Session) =>
+  (savedBytes.get(session) ?? 0) > MAX_ACCOUNT_BYTES - ACCOUNT_HEADROOM_BYTES;
 
 /**
  * A vault envelope's contents, decrypted and checked. A vault with an unsupported format is refused with
@@ -966,6 +1039,7 @@ export async function saveVault(
       const encrypted = await encryptVault(snapshot, session.encryptionKey);
       assertUnlocked(session);
       await writeSequenced(session, encrypted);
+      savedBytes.set(session, encrypted.length);
       const absorbed = absorbedEntries.get(session);
       if (absorbed) {
         absorbedEntries.delete(session);

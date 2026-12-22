@@ -64,4 +64,4 @@ Save a new recovery PDF after changing your relayers. SEAL reads only the words 
 
 Backups come from your words, so they work on every copy of the app and every site address.
 
-A relayer backup keeps your account as it is now, and as much of its recent history as fits, so it never outgrows its fixed size as the account ages. If your account on its own fills 70% of the 1 MiB a backup has, Settings says so next to **Automatic backup**: keep a folder copy or a downloaded file as well. An account too large for a backup is not uploaded, and Settings says so. See [Tor and IPFS Mirrors](../operations/MIRRORS.md).
+A relayer backup keeps your account as it is now, and as much of its recent history as fits, so it never outgrows its fixed size as the account ages. If your account on its own fills 70% of the 1 MiB a backup has, Settings says so next to **Automatic backup**, and so does the notifications bell: keep a folder copy or a downloaded file as well. An account too large for a backup is not uploaded, and both say so. See [Tor and IPFS Mirrors](../operations/MIRRORS.md).
