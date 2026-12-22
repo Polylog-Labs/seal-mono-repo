@@ -2344,6 +2344,58 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// Exercise the files a VPS picks up from Git, including a second restart after the move.
+    #[test]
+    fn a_new_sepolia_pool_replaces_old_addresses_and_keeps_the_executor() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let run = Run::read(&root.join(DEFAULT_RUN)).unwrap();
+        let seal = &run.deployment["sealPool"];
+        let old_pool = Address::with_last_byte(0x91);
+        let old_factory = Address::with_last_byte(0x92);
+        let operator = support::config();
+        let mut raw = config::policy::effective(&default_policy()).unwrap();
+        raw["chainId"] = json!(11155111);
+        raw["executor"] = json!(operator.executor);
+        raw["submissionKey"] = json!(operator.submission_key);
+        raw["pool"] = json!(old_pool);
+        raw["deploymentBlock"] = json!(7);
+        raw["depositAddressFactory"] = json!(old_factory);
+        raw["previousDepositAddressFactory"] = json!(Address::with_last_byte(0x93));
+        raw["codeHashes"] = json!({
+            old_pool.to_string(): B256::repeat_byte(1),
+            old_factory.to_string(): B256::repeat_byte(2),
+        });
+        let (old, moved) = select_saved(root, raw).unwrap();
+        assert_eq!(old.pool, old_pool);
+        assert_eq!(moved.executor, operator.executor);
+        assert_eq!(moved.submission_key, operator.submission_key);
+        assert_eq!(moved.pool, run.pool().unwrap());
+        assert_eq!(moved.deployment_block, seal["deploymentBlock"].as_u64());
+        assert!(!moved.code_hashes.contains_key(&old_pool));
+        assert!(!moved.code_hashes.contains_key(&old_factory));
+        for (field, value) in [
+            ("depositAddressFactory", moved.deposit_address_factory),
+            (
+                "previousDepositAddressFactory",
+                moved.previous_deposit_address_factory,
+            ),
+            ("depositAdapter", moved.deposit_adapter),
+            ("batchSettlement", moved.batch_settlement),
+            ("convertAdapter", moved.convert_adapter),
+            ("intentAdapter", moved.intent_adapter),
+        ] {
+            let expected: Option<Address> = serde_json::from_value(seal[field].clone()).unwrap();
+            assert_eq!(value, expected, "{field}");
+            if let Some(address) = value {
+                assert!(moved.code_hashes.contains_key(&address), "{field}");
+            }
+        }
+        let saved = Config::resolve(moved.saved_value().unwrap()).unwrap();
+        let (current, again) = select_saved(root, saved).unwrap();
+        assert_eq!(current.pool, moved.pool);
+        assert_eq!(again.saved_value().unwrap(), moved.saved_value().unwrap());
+    }
+
     #[test]
     fn a_same_pool_restart_follows_the_replacement_factory_and_preserves_the_executor() {
         let root = seal_run_checkout();
