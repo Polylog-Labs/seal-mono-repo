@@ -51,7 +51,7 @@ import {MarginConstants} from "./MarginConstants.sol";
 import {MarginTypes} from "./MarginTypes.sol";
 
 /// @notice Closing rates for private and public margin, in basis points of gross withdrawals.
-/// @dev Both rates start at zero. Each new schedule replaces any pending proposal.
+/// @dev Both rates start at the same capped deployment rate. Later increases require notice.
 contract MarginFees {
     /// @notice The protocol-wide closing fee ceiling in basis points.
     uint256 public constant MAX_FEE_BPS = MarginConstants.MAX_PROTOCOL_FEE_BPS;
@@ -85,9 +85,13 @@ contract MarginFees {
     event FeesActivated(uint256 privateBps, uint256 publicBps);
     event FeesCancelled(uint256 privateBps, uint256 publicBps);
 
-    constructor(address poolManager) {
+    constructor(address poolManager, uint256 initialFeeBps) {
         if (poolManager == address(0)) revert ZeroPoolManager();
+        if (initialFeeBps > MAX_FEE_BPS) revert FeesAboveMaximum(initialFeeBps, initialFeeBps);
         POOL_MANAGER = poolManager;
+        privateFeeBps = initialFeeBps;
+        publicFeeBps = initialFeeBps;
+        emit FeesActivated(initialFeeBps, initialFeeBps);
     }
 
     modifier onlyPoolManager() {

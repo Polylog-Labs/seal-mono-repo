@@ -54,6 +54,17 @@ import {
   SEAL_POOL,
   SEAL_POOL_ABI,
 } from "./abi.js";
+import { ROOT_LABELS } from "../root.js";
+import {
+  POOL_MARGIN,
+  marginController,
+  marginAccount,
+  marginAction,
+  signPoolMargin,
+  type MarginOpen,
+  type MarginSponsor,
+  type MarginClose,
+} from "./margin.js";
 import { convertHash } from "./convert.js";
 import { payoutAssets, readPayoutQuote } from "./payout.js";
 import { poolMembership } from "./poolTree.js";
@@ -96,6 +107,8 @@ import {
   randomBlind,
   sealNoteMemo,
   wordKeys,
+  rootSeed,
+  rootKey,
   type MemoNote,
   type WordKeys,
 } from "./memo.js";
@@ -109,6 +122,7 @@ import {
   otherMode,
   positionHex,
   positionOf,
+  positionId,
   type PoolPosition,
 } from "./position.js";
 import {
@@ -354,6 +368,10 @@ export interface PositionWalletOptions {
     intent?: string;
     rfq?: string;
     convert?: string;
+    /** Optional SEAL-funded margin. Older deployments can only settle positions. */
+    margin?: string;
+    marginSponsor?: string;
+    previousMargins?: readonly string[];
     deposit?: string;
     depositAddressFactory?: string;
   };
@@ -1583,6 +1601,7 @@ export class PositionWallet {
     operation: InFlightOperation | "intent";
     signer?: Signer;
     relay?: PositionActionRelay;
+    sponsor?: MarginSponsor;
     witness: Partial<TransactWitness>;
     memo?: string;
     refund?: boolean;
@@ -1702,7 +1721,16 @@ export class PositionWallet {
           proof: result,
           memo,
           signer: options.signer,
-          relay,
+          // Prepare the exact fee and obtain consent before reserving notes.
+          // Dispatch persists the spend before the signed opening can be sent.
+          relay: options.sponsor
+            ? {
+                executor: options.sponsor.address,
+                deadline: BigInt(result.expiry),
+                newRoot: true,
+                submit: await options.sponsor.prepare(call),
+              }
+            : relay,
           call,
           conversionPrecommitment: options.conversionPrecommitment,
           ...(options.sent ? { sent: options.sent(result) } : {}),
@@ -2331,6 +2359,171 @@ export class PositionWallet {
       });
       return { ...out, proof: out.result, consolidations: steps };
     });
+  }
+
+  /** Open one isolated margin account. The new controller is recovered from the
+   * first nullifier in PositionOpened. Do not reveal it to the RPC before proving. */
+  async fundMargin(
+    signer: Signer,
+    source: string,
+    shares: bigint,
+    order: MarginOpen,
+    sponsor?: MarginSponsor,
+  ) {
+    return this.exclusive(async () => {
+      const adapter = this.options.adapters?.margin;
+      if (!adapter)
+        throw new Error("This deployment has no SEAL margin adapter.");
+      if (
+        sponsor &&
+        getAddress(sponsor.address) !== this.options.adapters?.marginSponsor
+      )
+        throw new Error("Unknown margin sponsor.");
+      const view = await this.sync();
+      if (shares <= 0n || order.deadline <= view.time)
+        throw new Error("Review the margin amount and deadline again.");
+      const sourceToken = positionOf(source).token;
+      const input = order.operation === 7 ? order.debt : order.collateral;
+      if (
+        getAddress(input) !==
+        (sourceToken === ZeroAddress
+          ? getAddress(await this.pool.weth())
+          : sourceToken)
+      )
+        throw new Error("The position cannot fund this margin trade.");
+      const quote = await readPayoutQuote(this.options, source, shares);
+      if (quote.assets < order.margin)
+        throw new Error("The withdrawal no longer covers the margin.");
+      // Never send additional consolidation transactions as part of an opening.
+      const inputs = this.pick(
+        view,
+        source,
+        this.spendable(view, source),
+        shares,
+      );
+      if (!inputs) throw new NeedsConsolidationError(source);
+      const salt = inputs[0].nf;
+      const { action, actionHash, signature } = await this.authorizeMargin(
+        adapter,
+        salt,
+        order,
+        sourceToken,
+        sponsor?.address,
+      );
+      const call = (proof: TransactResult) => ({
+        to: adapter,
+        data: POOL_MARGIN.encodeFunctionData("fund", [
+          action,
+          signature,
+          {
+            proof: proof.proof,
+            pv: proof.publicValues,
+            memoHash: proof.memoHash,
+            hint: proof.hint,
+          },
+        ]),
+      });
+      const result = await this.spend({
+        view,
+        inputs,
+        signer,
+        operation: "withdraw",
+        witness: {
+          publicOut: shares.toString(),
+          recipient: adapter,
+          actionHash,
+          expiry: action.deadline,
+          ...(sponsor ? { relayer: getAddress(sponsor.address) } : {}),
+          hintOp: "withdraw",
+        },
+        call,
+        sponsor,
+      });
+      return {
+        account: action.account,
+        transactionHash: result.transactionHash,
+      };
+    });
+  }
+
+  /** Repay the loan and deposit the proceeds to a fresh, recoverable idle note. */
+  async closeMargin(
+    signer: Signer,
+    adapter: string,
+    order: MarginClose,
+    token: string,
+  ) {
+    return this.exclusive(async () => {
+      const listed = [
+        this.options.adapters?.margin,
+        ...(this.options.adapters?.previousMargins ?? []),
+      ];
+      if (!listed.some((a) => a && getAddress(a) === getAddress(adapter)))
+        throw new Error("Unknown SEAL margin adapter.");
+      if (
+        getAddress(order.collateral) !==
+        (token === ZeroAddress
+          ? getAddress(await this.pool.weth())
+          : getAddress(token))
+      )
+        throw new Error("The settlement token must match the collateral.");
+      const { action, signature } = await this.authorizeMargin(
+        adapter,
+        order.salt,
+        order,
+        token,
+      );
+      const transactionHash = await this.send(signer, {
+        to: adapter,
+        data: POOL_MARGIN.encodeFunctionData("settle", [action, signature]),
+      });
+      this.progress("syncing");
+      await this.sync();
+      return { transactionHash };
+    });
+  }
+
+  private async authorizeMargin(
+    adapter: string,
+    salt: string,
+    order: MarginOpen | MarginClose,
+    token: string,
+    sponsor?: string,
+  ) {
+    this.position(positionId(token, "idle"));
+    const contract = new Contract(adapter, POOL_MARGIN, this.options.rpc);
+    const [pool, implementation] = await Promise.all([
+      contract.POOL(),
+      contract.IMPLEMENTATION(),
+    ]);
+    if (getAddress(pool) !== getAddress(this.poolAddress))
+      throw new Error("The margin adapter belongs to another pool.");
+    const seed = rootSeed(this.words);
+    const key = rootKey(seed, ROOT_LABELS.margin);
+    try {
+      const controller = marginController(key, this.chainId, adapter, salt);
+      const account = marginAccount(
+        adapter,
+        implementation,
+        controller.address,
+        salt,
+      );
+      const action = marginAction(
+        order,
+        controller.address,
+        account,
+        salt,
+        {
+          ...this.prepareDepositNote(),
+          token,
+        },
+        sponsor,
+      );
+      return await signPoolMargin(this.chainId, adapter, controller, action);
+    } finally {
+      seed.fill(0);
+      key.fill(0);
+    }
   }
 
   /**

@@ -112,7 +112,7 @@ library MarginTypes {
         /// The pool-funded adapter requires >1e18 on OPEN, LOOP, REDUCE and partial UNLOOP.
         /// ADD_COLLATERAL and REPAY ignore it.
         uint256 minHealthFactor;
-        /// @dev Only LOOP may change Aave E-mode. Zero keeps the current category.
+        /// @dev A first OPEN or a LOOP can select Aave eMode. Zero keeps the current category.
         uint8 eModeCategory;
         /// @dev Idle token for private refunds and exits. Zero denotes ETH for WETH settlement.
         /// Public actions and deferred deposits must leave this field zero.

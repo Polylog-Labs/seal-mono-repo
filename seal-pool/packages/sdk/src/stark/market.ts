@@ -123,6 +123,26 @@ export interface DepositQuote {
   [extra: string]: unknown;
 }
 
+/** The relayer quotes the whole opening, including its USDC charge.
+ * Only a digest and gas estimate are needed before the user accepts. */
+export interface MarginGasRequest {
+  payer: string;
+  openingHash: string;
+  gas: number;
+  size: number;
+}
+export interface MarginGasQuote extends MarginGasRequest {
+  chainId: string;
+  sponsor: string;
+  executor: string;
+  usdc: string;
+  networkWei: string;
+  networkUsdc: string;
+  fee: string;
+  expiresAt: number;
+  signature: string;
+}
+
 /** A sponsored deposit or a deposit address as the relayer reports it. */
 export interface MarketStatus {
   [field: string]: unknown;
@@ -338,6 +358,14 @@ export function marketClient(options: {
         (t) => !["proving", "settling"].includes(t.state),
         wait,
       ),
+
+    marginGasQuote: (request: MarginGasRequest) =>
+      post<MarginGasQuote>("relay/margin/quote", request),
+    submitMargin: (request: {
+      quote: MarginGasQuote;
+      opening: string;
+      authorization: string;
+    }) => post<{ transactionHash: string }>("relay/margin", request),
 
     // ---------------------------------------------------- sponsored deposits
     depositQuote: (request: {

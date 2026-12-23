@@ -34,7 +34,7 @@ contract MarginExtensionForkTest is Test {
 
         controller = makeAddr("marginController");
         adapter = new SealPublicMarginAdapter(
-            makeAddr("shieldedPool"), AAVE, FACTORY, new MarginFees(address(this)), IMarginWETH(WETH), IERC20(WSTETH)
+            makeAddr("shieldedPool"), AAVE, FACTORY, new MarginFees(address(this), 0), IMarginWETH(WETH), IERC20(WSTETH)
         );
         vm.deal(controller, 2 ether);
         vm.startPrank(controller);
