@@ -32,12 +32,22 @@ test("the copy action shares only the public guide without shifting the page", a
   await copy.scrollIntoViewIfNeeded();
   const before = await layout(page);
   await copy.click();
-  await expect(copy.locator(".agents-check")).toBeVisible();
+  const check = copy.locator(".agents-check");
+  await expect(check).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
     publicGuide,
   );
+  // Inspect the icon before each clipboard promise settles. A retrying
+  // visibility assertion would miss a one-frame flash.
+  for (let repeat = 0; repeat < 4; repeat++) {
+    const visible = await check.evaluate((icon) => {
+      icon.closest("button")!.click();
+      return icon.checkVisibility();
+    });
+    expect(visible).toBe(true);
+  }
   expect(await layout(page)).toEqual(before);
-  await expect(copy.locator(".agents-check")).toBeHidden();
+  await expect(check).toBeHidden();
   expect(await layout(page)).toEqual(before);
   await expect(section.locator(".agents-skill")).toHaveAttribute(
     "href",

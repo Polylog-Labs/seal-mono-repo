@@ -25,13 +25,15 @@ const copyGuide =
 const guideStatus = document.querySelector<HTMLElement>(".agents-status");
 if (guide && copyGuide && guideStatus) {
   let reset: number | undefined;
+  let copying = false;
   // Use the displayed public URL, never a preview URL or a wallet fragment.
   const url = guide.textContent.trim();
   copyGuide.hidden = false;
   copyGuide.addEventListener("click", async () => {
+    if (copying) return;
+    copying = true;
+    // Keep the checkmark visible while a repeat copy is in progress.
     window.clearTimeout(reset);
-    copyGuide.classList.remove("copied");
-    guideStatus.textContent = "";
     try {
       await navigator.clipboard.writeText(url);
       copyGuide.classList.add("copied");
@@ -41,9 +43,12 @@ if (guide && copyGuide && guideStatus) {
         guideStatus.textContent = "";
       }, 2000);
     } catch {
+      copyGuide.classList.remove("copied");
       guide.focus({ preventScroll: true });
       window.getSelection()?.selectAllChildren(guide);
       guideStatus.textContent = t("Copy the selected link manually.");
+    } finally {
+      copying = false;
     }
   });
 }

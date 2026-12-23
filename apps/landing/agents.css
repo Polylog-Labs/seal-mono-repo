@@ -27,6 +27,9 @@
   gap: 10px;
   padding-inline: 20px;
 }
+.agents-actions button:active {
+  transform: none;
+}
 .agents-actions button[hidden] {
   display: none;
 }
