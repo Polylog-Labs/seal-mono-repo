@@ -13,6 +13,7 @@ use serde_json::Value;
 pub struct Config {
     pub chain_id: u64,
     pub rpc_url: Option<String>,
+    pub relayer_url: Option<String>,
     pub seal_pool: SealPoolConfig,
     #[serde(default)]
     pub tokens: Vec<ConfiguredToken>,
@@ -28,6 +29,8 @@ pub struct SealPoolConfig {
     pub intent_adapter: Option<Address>,
     pub rfq_adapter: Option<Address>,
     pub convert_adapter: Option<Address>,
+    pub deposit_address_factory: Option<Address>,
+    pub deposit_address_implementation: Option<Address>,
     #[serde(default, deserialize_with = "position_labels")]
     positions: Vec<PositionLabel>,
 }

@@ -45,6 +45,9 @@ use crate::{
     xwing::SecretKey,
 };
 
+mod holds;
+pub(crate) use holds::pending_holds;
+
 /// Seconds a proof stays valid after the latest block.
 pub const EXPIRY_SECONDS: u64 = 3600;
 
@@ -53,6 +56,7 @@ pub enum Keys {
     Words {
         account: PoolAccount,
         viewing: Box<SecretKey>,
+        deposit_key: Zeroizing<[u8; 32]>,
         vault: Zeroizing<[u8; 32]>,
     },
     Raw {
@@ -66,6 +70,7 @@ impl Keys {
         Ok(Keys::Words {
             account: PoolAccount::new(&root, chain_id, pool.0.0),
             viewing: Box::new(memo::viewing_key(&root.viewing)),
+            deposit_key: Zeroizing::new(root.deposit_address),
             vault: words::vault_key(words)?,
         })
     }
@@ -119,10 +124,45 @@ pub struct Owned {
     pub source: &'static str,
 }
 
+/// An indexed commitment distinguishes two identical deposit address credits.
+/// Checking both fields also rejects a replacement leaf after a reorganization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct NoteRef {
+    pub index: u32,
+    pub commitment: B256,
+}
+
+impl From<&Owned> for NoteRef {
+    fn from(note: &Owned) -> Self {
+        Self {
+            index: note.index,
+            commitment: b256(&note.cm),
+        }
+    }
+}
+
+impl std::str::FromStr for NoteRef {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self> {
+        let (index, cm) = s.split_once(':').context("use LEAF:COMMITMENT")?;
+        Ok(Self {
+            index: index.parse()?,
+            commitment: b256(&parse_digest(cm)?),
+        })
+    }
+}
+
+impl std::fmt::Display for NoteRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{:#x}", self.index, self.commitment)
+    }
+}
+
 impl Owned {
     pub fn json(&self, reserved: bool) -> Value {
         json!({"position": position_hex(self.id), "commitment": dec(&self.cm),
-            "shares": self.shares.to_string(), "reserved": reserved})
+            "shares": self.shares.to_string(), "reserved": reserved, "leafIndex": self.index})
     }
 }
 
@@ -146,7 +186,7 @@ pub fn parse_uint(text: &str) -> Result<U256> {
         Some(h) => U256::from_str_radix(h, 16),
         None => U256::from_str_radix(t, 10),
     }
-    .map_err(|_| anyhow!("invalid number {t}"))
+    .map_err(|_| anyhow!("invalid decimal or hexadecimal number"))
 }
 
 /// A digest given as a decimal or hex `uint256`.
@@ -287,6 +327,24 @@ impl Wallet {
         Ok(view)
     }
 
+    /// Observe a concurrent CLI writer. The chain sync below updates only
+    /// memory. Stop if the original wallet was removed or replaced.
+    pub async fn snapshot(&mut self) -> Result<View> {
+        let mut fresh = self.store.load()?;
+        ensure!(
+            fresh.secret.is_some() && fresh.secret == self.state.secret,
+            "the selected wallet changed"
+        );
+        if self.state.cursor.as_ref().map(|c| c.block) > fresh.cursor.as_ref().map(|c| c.block) {
+            // Retain newer public logs, never the previous private records.
+            // Chain::sync rechecks the chosen cursor for reorgs on each read.
+            fresh.logs = std::mem::take(&mut self.state.logs);
+            fresh.cursor = self.state.cursor.take();
+        }
+        self.state = fresh;
+        self.chain.sync(&mut self.state).await
+    }
+
     /// Every note the account holds or sent and may refund, spent or not.
     pub fn notes(&self, view: &View) -> Result<Vec<Owned>> {
         let key =
@@ -416,7 +474,7 @@ impl Wallet {
     }
 
     /// Nullifiers of notes an open intent or a live RFQ leg holds.
-    pub fn reserved(&self, view: &View) -> HashSet<Digest> {
+    pub fn order_holds(&self, view: &View) -> HashSet<Digest> {
         let now = view.head_time();
         let mut out = HashSet::new();
         for i in &self.state.intents {
@@ -429,6 +487,12 @@ impl Wallet {
                 out.extend(l.nullifiers.iter().filter_map(|n| digest(*n).ok()));
             }
         }
+        out
+    }
+
+    pub fn reserved(&self, view: &View) -> HashSet<Digest> {
+        let mut out = self.order_holds(view);
+        out.extend(pending_holds(&self.state.in_flight, view.head_time()));
         out
     }
 
@@ -469,6 +533,51 @@ impl Wallet {
             return Ok(Some(notes[..2].to_vec()));
         }
         Ok(None)
+    }
+
+    /// A reviewed outcome must consume exactly its recovered credit. Do not
+    /// silently choose a later deposit or merge independent holds.
+    pub fn pick_for_action(
+        &self,
+        view: &View,
+        id: U256,
+        shares: u128,
+        from: Option<NoteRef>,
+    ) -> Result<Option<Vec<Owned>>> {
+        let Some(note) = from else {
+            return self.pick(view, id, shares);
+        };
+        let selected = self.spendable(view,id)?.into_iter()
+            .find(|n| n.index == note.index && b256(&n.cm) == note.commitment && n.shares == shares)
+            .context("the reviewed note is unavailable or the position or full share count changed. Check the credit again")?;
+        Ok(Some(vec![selected]))
+    }
+
+    /// Reopen only the one or two leaves of a reviewed private quote.
+    /// Rounding down can leave change in the seller's account.
+    pub fn quote_inputs(
+        &self,
+        view: &View,
+        id: U256,
+        shares: u128,
+        selected: &[NoteRef],
+    ) -> Result<Vec<Owned>> {
+        ensure!((1..=2).contains(&selected.len()), "select one or two notes");
+        let mut free = self.spendable(view, id)?;
+        let mut inputs = Vec::new();
+        for note in selected {
+            let index = free
+                .iter()
+                .position(|n| NoteRef::from(n) == *note)
+                .context("the reviewed trade input is no longer available")?;
+            inputs.push(free.swap_remove(index));
+        }
+        let total: U256 = inputs.iter().map(|n| U256::from(n.shares)).sum();
+        ensure!(
+            shares > 0 && total >= U256::from(shares),
+            "the selected notes cannot fund this trade"
+        );
+        Ok(inputs)
     }
 
     /// The notes named by their commitments. Two deposits of one amount through one deposit

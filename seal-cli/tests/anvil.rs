@@ -24,6 +24,9 @@ use seal_cli::rpc::Rpc;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+#[path = "support/viewer.rs"]
+mod viewer;
+
 const CHAIN: u64 = 31337;
 const ETH: &str = "eth";
 const E18: u128 = 1_000_000_000_000_000_000;
@@ -258,6 +261,7 @@ impl Fixture {
         let intents = d("IntentAdapter", pool.abi_encode()).await?;
         let rfq = d("RfqAdapter", pool.abi_encode()).await?;
         let convert = d("ConvertAdapter", pool.abi_encode()).await?;
+        let factory = d("SealDepositAddressFactory", pool.abi_encode()).await?;
         for (token, mode) in [(Address::ZERO, 0u8), (token, 0), (token, 1)] {
             rpc.send(
                 &deployer,
@@ -275,6 +279,7 @@ impl Fixture {
             &config,
             json!({"chainId": CHAIN, "rpcUrl": url, "sealPool": {"pool": pool, "fromBlock": 0,
                 "intentAdapter": intents, "rfqAdapter": rfq, "convertAdapter": convert,
+                "depositAddressFactory": factory, "depositAddressImplementation":factory.create(1),
                 "positions": [{"id": B256::ZERO, "token": Address::ZERO, "mode": "idle",
                     "symbol": "ETH", "decimals": 18}]},
                 "tokens": [{"address": token, "symbol": "TOKA", "decimals": 18}]})
@@ -319,6 +324,26 @@ impl Fixture {
         self.run(owner, db, None, args)
     }
 
+    /// Public reads must work without keys, even with an unusable wallet path.
+    fn public(&self, args: &[&str]) -> Result<Value> {
+        let output = Command::new(env!("CARGO_BIN_EXE_seal"))
+            .env_clear()
+            .args(["--json", "--config"])
+            .arg(&self.config)
+            .arg("--db")
+            .arg(self.path("absent/wallet"))
+            .args(args)
+            .stdin(Stdio::null())
+            .output()?;
+        let response: Value = serde_json::from_slice(&output.stdout)?;
+        ensure!(
+            output.status.success() && response["ok"] == true,
+            "{args:?} failed: {}",
+            response["error"]
+        );
+        Ok(response["data"].clone())
+    }
+
     fn run(&self, owner: u32, db: &str, words: Option<&Path>, args: &[&str]) -> Result<Value> {
         self.run_with(owner, db, words, &[], args)
     }
@@ -339,6 +364,7 @@ impl Fixture {
         args: &[&str],
     ) -> Result<Value> {
         let mut command = Command::new(env!("CARGO_BIN_EXE_seal"));
+        command.env_clear();
         command.envs(env.iter().copied());
         command
             .arg("--json")
@@ -459,6 +485,8 @@ async fn an_account_lives_on_the_hash_based_pool() -> Result<()> {
         .as_str()
         .context("payment address")?
         .to_owned();
+    assert!(bob.get("words").is_none());
+    assert!(bob["wordsFile"].is_string());
     assert!(
         f.cli(3, "nobody", &["account", "address"])
             .unwrap_err()
@@ -466,7 +494,13 @@ async fn an_account_lives_on_the_hash_based_pool() -> Result<()> {
             .contains("no account")
     );
 
-    let positions = f.cli(1, "alice", &["positions"])?;
+    assert_eq!(f.public(&["doctor"])?["rpc"], "unchecked");
+    assert_eq!(f.public(&["doctor", "--check-rpc"])?["rpc"], "ok");
+    let capabilities = f.public(&["capabilities"])?;
+    assert_eq!(capabilities["pool"], json!(f.pool));
+    assert_eq!(capabilities["positions"].as_array().unwrap().len(), 3);
+    assert_eq!(capabilities["payments"]["relayer"]["available"], false);
+    let positions = f.public(&["positions"])?;
     let rows = positions["positions"].as_array().unwrap();
     assert_eq!(rows.len(), 3);
     for row in rows {
@@ -480,6 +514,16 @@ async fn an_account_lives_on_the_hash_based_pool() -> Result<()> {
     f.deposit(1, "alice", &toka_arg, &(500 * E18).to_string())?;
     assert_eq!(f.shares(1, "alice", &eth)?, 2 * E18);
     assert_eq!(f.shares(1, "alice", &toka)?, 500 * E18);
+    let compact = f.cli(1, "alice", &["balance", "--asset", "eth"])?;
+    assert!(compact.get("notes").is_none() && compact.get("payments").is_none());
+    assert_eq!(compact["balances"].as_array().unwrap().len(), 1);
+    let row = &compact["balances"][0];
+    assert_eq!(row["availableShares"], (2 * E18).to_string());
+    assert_eq!(row["maxSingleSpendShares"], row["availableShares"]);
+    assert_eq!(row["heldShares"], "0");
+    let detail = f.cli(1, "alice", &["balance", "--asset", &toka_arg, "--notes"])?;
+    assert_eq!(detail["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(detail["notes"][0]["position"], toka);
 
     // A pending payment to Bob, claimed by Bob, withdrawn to a fresh address.
     let pay = f.path("pay.json");
@@ -501,6 +545,17 @@ async fn an_account_lives_on_the_hash_based_pool() -> Result<()> {
     assert_eq!(f.shares(1, "alice", &eth)?, 2 * E18 - E18 / 2);
     let imported = f.cli(2, "bob", &["payment", "import", &pay.to_string_lossy()])?;
     assert_eq!(imported["onChain"], true);
+    let sender = f.cli(1, "alice", &["balance", "--asset", "ETH"])?;
+    let recipient = f.cli(2, "bob", &["balance", "--asset", "ETH"])?;
+    assert_eq!(
+        sender["balances"][0]["pendingOutgoingShares"],
+        (E18 / 2).to_string()
+    );
+    assert_eq!(
+        recipient["balances"][0]["claimableShares"],
+        (E18 / 2).to_string()
+    );
+    assert_eq!(recipient["balances"][0]["availableShares"], "0");
     let cm = imported["commitment"].as_str().unwrap().to_owned();
     let claimed = f.cli(2, "bob", &["payment", "claim", &cm, "--execute"])?;
     times.push(("transact (claim)", seconds(&claimed)));
@@ -774,17 +829,42 @@ async fn relayer_commands_on_the_hash_based_pool() -> Result<()> {
     assert_eq!(word(&maker["note"])?, taker_note);
     assert_eq!(word(&taker["note"])?, maker_note);
     // The legs' notes are reserved until the deadline.
-    let reserved = f.cli(1, "alice", &["balance"])?["notes"]
+    let report = f.cli(1, "alice", &["balance"])?;
+    let reserved = report["notes"]
         .as_array()
         .unwrap()
         .iter()
         .filter(|n| n["reserved"] == true)
         .count();
     assert_eq!(reserved, 1);
+    let held = report["balances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["position"]["id"] == toka)
+        .context("maker balance")?;
+    assert_eq!(held["heldShares"], held["shares"]);
+    assert_eq!(held["availableShares"], "0");
+    assert_eq!(held["maxSingleSpendShares"], "0");
     // Back up exactly what is durable before either leg reaches the adapter.
     let backup = f.path("maker-account.json");
     let path = backup.to_string_lossy();
     f.cli(1, "alice", &["account", "export", &path])?;
+    let transport_path = f.path("maker-account.age");
+    let transport = transport_path.to_string_lossy();
+    let passfile = tempfile::NamedTempFile::new_in(f.directory.path())?;
+    fs::write(
+        passfile.path(),
+        b"only for this isolated integration test\n",
+    )?;
+    let pass = passfile.path().to_string_lossy();
+    let protected = f.cli(
+        1,
+        "alice",
+        &["account", "export", &transport, "--password-file", &pass],
+    )?;
+    assert_eq!(protected["passwordProtected"], true);
+    assert_eq!(protected["requiresRecoveryWords"], true);
     let decode = |v: &Value| -> Result<Leg> {
         let bytes = hex::decode(v["data"].as_str().unwrap().trim_start_matches("0x"))?;
         Ok(Leg::abi_decode(&bytes)?)
@@ -853,6 +933,15 @@ async fn relayer_commands_on_the_hash_based_pool() -> Result<()> {
     )?;
     assert_eq!(f.shares(1, restored, &toka)?, 1000 * E18 - s_maker);
     assert_eq!(f.shares(1, restored, &eth)?, 0);
+    let protected_import = ["account", "import", &transport, "--password-file", &pass];
+    assert!(
+        f.cli(2, "bob", &protected_import)
+            .unwrap_err()
+            .to_string()
+            .contains("these words do not open")
+    );
+    assert_eq!(f.cli(1, restored, &protected_import)?["imported"], true);
+    assert_eq!(f.shares(1, restored, &eth)?, s_taker);
     let import = ["account", "import", &path];
     assert!(
         f.cli(2, "bob", &import)
@@ -917,8 +1006,11 @@ async fn relayer_commands_on_the_hash_based_pool() -> Result<()> {
         "alice",
         &["intent", "export", &intent_id, &file.to_string_lossy()],
     )?;
-    let quote = f.cli(3, "solver", &["intent", "quote", &file.to_string_lossy()])?;
+    let quote = f.public(&["intent", "quote", &file.to_string_lossy()])?;
     assert_eq!(quote[0]["valid"], true, "{quote}");
+    let review = f.public(&["intent", "fill", &file.to_string_lossy()])?;
+    assert_eq!(review["execute"], false);
+    assert!(review["review"]["owed"].is_array());
     let filled = f.cli(
         3,
         "solver",
@@ -933,6 +1025,33 @@ async fn relayer_commands_on_the_hash_based_pool() -> Result<()> {
     );
     let list = f.cli(1, "alice", &["intent", "list"])?;
     assert_eq!(list[0]["status"], "filled");
+
+    // The local viewer reads the same file as a concurrent agent, without
+    // holding the writer lock, modifying it or disclosing the account.
+    let db = f.path("alice.json");
+    let before = fs::read(&db)?;
+    let view = viewer::Viewer::start(
+        Command::new(env!("CARGO_BIN_EXE_seal"))
+            .env_clear()
+            .arg("--config")
+            .arg(&f.config)
+            .arg("--key-file")
+            .arg(f.path("1.key"))
+            .arg("--db")
+            .arg(&db),
+        &f.path("private-view.url"),
+        "2m",
+    )?;
+    assert!(view.api.starts_with(&view.origin));
+    let initial = view.snapshot().await?;
+    assert_eq!(initial["mode"], "live");
+    assert_eq!(initial["orders"][0]["status"], "filled");
+    assert_eq!(initial["orders"][0]["id"], intent_id);
+    let snapshot = f.cli(1, "alice", &["wallet", "show", "--include-closed"])?;
+    assert_eq!(snapshot["readOnly"], true);
+    assert_eq!(snapshot["orders"], initial["orders"]);
+    assert_eq!(snapshot["balances"], initial["balances"]);
+    assert!(fs::read(&db)? == before);
 
     // A second intent, cancelled by spending its note: it no longer validates.
     let created = f.cli(
@@ -956,6 +1075,24 @@ async fn relayer_commands_on_the_hash_based_pool() -> Result<()> {
         ],
     )?;
     let id2 = created["id"].as_str().unwrap().to_owned();
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let updated = view.snapshot().await?;
+    assert_eq!(updated["orders"][0]["id"], id2);
+    assert_eq!(updated["orders"][0]["status"], "open");
+    assert_eq!(updated["orders"][0]["sell"], toka);
+    assert_eq!(updated["orders"][0]["buy"], eth);
+    assert_eq!(updated["orders"][0]["shares"], (10 * E18).to_string());
+    let open = f.cli(1, "alice", &["wallet", "show", "--limit", "0"])?;
+    assert_eq!(open["activity"], json!([]));
+    assert_eq!(open["openOrders"], 1);
+    assert_eq!(open["orders"], json!([updated["orders"][0]]));
+    let position = updated["balances"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["position"]["id"] == toka)
+        .unwrap();
+    assert_ne!(position["heldShares"], "0");
     let file2 = f.path("intent2.json");
     f.cli(
         1,
@@ -963,6 +1100,10 @@ async fn relayer_commands_on_the_hash_based_pool() -> Result<()> {
         &["intent", "export", &id2, &file2.to_string_lossy()],
     )?;
     f.cli(1, "alice", &["intent", "cancel", &id2, "--execute"])?;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let closed = view.snapshot().await?;
+    assert_eq!(closed["orders"][0]["status"], "cancelled");
+    drop(view);
     let quote = f.cli(3, "solver", &["intent", "quote", &file2.to_string_lossy()])?;
     assert_eq!(quote[0]["valid"], false);
     assert_eq!(
@@ -1122,5 +1263,218 @@ async fn relayer_commands_on_the_hash_based_pool() -> Result<()> {
     ])?;
     assert_eq!(claims["claims"].as_array().unwrap().len(), 1, "{claims}");
     assert_eq!(f.eth_balance(to).await?, U256::from(E18 / 4 + E18 / 8));
+    Ok(())
+}
+
+/// Exercise the unsigned handoff exactly as an external local wallet would.
+/// Neither the payer nor the account needs a relayer for this path.
+#[tokio::test(flavor = "multi_thread")]
+async fn receive_idle_eth_from_an_external_wallet_and_sweep_without_a_relayer() -> Result<()> {
+    let f = Fixture::start().await?;
+    let send = async |request: &Value| -> Result<B256> {
+        assert_eq!(request["chainId"], CHAIN);
+        assert_eq!(request["testOnly"], true);
+        assert_eq!(request["requiresApproval"], true);
+        let tx = &request["transaction"];
+        f.rpc
+            .send_data(
+                &dev_signer(2)?,
+                CHAIN,
+                TxKind::Call(serde_json::from_value(tx["to"].clone())?),
+                serde_json::from_value(tx["data"].clone())?,
+                serde_json::from_value(tx["value"].clone())?,
+            )
+            .await
+    };
+    let owner = |args: &[&str]| f.cli(1, "incoming", args);
+    let words = f.path("1.words");
+    f.run(
+        1,
+        "incoming",
+        Some(&words),
+        &["account", "import", "--words"],
+    )?;
+    let review = [
+        "deposit-address",
+        "review",
+        "--asset",
+        "ETH",
+        "--amount",
+        "1",
+        "--via",
+        "wallet",
+        "--recovery-verified",
+    ];
+    let info = f.public(&["capabilities"])?;
+    assert_eq!(info["depositAddress"]["walletSweep"], true);
+    assert_eq!(info["depositAddress"]["relayerConfigured"], false);
+    let first = owner(&review)?;
+    assert_eq!(first["index"], 0);
+    assert_eq!(first["creditMode"], "idle");
+    assert_eq!(first["feeCapBaseUnits"], "1000000000000000");
+    let address = first["address"].as_str().unwrap();
+    assert_ne!(address, f.deployer.address().to_checksum(None));
+    let sweep = [
+        "deposit-address",
+        "sweep",
+        "--asset",
+        "ETH",
+        "--address",
+        address,
+    ];
+    assert!(owner(&sweep).unwrap_err().to_string().contains("No funds"));
+    let tx = send(&first["fundingRequest"]).await?;
+    let hash = format!("{tx:#x}");
+    let status = [
+        "deposit-address",
+        "status",
+        "--asset",
+        "ETH",
+        "--address",
+        address,
+        "--amount",
+        "1",
+        "--transfer",
+        &hash,
+        "--chain-only",
+    ];
+    let awaiting = owner(&status)?;
+    assert_eq!(awaiting["stage"], "awaiting_sweep");
+    assert!(awaiting.get("watch").is_none());
+    assert!(owner(&review)?.get("fundingRequest").is_none());
+    let request = owner(&sweep)?;
+    assert_eq!(request["sweepRequest"]["feeBaseUnits"], "0");
+    assert_eq!(request["sweepRequest"]["expectedShares"], E18.to_string());
+    let paid = send(&request["sweepRequest"]).await?;
+    let credited = owner(&status)?;
+    assert_eq!(credited["stage"], "credited");
+    assert_eq!(credited["credit"]["transactionHash"], json!(paid));
+    assert_eq!(credited["credit"]["netBaseUnits"], E18.to_string());
+    assert_eq!(credited["credit"]["mode"], "idle");
+    assert_eq!(credited["credit"]["leafIndex"], 0);
+    let check = |confirmations: &str| {
+        owner(&[
+            "outcome",
+            "check",
+            "privacy",
+            "--asset",
+            "ETH",
+            "--address",
+            address,
+            "--index",
+            "0",
+            "--amount",
+            "1",
+            "--transfer",
+            &hash,
+            "--wait",
+            "1h",
+            "--confirmations",
+            confirmations,
+        ])
+    };
+    let confirming = check("10")?;
+    assert_eq!(confirming["stage"], "confirming");
+    let holding = check("1")?;
+    assert_eq!(holding["stage"], "holding");
+    assert_eq!(holding["hold"]["remainingSeconds"], "3600");
+    assert_eq!(holding["next"][0]["action"], "outcome.check");
+    assert_eq!(holding["execute"], false);
+    assert!(holding.get("watch").is_none());
+    let next = owner(&review)?;
+    assert_eq!(next["index"], 1);
+    assert_ne!(next["address"], address);
+    let restored = f.run(3, "restored", Some(&words), &status)?;
+    assert_eq!(restored["credit"], credited["credit"]);
+    let wrong = owner(&[
+        "deposit-address",
+        "status",
+        "--asset",
+        "ETH",
+        "--address",
+        address,
+        "--amount",
+        "2",
+        "--transfer",
+        &hash,
+        "--chain-only",
+    ])
+    .unwrap_err()
+    .to_string();
+    assert!(wrong.contains("expected token and amount"));
+    // The wait runs from the actual sweep block, even in a fresh process.
+    let _: Value = f.rpc.request("evm_increaseTime", json!([3601])).await?;
+    let _: Value = f.rpc.request("evm_mine", json!([])).await?;
+    let ready = check("1")?;
+    assert_eq!(ready["stage"], "ready_for_review");
+    assert_eq!(ready["next"][0]["action"], "withdraw.review");
+    assert_eq!(ready["hold"]["remainingSeconds"], "0");
+    let destination = Address::repeat_byte(0xfe);
+    let address_string = destination.to_string();
+    let mut args = ready["next"][0]["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(args.pop(), Some("DESTINATION"));
+    args.push(&address_string);
+    let reviewed = owner(&args)?;
+    assert_eq!(reviewed["execute"], false);
+    let pinned = format!("0:{}", credited["credit"]["commitment"].as_str().unwrap());
+    assert_eq!(reviewed["review"]["fromNote"], pinned);
+    let mut changed = args.clone();
+    let pin = changed.iter().position(|s| *s == "--from-note").unwrap() + 1;
+    let other = pinned.replacen("0:", "1:", 1);
+    changed[pin] = &other;
+    assert!(
+        owner(&changed)
+            .unwrap_err()
+            .to_string()
+            .contains("reviewed note")
+    );
+    assert_eq!(f.eth_balance(destination).await?, U256::ZERO);
+    args.extend([
+        "--min-assets",
+        reviewed["review"]["minAssets"].as_str().unwrap(),
+        "--execute",
+    ]);
+    owner(&args)?;
+    assert_eq!(f.eth_balance(destination).await?, U256::from(E18));
+    let spent = check("1")?;
+    assert_eq!(spent["stage"], "blocked");
+    assert_eq!(spent["reason"], "credit_unavailable");
+    // A merged sweep must never be assigned entirely to either payer.
+    let merged = next["address"].as_str().unwrap();
+    let first_tx = send(&next["fundingRequest"]).await?;
+    send(&next["fundingRequest"]).await?;
+    let request = owner(&[
+        "deposit-address",
+        "sweep",
+        "--asset",
+        "ETH",
+        "--address",
+        merged,
+        "--index",
+        "1",
+    ])?;
+    send(&request["sweepRequest"]).await?;
+    let ambiguous = owner(&[
+        "deposit-address",
+        "status",
+        "--asset",
+        "ETH",
+        "--index",
+        "1",
+        "--address",
+        merged,
+        "--amount",
+        "1",
+        "--transfer",
+        &format!("{first_tx:#x}"),
+        "--chain-only",
+    ])?;
+    assert_eq!(ambiguous["stage"], "needs_review");
+    assert!(ambiguous.get("credit").is_none());
     Ok(())
 }

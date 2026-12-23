@@ -2,15 +2,123 @@
 
 `seal` manages a private account on the hash-based [SealPool](../docs/hash-based/SPEC.md). The 24 recovery words derive the account keys. The CLI uses these keys and the pool's logs to recover deposits and outputs with recovery hints. **Keep the wallet file and its key or a current encrypted account export as well.** Incoming RFQ payments and other [records kept off chain](#leave-without-the-app) need that additional state. The CLI makes proofs locally with `seal-client` and checks them with `seal_core::verify` before submission.
 
-## Build and configure
+## Start offline
+
+Build from the repository root. The first four commands after the build need
+no RPC, signing key or wallet. Funds in a sandbox are simulated.
 
 ```sh
 cargo +1.94.1 build --release --locked --manifest-path seal-cli/Cargo.toml
+export PATH="$PWD/seal-cli/target/release:$PATH"
+seal --json describe
+seal --json sandbox init demo
+seal --profile demo --json balance --asset USDC
+seal --profile demo --json payment send --from USDC:aave \
+  --amount 10.50 --to @alex --request-id lunch-42
+```
+
+Show the owner the recipient, route, fees and total debit. Stop at review.
+After approval, pass the returned operation ID to `seal --profile demo
+--json operation execute ID`. If the reply is lost, use `seal --profile demo
+--json operation show --request-id lunch-42`. Reusing a request ID with
+different inputs is an error. The operation journal covers the sandbox only.
+The local profiles live under `$SEAL_HOME/sandboxes` (default `~/.seal/sandboxes`).
+
+`seal --json describe payment send` includes the sandbox input and output
+schemas. Pass a single JSON object on standard input with `--input -`. Use
+`seal --json describe COMMAND [SUBCOMMAND]` to discover flags, modes and
+side effects. Omit `--json` for terminal output.
+
+## Use SEAL with an agent
+
+For one conversation, share the [guide](../docs/public/agents.json).
+For repeated use, inspect the bundled [skill](../docs/public/skills/seal-wallet/SKILL.md).
+Installation is optional and offline.
+
+```sh
+seal skill show
+seal skill install
+```
+
+The default destination is `~/.agents/skills/seal-wallet/SKILL.md` for
+Codex. Use `--dir PATH` to choose another agent's skills directory.
+Installing instructions grants no wallet access. The agent still needs
+permission to use the CLI. Try “Use `$seal-wallet` to plan shielding ETH
+and withdrawing to a fresh address.” The agent can explain what the public
+deposit and withdrawal reveal before you decide what to do.
+
+## Watch the wallet in your browser
+
+An agent can read a single snapshot with `seal --json wallet show`, or
+`seal --profile demo --json wallet show` in the sandbox. It returns the
+same balances and open orders as the browser, plus ten activity rows.
+Add `--include-closed` for past orders or `--limit 0` to omit activity.
+This command starts no server and leaves the live wallet file unchanged.
+
+Open a second terminal. Select the same sandbox, or the same deployment,
+signer and wallet file the agent uses. Run one of these commands.
+
+```sh
+seal --profile demo wallet open
+seal wallet open
+```
+
+The Rust binary serves a read-only view with no JavaScript. It shows
+balances by asset, idle and Aave positions,
+held shares, saved orders, local RFQ reservations and recent activity. It
+refreshes every four seconds. Expanding a detail pauses updates until you
+resume. Local orders can be unpublished. An RFQ
+reservation closing alone does not confirm a fill. Check the settlement and
+the received balance too. The viewer never submits transactions or writes to
+the live wallet. It uses the configured RPC to check the chain.
+
+Keep the terminal open. The session listens on `127.0.0.1` for 30 minutes by
+default. Change this with `--timeout 1h`. Ctrl+C stops the session. Closing a
+tab only closes that view. The opening link works once. After it opens,
+reload the current view or use Close to revoke access. Treat the opening
+link as a viewing credential.
+Never paste it into an agent chat, publish it or forward the port.
+
+```sh
+seal --json wallet open --no-open --url-file private-view.url --timeout 15m
+```
+
+`wallet open` explicitly requests a browser, even with `--json`. Use
+`--no-open` to run headlessly. The process prints one readiness event and
+stays in the foreground. `data.urlFile` names the new private file containing
+the link. Read it only on this device. The server removes the unchanged file
+on normal shutdown. No Node or frontend dev server is required.
+
+## Plan from an existing wallet
+
+The [agent guide](../docs/guides/AGENT_CLI.md) and the
+[copyable instructions](../docs/public/agents.json) cover three goals.
+
+```sh
+seal --json outcome plan privacy --network base --asset USDC --amount 100 --wait 7d
+seal --json outcome plan earn --network ethereum --asset USDC --amount 100 --wait 30d
+seal --json outcome plan trade --network base --asset USDC --amount 100 --buy WETH
+```
+
+Plans are offline. Mainnet deposits are closed. A successful response with
+`stage: "blocked"` means stop before funding. A planner never runs a timer,
+requests a maker quote or initiates a transfer. See the [CLI rollout](UX_PLAN.md),
+[UI coverage](UI_PARITY.md) and [merchant checkout proposal](PAYMENTS.md).
+
+## Configure a deployment
+
+```sh
 export SEAL_CONFIG=/path/to/deployment.json
+seal --json doctor --check-rpc
+seal --json capabilities
+seal --json positions
 export SEAL_KEY_FILE=/path/to/private-key-file
 export SEAL_DB=/path/to/seal-wallet.json
-seal-cli/target/release/seal --help
 ```
+
+Check `data.rpc`, the chain ID, pool and assets. `doctor` can successfully
+report a configuration problem. The public checks above, `intent quote` and
+`intent fill` without `--execute` work without a signing key.
 
 The deployment file names the chain and the pool:
 
@@ -36,10 +144,164 @@ The adapters are optional; the commands that need one say so. `SEAL_RPC_URL` ove
 The key file holds a hex Ethereum signing key with owner-only permissions. It signs and pays for transactions and encrypts the wallet file; no account key derives from it.
 
 ```sh
-seal account new                  # new words, printed once; --words-out FILE writes them to a new file instead
-seal account import --words       # the words from standard input (a terminal asks for them)
+seal --json account new --words-out FILE    # writes new recovery words to a new private file
+seal account import --words       # interactive alternative for an existing account
 seal --words-file printout.pdf account import --words    # the app's recovery PDF, or a text file of the words
 ```
+
+In JSON mode or with redirected output, creating an account requires
+`--words-out FILE`. For an unattended import, use `--words-file FILE` or
+explicitly select private standard input with `--words-file -`. Keep all
+recovery material out of agent transcripts.
+
+## Receive test tokens from another wallet
+
+On Sepolia or a supported local deployment, use the trusted web configuration
+including `sealPool.depositAddressFactory` and `sealPool.depositAddressImplementation`.
+Confirm the recovery backup before using `--recovery-verified`. For example,
+with an owner-approved test account and a configured relayer, run
+
+```sh
+seal --json deposit-address review --asset USDC --amount 100 --recovery-verified
+```
+
+Review the address, index, gross amount, fee cap and relayer. With approval,
+pass `data.next[0].args` to `seal --json` as an argument array. Registration
+shares the terms with the relayer. Only an active watch and an empty address
+yield a `fundingRequest` on this route. Verify its chain, token, destination,
+amount and unsigned transaction with the owner. A separate wallet sends
+**once**. Save its transaction hash and use the same address and index.
+
+```sh
+seal --json deposit-address status --asset USDC --address ADDRESS \
+  --index INDEX --transfer TX_HASH --amount 100
+seal --json balance --asset USDC --notes
+```
+
+Poll the original hash on `awaiting_transfer` or `awaiting_sweep`. Stop on
+`needs_review`. A watch may refer to an earlier payment. `credited` includes
+the exact recovered leaf, net shares and confirmations on the current chain.
+A separate approved conversion can move available idle shares to Aave.
+
+For a wallet-paid sweep use `review --via wallet`, skip registration and
+use `status --chain-only`. Once funds arrive, `seal --json deposit-address
+sweep --asset USDC --address ADDRESS --index INDEX` simulates a zero-fee
+sweep. The owner must authorize the unsigned `sweepRequest.transaction`
+separately and pay gas. See the [walkthrough](../docs/guides/AGENT_CLI.md).
+
+## Resume from a deposit
+
+Use the original address, index, wallet transfer hash and gross amount. Set
+`COUNT` to your required number of confirmations of the **idle deposit**.
+
+```sh
+seal --json outcome check privacy --asset USDC --amount 100 --address ADDRESS \
+  --index INDEX --transfer TX_HASH --confirmations COUNT --wait 7d
+```
+
+This reads the chain and the wallet. It does not register an address or
+spend. While `holding`, the wait runs from the actual credit timestamp.
+When `ready_for_review`, verify the destination and replace `DESTINATION` in
+`data.next[0].args`. Preserve `--from-note LEAF:COMMITMENT` through review and
+execution to use only this full credit. A new deposit of the same amount
+cannot substitute for a spent or reserved note.
+
+Use `earn` and `--wait 30d` for a separate conversion review. Repeat the
+original check to follow the exact credit through conversion. Once confirmed,
+`holding` counts from the conversion block. At `complete`, `data.conversion`
+reports shares, principal and the change in redeemable assets, excluding gas.
+The position remains open. For `trade`, replace `--wait 7d` with
+`--buy WETH`. See the private quote workflow below.
+No outcome starts a background worker or executes the next step.
+
+## Trade through a private maker
+
+On a supported test deployment, the CLI can trade idle assets with a
+single configured desk. Start from the `outcome check trade` review to keep
+the original deposit selected. An unavailable route stops at a handoff.
+The CLI never substitutes a public order.
+
+```sh
+seal --json rfq makers
+seal --json rfq quote --from USDC --buy WETH --amount 100 --from-note LEAF:COMMITMENT
+seal --json rfq accept TRADE_HASH
+seal --json rfq status TRADE_HASH --confirmations COUNT
+```
+
+These are separate reviews. Review the two-significant-digit sale bucket
+and any remainder. Only with consent, repeat `rfq quote` with `--request
+--review-id REVIEW_ID` to disclose the pair, amount and a fresh receive
+precommitment. Save the resulting trade hash. Check the price independently,
+including fees, expiry and potential root commit. With separate approval,
+add `--min-receive MINIMUM --execute` to `rfq accept`. The minimum is in
+decimal units of the asset received.
+
+If submission is uncertain, poll `rfq status` with the original hash. Only
+`settled` with the expected available note offers a withdrawal review.
+Verify the fresh destination and retain the new `--from-note` through
+execution. See the [step-by-step guide](../docs/guides/AGENT_CLI.md).
+
+## Check a test invoice
+
+For a new USDC invoice, reserve a unique deposit address and save the returned
+`data.invoiceTerms` with the merchant order. Never accept terms from the payer.
+The service can verify a public transfer with a deployment and RPC alone.
+
+```sh
+seal --json invoice verify --terms ORDER_FILE --transfer TX_HASH --confirmations COUNT
+```
+
+Only `confirmed: true` meets those terms. Bind the payer and order, record
+each event once and protect fulfillment against repeated delivery. Verify
+private credit separately with `deposit-address status`. See the
+[payments design and fork test](PAYMENTS.md) for limits and trust boundaries.
+
+## Move an encrypted account file to another device
+
+The normal `seal-account` export is already encrypted under the account's
+24 recovery words. Add a separate password for transit. In a terminal,
+choose a long unique passphrase at the hidden prompt and confirm it.
+
+```sh
+seal account export backup.seal.age --password
+```
+
+For an existing account file from the app or CLI, wrap it offline instead.
+
+```sh
+seal account encrypt backup.seal --output backup.seal.age
+```
+
+Transfer **only the `.age` file**. Keep the password in a separate private
+channel. Never include the recovery words, wallet database or signing key.
+On the receiving device, select the same network and pool. Restore the same
+account with `account import --words` if needed, then import the protected
+file directly. This removes the password layer in memory.
+
+```sh
+seal account import backup.seal.age --password
+```
+
+To restore in the web app, first remove the transport password offline.
+Use the resulting standard account file with your original recovery words.
+
+```sh
+seal account decrypt backup.seal.age --output restored.seal
+```
+
+These offline commands use the [age v1 binary format](https://age-encryption.org/v1)
+with a passphrase. They preserve the exact bytes of the standard account
+file and check the envelope. Import with the correct words authenticates the
+account contents. Existing files are never replaced. Keep your original
+backup until you have checked the restored balance and outstanding orders.
+`account export` covers the selected pool. Use `account encrypt` on an
+existing multi-pool export to preserve all entries.
+
+Automation can use `--password-file FILE` (a private file, mode `0600` on
+Unix) or `--password-file -` with an explicit pipe from a secret manager.
+Use one nonempty UTF-8 line of up to 4,096 bytes. The option selects password
+protection by itself. JSON mode never prompts. Never put a password in an
+argument or log. A lost transport password cannot be reset.
 
 ## The wallet file
 
@@ -60,10 +322,27 @@ The sealed state is the account's words (or a raw spending key), the pool's logs
 
 ## Commands
 
-Amounts are integer base units; positions are ids (`token | mode << 160`, printed as 32-byte hex), a token address for its idle position, `eth`, or `TOKEN:aave`. Commands that send review by default and need `--execute`. Use `--json` for the envelope `{"schemaVersion":1,"ok":true,"data":…}` or `{"schemaVersion":1,"ok":false,"error":{"code","message"}}`.
+Use integer base units or shares with the pool commands. Sandbox sends,
+outcome commands, deposit addresses and hosted maker quotes use decimal
+token amounts. Positions are IDs (`token | mode << 160`, printed as 32-byte hex), a token address for
+its idle position, `eth`, or `TOKEN:aave`.
+
+Most sends review by default and need `--execute`. **Live `exit` and
+`fees claim` submit by default.** Use `--dry-run` to preview them. Preparing
+an `rfq leg` or executing `intent create` or `rfq accept` may pay for a root commit.
+An uncertain live result needs reconciliation before retrying.
+Use `--json` for the envelope `{"schemaVersion":1,"ok":true,"data":…}` or
+`{"schemaVersion":1,"ok":false,"error":{"code":…,"message":…}}`.
 
 | Workflow          | Commands                                                                                                                                                                        |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Discovery         | `describe`, `doctor`, `capabilities`, `skill show`, `skill install [--dir PATH]`                                                                                                |
+| Wallet            | `wallet show [--include-closed] [--limit N]`, `wallet open [--timeout 30m]`                                                                                                     |
+| Outcomes          | `outcome list`, `outcome plan`, `outcome check`                                                                                                                                 |
+| Sandbox           | `sandbox init`, `sandbox advance`, `sandbox reset`, `operation list`, `operation show`, `operation execute`, `operation cancel`, `operation wait`                               |
+| File transport    | `account export FILE --password`, `account import FILE --password`, `account encrypt FILE --output FILE.age`, `account decrypt FILE.age --output FILE`                          |
+| Receiving         | `deposit-address review`, `deposit-address register`, `deposit-address status`, `deposit-address sweep`, `invoice verify`                                                       |
+| Private trade     | `rfq makers`, `rfq quote`, `rfq accept`, `rfq status`                                                                                                                           |
 | Account           | `account new`, `account import --words`, `account address`, `account export FILE`, `account import FILE`                                                                        |
 | Pool              | `positions`, `balance`, `sync`                                                                                                                                                  |
 | Deposit, withdraw | `deposit POS AMOUNT [--min-shares]`, `withdraw POS SHARES [--recipient] [--min-assets]`, `convert POS POS:aave SHARES [--min-shares]`, `consolidate POS`                        |
@@ -126,6 +405,9 @@ Run only one writer against the inventory.
 ```sh
 just install && just setup-contracts
 just test-seal-cli        # builds the hash-based contracts, then fmt, clippy and the tests
+just test-seal-payments-fork  # USDC push and signed authorization on a local Ethereum fork
+just test-seal-payments-fork --browser  # also watch an agent trade in Chromium
+just test-seal-payments-fork --trade    # private maker through fresh-address payout
 ```
 
 The Anvil suite (`tests/anvil.rs`) deploys the hash-based verifiers, hasher, `SealPool` and its adapters from `seal-pool/packages/contracts/out` (`just build-contracts`; or `SEAL_TEST_FOUNDRY_OUT`) on a fresh Anvil (`SEAL_TEST_ANVIL` overrides the binary) and drives the CLI binary: deposits, a pending payment claimed and withdrawn, a payment reclaimed after seven days, a consolidation, an account rebuilt from its words, an RFQ pair settled through the adapter, intents filled and cancelled, a conversion, a payment link, a direct payment and a raw-key fee account.

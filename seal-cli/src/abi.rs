@@ -150,6 +150,7 @@ sol! {
 
     #[derive(Debug)]
     interface RfqAdapter {
+        function pool() external view returns (address);
         event RfqSettled(bytes32 indexed tradeHash, bytes32 makerNote, bytes32 takerNote);
         function tradeHash(bytes32 makerNote, bytes32 takerNote, uint256 deadline, bytes32 nonce)
             external view returns (bytes32);
@@ -158,6 +159,14 @@ sol! {
 
     #[derive(Debug)]
     interface ConvertAdapter {
+        event Converted(
+            uint256 indexed fromPosition,
+            uint256 indexed toPosition,
+            uint256 sharesIn,
+            uint256 amount,
+            uint256 sharesOut,
+            bytes32 commitment
+        );
         function convertHash(uint256 toPosition, bytes32 ownerPrecommitment) external view returns (bytes32);
         function convert(
             bytes proof,
@@ -172,8 +181,28 @@ sol! {
         ) external returns (bytes32 cm, uint256 shares);
     }
 
+    interface SealDepositAddressFactory {
+        struct DepositTerms {
+            uint256 position;
+            bytes32 precommitment;
+            bytes32 hint;
+            uint128 maxFee;
+            uint16 maxFeeBps;
+            address rescuer;
+        }
+
+        event Swept(address indexed account, address indexed sweeper, uint256 amount, uint256 fee, bytes32 cm);
+        function pool() external view returns (address);
+        function implementation() external view returns (address);
+        function quote(DepositTerms calldata terms) external view returns (address account, uint256 amount, uint256 cap);
+        function sweep(DepositTerms calldata terms, uint256 fee)
+            external returns (address account, uint256 amount, bytes32 cm, uint256 shares);
+    }
+
     #[derive(Debug)]
     interface IERC20 {
+        event Transfer(address indexed from, address indexed to, uint256 value);
+        function transfer(address to, uint256 value) external returns (bool);
         function balanceOf(address owner) external view returns (uint256);
         function allowance(address owner, address spender) external view returns (uint256);
         function approve(address spender, uint256 amount) external returns (bool);

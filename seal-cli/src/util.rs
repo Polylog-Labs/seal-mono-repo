@@ -1,6 +1,11 @@
 //! Small helpers: OS randomness, private files and the clock.
 
-use std::{fs, io::Write as _, path::Path};
+use std::{
+    fs,
+    io::{self, Write as _},
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Context, Result};
 use rand::{Rng as _, rngs::StdRng};
@@ -26,6 +31,27 @@ fn private_create_options(options: &mut fs::OpenOptions) {
 
 #[cfg(not(unix))]
 fn private_create_options(_: &mut fs::OpenOptions) {}
+
+/// Lock a stable sibling of the data file. An atomic save replaces the
+/// data file's inode, so locking that file itself would lose exclusion.
+pub fn writer_lock(path: &Path, timeout: Duration) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).truncate(false).write(true);
+    private_create_options(&mut options);
+    let lock = options.open(path)?;
+    let start = Instant::now();
+    while let Err(error) = fs2::FileExt::try_lock_exclusive(&lock) {
+        if error.raw_os_error() != fs2::lock_contended_error().raw_os_error() {
+            return Err(error);
+        }
+        let remaining = timeout.saturating_sub(start.elapsed());
+        if remaining.is_zero() {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(20)));
+    }
+    Ok(lock)
+}
 
 /// Writes `bytes` to `path` readable by the owner only, through a temporary file renamed over it,
 /// so a crash never leaves half a file.

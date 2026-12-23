@@ -159,7 +159,7 @@ fn small<T: TryFrom<U256>>(x: U256, what: &str) -> Result<T> {
 }
 
 /// A log of the pool, decoded; `None` for an event the wallet does not need.
-fn decode(log: RpcLog) -> Result<Option<Log>> {
+pub(crate) fn decode(log: RpcLog) -> Result<Option<Log>> {
     ensure!(!log.removed, "a removed log");
     let block = small(log.block_number, "block")?;
     let tx = log
@@ -223,14 +223,8 @@ impl Chain {
         self.config.chain_id
     }
 
-    pub async fn check_chain(&self) -> Result<()> {
-        let id: U256 = self.rpc.request("eth_chainId", json!([])).await?;
-        ensure!(
-            id == U256::from(self.chain_id()),
-            "the RPC serves chain {id}, the deployment names chain {}",
-            self.chain_id()
-        );
-        Ok(())
+    pub async fn rpc_chain_id(&self) -> Result<U256> {
+        self.rpc.request("eth_chainId", json!([])).await
     }
 
     /// Reads the pool's logs after the saved block into `state`, and returns the pool's view.

@@ -77,10 +77,12 @@ SEAL tells your relayer about the address each time it shows it, and the relayer
 private balance once the funds arrive, for the fee. You need no wallet and no ETH for the sweep. Once
 funds arrive, the screen follows them into your private balance.
 
-The relayer watches an address for 30 days after SEAL last showed it, by default. If you send to a
-saved address later than that without opening this screen, the funds wait at the address. They are
-not lost: open **Send to an address** for that asset, and the screen lists them under **Waiting to
-be swept**, tells the relayer again, and offers to sweep them from your wallet for gas only.
+By default the relayer watches a new, unfunded address for 24 hours after registration.
+It can drop an unfunded watch earlier if it runs out of space. Once funded, the default
+watch lasts 30 days from the latest registration or deposit. Reopen **Send to an address**
+before using a saved address. If funds arrive after a watch expires, the screen lists
+them under **Waiting to be swept**, tells the relayer again and offers a wallet sweep
+for gas only.
 
 If the relayer doesn't sweep deposit addresses, or can't be reached, the screen says so. The deposit
 then waits at the address: sweep it yourself from any wallet on that network, paying only the gas,
