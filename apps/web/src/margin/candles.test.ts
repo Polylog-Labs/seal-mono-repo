@@ -23,6 +23,10 @@ it("ends a TWAP at the last observation and skips inactive or undersized pools",
   expect(observationOffsets(now, now - 10000, now + 1, 900)).toEqual([]);
   const week = 7 * 86400;
   expect(observationOffsets(now, now - 2 * week, now, 14400)).toHaveLength(43);
+  expect(observationOffsets(now, now - week, recent, 900)).toHaveLength(169);
+  expect(observationOffsets(now, now - week, recent, 900, 3)).toEqual([
+    2720, 1820, 920, 20,
+  ]);
   expect(
     observationOffsets(now, now - 2 * week, recent, 14400)[0],
   ).toBeLessThanOrEqual(week);

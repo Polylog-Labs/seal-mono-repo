@@ -2,7 +2,12 @@
  * Aave and Uniswap on an isolated Ethereum fork. Nothing is broadcast. */
 import { expect, test } from "@playwright/test";
 import { parseUnits } from "ethers";
-import { openFundedAccount, walletDeposit } from "./fixtures/app";
+import {
+  closeReceipt,
+  confirmAndFinish,
+  openFundedAccount,
+  walletDeposit,
+} from "./fixtures/app";
 import { config, token } from "./fixtures/environment";
 
 test("review and pay for a margin trade and a SEAL loop in wallet USDC", async ({
@@ -25,6 +30,7 @@ test("review and pay for a margin trade and a SEAL loop in wallet USDC", async (
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
   const usdc = token("USDC");
+  const weth = token("WETH");
   const balance = (): Promise<bigint> => usdc.balanceOf(wallet.address);
   await walletDeposit(page, "ETH", "1", "idle");
   await nav("Settings");
@@ -72,6 +78,7 @@ test("review and pay for a margin trade and a SEAL loop in wallet USDC", async (
     expect(await balance()).toBe(before - fee);
     expect(chain.typedData.at(-1).primaryType).toBe("ReceiveWithAuthorization");
     await button("Done").click();
+    const beforeClose = await weth.balanceOf(wallet.address);
     await button("Close position").click({ timeout: 90000 });
     const dialog = page.locator(".margin-dialog-content");
     await expect(dialog).toContainText(
@@ -81,8 +88,25 @@ test("review and pay for a margin trade and a SEAL loop in wallet USDC", async (
     await expect(
       page.getByText("Position closed", { exact: true }).first(),
     ).toBeVisible({ timeout: 120000 });
-    if (!loop) await expect(button("Move to SEAL")).toBeVisible();
-    await button("Done").click();
+    if (loop) {
+      await expect(button("Move to SEAL")).toHaveCount(0);
+      await button("Done").click();
+    } else {
+      // A wallet close returns WETH first. Moving precisely those proceeds
+      // to an idle note requires a separate deposit confirmation.
+      const afterClose = await weth.balanceOf(wallet.address);
+      expect(afterClose).toBeGreaterThan(beforeClose);
+      await button("Move to SEAL").click();
+      await confirmAndFinish(
+        page,
+        "Review deposit",
+        "Confirm deposit",
+        "Deposit complete",
+        180_000,
+      );
+      await closeReceipt(page);
+      expect(await weth.balanceOf(wallet.address)).toBe(beforeClose);
+    }
     await expect(page.locator(".margin-position")).toHaveCount(0, {
       timeout: 90000,
     });

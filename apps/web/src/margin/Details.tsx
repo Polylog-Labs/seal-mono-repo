@@ -177,7 +177,9 @@ export function Outlook({
       <header className="margin-between">
         <div className="margin-inline">
           <TokenPair first={pair.collateral} second={pair.debt} />
-          <h3>{loop ? "wstETH / WETH" : "ETH / USDC"}</h3>
+          <h3>
+            {pair.base} / {pair.quote}
+          </h3>
         </div>
         <button
           type="button"
@@ -368,6 +370,7 @@ export function ReviewDialog({
   expired: boolean;
 }) {
   const [usdc, setUsdc] = useState(false);
+  const [approved, setApproved] = useState(false);
   const [payment, setPayment] = useState<GasPayment>();
   const consent = useRef<((accepted: boolean) => void) | undefined>(undefined);
   const mounted = useRef(false);
@@ -378,6 +381,7 @@ export function ReviewDialog({
       setPayment(cost);
     });
   function settle(accepted: boolean) {
+    setApproved(accepted);
     consent.current?.(accepted);
     consent.current = undefined;
     setPayment(undefined);
@@ -659,7 +663,11 @@ export function ReviewDialog({
           >
             {busy
               ? progress ||
-                (opening ? t("Opening position") : t("Closing position"))
+                (payUsdc && !approved
+                  ? t("Getting fee…")
+                  : opening
+                    ? t("Opening position")
+                    : t("Closing position"))
               : payUsdc
                 ? t("Review USDC fee")
                 : opening

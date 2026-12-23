@@ -198,11 +198,12 @@ export function observationOffsets(
   oldest: number,
   newest: number,
   seconds: number,
+  maxIntervals = 168,
 ) {
   const age = now - newest;
   if (age < 0 || age > 3 * seconds || seconds <= 0) return [];
   const start = Math.max(now - 7 * 86400, oldest);
-  const count = Math.min(168, Math.floor((newest - start) / seconds));
+  const count = Math.min(maxIntervals, Math.floor((newest - start) / seconds));
   return count < 2
     ? []
     : Array.from({ length: count + 1 }, (_, i) => age + (count - i) * seconds);
@@ -216,6 +217,7 @@ async function poolHistory(
   base: Reserve,
   quote: Reserve,
   seconds: number,
+  maxIntervals?: number,
 ): Promise<PricePoint[]> {
   const contract = new Contract(pool.address, v3Abi, rpc);
   const at = { blockTag };
@@ -232,6 +234,7 @@ async function poolHistory(
     Number(oldest[0]),
     Number(latest[0]),
     seconds,
+    maxIntervals,
   );
   if (!offsets.length) return [];
   const [ticks]: [bigint[]] = await contract.observe(offsets, at);
@@ -349,6 +352,9 @@ export async function readMarket(
             reserves[first],
             reserves[second],
             seconds,
+            // A fork with a fixture subset reads each cold storage slot
+            // over the network. Keep its chart from blocking transactions.
+            subset ? 3 : undefined,
           );
           if (data.length >= 2) return data;
         } catch {
