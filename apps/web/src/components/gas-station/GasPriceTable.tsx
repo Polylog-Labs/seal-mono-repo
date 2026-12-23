@@ -6,7 +6,7 @@ import {
   type FeeToken,
   type PricedRow,
 } from "../../gas-station/gas-station";
-import { GasTableRow } from "./GasTableRow";
+import { GasTableRow, PendingBaseFee } from "./GasTableRow";
 
 export interface GasTokenSelection {
   token: FeeToken;
@@ -48,11 +48,13 @@ export function GasPriceTable(
                     })
                   : t("Ethereum unavailable")}
                 {" · "}
-                {fees.base
-                  ? t("Base as of block {block}", {
-                      block: fees.base.block.toLocaleString("en-US"),
-                    })
-                  : t("Base unavailable")}{" "}
+                {fees.base ? (
+                  t("Base as of block {block}", {
+                    block: fees.base.block.toLocaleString("en-US"),
+                  })
+                ) : (
+                  <PendingBaseFee />
+                )}
               </>
             )}
           </p>

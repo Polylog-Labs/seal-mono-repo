@@ -11,8 +11,16 @@ import { marketReceive, quoteNet } from "../trade-receive";
 import { feeTerms, reviewAmount } from "../order-terms";
 import { SwapDetail } from "./SwapDetail";
 import { PrivateQuotesTab, SwapTicket } from "./SwapTicket";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useEarnOnSwap } from "../use-earn-preference";
+import { defaultSwapPair } from "../swap-asset";
 import { formatUnits, parseUnits } from "ethers";
 import type { PoolPosition } from "../types";
 import type { Config, TokenSymbol } from "../types";
@@ -87,7 +95,13 @@ interface Props {
   config: Config;
   sell: PoolPosition;
   buy: PoolPosition;
-  select: (sell: PoolPosition, buy: PoolPosition) => void;
+  /** Start an untouched ticket on the account's largest spendable asset. */
+  defaultToBalances?: boolean;
+  select: (
+    sell: PoolPosition,
+    buy: PoolPosition,
+    reason: "choose" | "sync",
+  ) => void;
   amount: string;
   setAmount: (amount: string) => void;
   /** Swap is a market order, Limit an order at your price, Private quotes a maker's quote. */
@@ -165,6 +179,7 @@ export function PositionSwapTicket({
   config,
   sell,
   buy,
+  defaultToBalances,
   select,
   amount,
   setAmount,
@@ -240,9 +255,16 @@ export function PositionSwapTicket({
     ];
     return (earnYield ? (aave ?? idle) : (idle ?? aave))!;
   };
-  /** The token's free funds across its positions, for the token list. */
-  const tokenFree = (symbol: string) =>
-    versionsOf(symbol).reduce((sum, p) => sum + free(p), 0n);
+  /** The same spendable total across positions drives the picker and the initial pair. */
+  const tokenBalances =
+    balances &&
+    Object.fromEntries(
+      symbols.map((symbol) => {
+        const versions = versionsOf(symbol);
+        const available = versions.reduce((sum, p) => sum + free(p), 0n);
+        return [symbol, formatUnits(available, versions[0].decimals)];
+      }),
+    );
   // One settings popover in the ticket's header, for every order type: slippage where a quote
   // sets the price, and whether received assets earn yield.
   const settingsTrigger = useRef<HTMLButtonElement>(null);
@@ -459,7 +481,7 @@ export function PositionSwapTicket({
     const next = versionsOf(sell.symbol).find((p) => p.id === position);
     if (!next) return;
     setPicked(next.id);
-    if (next.id !== sell.id) select(next, buy);
+    if (next.id !== sell.id) select(next, buy, "choose");
     if (units !== undefined)
       changeAmount(formatUnits(units, sell.decimals).replace(/\.0$/, ""));
   };
@@ -662,25 +684,38 @@ export function PositionSwapTicket({
   const balancesKey = positions
     .map((p) => `${balances?.[p.id] ?? ""}/${heldByOrders?.[p.id] ?? ""}`)
     .join();
+  // The account and its prices can arrive after the ticket opens. Never change
+  // the units of an amount or price the person has already entered.
+  const untouched = !amount && !limit && !priceEdited && !picked;
+  const initialPair =
+    defaultToBalances && untouched && tokenBalances
+      ? defaultSwapPair(
+          symbols,
+          (symbol) => Number(tokenBalances[symbol]),
+          (symbol) => prices[symbol]?.usd,
+        )
+      : undefined;
+  const sellSymbol = initialPair?.source ?? sell.symbol;
+  const buySymbol = initialPair?.destination ?? buy.symbol;
   // A sync never moves the sale to the other position under the person, unless the one shown
   // is drained: the starting position is chosen once its balances are known, then kept.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const kept =
-      started.current?.symbol === sell.symbol ? started.current.id : undefined;
-    const nextSell = sellFor(sell.symbol, picked ?? kept);
+      started.current?.symbol === sellSymbol ? started.current.id : undefined;
+    const nextSell = sellFor(sellSymbol, picked ?? kept);
     if (balances !== undefined)
-      started.current = { symbol: sell.symbol, id: nextSell.id };
-    const nextBuy = buyFor(buy.symbol);
+      started.current = { symbol: sellSymbol, id: nextSell.id };
+    const nextBuy = buyFor(buySymbol);
     if (nextSell.id !== sell.id || nextBuy.id !== buy.id)
-      select(nextSell, nextBuy);
-  }, [sell.symbol, buy.symbol, earnYield, balancesKey, picked]);
+      select(nextSell, nextBuy, "sync");
+  }, [sell.id, buy.id, sellSymbol, buySymbol, earnYield, balancesKey, picked]);
   const changePair = (nextSell: PoolPosition, nextBuy: PoolPosition) => {
     if (nextBuy.symbol !== buy.symbol || nextSell.symbol !== sell.symbol) {
       setLimit("");
       setLimitPrice("");
       setPriceEdited(false);
     }
-    select(nextSell, nextBuy);
+    select(nextSell, nextBuy, "choose");
   };
   return (
     <SwapTicket
@@ -801,15 +836,7 @@ export function PositionSwapTicket({
           setAmount("");
         }}
         prices={prices}
-        balances={
-          balances &&
-          Object.fromEntries(
-            symbols.map((symbol) => [
-              symbol,
-              formatUnits(tokenFree(symbol), versionsOf(symbol)[0].decimals),
-            ]),
-          )
-        }
+        balances={tokenBalances}
         balance={
           balance !== undefined
             ? formatUnits(balance, sell.decimals)

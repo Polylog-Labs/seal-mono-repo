@@ -1,4 +1,5 @@
 import { say, t } from "../../../../shared/i18n/core";
+import { FinancialValue } from "../FinancialValue";
 import {
   formatEth,
   formatGas,
@@ -9,6 +10,14 @@ import {
   type PricedFee,
   type PricedRow,
 } from "../../gas-station/gas-station";
+
+export function PendingBaseFee() {
+  return (
+    <span className="gas-pending-base">
+      {t("Base")} <FinancialValue loading />
+    </span>
+  );
+}
 
 function Cost({ cost }: { cost?: { wei: bigint; usd?: number } }) {
   if (!cost) return <span className="gas-unavailable">{t("Unavailable")}</span>;
@@ -57,7 +66,18 @@ export function GasTableRow({
         <Cost cost={priced.ethereum} />
       </td>
       <td data-label={t("Base")}>
-        <Cost cost={priced.base} />
+        {priced.base ? (
+          <Cost cost={priced.base} />
+        ) : (
+          <>
+            <strong>
+              <FinancialValue loading />
+            </strong>
+            <span aria-hidden="true">
+              <FinancialValue loading />
+            </span>
+          </>
+        )}
       </td>
       <td data-label={t("Relayer fee")}>
         {row.payer === "solver" ? (
@@ -68,7 +88,11 @@ export function GasTableRow({
           <div className="gas-fee">
             <strong>{feeText(relay.ethereum, token)}</strong>
             <span>
-              {t("Base {fee}", { fee: feeText(relay.base, token) })}
+              {relay.base ? (
+                t("Base {fee}", { fee: feeText(relay.base, token) })
+              ) : (
+                <PendingBaseFee />
+              )}
               {uniform === undefined && ` · +${formatMarkup(relay.markupBps)}`}
             </span>
             {usdcRow?.relay?.ethereum?.units !== undefined && (

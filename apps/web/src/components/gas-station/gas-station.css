@@ -118,6 +118,23 @@
 .gas-table strong {
   font-weight: 650;
 }
+.gas-station .financial-value-skeleton {
+  width: 12ch;
+}
+.gas-table .financial-value-skeleton {
+  display: inline-block;
+  margin-left: auto;
+}
+.gas-table td > span > .financial-value-skeleton {
+  width: 6ch;
+}
+.gas-station .gas-pending-base {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  max-width: 100%;
+  vertical-align: middle;
+}
 .gas-table td span,
 .gas-table th[scope="row"] span,
 .gas-muted {

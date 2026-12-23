@@ -202,21 +202,18 @@ export function GasStationView(props: GasStationViewProps) {
           icon={<Layers size={18} />}
           title={t("Base")}
           reading={base}
-          rows={
-            fees.base && [
-              [t("L2 gas price"), formatGwei(fees.base.gasPrice)],
-              [
-                t("L1 data fee · one send"),
-                l1Example === undefined
-                  ? t("Unavailable")
-                  : formatEth(l1Example),
-              ],
-              [
-                t("Operator fee · one send"),
-                formatEth(operatorFee(sendRow.gas.gas, fees.base)),
-              ],
-            ]
-          }
+          skeletonOnError
+          rows={[
+            [t("L2 gas price"), fees.base && formatGwei(fees.base.gasPrice)],
+            [
+              t("L1 data fee · one send"),
+              l1Example === undefined ? undefined : formatEth(l1Example),
+            ],
+            [
+              t("Operator fee · one send"),
+              fees.base && formatEth(operatorFee(sendRow.gas.gas, fees.base)),
+            ],
+          ]}
         />
         <article
           className={`panel status-card is-${!relayer ? "unknown" : markupKnown ? "good" : "warn"}`}
