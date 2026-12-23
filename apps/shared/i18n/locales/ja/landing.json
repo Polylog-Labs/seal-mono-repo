@@ -381,5 +381,11 @@
   "“Your net worth should not be a public API.”": "「あなたの純資産が公開APIであってはならない。」",
   "“…the banking transactions of an individual give a fairly accurate account of his religion, ideology, opinions, and interests…”": "「…個人の銀行取引は、その人の宗教、思想、意見、関心事をかなり正確に物語る…」",
   "“…the right to maintain direct and exclusive control over our own assets is fundamental to the future of our liberty, privacy, and autonomy.”": "「…自らの資産を直接かつ排他的に管理し続ける権利は、私たちの自由、プライバシー、自律の未来にとって不可欠である。」",
-  "“…what you do with the cash in your pocket and who you buy from or give money to is your business…”": "「…ポケットの現金をどう使い、誰から買い、誰にお金を渡すかは、あなた自身の問題だ…」"
+  "“…what you do with the cash in your pocket and who you buy from or give money to is your business…”": "「…ポケットの現金をどう使い、誰から買い、誰にお金を渡すかは、あなた自身の問題だ…」",
+  "Shield": "シールド",
+  "Unshield": "シールド解除",
+  "Write your 24 recovery words on paper or save a printable PDF. Choose one and keep it offline.": "24 語のリカバリーフレーズを紙に書き写すか、印刷できる PDF として保存します。どちらかを選び、オフラインで保管してください。",
+  "Your words restore your account and open your encrypted backups on a new device. Your password, passkey or PIN unlocks the copy on this device.": "新しい端末ではリカバリーフレーズでアカウントを復元し、暗号化されたバックアップを開けます。この端末のコピーはパスワード、パスキー、または PIN でロックを解除します。",
+  "Shield <0>→</0>": "シールド <0>→</0>",
+  "Shield. Use. <0>Unshield.</0>": "シールド。利用。<0>シールド解除。</0>"
 }

@@ -1,7 +1,7 @@
 /**
  * The account root: 24 recovery words (docs/protocol/KEYS.md). Every key of the account derives
  * from them; the vault keeps their 32 bytes of entropy so an unlocked account can derive the rest.
- * The recovery file is the one thing a person must keep: a printable PDF with the words.
+ * Keep the words in order on paper or in the printable recovery PDF.
  */
 import { en } from "../../shared/i18n/core";
 import {
@@ -195,11 +195,11 @@ export const readRecoveryFile = (file: Uint8Array | string) =>
   readRecoverySheet(file);
 
 // ---------------------------------------------------------------------------------------------
-// Before the first deposit: an account with its recovery file checked.
+// Before the first deposit: an account with a checked recovery backup.
 
 /**
- * The recovery words are kept: checked against the saved file on the website; in the SEAL app,
- * which checks nothing, saved as the PDF or copied. Until then SEAL reminds, nothing more.
+ * The website requires a checked paper or PDF backup. The native app also
+ * accepts a completed export or an explicit copy of the recovery words.
  */
 export function recoveryKept(vault: AccountVault | undefined) {
   return !!(vault?.recoveryVerifiedAt || (appShell && vault?.recoverySavedAt));
@@ -215,7 +215,7 @@ export function depositGate(
   if (!vault?.access || appShell) return undefined;
   if (!vault.recoveryVerifiedAt)
     return en(
-      "Save your recovery file and check it before your first deposit. It is the only way back into your funds.",
+      "Check your recovery words on paper or in a PDF before you shield funds.",
     );
   return undefined;
 }

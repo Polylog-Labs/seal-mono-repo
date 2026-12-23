@@ -65,18 +65,18 @@ test("a holder withdraws ETH with the configured Ethereum relayer offline", asyn
       timeout: 120_000,
     });
     await holder.page
-      .getByRole("button", { name: "Withdraw ETH" })
+      .getByRole("button", { name: "Unshield ETH" })
       .first()
       .click();
     const withdraw = dock(holder.page).getByRole("dialog", {
-      name: "Withdraw",
+      name: "Unshield",
     });
     await withdraw.getByRole("textbox", { name: /^Amount/ }).fill("0.1");
     await withdraw.getByRole("button", { name: /^To / }).click();
     await withdraw.getByRole("option", { name: /Test wallet/ }).click();
-    await withdraw.getByRole("button", { name: "Review withdrawal" }).click();
+    await withdraw.getByRole("button", { name: "Review unshielding" }).click();
     const review = dock(holder.page).getByRole("dialog", {
-      name: "Review withdrawal",
+      name: "Review unshielding",
     });
     const direct = review.getByRole("button", {
       name: "My wallet",
@@ -85,9 +85,9 @@ test("a holder withdraws ETH with the configured Ethereum relayer offline", asyn
     if (await direct.count()) await direct.click();
     await confirmAndFinish(
       holder.page,
-      "Review withdrawal",
-      "Confirm withdrawal",
-      "Withdrawal complete",
+      "Review unshielding",
+      "Confirm unshielding",
+      "Unshielding complete",
     );
 
     const payouts = await contract.queryFilter(

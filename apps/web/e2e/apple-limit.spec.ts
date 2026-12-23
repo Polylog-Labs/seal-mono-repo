@@ -30,8 +30,8 @@ test("a wallet-free limit order shows the full hold and reaches the proof", asyn
   await expect(review).toContainText("Still spendable");
   await expect(review).not.toContainText(/Split first|2 private proofs/);
   await shot(page, info.project.name + "-LimitHold");
-  const action = info.project.name === "macOS" ? ticket : review;
-  await action.getByRole("button", { name: "Place limit order" }).click();
+  await expect(ticket).toBeHidden();
+  await review.getByRole("button", { name: "Place limit order" }).click();
   await expect(
     page
       .getByRole("dialog", { name: "Placing limit order" })
@@ -48,8 +48,8 @@ test("a fresh limit order opens the wallet picker before any attempt to place it
     page.getByRole("button", { name: "Place limit order" }),
   ).toHaveCount(0);
   await shot(page, info.project.name + "-LimitConnect");
-  const action = info.project.name === "macOS" ? ticket : review;
-  await action.getByRole("button", { name: "Connect wallet" }).click();
+  await expect(ticket).toBeHidden();
+  await review.getByRole("button", { name: "Connect wallet" }).click();
   const picker = page.getByRole("dialog", { name: "Connect wallet" });
   await expect(picker).toBeVisible();
   await picker.getByRole("button", { name: /^(Back|Close dialog)$/ }).click();

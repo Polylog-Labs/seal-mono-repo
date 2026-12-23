@@ -20,7 +20,7 @@ export async function checkDesktopOverview(page: Page) {
 
   const tools = page.locator(".topbar-actions");
   const bounds = await Promise.all(
-    [/^Network:/, /^Language$/, /^Notifications/, /^Deposit$/].map(
+    [/^Network:/, /^Language$/, /^Notifications/, /^Shield funds$/].map(
       async (name) => {
         const button = tools.getByRole("button", { name });
         await expect(button).toBeVisible();

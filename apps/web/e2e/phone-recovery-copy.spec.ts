@@ -45,7 +45,7 @@ async function toCheckStep(page: Page) {
     .tap();
   const downloaded = page.waitForEvent("download");
   await create
-    .getByRole("button", { name: "Save recovery file", exact: true })
+    .getByRole("button", { name: "Save recovery file (PDF)" })
     .tap({ timeout: 60_000 });
   const file = (await (await downloaded).path())!;
   await expect(

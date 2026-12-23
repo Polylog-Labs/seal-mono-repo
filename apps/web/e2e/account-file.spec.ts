@@ -78,7 +78,7 @@ const themes = (process.env.SEAL_ACCOUNT_THEMES ?? "light").split(",");
 
 for (const width of widths)
   for (const theme of themes)
-    test(`create, required download, verify, lock, clear site data and restore at ${width}px ${theme}`, async ({
+    test(`create, choose the PDF, verify, lock, clear site data and restore at ${width}px ${theme}`, async ({
       page,
     }) => {
       test.setTimeout(180_000);

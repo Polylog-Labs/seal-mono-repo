@@ -331,14 +331,14 @@
     }
   }
 
-  /* The address already has a slot beside Receive. Let the QR renderer
-     choose whole device pixels per module within a smaller square. */
+  /* The centered address panel has room for the full QR. The renderer sizes
+     each module to whole device pixels, including on short displays. */
   .app-shell[data-layout="desktop"] .transfers-page {
     & .shield-dock .modal.position-receive-dialog {
       padding: 18px 20px;
     }
     & .position-receive-dialog .address-qr {
-      width: min(100%, clamp(224px, 31vh, 288px));
+      width: min(100%, 360px);
       justify-self: center;
       gap: 5px;
       margin-inline: auto;

@@ -18,6 +18,36 @@ for (const width of [390, 820, 1280]) {
     const modal = page.locator(".modal.swap-status-panel");
     await expect(modal).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
+    // A full-screen phone page scrolls at its natural size. Only the
+    // standalone desktop card needs to animate between heights.
+    if (width <= 760) {
+      await expect(modal.locator(".panel-page-bar")).toBeVisible();
+      const phone = await modal.evaluate(async (node) => {
+        const content = node.querySelector(".modal-content")!;
+        const before = content.getBoundingClientRect().height;
+        const extra = document.createElement("div");
+        extra.style.cssText = "height: 120px; flex: none";
+        content.append(extra);
+        await new Promise(requestAnimationFrame);
+        return {
+          delta: content.getBoundingClientRect().height - before,
+          moving: node
+            .getAnimations()
+            .some((a) =>
+              (a.effect as KeyframeEffect)
+                .getKeyframes()
+                .some((f) => "height" in f),
+            ),
+        };
+      });
+      expect(phone.delta).toBeGreaterThanOrEqual(120);
+      expect(phone.moving).toBe(false);
+      await expect(page.locator("html")).not.toHaveAttribute(
+        "data-resize-loop",
+        "true",
+      );
+      return;
+    }
     const result = await modal.evaluate(async (element) => {
       const content = element.querySelector(".modal-content")!;
       const frame = () =>

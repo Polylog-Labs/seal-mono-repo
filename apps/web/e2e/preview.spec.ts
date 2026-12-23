@@ -34,8 +34,13 @@ async function nav(page: Page, name: string) {
     .getByRole("navigation", { name: "Mobile navigation" })
     .isVisible();
   if (mobile) return navigateMobile(page, name);
-  await page
+  const target = page
     .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("button", { name, exact: true });
+  if (await target.isVisible()) return target.click();
+  await page.getByRole("button", { name: "More", exact: true }).click();
+  await page
+    .getByRole("navigation", { name: "More pages" })
     .getByRole("button", { name, exact: true })
     .click();
 }
@@ -46,7 +51,7 @@ function assetAction(page: Page, name: string) {
 }
 async function action(
   page: Page,
-  name: "Swap" | "Receive" | "Withdraw" | "Deposit" | "Send privately",
+  name: "Swap" | "Receive" | "Unshield" | "Shield" | "Send privately",
 ) {
   if (name === "Swap") return nav(page, "Swap");
   if (name === "Receive") {
@@ -63,39 +68,73 @@ async function action(
     name === "Send privately" ? "Send" : name,
   );
 }
-async function pickAlex(page: Page) {
-  await page
-    .getByRole("group", { name: "Contacts" })
-    .getByRole("button", { name: "Alex (demo)", exact: true })
-    .click();
+/** Phone asset details open the Transfers page. Desktop rows open a send dialog. */
+async function fillSend(page: Page, amount: string) {
+  const entry = page.getByLabel("You send", { exact: true });
+  const transfer = page.locator("#transfer-amount");
+  await entry.or(transfer).fill(amount);
+  if (await transfer.isVisible()) {
+    await page
+      .getByRole("region", { name: "Address book" })
+      .getByRole("button", { name: /^Alex \(demo\)/ })
+      .first()
+      .click();
+  } else {
+    await page
+      .getByRole("group", { name: "Contacts" })
+      .getByRole("button", { name: "Alex (demo)", exact: true })
+      .click();
+  }
 }
+
+/** A phone transfer takes over the screen. Check the saved balance during proof generation. */
+async function savedUSDC(page: Page) {
+  return page.evaluate(() => {
+    const key = Object.keys(localStorage).find((key) =>
+      key.startsWith("seal:demo-account:"),
+    )!;
+    return JSON.parse(localStorage.getItem(key)!).account.balances
+      .USDC as string;
+  });
+}
+
+async function overview(page: Page) {
+  if (await page.locator(".asset-page").isVisible()) {
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+  } else {
+    await nav(page, "Overview");
+  }
+}
+
 async function close(page: Page) {
   await page
     .getByRole("dialog")
     .getByRole("button", { name: /^(Back|Close dialog)$/ })
     .click();
 }
+const actionNoun = {
+  deposit: "shielding",
+  withdraw: "unshielding",
+  send: "transfer",
+  swap: "swap",
+} as const;
+
 async function transaction(
   page: Page,
   kind: "deposit" | "send" | "withdraw",
   amount: string,
 ) {
   const button = (
-    { deposit: "Deposit", send: "Send", withdraw: "Withdraw" } as const
+    { deposit: "Shield", send: "Send", withdraw: "Unshield" } as const
   )[kind];
   await openAssetAction(page, "USDC", button);
-  await page
-    .getByLabel(
-      kind === "deposit"
-        ? "You deposit"
-        : kind === "send"
-          ? "You send"
-          : "You withdraw",
-      { exact: true },
-    )
-    .fill(amount);
-  // A send goes to a SEAL address: Alex's, from the sandbox's contacts.
-  if (kind === "send") await pickAlex(page);
+  if (kind === "send") await fillSend(page, amount);
+  else
+    await page
+      .getByLabel(kind === "deposit" ? "You shield" : "You unshield", {
+        exact: true,
+      })
+      .fill(amount);
   // A sponsored deposit pays the intent service's fee from the amount, as on Sepolia
   // (sandbox-payments.spec.ts); from the wallet the whole amount arrives.
   if (kind === "deposit")
@@ -106,13 +145,13 @@ async function transaction(
   await openReviewPanel(page);
   await page
     .getByRole("button", {
-      name: "Review " + (kind === "send" ? "transfer" : kind),
+      name: "Review " + actionNoun[kind],
       exact: true,
     })
     .click();
   await page
     .getByRole("button", {
-      name: "Confirm demo " + (kind === "send" ? "transfer" : kind),
+      name: "Confirm demo " + actionNoun[kind],
       exact: true,
     })
     .click();
@@ -142,6 +181,7 @@ async function transaction(
     }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Back to account" }).click();
+  await overview(page);
 }
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -173,13 +213,19 @@ test("action dialogs share a stable shell and deposit shows illustrative gas rec
   await page.goto("/sandbox");
   let width: number | undefined;
   for (const name of [
-    "Deposit",
+    "Shield",
     "Swap",
     "Send privately",
-    "Withdraw",
+    "Unshield",
     "Receive",
   ] as const) {
     await action(page, name);
+    if (name === "Send privately" && info.project.name !== "desktop") {
+      await fillSend(page, "10");
+      await page
+        .getByRole("button", { name: "Review transfer", exact: true })
+        .click();
+    }
     if (name === "Swap") {
       await page.getByLabel("Swap amount", { exact: true }).fill("10");
       await page
@@ -188,7 +234,7 @@ test("action dialogs share a stable shell and deposit shows illustrative gas rec
     }
     const dialog = page.getByRole("dialog");
     const bounds = (await dialog.boundingBox())!;
-    if (name === "Deposit" || name === "Withdraw") {
+    if (name === "Shield" || name === "Unshield") {
       if (width) expect(bounds.width).toBe(width);
       width = bounds.width;
     }
@@ -196,10 +242,10 @@ test("action dialogs share a stable shell and deposit shows illustrative gas rec
     // Action content may scroll vertically; shell width and the close control stay accessible.
     expect(bounds.y).toBeGreaterThanOrEqual(0);
     await expect(
-      dialog.getByRole("button", { name: "Close dialog", exact: true }),
+      dialog.getByRole("button", { name: /^(Back|Close dialog)$/ }),
     ).toBeInViewport();
-    if (name === "Deposit") {
-      await page.getByLabel("You deposit", { exact: true }).fill("1000");
+    if (name === "Shield") {
+      await page.getByLabel("You shield", { exact: true }).fill("1000");
       await expect(dialog.getByTestId("swap-fee-recovery")).toContainText(
         "Yield could cover gas and fees in ~",
       );
@@ -207,7 +253,7 @@ test("action dialogs share a stable shell and deposit shows illustrative gas rec
         "Planning estimate",
       );
     }
-    if (name === "Deposit" || name === "Swap") {
+    if (name === "Shield" || name === "Swap") {
       await page.screenshot({
         path: info.outputPath(`${name.toLowerCase()}-modal.png`),
       });
@@ -302,7 +348,7 @@ for (const network of ["ethereum"]) {
             kind === "send"
               ? "Send privately"
               : kind === "withdraw"
-                ? "Withdraw"
+                ? "Unshield"
                 : kind === "swap"
                   ? "Swap"
                   : "Receive",
@@ -312,29 +358,21 @@ for (const network of ["ethereum"]) {
               .getByRole("button", { name: "Open transfer", exact: true })
               .click();
           } else {
-            await page
-              .getByLabel(
-                kind === "send"
-                  ? "You send"
-                  : kind === "withdraw"
-                    ? "You withdraw"
-                    : "Swap amount",
-                { exact: true },
-              )
-              .fill("10");
-            if (kind === "send") await pickAlex(page);
-            await openReviewPanel(page);
-            if (kind === "swap") {
+            if (kind === "send") await fillSend(page, "10");
+            else
               await page
-                .getByRole("button", { name: "Review swap", exact: true })
-                .click();
-            } else
-              await dialog
-                .getByRole("button", {
-                  name: `Review ${kind === "send" ? "transfer" : kind}`,
-                  exact: true,
-                })
-                .click();
+                .getByLabel(
+                  kind === "withdraw" ? "You unshield" : "Swap amount",
+                  { exact: true },
+                )
+                .fill("10");
+            await openReviewPanel(page);
+            await page
+              .getByRole("button", {
+                name: "Review " + actionNoun[kind],
+                exact: true,
+              })
+              .click();
           }
         }
         const feeLine = costs.locator("dd").last();
@@ -354,7 +392,7 @@ for (const network of ["ethereum"]) {
                 ? `Generate ${kind} proof`
                 : kind === "receive"
                   ? "Claim demo transfer"
-                  : `Confirm demo ${kind === "send" ? "transfer" : kind}`,
+                  : `Confirm demo ${actionNoun[kind]}`,
             exact: true,
           })
           .click();
@@ -684,14 +722,15 @@ test("file upload, paste and invalid inputs cannot create or replay funds", asyn
   await page.getByRole("button", { name: "Review demo transfer" }).click();
   await expect(page.getByRole("alert")).toContainText("already been claimed");
   await close(page);
-  await action(page, "Withdraw");
-  await page.getByLabel("You withdraw", { exact: true }).fill("999999");
+  await action(page, "Unshield");
+  await page.getByLabel("You unshield", { exact: true }).fill("999999");
   await openReviewPanel(page);
   await page
-    .getByRole("button", { name: "Review withdraw", exact: true })
+    .getByRole("button", { name: "Review unshielding", exact: true })
     .click();
   await expect(page.getByRole("alert")).toContainText("available demo balance");
   await close(page);
+  await overview(page);
   await expect(page.getByTestId("private-balance")).toContainText("$31,540.92");
 });
 test("all pages fit narrow screens; system theme and visibility controls work", async ({
@@ -716,7 +755,7 @@ test("all pages fit narrow screens; system theme and visibility controls work", 
   }
   await page.goto("/sandbox#growth");
   await expect(page.locator(".topbar h1")).toHaveText("Overview");
-  await expect(assetAction(page, "Deposit")).toBeVisible();
+  await expect(assetAction(page, "Shield")).toBeVisible();
   await expect(assetAction(page, "Send")).toBeVisible();
   const growth = page.getByRole("button", {
     name: "Projected balance",
@@ -864,18 +903,18 @@ test("dialogs retain input focus and restore the trigger; preview omits wallet/p
   const phone = page.viewportSize()!.width <= 760;
   const trigger = phone
     ? page.getByTestId("asset-USDC").getByRole("button", { name: /^USDC/ })
-    : assetAction(page, "Deposit");
+    : assetAction(page, "Shield");
   await trigger.focus();
   await page.keyboard.press("Enter");
   if (phone) {
     const detail = page.locator(".asset-page");
     await detail
-      .getByRole("button", { name: "Deposit", exact: true })
+      .getByRole("button", { name: "Shield", exact: true })
       .press("Enter");
   }
   await expect(page.getByRole("dialog")).toHaveAttribute("aria-modal", "false");
   await expect(page.getByRole("dialog")).toHaveJSProperty("inert", false);
-  const input = page.getByLabel("You deposit", { exact: true });
+  const input = page.getByLabel("You shield", { exact: true });
   await input.fill("123.45");
   await expect(input).toBeFocused();
   await page.keyboard.press("Escape");
@@ -884,7 +923,7 @@ test("dialogs retain input focus and restore the trigger; preview omits wallet/p
     await expect(
       page
         .locator(".asset-page")
-        .getByRole("button", { name: "Deposit", exact: true }),
+        .getByRole("button", { name: "Shield", exact: true }),
     ).toBeFocused();
     await page.getByRole("button", { name: "Back", exact: true }).click();
   }
@@ -1006,9 +1045,10 @@ test("sandbox and disconnected settings offer real on-demand proof benchmarks", 
   await page.route("**/relay/info", (route) =>
     route.fulfill({ status: 503, body: "Offline fixture" }),
   );
-  for (const path of ["/sandbox", "/"]) {
+  // A fresh account opens on the welcome screen. Settings also has a direct route.
+  for (const path of ["/sandbox", "/?page=settings"]) {
     await page.goto(path);
-    await nav(page, "Settings");
+    if (path === "/sandbox") await nav(page, "Settings");
     await page
       .locator(".advanced-settings > summary")
       .filter({ hasText: /^\s*Advanced\s*$/ })
@@ -1049,8 +1089,8 @@ test("failed and cancelled demo proofs keep funds unchanged and a retry applies 
   await page.route(proofHelpers, (route) => route.fulfill({ status: 503 }));
   await page.goto("/sandbox");
   await action(page, "Send privately");
-  await page.getByLabel("You send", { exact: true }).fill("40");
-  await pickAlex(page);
+  const before = await savedUSDC(page);
+  await fillSend(page, "40");
   await openReviewPanel(page);
   await page
     .getByRole("button", { name: "Review transfer", exact: true })
@@ -1061,7 +1101,7 @@ test("failed and cancelled demo proofs keep funds unchanged and a retry applies 
   await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
     "demo balance is unchanged",
   );
-  await expect(page.getByTestId("asset-USDC")).toContainText("$23,829.12");
+  expect(await savedUSDC(page)).toBe(before);
   await page.unroute(proofHelpers);
   await page
     .getByRole("button", { name: "Confirm demo transfer", exact: true })
@@ -1071,7 +1111,7 @@ test("failed and cancelled demo proofs keep funds unchanged and a retry applies 
   await expect(
     page.getByRole("button", { name: "Confirm demo transfer", exact: true }),
   ).toBeVisible();
-  await expect(page.getByTestId("asset-USDC")).toContainText("$23,829.12");
+  expect(await savedUSDC(page)).toBe(before);
   await page
     .getByRole("button", { name: "Confirm demo transfer", exact: true })
     .click();
@@ -1079,7 +1119,7 @@ test("failed and cancelled demo proofs keep funds unchanged and a retry applies 
     "Proof ready · Not submitted",
     { timeout: 180_000 },
   );
-  await expect(page.getByTestId("asset-USDC")).toContainText("$23,829.12");
+  expect(await savedUSDC(page)).toBe(before);
   await page
     .getByRole("button", { name: "Simulate submission", exact: true })
     .click({ timeout: 180_000 });
@@ -1087,6 +1127,7 @@ test("failed and cancelled demo proofs keep funds unchanged and a retry applies 
     "Private proof ready",
   );
   await page.getByRole("button", { name: "Back to account" }).click();
+  await overview(page);
   await expect(page.getByTestId("asset-USDC")).toContainText("$23,789.12");
   await nav(page, "Activity");
   await expect(
@@ -1420,8 +1461,8 @@ test("proof phases preserve elapsed time and hold at 97%; cancellation never com
   ).not.toBeChecked();
   await nav(page, "Overview");
   await openAssetAction(page, "USDC", "Send");
-  await page.getByLabel("You send", { exact: true }).fill("40");
-  await pickAlex(page);
+  const before = await savedUSDC(page);
+  await fillSend(page, "40");
   await openReviewPanel(page);
   await page
     .getByRole("button", { name: "Review transfer", exact: true })
@@ -1493,7 +1534,7 @@ test("proof phases preserve elapsed time and hold at 97%; cancellation never com
   await expect(bar).toHaveAttribute("aria-valuenow", "97");
   await page.getByRole("button", { name: "Cancel proof", exact: true }).click();
   await expect(page.getByRole("progressbar")).toHaveCount(0);
-  await expect(page.getByTestId("asset-USDC")).toContainText("$23,829.12");
+  expect(await savedUSDC(page)).toBe(before);
 });
 
 test("sandbox earnings use a timestamp across reloads and account changes survive", async ({

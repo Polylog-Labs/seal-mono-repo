@@ -59,7 +59,7 @@ export function AccountWelcomeChoices({
     <div className="account-flow">
       <p className="account-lede">
         {t(
-          "A SEAL account is 24 recovery words that you keep. No email, no sign-in, and it keeps working without us.",
+          "Your SEAL account holds your private balance and gives you an address to receive payments. No email or wallet needed.",
         )}
       </p>
       <div className="account-choices">
@@ -71,11 +71,7 @@ export function AccountWelcomeChoices({
           <Plus size={20} aria-hidden="true" />
           <span>
             <strong>{t("Create a new account")}</strong>
-            <small>
-              {t(
-                "No email or wallet needed. You can save your recovery file now or later.",
-              )}
-            </small>
+            <small>{t("Choose how to unlock SEAL on this device.")}</small>
           </span>
         </button>
         <button type="button" className="account-choice" onClick={restore}>
@@ -535,7 +531,7 @@ export function UnlockAccount({
             </li>
             <li>
               {t(
-                "Your recovery file always gets you back in: restoring keeps everything saved on this device and sets a new device password.",
+                "Restore with your 24 words or recovery PDF to set a new device password. SEAL keeps the data already saved here.",
               )}
             </li>
           </ul>

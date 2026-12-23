@@ -31,11 +31,11 @@ test("Shield page: the wallet's balances order the assets, and follow a deposit"
   await expect(card).toContainText("More than your wallet balance.");
   await card.getByRole("textbox", { name: "Amount" }).fill("100");
   await card.locator(".shield-cta").click();
-  const review = panel.getByRole("dialog", { name: "Review deposit" });
+  const review = panel.getByRole("dialog", { name: "Review shielding" });
   await review
-    .getByRole("button", { name: "Sign and deposit" })
+    .getByRole("button", { name: "Sign and shield" })
     .click({ timeout: 60_000 });
-  await expect(panel).toContainText("Deposit complete", {
+  await expect(panel).toContainText("Shielding complete", {
     timeout: 180_000,
   });
   expect(await token("USDC").balanceOf(wallet.address)).toBe(

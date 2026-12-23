@@ -131,6 +131,8 @@ function Fixture() {
         .catch((failure) => setError(errorText(failure)));
   }, []);
   useEffect(() => {
+    // The real review enables Confirm only once the relay quote is ready.
+    if (method === "relayer" && !relay) return;
     const stage = (name: Parameters<typeof walletStage>[1]) =>
       updateActionProgress((current) => walletStage(current, name));
     const proof = (

@@ -53,13 +53,13 @@ test("a phone's Overview has one row of action tiles, and its mobile lock badge 
   await installPool(page, original);
   await createAccount(page);
   await expect(
-    page.getByRole("dialog", { name: "Deposit", exact: true }),
+    page.getByRole("dialog", { name: "Shield", exact: true }),
   ).toHaveCount(0);
 
   // A phone's account actions are one row of tiles under the balance, each opening its page.
   const top = page.locator(".overview-top");
   const funding = top.locator(".funding-actions");
-  const deposit = funding.getByRole("button", { name: "Deposit assets" });
+  const deposit = funding.getByRole("button", { name: "Shield assets" });
   const share = funding.getByRole("button", { name: "Share address" });
   await expect(share).toBeEnabled();
   expect((await share.boundingBox())!.y).toBe((await deposit.boundingBox())!.y);
@@ -70,11 +70,11 @@ test("a phone's Overview has one row of action tiles, and its mobile lock badge 
   const tiles = top.getByRole("navigation", { name: "Account actions" });
   await expect(tiles).toHaveCount(1);
   await expect(tiles.getByRole("button")).toHaveText([
-    "Deposit",
+    "Shield",
     "Swap",
     "Send",
     "Receive",
-    "Withdraw",
+    "Unshield",
   ]);
   await expect(page.locator(".account-avatar-lock")).toHaveCount(0);
 
@@ -285,8 +285,12 @@ test("Sepolia opens from the limit-order ticket and keeps its amounts through ac
   await page.getByRole("button", { name: "Limit", exact: true }).click();
   await page.getByLabel("Swap amount", { exact: true }).fill("15");
   await page.getByLabel("Buy amount (minimum receive)").fill("14.123456");
-  // The ticket's own "Open account" runs setup in the dock beside it.
-  await createAccount(page);
+  // Setup is the only visible task. The draft comes back when it finishes.
+  const opener = page.locator(".swap-page-review");
+  await opener.click();
+  await expect(accountDock(page)).toBeVisible();
+  await expect(page.locator(".swap-page-ticket")).toBeHidden();
+  await createAccount(page, { opened: true });
   await expect(page.getByLabel("Swap amount", { exact: true })).toHaveValue(
     "15",
   );
@@ -295,6 +299,28 @@ test("Sepolia opens from the limit-order ticket and keeps its amounts through ac
   );
   await expect(page.locator(".status-banner, .position-feedback")).toHaveCount(
     0,
+  );
+  // Visiting Shield never reuses the swap amount as a deposit.
+  await page
+    .getByRole("banner")
+    .getByRole("button", { name: "Shield funds" })
+    .click();
+  await expect(
+    page.locator(".shield-card").getByLabel("Amount", { exact: true }),
+  ).toHaveValue("");
+  await expect(page.locator(".swap-page-ticket")).toBeHidden();
+  await openPage(page, "Swap");
+  await expect(page.getByLabel("Swap amount", { exact: true })).toHaveValue(
+    "15",
+  );
+  await expect(page.getByLabel("Buy amount (minimum receive)")).toHaveValue(
+    "14.123456",
+  );
+  // Selecting the current tab again must not replay the old draft.
+  await page.getByLabel("Swap amount", { exact: true }).fill("17");
+  await openPage(page, "Swap");
+  await expect(page.getByLabel("Swap amount", { exact: true })).toHaveValue(
+    "17",
   );
   // A new account holds no USDC: the order asks nothing of a relayer and says why.
   await expect(
@@ -434,40 +460,45 @@ test("Overview keeps the balance full width on a failed first sync and the seal 
     address.getByRole("button", { name: "My address", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
   await address.getByRole("button", { name: "Close dialog" }).click();
-  const card = top.getByRole("button", { name: "Deposit assets", exact: true });
+  const card = top.getByRole("button", { name: "Shield assets", exact: true });
   const header = page
     .getByRole("banner")
-    .getByRole("button", { name: "Deposit", exact: true });
+    .getByRole("button", { name: "Shield funds", exact: true });
   for (const opener of [card, header]) {
     await opener.click();
     await expect(
       page
         .locator(".shield-page .shield-card")
-        .getByRole("tab", { name: "Deposit", exact: true }),
+        .getByRole("tab", { name: "Shield", exact: true }),
     ).toHaveAttribute("aria-selected", "true");
     await expect(page.locator("#shield-amount")).toBeVisible();
     await expect(
-      page.getByRole("dialog", { name: "Deposit", exact: true }),
+      page.getByRole("dialog", { name: "Shield", exact: true }),
     ).toHaveCount(0);
     await openPage(page, "Overview");
     await expect(card).toBeVisible();
   }
 });
 
-test("Desktop signup leaves the account open until Deposit opens the token picker", async ({
+test("Desktop signup leaves the account open until Shield opens the token picker", async ({
   page,
   context,
 }) => {
   const wallet = await accountWallet(context);
   await installPool(page, mock);
-  await expect(page.getByLabel("Deposit amount")).toHaveCount(0);
+  // Shielding previews Aave shares. Provide matching assets and supply.
+  await fundedSealPool(page, mock, []);
+  await expect(page.getByLabel("Amount to shield")).toHaveCount(0);
   const banner = page.getByRole("banner");
-  const deposit = banner.getByRole("button", { name: "Deposit", exact: true });
+  const deposit = banner.getByRole("button", {
+    name: "Shield funds",
+    exact: true,
+  });
   await expect(deposit).toHaveCount(0);
   await createAccount(page, {
     opener: page.getByRole("button", { name: "Create account", exact: true }),
   });
-  const modal = page.getByRole("dialog", { name: "Deposit", exact: true });
+  const modal = page.getByRole("dialog", { name: "Shield", exact: true });
   await expect(deposit).toBeVisible();
   await expect(modal).toHaveCount(0);
   await openOverviewDeposit(page);
@@ -480,7 +511,7 @@ test("Desktop signup leaves the account open until Deposit opens the token picke
   await modal.getByRole("option", { name: /USDT/ }).click();
   // Aave is the default destination; Idle sits behind Advanced.
   await expect(modal).toContainText("Earns yield on Aave");
-  await modal.getByLabel("Deposit amount").fill("12.34");
+  await modal.getByLabel("Amount to shield").fill("12.34");
   await expect(
     modal.getByRole("button", { name: "Connect wallet" }),
   ).toBeEnabled();
@@ -489,10 +520,10 @@ test("Desktop signup leaves the account open until Deposit opens the token picke
   );
   await modal.getByRole("button", { name: "Connect wallet" }).click();
   await modal
-    .getByRole("button", { name: "Review deposit", exact: true })
+    .getByRole("button", { name: "Review shielding", exact: true })
     .click();
   const review = page.getByRole("dialog", {
-    name: "Review deposit",
+    name: "Review shielding",
     exact: true,
   });
   await expect(review).toHaveAttribute("data-deposit-dialog", "original");
@@ -506,7 +537,7 @@ test("Desktop signup leaves the account open until Deposit opens the token picke
     review.locator(".swap-detail").filter({ hasText: "Token approval" }),
   ).toContainText("Required");
   await expect(
-    review.getByRole("button", { name: "Confirm deposit", exact: true }),
+    review.getByRole("button", { name: "Confirm shielding", exact: true }),
   ).toBeInViewport();
   // The docked review grows with its content; it never scrolls on its own.
   const scrollsOnItsOwn = () =>
@@ -522,7 +553,7 @@ test("Desktop signup leaves the account open until Deposit opens the token picke
   await amount.scrollIntoViewIfNeeded();
   await expect(amount).toBeInViewport();
   const confirm = review.getByRole("button", {
-    name: "Confirm deposit",
+    name: "Confirm shielding",
     exact: true,
   });
   await confirm.scrollIntoViewIfNeeded();
@@ -539,10 +570,10 @@ test("Desktop signup leaves the account open until Deposit opens the token picke
     review.getByRole("button", { name: /^(Cancel|Edit details)$/ }),
   ).toHaveCount(0);
   await review.getByRole("button", { name: "Back", exact: true }).click();
-  await expect(modal.getByLabel("Deposit amount")).toHaveValue("12.34");
+  await expect(modal.getByLabel("Amount to shield")).toHaveValue("12.34");
   await expect(modal).toContainText("Earns yield on Aave");
   await modal.getByRole("button", { name: "Back", exact: true }).click();
-  await expect(page.getByLabel("Deposit amount")).toHaveCount(0);
+  await expect(page.getByLabel("Amount to shield")).toHaveCount(0);
   expect(wallet.signatures()).toBe(0);
 });
 
@@ -712,7 +743,7 @@ test("A landing draft opens its form after unlock, once, behind the recovery-fil
   // Read once: the fragment is gone, so a reload or Back never fills it again.
   await expect(page).toHaveURL(/:\d+\/$/);
   await unlock();
-  const withdraw = page.getByRole("dialog", { name: "Withdraw", exact: true });
+  const withdraw = page.getByRole("dialog", { name: "Unshield", exact: true });
   await expect(withdraw.getByLabel("Amount to receive")).toHaveValue("5");
   await expect(
     withdraw.getByRole("button", { name: "Select asset" }),
@@ -747,12 +778,12 @@ test("A landing draft opens its form after unlock, once, behind the recovery-fil
   await open("#action=action=deposit&asset=USDT&amount=12.34");
   await unlock();
   await expect(
-    dock.getByRole("heading", { name: "Your recovery file", exact: true }),
+    dock.getByRole("heading", { name: "Recovery words", exact: true }),
   ).toBeVisible();
-  const deposit = page.getByRole("dialog", { name: "Deposit", exact: true });
+  const deposit = page.getByRole("dialog", { name: "Shield", exact: true });
   await expect(deposit).toHaveCount(0);
   await dock.getByRole("button", { name: "Close dialog" }).click();
-  await expect(deposit.getByLabel("Deposit amount")).toHaveValue("12.34");
+  await expect(deposit.getByLabel("Amount to shield")).toHaveValue("12.34");
   await expect(
     deposit.getByRole("button", { name: "Select asset" }),
   ).toHaveText("USDT");
@@ -820,7 +851,7 @@ for (const [name, deployment] of [
       .click();
     if (name === "Ethereum") {
       await expect(
-        dock.getByRole("heading", { name: "Save your recovery file" }),
+        dock.getByRole("heading", { name: "Back up your recovery words" }),
       ).toBeVisible({ timeout: 30000 });
       return;
     }
@@ -835,9 +866,9 @@ for (const [name, deployment] of [
     // Skipping this prompt never marks the recovery file as checked.
     await panel.getByRole("button", { name: "Back" }).click();
     await page.getByRole("tab", { name: "Receive", exact: true }).click();
-    await expect(
-      page.locator(".transfer-receive-tab .recovery-notice"),
-    ).toContainText("Save and check");
+    await expect(page.locator(".main-column > .recovery-notice")).toContainText(
+      "Save and check",
+    );
   });
 }
 
@@ -1150,7 +1181,7 @@ for (const [width, theme] of [
           }),
         });
         const opened = page.getByRole("dialog", {
-          name: "Deposit",
+          name: "Shield",
           exact: true,
         });
         await expect(opened).toHaveCount(0);
@@ -1174,8 +1205,8 @@ for (const [width, theme] of [
       }
       if (mode === "sandbox") await openSandboxDeposit(page);
       else await openOverviewDeposit(page);
-      for (const action of ["Deposit", "Withdraw"]) {
-        if (action !== "Deposit")
+      for (const action of ["Shield", "Unshield"]) {
+        if (action !== "Shield")
           await page.getByRole("tab", { name: action, exact: true }).click();
         await expect(
           page.locator('[role="dialog"] .funds-amount-field input'),
@@ -1207,7 +1238,7 @@ for (const [width, theme] of [
         });
       }
       await page
-        .getByRole("dialog", { name: "Withdraw", exact: true })
+        .getByRole("dialog", { name: "Unshield", exact: true })
         .getByRole("button", {
           name: width <= 760 ? "Back" : "Close dialog",
           exact: true,
@@ -1314,7 +1345,7 @@ test("an unlocked account shows its saved balance at once and never zero while i
   await expect(card).toContainText("Saved balance");
   await expect(page.getByTestId("asset-USDC")).toContainText("$25.00");
   await go("Shield");
-  await page.getByRole("tab", { name: "Withdraw", exact: true }).click();
+  await page.getByRole("tab", { name: "Unshield", exact: true }).click();
   // The withdrawal names the position it pays from.
   await expect(page.locator(".shield-balance")).toHaveText(
     "Shielded: $25.00 · Aave",
@@ -1350,7 +1381,7 @@ test("Shield MAX redeems the free shares after yield and editing it uses token u
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("button", { name: "Shield", exact: true })
     .click();
-  await page.getByRole("tab", { name: "Withdraw", exact: true }).click();
+  await page.getByRole("tab", { name: "Unshield", exact: true }).click();
   const card = page.locator(".shield-card");
   const input = card.getByLabel("Amount", { exact: true });
   await card.getByRole("button", { name: "MAX", exact: true }).click();
@@ -1362,13 +1393,13 @@ test("Shield MAX redeems the free shares after yield and editing it uses token u
     .getByLabel("Wallet address", { exact: true })
     .fill("0x000000000000000000000000000000000000dEaD");
   await page.getByRole("button", { name: "Use", exact: true }).click();
-  const withdraw = card.getByRole("button", { name: "Withdraw", exact: true });
-  const review = page.getByRole("dialog", { name: "Review withdrawal" });
+  const withdraw = card.getByRole("button", { name: "Unshield", exact: true });
+  const review = page.getByRole("dialog", { name: "Review unshielding" });
   await withdraw.click();
   await expect(review).toHaveCSS("background-image", "none");
   await expect(review).toHaveCSS("box-shadow", "none");
   await expect(
-    review.getByRole("button", { name: "Confirm withdrawal" }),
+    review.getByRole("button", { name: "Confirm unshielding" }),
   ).toBeVisible();
   await expect(review.locator(".review-withdrawal-address")).toHaveText(
     "0x000000000000000000000000000000000000dEaD",
@@ -1386,12 +1417,13 @@ test("Shield MAX redeems the free shares after yield and editing it uses token u
     "10.04 USDC",
   );
   await expect(review).toContainText(/Relay fee\s*0\.25 USDC/);
-  await expect(review).toContainText(/Total from balance\s*10\.29 USDC/);
+  // The total uses the same conservative share rounding as the estimated payout.
+  await expect(review).toContainText(/Total from balance\s*10\.290002 USDC/);
   await review.getByRole("button", { name: "Close dialog" }).click();
   await input.fill("25.1");
   await withdraw.click();
   await expect(review).toContainText("Enter less or use MAX.");
   await expect(
-    review.getByRole("button", { name: "Confirm withdrawal" }),
+    review.getByRole("button", { name: "Confirm unshielding" }),
   ).toHaveCount(0);
 });

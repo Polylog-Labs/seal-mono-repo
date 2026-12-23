@@ -43,7 +43,7 @@ export function ToolbarActions({
       ? t("Unlock")
       : depositAction === "create"
         ? t("Create account")
-        : t("Deposit");
+        : t("Shield funds");
 
   return (
     <div className="topbar-actions">

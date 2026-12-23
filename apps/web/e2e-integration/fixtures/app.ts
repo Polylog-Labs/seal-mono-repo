@@ -290,16 +290,16 @@ export async function walletDeposit(
   if (selectIdle && (await advanced.isVisible())) await advanced.click();
   if (selectIdle)
     await panel
-      .getByRole("group", { name: /Deposit into/ })
+      .getByRole("group", { name: /Shield into/ })
       .getByRole("button", { name: "Idle" })
       .click();
-  await panel.getByRole("textbox", { name: "Deposit amount" }).fill(amount);
-  await panel.getByRole("button", { name: "Review deposit" }).click();
+  await panel.getByRole("textbox", { name: "Amount to shield" }).fill(amount);
+  await panel.getByRole("button", { name: "Review shielding" }).click();
   await confirmAndFinish(
     page,
-    "Review deposit",
-    "Confirm deposit",
-    "Deposit complete",
+    "Review shielding",
+    "Confirm shielding",
+    "Shielding complete",
     180_000,
   );
   await closeReceipt(page);

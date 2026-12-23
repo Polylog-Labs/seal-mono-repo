@@ -23,7 +23,6 @@ import {
 import { accountLabel, useSavedAccounts } from "../../saved-accounts";
 import { useWeakDevicePassword } from "../../weak-device-password";
 import { say, t } from "../../../../shared/i18n/core";
-import { recoveryKept } from "../../account-root";
 import { appShell } from "../../platform/shell";
 import "./auto-backup.css";
 
@@ -39,7 +38,6 @@ export function NotificationsMenu({
   checkPassword,
   changePassword,
   openBackup,
-  openRecovery,
   payments = [],
   viewPayments,
   dismissPayments,
@@ -50,7 +48,6 @@ export function NotificationsMenu({
   changePassword?: () => void;
   /** Opens the automatic backup setup in the account dock. */
   openBackup?: () => void;
-  openRecovery?: () => void;
   /** Payments received since they were last looked at: one entry for them all. */
   payments?: readonly ArrivedPayment[];
   viewPayments?: (payments: readonly ArrivedPayment[]) => void;
@@ -72,9 +69,7 @@ export function NotificationsMenu({
   // Backup keys derive from the recovery words, so automatic backup works on every SEAL site.
   const offerAutomatic = openBackup && automaticOff;
   const due = password && passwordCheckDue(session.address);
-  const recovery = !recoveryKept(session.vault) && openRecovery;
   const count =
-    (recovery ? 1 : 0) +
     (payments.length ? 1 : 0) +
     (backup ? 1 : 0) +
     (folder && !covered ? 1 : 0) +
@@ -85,37 +80,6 @@ export function NotificationsMenu({
     <NotificationBell count={count} name={name} hasReminder={!!folder}>
       {(close) => (
         <>
-          {recovery && (
-            <div className="notification-item">
-              <ShieldAlert
-                className="notification-icon"
-                size={18}
-                aria-hidden="true"
-              />
-              <div>
-                <strong>
-                  {appShell
-                    ? t("Back up your recovery words")
-                    : t("Save your recovery file")}
-                </strong>
-                <p>
-                  {t(
-                    "Keep your 24 recovery words. You’ll need them if you lose this device.",
-                  )}
-                </p>
-                <button
-                  type="button"
-                  className="button secondary small-button"
-                  onClick={() => {
-                    close();
-                    recovery();
-                  }}
-                >
-                  {appShell ? t("Back up") : t("Save and check")}
-                </button>
-              </div>
-            </div>
-          )}
           {payments.length > 0 && (
             <div className="notification-item notification-payment">
               <ArrowDownLeft

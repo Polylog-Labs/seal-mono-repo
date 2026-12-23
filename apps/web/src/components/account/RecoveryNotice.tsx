@@ -13,24 +13,19 @@ export function RecoveryNotice({
   disabled: boolean;
 }) {
   return (
-    <aside className="recovery-notice" role={urgent ? "alert" : "status"}>
+    // Keep the reminder and its action in place when sync finds funds.
+    <aside
+      className="recovery-notice"
+      role={urgent ? "alert" : "status"}
+      aria-label={urgent ? t("Protect your funds") : undefined}
+    >
       <ShieldAlert size={19} aria-hidden="true" />
       <div>
-        <strong>
-          {urgent ? t("Protect your funds") : t("Before you receive money")}
-        </strong>
+        <strong>{t("Back up your recovery words")}</strong>
         <p>
-          {urgent
-            ? appShell
-              ? t(
-                  "Without your recovery words, losing this device could cost you your funds.",
-                )
-              : t(
-                  "Without your recovery words, losing access to this browser could cost you your funds.",
-                )
-            : t(
-                "Keep your 24 recovery words. You’ll need them if you lose this device.",
-              )}
+          {t(
+            "Save your 24 words on paper or as a PDF. Without them, you could lose your funds.",
+          )}
         </p>
       </div>
       <button

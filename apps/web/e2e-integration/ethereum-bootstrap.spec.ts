@@ -183,20 +183,20 @@ test("the built Ethereum wallet deposits, pays another holder and withdraws thro
 
     const balanceBefore = await rpc.getBalance(bob.wallet.address);
     await bob.page
-      .getByRole("button", { name: "Withdraw ETH" })
+      .getByRole("button", { name: "Unshield ETH" })
       .first()
       .click();
-    const withdraw = dock(bob.page).getByRole("dialog", { name: "Withdraw" });
+    const withdraw = dock(bob.page).getByRole("dialog", { name: "Unshield" });
     await withdraw.getByRole("textbox", { name: /^Amount/ }).fill("0.1");
     await withdraw.getByRole("button", { name: /^To / }).click();
     await withdraw.getByRole("option", { name: /Test wallet/ }).click();
-    await withdraw.getByRole("button", { name: "Review withdrawal" }).click();
+    await withdraw.getByRole("button", { name: "Review unshielding" }).click();
     const withdrawal = await confirmRelay(
       bob.page,
       "withdraw",
-      "Review withdrawal",
-      "Confirm withdrawal",
-      "Withdrawal complete",
+      "Review unshielding",
+      "Confirm unshielding",
+      "Unshielding complete",
     );
     const payout = await receipt("Payout", spend.record.block, executor);
     await checkSettlement(payout, withdrawal, deposit.args.positionId);

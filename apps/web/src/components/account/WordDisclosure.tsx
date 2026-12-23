@@ -35,7 +35,7 @@ export function WordDisclosure({
   disabled?: boolean;
   onShow: () => void;
   onHide: () => void;
-  onCopy: () => void;
+  onCopy?: () => void;
 }) {
   const privacyHint = useId();
   return (
@@ -62,19 +62,21 @@ export function WordDisclosure({
         </button>
         {words ? (
           <>
-            <button
-              type="button"
-              className="recovery-words-toggle"
-              disabled={disabled}
-              onClick={onCopy}
-            >
-              {copied ? (
-                <Check size={16} aria-hidden="true" />
-              ) : (
-                <Copy size={16} aria-hidden="true" />
-              )}{" "}
-              {copied ? t("Copied") : t("Copy")}
-            </button>
+            {onCopy && (
+              <button
+                type="button"
+                className="recovery-words-toggle"
+                disabled={disabled}
+                onClick={onCopy}
+              >
+                {copied ? (
+                  <Check size={16} aria-hidden="true" />
+                ) : (
+                  <Copy size={16} aria-hidden="true" />
+                )}{" "}
+                {copied ? t("Copied") : t("Copy")}
+              </button>
+            )}
             <span>
               {wallet
                 ? t("Seed phrase, {count} words", { count: words.length })

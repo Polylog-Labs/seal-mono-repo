@@ -128,10 +128,10 @@ export function AssetPage({
   const amount = (value: bigint) =>
     hidden ? "••••" : `${units(value)} ${symbol}`;
   const actions = [
-    ["deposit", t("Deposit"), ArrowDownToLine],
+    ["deposit", t("Shield"), ArrowDownToLine],
     ["swap", t("Swap"), ArrowLeftRight],
     ["send", t("Send"), Send],
-    ["withdraw", t("Withdraw"), ArrowUpFromLine],
+    ["withdraw", t("Unshield"), ArrowUpFromLine],
   ] as const;
   return (
     <section className="asset-page" aria-labelledby="asset-name">

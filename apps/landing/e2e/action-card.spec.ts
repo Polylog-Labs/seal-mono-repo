@@ -64,7 +64,7 @@ for (const [width, preview] of [
   [390, true],
   [1440, true],
 ] as const) {
-  for (const action of ["Deposit", "Withdraw", "Send", "Swap"] as const)
+  for (const action of ["Shield", "Unshield", "Send", "Swap"] as const)
     test(`${action} complete draft reaches ${preview ? "sandbox" : "app"} at ${width}px`, async ({
       page,
       context,
@@ -84,7 +84,7 @@ for (const [width, preview] of [
         name: "Private account actions",
       });
       await card.getByRole("tab", { name: action, exact: true }).click();
-      if (action === "Send" || action === "Deposit" || action === "Withdraw") {
+      if (action === "Send" || action === "Shield" || action === "Unshield") {
         await card
           .getByRole("textbox", { name: "Amount", exact: true })
           .fill("25.123456");
@@ -92,7 +92,7 @@ for (const [width, preview] of [
           await card
             .getByRole("textbox", { name: "Recipient’s SEAL address" })
             .fill(recipient);
-        if (action === "Withdraw")
+        if (action === "Unshield")
           await expect(card.getByRole("textbox")).toHaveCount(1);
       } else {
         await expect(
@@ -113,7 +113,7 @@ for (const [width, preview] of [
           card.getByLabel("You receive", { exact: true }),
         ).toHaveText("≈ 0.00625");
       }
-      await card.getByRole("tab", { name: "Deposit", exact: true }).click();
+      await card.getByRole("tab", { name: "Shield", exact: true }).click();
       await card.getByRole("tab", { name: action, exact: true }).click();
       expect(
         await page.evaluate(
@@ -156,6 +156,9 @@ for (const [width, preview] of [
         // A swap draft opens the swap page's ticket.
         const ticket = app.getByRole("region", { name: "Swap assets" });
         await expect(
+          app.getByRole("dialog", { name: "Review swap" }),
+        ).toHaveCount(0);
+        await expect(
           ticket.getByRole("button", { name: "Swap from", exact: true }),
         ).toContainText("USDC");
         await expect(
@@ -175,8 +178,8 @@ for (const [width, preview] of [
         });
         await expect(
           dialog.getByLabel(
-            action === "Deposit"
-              ? "Deposit amount"
+            action === "Shield"
+              ? "Amount to shield"
               : action === "Send"
                 ? "Amount to send"
                 : "Amount to receive",
@@ -190,7 +193,7 @@ for (const [width, preview] of [
             recipient,
           );
         // Only what the draft holds: a withdrawal has no default destination.
-        if (action === "Withdraw")
+        if (action === "Unshield")
           await expect(dialog).toContainText("Choose a wallet");
       }
       if (!preview) {
@@ -295,7 +298,7 @@ test("card height is smooth; hero content and viewport cue stay steady", async (
     const cue = (await page.locator(".scroll-cue").boundingBox())!;
     expect(Math.abs(cue.y + cue.height - (height - 38))).toBeLessThan(1);
     const nextSection = (await page.locator("#why-seal").boundingBox())!;
-    for (const action of ["Deposit", "Send", "Swap", "Withdraw"]) {
+    for (const action of ["Shield", "Send", "Swap", "Unshield"]) {
       await page.getByRole("tab", { name: action, exact: true }).click();
       expect(await page.locator(".scroll-cue").boundingBox()).toEqual(cue);
       expect((await page.locator("#why-seal").boundingBox())!.y).toBe(
@@ -322,7 +325,7 @@ test("invalid amounts stay editable and unavailable prices never show a fabricat
   await card
     .getByRole("textbox", { name: "Amount", exact: true })
     .fill("0.1234567");
-  await card.getByRole("button", { name: "Deposit", exact: true }).click();
+  await card.getByRole("button", { name: "Shield", exact: true }).click();
   await expect(card.getByRole("alert")).toContainText("6 decimal places");
   await card.getByRole("tab", { name: "Swap", exact: true }).click();
   await card.getByRole("textbox", { name: "You pay", exact: true }).fill("10");

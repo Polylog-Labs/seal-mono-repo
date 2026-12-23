@@ -257,10 +257,9 @@ test("Sepolia survives reload with blocked browser storage", async ({
   } else {
     await page.getByRole("button", { name: "Settings", exact: true }).click();
   }
-  await page.locator(".advanced-settings > summary").click();
   await expect(
     page
-      .getByRole("region", { name: "Relayer", exact: true })
+      .getByRole("region", { name: "Relayer status", exact: true })
       .getByRole("status"),
   ).toContainText("Offline");
   // WebKit cancels pending fetches when a document unloads. Reload after the

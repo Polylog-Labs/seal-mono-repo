@@ -49,7 +49,7 @@ import "../../src/position-app.css";
 
 /**
  * The Swap page's three tabs as the app shows them, with the Private quotes
- * tab's makers and quotes and the dock beside the ticket. `?mode=` opens a tab
+ * tab's makers and quotes and its review step. `?mode=` opens a tab
  * (market, limit, rfq; rfq by default), `?state=` picks the tab's state
  * (quoted, outside, idle, asking, large, timeout, empty, account, failed),
  * `?amount=` the ticket's amount, and `?panel=makers` opens the maker list. In
@@ -258,16 +258,7 @@ function Fixture() {
           review={() => setPanel("review")}
           expiry={{ amount: "30", unit: "minutes" } as never}
           setExpiry={() => {}}
-          reviewing={
-            reviewing
-              ? {
-                  label: "Accept quote",
-                  submit: () => {},
-                  // The quote under review ran out.
-                  disabled: !(selected && offerLive(selected)),
-                }
-              : undefined
-          }
+          reviewing={Boolean(reviewing)}
           // As in the app: an edit after review closes the review.
           onEdit={() => setPanel((open) => (open === "review" ? "" : open))}
           book={() => ({ book: { bids: [], asks: [] } })}
@@ -289,7 +280,15 @@ function Fixture() {
             close={() => setPanel("")}
             className="account-dialog transaction-modal position-action-modal funds-modal"
           >
-            <ActionReview review={reviewing} busy={false} />
+            <ActionReview
+              review={reviewing}
+              busy={false}
+              submit={{
+                label: "Accept quote",
+                submit: () => {},
+                disabled: !(selected && offerLive(selected)),
+              }}
+            />
           </Modal>
         ) : panel === "failed" ? (
           <Modal

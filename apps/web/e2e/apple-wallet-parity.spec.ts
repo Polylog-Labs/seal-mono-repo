@@ -93,7 +93,7 @@ async function wallet(target: Page, desktop: boolean) {
   return { overview, asset, send };
 }
 
-async function swaps(target: Page) {
+async function swaps(target: Page, desktop: boolean) {
   await openPage(target, "Swap");
   const ticket = target.locator(".swap-page-ticket");
   await ticket.getByRole("button", { name: "Limit", exact: true }).click();
@@ -106,11 +106,21 @@ async function swaps(target: Page) {
   await ticket
     .getByRole("button", { name: "Private quotes", exact: true })
     .click();
+  const visibility = ticket.getByRole("button", {
+    name: "Maker price · Private settlement",
+  });
+  const tip = target.getByRole("tooltip");
+  if (desktop) await visibility.focus();
+  else await visibility.tap();
+  await expect(tip).toContainText("The trade skips the public order book.");
+  if (desktop) await target.keyboard.press("Escape");
+  else await visibility.tap();
+  await expect(tip).toBeHidden();
   const makers = ticket.getByRole("region", { name: "Makers" });
   await expect(makers).toBeVisible();
   const quotes = await measure(
     target,
-    ".dark-pool-intro, .dark-pool-makers-head, .swap-page-review",
+    ".trade-visibility, .dark-pool-makers-head, .swap-page-review",
   );
   expect(quotes).toHaveLength(3);
   await makers.getByRole("button", { name: "Makers" }).click();
@@ -193,7 +203,7 @@ test(
     try {
       const layout = async (target: Page) => {
         const common = await wallet(target, desktop);
-        const trading = await swaps(target);
+        const trading = await swaps(target, desktop);
         const phone = desktop
           ? undefined
           : await phoneFlows(target, common.send.length);

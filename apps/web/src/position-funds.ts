@@ -401,7 +401,7 @@ export function inFlightCopy(
           : verb === "Send"
             ? t("You can send up to {amount} now.", upTo)
             : verb === "Withdraw"
-              ? t("You can withdraw up to {amount} now.", upTo)
+              ? t("You can unshield up to {amount} now.", upTo)
               : t("You can spend up to {amount} now.", upTo),
       ];
   return [held, ...back, ...now];
@@ -476,7 +476,7 @@ export function shortfallCopy(
       ? t("Sell {amount} from {position}", values)
       : verb === "Send"
         ? t("Send {amount} from {position}", values)
-        : t("Withdraw {amount} from {position}", values);
+        : t("Unshield {amount} from {position}", values);
   };
   // The split matters unless the chosen position holds the amount and only its orders are in the way.
   const showSplit = split && (!held?.blocks || fits);
@@ -501,7 +501,7 @@ export function shortfallCopy(
               ? t("Sell from one at a time.")
               : verb === "Send"
                 ? t("Send from one at a time.")
-                : t("Withdraw from one at a time."))),
+                : t("Unshield from one at a time."))),
     );
   }
   // A send says where the amount is: a request's amount is set, so the position is what changes.
@@ -568,7 +568,7 @@ export function shortfallCopy(
             ? t("Switch to {position}", {
                 position: say(fundsName(fits.mode)),
               })
-            : t("Withdraw from {position}", {
+            : t("Unshield from {position}", {
                 position: say(fundsName(fits.mode)),
               }),
       position: fits.id,
@@ -582,7 +582,7 @@ export function shortfallCopy(
           ? t("Sell {amount} instead", { amount: amount(freeFunds(chosen)) })
           : verb === "Send"
             ? t("Send {amount} instead", { amount: amount(freeFunds(chosen)) })
-            : t("Withdraw {amount} instead", {
+            : t("Unshield {amount} instead", {
                 amount: amount(freeFunds(chosen)),
               }),
       position: chosen.id,

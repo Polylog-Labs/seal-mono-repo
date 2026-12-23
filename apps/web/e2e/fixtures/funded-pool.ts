@@ -37,8 +37,7 @@ const events = new Interface(SEAL_POOL_ABI);
  * Install it after `installPool`; every other call falls through to the empty pool. `hold` keeps
  * the sync's log read and the vaults' totals waiting until `release`. No root holds the notes, so
  * a relayed spend's quote prices the inline commit (`newRoot`); with `committed`, a
- * `RootCommitted` over them says one does. Its root is a stand-in, not the tree's: a review reads
- * it, but a proof against it fails.
+ * `RootCommitted` uses the same root the app checks before it starts the proof.
  */
 export async function fundedSealPool(
   page: Page,
@@ -80,11 +79,26 @@ export async function fundedSealPool(
     logIndex: toQuantity(index),
     removed: false,
   }));
-  if (committed)
+  if (committed) {
+    const root = await page.evaluate(
+      async (commitments) => {
+        const modulePath = "/src/stark-prover.ts";
+        const { loadHelpers } = await import(/* @vite-ignore */ modulePath);
+        const helpers = await loadHelpers();
+        const tree = new helpers.PoolTree();
+        try {
+          tree.append(commitments);
+          return tree.membership(commitments.length, [0]).root;
+        } finally {
+          tree.free();
+        }
+      },
+      leaves.map((cm) => toBeHex(cm, 32)),
+    );
     logs.push({
       address: config.pool,
       ...events.encodeEventLog(events.getEvent("RootCommitted")!, [
-        id("funded SealPool root"),
+        root,
         leaves.length,
       ]),
       blockHash,
@@ -94,6 +108,7 @@ export async function fundedSealPool(
       logIndex: toQuantity(leaves.length),
       removed: false,
     });
+  }
   // The Aave positions' aToken: the pool's balance of it is what they hold (vault-math.ts).
   const aToken = "0x00000000000000000000000000000000000a7043";
   const pool = config.pool.toLowerCase();

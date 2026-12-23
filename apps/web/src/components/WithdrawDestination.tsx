@@ -103,7 +103,7 @@ export function WithdrawDestination({
       </button>
       {open && (
         <div className="withdraw-destination-menu">
-          <div role="listbox" aria-label={t("Withdraw to")}>
+          <div role="listbox" aria-label={t("Choose a wallet")}>
             {known.map((option) => (
               <button
                 type="button"

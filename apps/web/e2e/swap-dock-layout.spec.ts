@@ -3,13 +3,8 @@ import { fundedAccount } from "./fixtures/phone-reviews";
 import { openPage } from "./fixtures/account-setup";
 
 /**
- * A limit order's review and proof beside the Swap page's ticket, with the order book open and an
- * open order in the table under it, at every width from a laptop beside a wallet's side panel to
- * a wide desktop. The panel never covers the orders, nothing of the page paints over it, its
- * actions stay in reach, and the proof shows one progress indicator. Once the panel ran down past
- * the ticket over the orders from 1021 to 1240 px, and their disabled Refresh and Cancel showed
- * through it; from 1241 px to about 1400 px the ticket was squeezed until its own buttons ran
- * under the panel; and the proof showed a spinner in a status box above its bar.
+ * A limit order's review replaces the ticket and order book at every width.
+ * Neither the ticket controls nor the open orders may overlap the step.
  *
  * The account and its relayer are phone-reviews.ts's; the proof never starts: its worker's script
  * never loads, so it waits at its start for as long as the test looks.
@@ -165,16 +160,9 @@ async function checkWidths(
       panel.getByRole("button", { name: action, exact: true }),
       `${where}: ${action}`,
     );
-    // Beside the panel, the ticket's own buttons are still its own.
-    if (width > 1020)
-      for (const control of [
-        ticket.getByRole("button", { name: "Swap settings" }),
-        ticket.getByRole("button", { name: /^Order book and orders/ }),
-      ])
-        await inReach(
-          control,
-          `${where}: the ticket's ${await control.getAttribute("aria-label")}`,
-        );
+    await expect(ticket).toBeHidden();
+    await expect(page.locator(".market-panel")).toBeHidden();
+    await expect(page.locator(".swap-page-orders")).toBeHidden();
     if (shots)
       await page.screenshot({
         path: `${shots}/${stage.replaceAll(" ", "-")}-${width}.png`,
@@ -215,7 +203,18 @@ for (const book of [true, false])
     await expect(review).toContainText("This limit order holds 25 USDC");
     await expect(review).toContainText("Still spendable");
     await expect(ticket).not.toContainText("2 private proofs");
-    await ticket.getByRole("button", { name: "Place limit order" }).click();
+    await review.getByRole("button", { name: "Close dialog" }).click();
+    await expect(ticket.getByLabel("Swap amount", { exact: true })).toHaveValue(
+      "10",
+    );
+    await expect(ticket.getByLabel("Buy amount (minimum receive)")).toHaveValue(
+      "9.9",
+    );
+    await expect(
+      ticket.getByRole("button", { name: /^Order book and orders/ }),
+    ).toHaveAttribute("aria-expanded", String(book));
+    await ticket.getByRole("button", { name: "Review limit order" }).click();
+    await review.getByRole("button", { name: "Place limit order" }).click();
     const placing = page.getByRole("dialog", { name: "Placing limit order" });
     await expect(
       placing.getByRole("progressbar", { name: "Estimated proof progress" }),

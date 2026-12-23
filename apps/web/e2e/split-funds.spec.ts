@@ -185,13 +185,13 @@ for (const [name, viewport] of viewports) {
     page,
   }, info) => {
     await open(page, "view=shield&case=held", viewport);
-    await page.getByRole("tab", { name: "Withdraw" }).click();
+    await page.getByRole("tab", { name: "Unshield" }).click();
     const card = page.locator(".shield-card");
     const balance = card.locator(".shield-balance");
     const amount = card.getByRole("textbox", { name: "Amount" });
-    const from = card.getByRole("group", { name: "Withdraw from" });
+    const from = card.getByRole("group", { name: "Unshield from" });
     const max = card.getByRole("button", { name: "MAX", exact: true });
-    const submit = card.getByRole("button", { name: /^Withdraw/ }).last();
+    const submit = card.getByRole("button", { name: /^Unshield/ }).last();
     await expect(balance).toHaveText(
       "Shielded: $1,893.94 · Idle · $100.00 in orders",
     );
@@ -206,12 +206,12 @@ for (const [name, viewport] of viewports) {
     await amount.fill("2891.27");
     const note = card.getByRole("status").filter({ hasText: "split" });
     await expect(note.locator("p")).toHaveText([
-      "Your USDC is split: $1,893.94 idle, $897.33 in Aave. Withdraw from one at a time.",
+      "Your USDC is split: $1,893.94 idle, $897.33 in Aave. Unshield from one at a time.",
       "$100.00 is held by an open order until it fills or expires (in 3 min).",
     ]);
     await expect(note.getByRole("button")).toHaveText([
-      "Withdraw $1,893.94 from Idle",
-      "Withdraw $897.33 from Aave",
+      "Unshield $1,893.94 from Idle",
+      "Unshield $897.33 from Aave",
       "Cancel the order",
     ]);
     await expect(card).not.toContainText("exceeds your available balance");
@@ -225,7 +225,7 @@ for (const [name, viewport] of viewports) {
 
     // From Aave: Max fills its balance, rounded down, and the withdrawal names it.
     await note
-      .getByRole("button", { name: "Withdraw $897.33 from Aave" })
+      .getByRole("button", { name: "Unshield $897.33 from Aave" })
       .click();
     await expect(amount).toHaveValue("897.336728");
     await expect(balance).toHaveText("Shielded: $897.33 · Aave");
@@ -252,7 +252,7 @@ for (const [name, viewport] of viewports) {
       "$100.00 is held by an open order until it fills or expires (in 3 min).",
     ]);
     await expect(held.getByRole("button")).toHaveText([
-      "Withdraw $1,893.94 instead",
+      "Unshield $1,893.94 instead",
       "Cancel the order",
     ]);
     await held.getByRole("button", { name: "Cancel the order" }).click();
@@ -311,7 +311,7 @@ test("the dark theme keeps the switch and the note readable", async ({
   await expect(page.locator(".funds-shortfall")).toBeVisible();
   await page.screenshot({ path: info.outputPath("swap-dark-phone.png") });
   await page.goto(fixture("view=shield&case=held"));
-  await page.getByRole("tab", { name: "Withdraw" }).click();
+  await page.getByRole("tab", { name: "Unshield" }).click();
   await page
     .locator(".shield-card")
     .getByRole("textbox", { name: "Amount" })

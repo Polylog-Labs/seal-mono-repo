@@ -21,7 +21,7 @@ import {
 import { testXWingKey } from "../test-support/xwing-key";
 
 /**
- * Send to an address, from the deposit page (Shield) and the Deposit panel: beside the wallet
+ * My deposit address, from the deposit page (Shield) and the Deposit panel: beside the wallet
  * deposit, the account's own deposit address for the asset, or why this deployment can't give one.
  */
 
@@ -224,15 +224,15 @@ test("the Shield page's deposit offers a deposit from an exchange beside the wal
 }) => {
   await openLockedShield(page, mock);
   const card = page.locator(".shield-card");
-  const from = card.getByRole("group", { name: "Deposit from" });
+  const from = card.getByRole("group", { name: "How to shield" });
   await expect(from.getByRole("button")).toHaveText([
-    "From a wallet",
-    "Send to an address",
+    "Connected wallet",
+    "My deposit address",
   ]);
   await expect(
-    from.getByRole("button", { name: "From a wallet" }),
+    from.getByRole("button", { name: "Connected wallet" }),
   ).toHaveAttribute("aria-pressed", "true");
-  await from.getByRole("button", { name: "Send to an address" }).click();
+  await from.getByRole("button", { name: "My deposit address" }).click();
   // Deriving an address needs the unlocked account's recovery words.
   const exchange = card.getByRole("region", {
     name: "Deposit address",
@@ -240,7 +240,9 @@ test("the Shield page's deposit offers a deposit from an exchange beside the wal
   await expect(exchange).toContainText(
     "Open your account to get a deposit address.",
   );
-  await expect(card.getByRole("button", { name: /^Deposit/ })).toHaveCount(0);
+  await expect(
+    card.getByRole("button", { name: "Shield", exact: true }),
+  ).toHaveCount(0);
   await exchange.getByRole("button", { name: "Open account" }).click();
   await expect(page.locator(".modal.account-dock")).toBeVisible();
 });
@@ -253,8 +255,8 @@ test("an open account's exchange deposit shows its address on the Shield page, o
   await openShield(page);
   const card = page.locator(".shield-card");
   await card
-    .getByRole("group", { name: "Deposit from" })
-    .getByRole("button", { name: "Send to an address" })
+    .getByRole("group", { name: "How to shield" })
+    .getByRole("button", { name: "My deposit address" })
     .click();
   const exchange = card.getByRole("region", {
     name: "Deposit address",
@@ -269,7 +271,9 @@ test("an open account's exchange deposit shows its address on the Shield page, o
   await expect(exchange).toContainText(
     "Send test USDC on Sepolia to this address",
   );
-  await expect(card).toContainText("Send to your own deposit address.");
+  await expect(card).toContainText(
+    "from an exchange or another wallet to your own deposit address.",
+  );
   // The relayer is told of the address and the progress shows that it is waiting.
   await expect.poll(() => registered.length).toBe(1);
   await expect(exchange.locator(".exchange-deposit-sweep")).toContainText(
@@ -327,13 +331,13 @@ test("an open account's exchange deposit shows its address on the Shield page, o
   ).toBe(true);
 });
 
-/** Opens Shield's "Send to an address" and returns the deposit-address region. */
+/** Opens Shield's "My deposit address" and returns the deposit-address region. */
 async function openAddress(page: Page) {
   await openShield(page);
   const card = page.locator(".shield-card");
   await card
-    .getByRole("group", { name: "Deposit from" })
-    .getByRole("button", { name: "Send to an address" })
+    .getByRole("group", { name: "How to shield" })
+    .getByRole("button", { name: "My deposit address" })
     .click();
   return card.getByRole("region", { name: "Deposit address" });
 }
@@ -384,15 +388,19 @@ test("exchange deposits wait for recovery confirmation while existing funds rema
   const registered = await depositRelayer(page);
   const quoted = await openFundedAccount(page, relayed, false);
   const exchange = await openAddress(page);
-  await expect(exchange).toContainText("Save your recovery file and check it");
+  await expect(exchange).toContainText(
+    "Your deposit address will appear after you check your backup.",
+  );
   await expect.poll(() => quoted.length).toBeGreaterThan(0);
-  await expect(exchange.locator(".deposit-rescue")).toBeVisible();
+  await expect(
+    exchange.getByLabel("Recover a stuck deposit", { exact: true }),
+  ).toBeVisible();
   await expect(exchange.locator(".exchange-deposit-code")).toHaveCount(0);
   await expect(exchange.getByRole("img")).toHaveCount(0);
   expect(registered).toHaveLength(0);
 
   await page
-    .locator("main > .recovery-notice")
+    .locator(".main-column > .recovery-notice")
     .getByRole("button", { name: "Save and check" })
     .click();
   const dock = accountDock(page);
@@ -503,8 +511,8 @@ test("where the relayer doesn't sweep deposit addresses, the screen says to swee
   await openShield(page);
   const card = page.locator(".shield-card");
   await card
-    .getByRole("group", { name: "Deposit from" })
-    .getByRole("button", { name: "Send to an address" })
+    .getByRole("group", { name: "How to shield" })
+    .getByRole("button", { name: "My deposit address" })
     .click();
   const exchange = card.getByRole("region", {
     name: "Deposit address",
@@ -525,13 +533,13 @@ test("the Deposit panel offers an address beside the wallet, and says why for a 
 }) => {
   await page.setViewportSize({ width: 440, height: 956 });
   await openFundedAccount(page);
-  await openAssetAction(page, "USDC", "Deposit");
-  const panel = page.getByRole("dialog", { name: "Deposit", exact: true });
-  const from = panel.getByRole("group", { name: "Deposit from" });
-  await expect(panel.getByLabel("Deposit amount")).toBeVisible();
-  await from.getByRole("button", { name: "Send to an address" }).click();
+  await openAssetAction(page, "USDC", "Shield");
+  const panel = page.getByRole("dialog", { name: "Shield", exact: true });
+  const from = panel.getByRole("group", { name: "How to shield" });
+  await expect(panel.getByLabel("Amount to shield")).toBeVisible();
+  await from.getByRole("button", { name: "My deposit address" }).click();
   // The address takes the form's place: no amount, no wallet, no review.
-  await expect(panel.getByLabel("Deposit amount")).toHaveCount(0);
+  await expect(panel.getByLabel("Amount to shield")).toHaveCount(0);
   await expect(panel.getByRole("button", { name: /^Review/ })).toHaveCount(0);
   await expect(
     panel
@@ -557,8 +565,8 @@ test("the Deposit panel offers an address beside the wallet, and says why for a 
   await expect(
     panel.getByRole("group", { name: "Deposit address" }),
   ).toContainText("Choose USDC, USDT, WETH or DAI");
-  await from.getByRole("button", { name: "From a wallet" }).click();
-  await expect(panel.getByLabel("Deposit amount")).toBeVisible();
+  await from.getByRole("button", { name: "Connected wallet" }).click();
+  await expect(panel.getByLabel("Amount to shield")).toBeVisible();
 });
 
 test("a deployment without a deposit-address contract says so on the Shield page", async ({
@@ -570,8 +578,8 @@ test("a deployment without a deposit-address contract says so on the Shield page
   });
   const card = page.locator(".shield-card");
   await card
-    .getByRole("group", { name: "Deposit from" })
-    .getByRole("button", { name: "Send to an address" })
+    .getByRole("group", { name: "How to shield" })
+    .getByRole("button", { name: "My deposit address" })
     .click();
   await expect(card.getByRole("group", { name: "Deposit address" })).toHaveText(
     "Deposit addresses aren’t available on Ethereum Sepolia: this deployment has no deposit-address contract.",

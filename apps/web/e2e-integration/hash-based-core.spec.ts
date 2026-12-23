@@ -159,7 +159,7 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
     contexts.push(alice.context, bob.context);
     await expect(balances(alice.page)).toBeVisible({ timeout: 120_000 });
     await expect(balances(alice.page)).toHaveText(
-      "Deposit or receive an asset to get started.",
+      "Shield or receive an asset to get started.",
     );
 
     // 1. Deposits: ETH and USDC, idle and Aave.
@@ -251,20 +251,20 @@ test("the production app on the hash-based pool: deposit, pay and collect, withd
     const walletBefore = await rpc.getBalance(alice.wallet.address);
     await nav(alice.page, "Overview");
     await alice.page
-      .getByRole("button", { name: "Withdraw ETH" })
+      .getByRole("button", { name: "Unshield ETH" })
       .first()
       .click();
-    const withdraw = dock(alice.page).getByRole("dialog", { name: "Withdraw" });
+    const withdraw = dock(alice.page).getByRole("dialog", { name: "Unshield" });
     await expect(withdraw).toBeVisible();
     await withdraw.getByRole("textbox", { name: /^Amount/ }).fill("0.1");
     await withdraw.getByRole("button", { name: /^To / }).click();
     await withdraw.getByRole("option", { name: /Test wallet/ }).click();
-    await withdraw.getByRole("button", { name: "Review withdrawal" }).click();
+    await withdraw.getByRole("button", { name: "Review unshielding" }).click();
     await confirmAndFinish(
       alice.page,
-      "Review withdrawal",
-      "Confirm withdrawal",
-      "Withdrawal complete",
+      "Review unshielding",
+      "Confirm unshielding",
+      "Unshielding complete",
     );
     await closeReceipt(alice.page);
     expect(
@@ -404,9 +404,9 @@ async function withdrawUsdc(
     const before = BigInt(await usdc.balanceOf(alice.wallet.address));
     const block = await rpc.getBlockNumber();
     await alice.page
-      .getByRole("button", { name: "Withdraw USDC", exact: true })
+      .getByRole("button", { name: "Unshield USDC", exact: true })
       .click();
-    const withdraw = dock(alice.page).getByRole("dialog", { name: "Withdraw" });
+    const withdraw = dock(alice.page).getByRole("dialog", { name: "Unshield" });
     if (amount === "max")
       await withdraw.getByRole("button", { name: "MAX", exact: true }).click();
     else await withdraw.getByRole("textbox", { name: /^Amount/ }).fill(amount);
@@ -420,12 +420,12 @@ async function withdrawUsdc(
       ).toBeEnabled();
       await methods.getByRole("radio", { name: /Wallet/ }).check();
     }
-    await withdraw.getByRole("button", { name: "Review withdrawal" }).click();
+    await withdraw.getByRole("button", { name: "Review unshielding" }).click();
     await confirmAndFinish(
       alice.page,
-      "Review withdrawal",
-      "Confirm withdrawal",
-      "Withdrawal complete",
+      "Review unshielding",
+      "Confirm unshielding",
+      "Unshielding complete",
     );
     const payouts = await POOL.queryFilter(
       POOL.filters.Payout(position.id),

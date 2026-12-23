@@ -700,7 +700,7 @@ interface NewVault {
   vaultKey: CryptoKey;
   /** The vault key's bytes (derived from the words), kept until the account is saved. */
   rawKey: Uint8Array;
-  /** The 24 recovery words: shown once in the recovery file, kept in the vault as entropy. */
+  /** The 24 recovery words for a paper copy or PDF, kept in the vault as entropy. */
   phrase: string;
   /** Words drawn on this device, so no relayer can hold a copy yet. */
   fresh: boolean;
@@ -747,6 +747,33 @@ export async function verifyRecoveryCode(session: Session, code: string) {
   await recordRecoveryCheck(session);
 }
 
+/** Ask for one word from each third of a handwritten backup. Keep only positions
+ * between steps. A check always reads the unlocked account again. */
+export function paperRecoveryCheck() {
+  const positions = Array.from(
+    crypto.getRandomValues(new Uint8Array(3)),
+    (value, index) => index * 8 + (value % 8),
+  );
+  return {
+    positions: Object.freeze(positions),
+    async verify(session: Session, answers: readonly string[]) {
+      const words = (await recoveryPhrase(session)).split(" ");
+      if (
+        answers.length !== positions.length ||
+        !positions.every(
+          (position, index) =>
+            answers[index]?.trim().toLowerCase() === words[position],
+        )
+      ) {
+        throw new Error(
+          "Those words don’t match. Check the numbers on your paper and try again.",
+        );
+      }
+      await recordRecoveryCheck(session);
+    },
+  };
+}
+
 /** Read an existing file or all 24 words locally and match the account before recording the check. */
 export async function verifyRecoveryFile(
   session: Session,
@@ -764,7 +791,7 @@ export async function verifyRecoveryFile(
   await recordRecoveryCheck(session);
 }
 
-/** The recovery words of an unlocked account, for saving its recovery file again. */
+/** The recovery words of an unlocked account for a paper or PDF backup. */
 export async function recoveryPhrase(session: Session) {
   assertUnlocked(session);
   return vaultWords(session.vault);

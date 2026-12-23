@@ -84,7 +84,9 @@ async function publicActivity(page: Page) {
   try {
     await page.goto("/stats");
     const count = page.locator(".stats-metrics strong").last();
-    await expect(count).toBeVisible();
+    // The visible placeholder has no text. Number("") would report zero
+    // while the indexer is still reading the new fill.
+    await expect(count).toHaveText(/^\d[\d,]*$/);
     const flows = await page
       .locator("tbody tr")
       .evaluateAll((rows) =>

@@ -102,20 +102,17 @@ async function fillDevicePassword(scope: Locator, password: string) {
   } else if (await field.isVisible()) await field.fill(password);
 }
 
-/** Create an account and confirm its printed code, unless the caller wants to skip the check. */
-export async function createAccount(
-  page: Page,
-  options: {
-    opener?: Locator;
-    shots?: boolean;
-    opened?: boolean;
-    password?: string;
-    /** Leave before checking the recovery file (deposits then wait for it). */
-    skipCheck?: boolean;
-    /** Leave the passkey unlock offer open (it shows only where passkeys work). */
-    passkeyOffer?: "keep";
-  } = {},
-) {
+type CreateOptions = {
+  opener?: Locator;
+  shots?: boolean;
+  opened?: boolean;
+  password?: string;
+  /** Leave before checking the recovery file (deposits then wait for it). */
+  skipCheck?: boolean;
+};
+
+/** Stop at the choice of backup method, before any words are displayed or downloaded. */
+export async function startAccount(page: Page, options: CreateOptions = {}) {
   const password = options.password ?? DEVICE_PASSWORD;
   const dock = options.opened
     ? accountDock(page)
@@ -127,7 +124,7 @@ export async function createAccount(
     create.getByRole("heading", { name: "Create your account" }),
   ).toBeVisible();
   const usePassword = create.getByRole("button", {
-    name: "Use device password",
+    name: "Use a password instead",
     exact: true,
   });
   await expect(
@@ -142,15 +139,66 @@ export async function createAccount(
     .getByRole("button", { name: "Create account", exact: true })
     .click();
   await expect(
-    create.getByRole("heading", { name: "Save your recovery file" }),
+    create.getByRole("heading", { name: "Back up your recovery words" }),
   ).toBeVisible({ timeout: 30_000 });
   await expect(
     create.getByRole("button", { name: "Do this later", exact: true }),
   ).toBeVisible();
   if (options.shots) await shot(page, "2-create-recovery-file");
+  return { create, password };
+}
+
+export async function checkPaperBackup(dock: Locator) {
+  const words = dock.locator(".recovery-word");
+  await expect(words).toHaveCount(24);
+  // Keep the test account's words inside this tab and out of logs and traces.
+  const copy = await dock
+    .page()
+    .evaluateHandle(() =>
+      Array.from(
+        document.querySelectorAll(".recovery-word"),
+        (item) => item.textContent!,
+      ),
+    );
+  await dock.getByRole("button", { name: "I’ve written them down" }).click();
+  await expect(words).toHaveCount(0);
+  const fields = dock.locator('.recovery-paper-check input[type="password"]');
+  await expect(fields).toHaveCount(3);
+  const submit = dock.getByRole("button", { name: "Check words" });
+  await expect(submit).toBeDisabled();
+  for (const field of await fields.all()) await field.fill("incorrect-word");
+  await submit.click();
+  await expect(dock.getByRole("alert")).toContainText(
+    "Those words don’t match",
+  );
+  await fields.evaluateAll((inputs, copy) => {
+    const set = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    for (const input of inputs) {
+      const number = Number(
+        input.closest("label")!.textContent!.match(/\d+/)![0],
+      );
+      set.call(input, copy[number - 1]);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }, copy);
+  await copy.dispose();
+  await submit.click();
+  await expect(dock.getByRole("status")).toContainText(
+    "Recovery words checked",
+  );
+  await dock.getByRole("button", { name: "Done", exact: true }).click();
+  await expect(dock).toHaveCount(0);
+}
+
+/** Create an account and confirm its printed code, unless the caller wants to skip the check. */
+export async function createAccount(page: Page, options: CreateOptions = {}) {
+  const { create, password } = await startAccount(page, options);
   const downloaded = page.waitForEvent("download");
   await create
-    .getByRole("button", { name: "Save recovery file", exact: true })
+    .getByRole("button", { name: "Save recovery file (PDF)" })
     .click();
   const download = await downloaded;
   expect(download.suggestedFilename()).toMatch(
@@ -162,7 +210,7 @@ export async function createAccount(
       .getByRole("button", { name: /Do this later/ })
       .first()
       .click();
-    await closePasskeyOffer(page, options.passkeyOffer);
+    await expect(accountDock(page)).toHaveCount(0, { timeout: 30_000 });
     return { password, file };
   }
   await expect(
@@ -180,29 +228,8 @@ export async function createAccount(
     create.getByRole("heading", { name: "Keep an offline copy" }),
   ).toBeVisible({ timeout: 30_000 });
   await create.getByRole("button", { name: "Done", exact: true }).click();
-  await closePasskeyOffer(page, options.passkeyOffer);
-  return { password, file };
-}
-
-/**
- * Where the browser can unlock with a passkey (a virtual authenticator on localhost), creating or
- * restoring an account offers it once. "keep" leaves the offer open; otherwise it is declined.
- */
-export async function closePasskeyOffer(page: Page, offer?: "keep") {
-  const notNow = accountDock(page).getByRole("button", {
-    name: "Not now",
-    exact: true,
-  });
-  await expect
-    .poll(
-      async () =>
-        (await accountDock(page).count()) === 0 || (await notNow.isVisible()),
-      { timeout: 30_000 },
-    )
-    .toBe(true);
-  if (offer === "keep" && (await notNow.isVisible())) return;
-  if (await notNow.isVisible()) await notNow.click();
   await expect(accountDock(page)).toHaveCount(0, { timeout: 30_000 });
+  return { password, file };
 }
 
 /** Restore from the start screen, the unlock screen or Settings: the recovery file, a device password. */
@@ -262,7 +289,7 @@ export async function restoreAccount(
   });
   if (options.shots) await shot(page, "7-restore-done");
   await panel.getByRole("button", { name: "Done", exact: true }).click();
-  await closePasskeyOffer(page);
+  await expect(accountDock(page)).toHaveCount(0, { timeout: 30_000 });
 }
 
 /** A page of the app, from the desktop bar or the phone's navigation. */
@@ -280,10 +307,10 @@ export async function openOverviewDeposit(page: Page) {
   await openPage(page, "Overview");
   await page
     .getByRole("main")
-    .getByRole("button", { name: /^Deposit (an asset|[A-Z][A-Z0-9]*)$/ })
+    .getByRole("button", { name: /^Shield (an asset|[A-Z][A-Z0-9]*)$/ })
     .first()
     .click();
-  const panel = page.getByRole("dialog", { name: "Deposit", exact: true });
+  const panel = page.getByRole("dialog", { name: "Shield", exact: true });
   await expect(panel).toBeVisible();
   return panel;
 }
@@ -295,7 +322,7 @@ export async function openOverviewDeposit(page: Page) {
 export async function openAssetAction(
   page: Page,
   symbol: string,
-  action: "Deposit" | "Withdraw" | "Send",
+  action: "Shield" | "Unshield" | "Send",
 ) {
   const detail = page.locator(".asset-page");
   if (await detail.isVisible()) {
@@ -327,8 +354,8 @@ export async function openAssetAction(
 /** Opens the sandbox's detailed deposit panel from its USDC position. */
 export async function openSandboxDeposit(page: Page) {
   await openPage(page, "Overview");
-  await openAssetAction(page, "USDC", "Deposit");
-  const panel = page.getByRole("dialog", { name: "Deposit", exact: true });
+  await openAssetAction(page, "USDC", "Shield");
+  const panel = page.getByRole("dialog", { name: "Shield", exact: true });
   await expect(panel).toBeVisible();
   return panel;
 }

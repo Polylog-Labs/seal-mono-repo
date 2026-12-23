@@ -229,12 +229,8 @@ test("a docked review ends where its terms end", async ({ page }) => {
     }));
     return {
       below: Math.round(box.bottom - box.padding - terms),
-      ticket: (await ticket.boundingBox())!.height,
-      panel: (await panel.boundingBox())!.height,
     };
   };
-  // This review is shorter than the ticket beside it.
+  await expect(ticket).toBeHidden();
   await expect.poll(async () => (await sizes()).below).toBeLessThanOrEqual(4);
-  const { ticket: tall, panel: short } = await sizes();
-  expect(short).toBeLessThan(tall);
 });

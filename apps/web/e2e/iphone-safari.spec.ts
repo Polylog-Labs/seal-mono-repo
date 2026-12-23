@@ -270,7 +270,9 @@ test("iPhone Safari: a dismissible storage notice instead of the old blocker; no
     .getByRole("button", { name: "Add SEAL to your Home Screen" })
     .click();
   await expect(notice.getByRole("list")).toContainText("Add to Home Screen");
-  await expect(notice.getByRole("list")).toContainText("its own storage");
+  await expect(notice.getByRole("list")).toContainText(
+    "The app uses separate storage. Restore your account there once with your 24 words or recovery PDF.",
+  );
   await notice
     .getByRole("button", { name: "Dismiss browser storage notice" })
     .click();

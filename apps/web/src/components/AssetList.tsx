@@ -175,7 +175,7 @@ export function AssetList({
           !unavailable &&
           visibleAssets.length === 0 && (
             <p className="empty-assets">
-              {t("Deposit or receive an asset to get started.")}
+              {t("Shield or receive an asset to get started.")}
             </p>
           )}
         {table && !loading && !unavailable && visibleAssets.length > 0 && (
@@ -272,33 +272,23 @@ export function AssetList({
                         <button
                           type="button"
                           className="button secondary"
+                          aria-label={t("Shield {asset}", {
+                            asset: asset.symbol,
+                          })}
                           onClick={() => onAction("deposit", asset.symbol)}
                         >
-                          <Rich
-                            text="Deposit<hidden> {asset}</hidden>"
-                            values={{ asset: asset.symbol }}
-                            tags={{
-                              hidden: (text) => (
-                                <span className="visually-hidden">{text}</span>
-                              ),
-                            }}
-                          />
+                          {t("Shield")}
                         </button>
                         <button
                           type="button"
                           className="button secondary"
                           disabled={!(asset.balance > 0)}
+                          aria-label={t("Unshield {asset}", {
+                            asset: asset.symbol,
+                          })}
                           onClick={() => onAction("withdraw", asset.symbol)}
                         >
-                          <Rich
-                            text="Withdraw<hidden> {asset}</hidden>"
-                            values={{ asset: asset.symbol }}
-                            tags={{
-                              hidden: (text) => (
-                                <span className="visually-hidden">{text}</span>
-                              ),
-                            }}
-                          />
+                          {t("Unshield")}
                         </button>
                         <button
                           type="button"
@@ -356,8 +346,8 @@ export function AssetList({
                   <button
                     type="button"
                     className="icon-button"
-                    aria-label={t("Deposit {asset}", { asset: asset.symbol })}
-                    title={t("Deposit {asset}", { asset: asset.symbol })}
+                    aria-label={t("Shield {asset}", { asset: asset.symbol })}
+                    title={t("Shield {asset}", { asset: asset.symbol })}
                     onClick={() => onAction("deposit", asset.symbol)}
                   >
                     <Plus size={15} />
@@ -366,10 +356,10 @@ export function AssetList({
                     <button
                       type="button"
                       className="icon-button"
-                      aria-label={t("Withdraw {asset}", {
+                      aria-label={t("Unshield {asset}", {
                         asset: asset.symbol,
                       })}
-                      title={t("Withdraw {asset}", { asset: asset.symbol })}
+                      title={t("Unshield {asset}", { asset: asset.symbol })}
                       onClick={() => onAction("withdraw", asset.symbol)}
                     >
                       <ArrowUpFromLine size={14} />

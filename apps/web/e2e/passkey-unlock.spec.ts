@@ -103,6 +103,21 @@ async function passwordUnlock(page: Page) {
   await expect(dock).toHaveCount(0, { timeout: 30_000 });
 }
 
+/** After choosing a password at setup, adding a passkey is an explicit Settings action. */
+async function addPasskey(page: Page) {
+  await createAccount(page);
+  const section = await settings(page);
+  const row = section.locator(".setting-row", {
+    hasText: /(?:Face ID|Windows Hello|Passkey|Touch ID) unlock/,
+  });
+  await row.getByRole("button", { name: "Turn on", exact: true }).click();
+  const setup = accountDock(page);
+  await setup
+    .getByLabel("Device password", { exact: true })
+    .fill(DEVICE_PASSWORD);
+  await setup.getByRole("button", { name: "Continue", exact: true }).click();
+}
+
 /** Desktop Chrome's user agent is Windows'; the Pixel's names no platform method. */
 const labels = {
   desktop: {
@@ -138,8 +153,7 @@ for (const shape of ["desktop", "phone"] as const)
     try {
       const passkeys = await authenticator(page);
       await installPool(page, mock);
-      // Offered once, right after creating the account: the password just typed sets it up.
-      await createAccount(page, { passkeyOffer: "keep" });
+      await addPasskey(page);
       const offer = accountDock(page);
       await expect(offer.getByText(/real backup/)).toBeVisible();
       await expect(
@@ -244,14 +258,14 @@ test("a passkey without PRF: nothing is turned on, and the password still unlock
   test.setTimeout(180_000);
   await authenticator(page, false);
   await installPool(page, mock);
-  await createAccount(page, { passkeyOffer: "keep" });
+  await addPasskey(page);
   const offer = accountDock(page);
   await offer.getByRole("button", { name: /^Turn on / }).click();
   await expect(offer.getByRole("alert")).toContainText(
     "can’t protect an encryption key",
   );
   expect(await savedPasskey(page)).toBeUndefined();
-  await offer.getByRole("button", { name: "Not now", exact: true }).click();
+  await offer.getByRole("button", { name: "Cancel", exact: true }).click();
   await lockAccount(page);
   const dock = await openAccountDock(page);
   await expect(dock.getByRole("button", { name: /^Unlock with / })).toHaveCount(
@@ -275,7 +289,7 @@ for (const refuse of [false, true]) {
     try {
       const passkeys = await authenticator(page);
       await installPool(page, mock);
-      await createAccount(page, { passkeyOffer: "keep" });
+      await addPasskey(page);
       const offer = accountDock(page);
       await offer
         .getByRole("button", { name: "Turn on Face ID", exact: true })
@@ -365,7 +379,7 @@ test("a locked account survives a cancelled removal and can be removed on a fres
 }) => {
   await authenticator(page);
   await installPool(page, mock);
-  await createAccount(page, { passkeyOffer: "keep" });
+  await addPasskey(page);
   const offer = accountDock(page);
   await offer.getByRole("button", { name: /^Turn on / }).click();
   await offer.getByRole("button", { name: "Done", exact: true }).click();
@@ -406,7 +420,7 @@ test("a locked account survives a cancelled removal and can be removed on a fres
   expect(await savedPasskey(page)).toBeUndefined();
 });
 
-test("declining the offer leaves the password only, and it isn't offered again", async ({
+test("choosing a password finishes signup without a second unlock prompt", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -428,7 +442,7 @@ test("an account unlocked with a passkey moves to another tab without the passwo
   test.setTimeout(180_000);
   await authenticator(page);
   await installPool(page, mock);
-  await createAccount(page, { passkeyOffer: "keep" });
+  await addPasskey(page);
   await accountDock(page)
     .getByRole("button", { name: /^Turn on / })
     .click();
@@ -502,26 +516,33 @@ for (const mobile of [true, false])
         dock.getByRole("heading", { name: "Create your account" }),
       ).toBeVisible();
       const password = dock.getByLabel("Device password", { exact: true });
-      if (!mobile) {
-        await expect(password).toBeVisible();
-        await expect(
-          dock.getByRole("button", { name: /^Continue with/ }),
-        ).toHaveCount(0);
-        return;
-      }
       const faceID = dock.getByRole("button", {
-        name: "Continue with Face ID",
+        name: /^Continue with /,
       });
+      await expect(
+        dock.getByRole("button", { name: "Use a password instead" }),
+      ).toBeVisible();
       await expect(faceID).toBeVisible();
       await expect(password).toHaveCount(0);
       await shot(page, "face-id-signup");
-      await faceID.tap();
+      await faceID.click();
       await expect(
         dock.getByRole("heading", { name: "Your account is ready" }),
       ).toBeVisible({ timeout: 30000 });
       expect((await platform.credentials()).length).toBe(1);
       expect(await savedPasskey(page)).toBeDefined();
-      await dock.getByRole("button", { name: "Do this later" }).tap();
+      await dock.getByRole("button", { name: "Do this later" }).click();
+      if (!mobile) {
+        await expect(dock).toHaveCount(0);
+        await lockAccount(page);
+        const locked = await openAccountDock(page);
+        await expect(
+          locked.getByLabel("Device password", { exact: true }),
+        ).toHaveCount(0);
+        await locked.getByRole("button", { name: /^Unlock with / }).click();
+        await expect(locked).toHaveCount(0, { timeout: 30_000 });
+        return;
+      }
       await expect(dock).toHaveCount(0);
       await expect(start).toHaveCount(0);
       const section = await settings(page);
@@ -630,7 +651,7 @@ test("mobile signup can fall back to a password after passkey cancellation", asy
     await dock.getByRole("button", { name: "Continue with Face ID" }).tap();
     await expect(dock.getByRole("alert")).toBeVisible();
     expect(await savedPasskey(page)).toBeUndefined();
-    await dock.getByRole("button", { name: "Use device password" }).tap();
+    await dock.getByRole("button", { name: "Use a password instead" }).tap();
     await dock
       .getByLabel("Device password", { exact: true })
       .fill(DEVICE_PASSWORD);
@@ -668,7 +689,7 @@ test("a phone without passkey encryption can still create an account with a pass
       "Use a device password instead",
     );
     expect(await savedPasskey(page)).toBeUndefined();
-    await dock.getByRole("button", { name: "Use device password" }).tap();
+    await dock.getByRole("button", { name: "Use a password instead" }).tap();
     await expect(
       dock.getByLabel("Device password", { exact: true }),
     ).toBeVisible();
@@ -682,4 +703,42 @@ test("a phone without passkey encryption can still create an account with a pass
   } finally {
     await context.close();
   }
+});
+
+test("a slow passkey check leaves signup usable and keeps a password already in progress", async ({
+  page,
+}) => {
+  await authenticator(page);
+  await page.addInitScript(() => {
+    const ready = new Promise((resolve) => {
+      window.addEventListener(
+        "finish-capability-check",
+        () =>
+          resolve({
+            "extension:prf": true,
+            userVerifyingPlatformAuthenticator: true,
+          }),
+        { once: true },
+      );
+    });
+    Object.defineProperty(PublicKeyCredential, "getClientCapabilities", {
+      value: () => ready,
+    });
+  });
+  await installPool(page, mock);
+  await accountSignup(page).click();
+  const dock = accountDock(page);
+  const passkey = dock.getByRole("button", { name: /^Continue with / });
+  await expect(passkey).toBeDisabled();
+  await dock.getByRole("button", { name: "Use a password instead" }).click();
+  const field = dock.getByLabel("Device password", { exact: true });
+  await field.fill(DEVICE_PASSWORD);
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("finish-capability-check")),
+  );
+  await expect(
+    dock.getByRole("button", { name: "Change unlock method" }),
+  ).toBeVisible();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue(DEVICE_PASSWORD);
 });

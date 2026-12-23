@@ -43,8 +43,8 @@ const flows = {
   balance: "Account balance",
   walletBalance: "Wallet token balance",
   send: "Send privately",
-  deposit: "Deposit",
-  withdraw: "Withdraw",
+  deposit: "Shield",
+  withdraw: "Unshield",
   claim: "Claim transfer",
   reclaim: "Reclaim transfer",
   combine: "Claim & combine",
@@ -615,7 +615,7 @@ export function StatePreview({
                           step: 2,
                           total: 2,
                           kind: "deposit",
-                          label: "Confirm deposit",
+                          label: "Confirm shielding",
                         }
                       : undefined
                 }

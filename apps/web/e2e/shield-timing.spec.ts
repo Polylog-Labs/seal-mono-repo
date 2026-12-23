@@ -61,7 +61,11 @@ async function open(
 ) {
   await page.setViewportSize(viewport);
   await page.goto(fixture(view));
-  await page.getByRole("tab", { name: "Withdraw" }).click();
+  await expect(guidance(page)).toHaveCount(0);
+  await expect(
+    page.getByRole("region", { name: "Pool activity" }).last(),
+  ).toBeVisible();
+  await page.getByRole("tab", { name: "Unshield" }).click();
   await expect(guidance(page)).toBeVisible();
 }
 
@@ -154,7 +158,7 @@ test("a deposit 3 hours ago: waiting is advice, both bars show how far there is 
   );
   // The advice holds nothing back: with an amount and a wallet the button works.
   const card = page.locator(".shield-card");
-  const withdraw = card.getByRole("button", { name: "Withdraw", exact: true });
+  const withdraw = card.getByRole("button", { name: "Unshield", exact: true });
   await expect(withdraw).toBeDisabled();
   await card.getByLabel("Amount").fill("250");
   await card.getByText("Choose a wallet").click();
@@ -229,7 +233,9 @@ test("before pool activity is read: no verdict, no bars", async ({ page }) => {
 const EVENTS = new Interface(SEAL_POOL_ABI);
 const head = 11_800_000;
 const pool = config.pool;
-const usdc = config.walletDeployment.positions.find((p) => p.symbol === "USDC")!;
+const usdc = config.walletDeployment.positions.find(
+  (p) => p.symbol === "USDC",
+)!;
 const someone = "0x04E7aD617B38D9FCd9A65C8A1b30255350faC8C6";
 let n = 0;
 const log = (block: number, fragment: string, args: unknown[]) => {
@@ -249,13 +255,36 @@ const log = (block: number, fragment: string, args: unknown[]) => {
 };
 const logs = [
   ...Array.from({ length: 6 }, (_, i) =>
-    log(head - 280 + i * 40, "Deposit", [usdc.id, toBeHex(BigInt(100 + i), 32), 0n, 1000_000000n, 1n, zeroPadValue(toBeHex(i + 1), 32)]),
+    log(head - 280 + i * 40, "Deposit", [
+      usdc.id,
+      toBeHex(BigInt(100 + i), 32),
+      0n,
+      1000_000000n,
+      1n,
+      zeroPadValue(toBeHex(i + 1), 32),
+    ]),
   ),
   ...Array.from({ length: 30 }, (_, i) =>
-    log(head - 290 + i * 9, "Transact", [ZeroHash, ZeroHash, toBeHex(BigInt(i), 32), ZeroHash, ZeroHash, BigInt(i), ZeroHash, ZeroHash]),
+    log(head - 290 + i * 9, "Transact", [
+      ZeroHash,
+      ZeroHash,
+      toBeHex(BigInt(i), 32),
+      ZeroHash,
+      ZeroHash,
+      BigInt(i),
+      ZeroHash,
+      ZeroHash,
+    ]),
   ),
   ...Array.from({ length: 4 }, (_, i) =>
-    log(head - 200 + i * 30, "Payout", [usdc.id, 1n, 250_000000n, someone, ZeroAddress, 0n]),
+    log(head - 200 + i * 30, "Payout", [
+      usdc.id,
+      1n,
+      250_000000n,
+      someone,
+      ZeroAddress,
+      0n,
+    ]),
   ),
 ].sort((a, b) => Number(a.blockNumber) - Number(b.blockNumber));
 
@@ -298,10 +327,16 @@ test("in the app, without an account: the pool's pace from every event read", as
                 transactions: [],
               }
             : call.method === "eth_getLogs"
-              ? logs.filter(log => {
-                  const filter = call.params[0] as unknown as { fromBlock: string; toBlock: string };
+              ? logs.filter((log) => {
+                  const filter = call.params[0] as unknown as {
+                    fromBlock: string;
+                    toBlock: string;
+                  };
                   const height = Number(log.blockNumber);
-                  return height >= blockOf(filter.fromBlock) && height <= blockOf(filter.toBlock);
+                  return (
+                    height >= blockOf(filter.fromBlock) &&
+                    height <= blockOf(filter.toBlock)
+                  );
                 })
               : null;
     return { jsonrpc: "2.0", id: call.id, result };
@@ -321,7 +356,7 @@ test("in the app, without an account: the pool's pace from every event read", as
     .getByRole("button", { name: "Shield", exact: true })
     .first()
     .click();
-  await page.getByRole("tab", { name: "Withdraw" }).click();
+  await page.getByRole("tab", { name: "Unshield" }).click();
   const panel = guidance(page);
   const stats = panel.locator("dl.shield-stats");
   await expect(stats.getByRole("term")).toHaveText([
@@ -384,7 +419,7 @@ test("the deposit's assets: the wallet's own first, by value, with their balance
   await expect(card).toContainText("Wallet: 0.5 ETH");
   await expect(card.getByRole("button", { name: "MAX" })).toHaveCount(0);
   // A withdrawal lists the assets as before.
-  await page.getByRole("tab", { name: "Withdraw" }).click();
+  await page.getByRole("tab", { name: "Unshield" }).click();
   await card.getByRole("button", { name: "Shield asset" }).click();
   await expect(listbox.locator(".token-option-name strong")).toHaveText([
     "USDC",

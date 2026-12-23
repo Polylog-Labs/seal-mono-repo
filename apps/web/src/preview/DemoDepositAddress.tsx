@@ -15,7 +15,7 @@ const EXAMPLE_USD = 1_000;
 const STEP_MS = 700;
 
 /**
- * The sandbox's "Send to an address" deposit. A live account shows its own deposit address,
+ * The sandbox's "My deposit address" option. A live account shows its own deposit address,
  * which any wallet or exchange can pay; the relayer sweeps what arrives into the private
  * balance for a capped fee. The sandbox has no such address (anything sent to one would be
  * lost), so it shows none and simulates a transfer from the example wallet instead.

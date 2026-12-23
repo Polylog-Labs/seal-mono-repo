@@ -54,14 +54,14 @@ test("the global switch keeps MetaMask connected for a sponsored Shield deposit"
     /^Wallet: (?:\$31,000\.00|31,000 USDC)$/,
   );
   await card.getByRole("textbox", { name: "Amount" }).fill("30000");
-  await card.getByRole("button", { name: "Deposit", exact: true }).click();
+  await card.getByRole("button", { name: "Shield", exact: true }).click();
   const review = page
     .locator("aside.shield-dock")
-    .getByRole("dialog", { name: "Review deposit" });
+    .getByRole("dialog", { name: "Review shielding" });
   await expect(review).toContainText("MetaMask");
-  await review.getByRole("button", { name: "Sign and deposit" }).click();
+  await review.getByRole("button", { name: "Sign and shield" }).click();
   await expect(page.locator("aside.shield-dock")).toContainText(
-    "Deposit complete",
+    "Shielding complete",
     { timeout: 90_000 },
   );
   expect(injected.requests).toContain("wallet_switchEthereumChain");
@@ -96,12 +96,12 @@ test("the funded local wallet deposits ETH and sponsors USDC with MetaMask on an
     .getByRole("button", { name: "Use funded local test wallet" })
     .click();
   await expect(panel.locator(".available-line strong")).not.toHaveText("—");
-  await panel.getByRole("textbox", { name: "Deposit amount" }).fill("1");
-  await panel.getByRole("button", { name: "Review deposit" }).click();
-  const review = dock(page).getByRole("dialog", { name: "Review deposit" });
+  await panel.getByRole("textbox", { name: "Amount to shield" }).fill("1");
+  await panel.getByRole("button", { name: "Review shielding" }).click();
+  const review = dock(page).getByRole("dialog", { name: "Review shielding" });
   await expect(review).toContainText("Local test wallet");
-  await review.getByRole("button", { name: "Confirm deposit" }).click();
-  await expect(dock(page)).toContainText("Deposit complete");
+  await review.getByRole("button", { name: "Confirm shielding" }).click();
+  await expect(dock(page)).toContainText("Shielding complete");
   await closeReceipt(page);
   await expect(await overviewBalance(page, "ETH")).toContainText("ETH");
 
@@ -114,12 +114,14 @@ test("the funded local wallet deposits ETH and sponsors USDC with MetaMask on an
   });
   await expect(sponsorship).toBeEnabled();
   if (!(await sponsorship.isChecked())) await sponsorship.check();
-  await usdcPanel.getByRole("textbox", { name: "Deposit amount" }).fill("100");
-  await usdcPanel.getByRole("button", { name: "Review deposit" }).click();
+  await usdcPanel
+    .getByRole("textbox", { name: "Amount to shield" })
+    .fill("100");
+  await usdcPanel.getByRole("button", { name: "Review shielding" }).click();
   await expect(review).toContainText("Local test wallet");
   await expect(review).toContainText("Intent service fee");
-  await review.getByRole("button", { name: "Sign and deposit" }).click();
-  await expect(dock(page)).toContainText("Deposit complete");
+  await review.getByRole("button", { name: "Sign and shield" }).click();
+  await expect(dock(page)).toContainText("Shielding complete");
   const adapter = depositAdapter();
   const deposits = await adapter.queryFilter(
     adapter.filters.SponsoredDeposit(owner),
@@ -154,20 +156,20 @@ test("the hash-based relayer sponsors a USDC deposit from a zero-ETH wallet", as
   const relayer = panel.getByRole("radio", { name: /ZK Intent Service/ });
   await expect(relayer).toBeEnabled();
   if (!(await relayer.isChecked())) await relayer.check();
-  await panel.getByRole("textbox", { name: "Deposit amount" }).fill("100");
+  await panel.getByRole("textbox", { name: "Amount to shield" }).fill("100");
   const quoted = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
       new URL(response.url()).pathname.endsWith("/relay/deposits/quote") &&
       response.status() === 200,
   );
-  await panel.getByRole("button", { name: "Review deposit" }).click();
+  await panel.getByRole("button", { name: "Review shielding" }).click();
   const { maxFee, networkCost } = await (await quoted).json();
-  const review = dock(page).getByRole("dialog", { name: "Review deposit" });
+  const review = dock(page).getByRole("dialog", { name: "Review shielding" });
   await expect(review).toContainText("Intent service fee");
   await expect(review).toContainText("Private account · Aave");
-  await review.getByRole("button", { name: "Sign and deposit" }).click();
-  await expect(dock(page)).toContainText("Deposit complete", {
+  await review.getByRole("button", { name: "Sign and shield" }).click();
+  await expect(dock(page)).toContainText("Shielding complete", {
     timeout: 90_000,
   });
 
@@ -243,18 +245,18 @@ test("Shield offers wallet confirmation when the relayer declines deposit sponso
       new URL(response.url()).pathname === "/relay/deposits/quote" &&
       response.request().method() === "POST",
   );
-  await card.getByRole("button", { name: "Deposit", exact: true }).click();
+  await card.getByRole("button", { name: "Shield", exact: true }).click();
   expect((await quote).status()).toBe(422);
   const panel = page.locator("aside.shield-dock");
-  const review = panel.getByRole("dialog", { name: "Review deposit" });
+  const review = panel.getByRole("dialog", { name: "Review shielding" });
   await expect(review).toContainText("Private account · Aave", {
     timeout: 90_000,
   });
   await expect(review).toContainText("Estimated by your wallet");
   expect(chain.typedData).toHaveLength(0);
   expect(chain.sent).toHaveLength(0);
-  await review.getByRole("button", { name: "Confirm deposit" }).click();
-  await expect(panel).toContainText("Deposit complete", { timeout: 90_000 });
+  await review.getByRole("button", { name: "Confirm shielding" }).click();
+  await expect(panel).toContainText("Shielding complete", { timeout: 90_000 });
   expect(await token("USDC").balanceOf(wallet.address)).toBe(
     parseUnits("900", 6),
   );
@@ -274,7 +276,7 @@ test("WETH without an allowance explains why the relayer cannot sponsor it", asy
 });
 
 for (const asset of ["ETH", "USDC"] as const) {
-  test(`Send to an address shows ${asset} quickly and sweeps it into the private balance`, async ({
+  test(`My deposit address shows ${asset} quickly and sweeps it into the private balance`, async ({
     page,
   }) => {
     const { environment, eventually, fundedWallet } = await import(
@@ -296,7 +298,7 @@ for (const asset of ["ETH", "USDC"] as const) {
       panel = await openDeposit(page, asset);
     }
     const openedAt = performance.now();
-    await panel.getByRole("button", { name: "Send to an address" }).click();
+    await panel.getByRole("button", { name: "My deposit address" }).click();
     const exchange = panel.getByRole("region", { name: "Deposit address" });
     const state = (name: string) =>
       exchange.locator(`.exchange-deposit-sweep[data-state="${name}"]`);
@@ -333,7 +335,9 @@ for (const asset of ["ETH", "USDC"] as const) {
     await expect(
       exchange.locator(".exchange-deposit-address > :last-child"),
     ).toHaveClass(/exchange-deposit-costs/);
-    const recovery = exchange.getByLabel("Deposit recovery", { exact: true });
+    const recovery = exchange.getByLabel("Recover a stuck deposit", {
+      exact: true,
+    });
     await recovery.click();
     await expect(
       exchange.getByRole("button", { name: "Review recovery" }),
@@ -428,8 +432,8 @@ for (const asset of ["ETH", "USDC"] as const) {
     await expect(
       exchange.getByRole("button", { name: "Copy address" }),
     ).toHaveCount(0);
-    await panel.getByRole("button", { name: "From a wallet" }).click();
-    await panel.getByRole("button", { name: "Send to an address" }).click();
+    await panel.getByRole("button", { name: "Connected wallet" }).click();
+    await panel.getByRole("button", { name: "My deposit address" }).click();
     await expect(state("swept")).toContainText("Sweep confirmed");
     await expect(addressText).toHaveText(address);
     await exchange
@@ -444,11 +448,13 @@ for (const asset of ["ETH", "USDC"] as const) {
       await expect(
         state("swept").locator(".review-steps li strong"),
       ).toContainText("Previous deposit");
-      await expect(panel.locator(".shield-note")).toHaveCount(0);
+      await expect(panel.locator(".shield-note")).toHaveText(
+        "The sending address, asset and amount are public onchain. Your SEAL balance stays private.",
+      );
     } else {
       await expect(addressText).toHaveText(address);
-      await panel.getByRole("button", { name: "From a wallet" }).click();
-      await panel.getByRole("button", { name: "Send to an address" }).click();
+      await panel.getByRole("button", { name: "Connected wallet" }).click();
+      await panel.getByRole("button", { name: "My deposit address" }).click();
       await expect(state("watching")).toContainText("Waiting for transfer");
       await expect(addressText).toHaveText(address);
     }
@@ -478,7 +484,7 @@ test("Shield shows balances in the asset list and below the selected asset", asy
   await entry("ETH").click();
   await expect(selected).toHaveText("Wallet: 2 ETH");
   await expect(amount.getByRole("button", { name: "MAX" })).toHaveCount(0);
-  await page.getByRole("tab", { name: "Withdraw" }).click();
+  await page.getByRole("tab", { name: "Unshield" }).click();
   await asset.click();
   // The shielded side reads as money, like the wallet's.
   await expect(entry("USDC")).toContainText(/Available ?(?:\$0\.00|0 USDC)/);
@@ -486,7 +492,7 @@ test("Shield shows balances in the asset list and below the selected asset", asy
   await expect(selected).toContainText(/Shielded: (?:\$0\.00|0 USDC)/);
 });
 
-test("the top-bar Deposit opens and highlights Shield from other pages", async ({
+test("the top-bar Shield button opens and highlights the Shield form from other pages", async ({
   page,
   context,
 }) => {
@@ -528,10 +534,9 @@ test("the top-bar Deposit opens and highlights Shield from other pages", async (
       ),
       topDeposit.click(),
     ]);
-    await expect(card.getByRole("tab", { name: "Deposit" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    await expect(
+      card.getByRole("tab", { name: "Shield", exact: true }),
+    ).toHaveAttribute("aria-selected", "true");
     await expect(shieldDock.getByRole("dialog")).toHaveCount(0);
   }
   for (const name of ["Overview", "Swap", /^(Shielded transfers|Transfers)$/]) {
@@ -544,7 +549,7 @@ test("the top-bar Deposit opens and highlights Shield from other pages", async (
     "Your funding wallet is on a different network.",
   );
 
-  await card.getByRole("tab", { name: "Withdraw" }).click();
+  await card.getByRole("tab", { name: "Unshield" }).click();
   await showDeposit();
   await expect(amount).toHaveValue("100");
 
@@ -561,11 +566,11 @@ test("the top-bar Deposit opens and highlights Shield from other pages", async (
   await expect(card.locator(".shield-balance")).toHaveText(
     /Wallet: (?:\$[\d,.]+|[\d,.]+ USDC)/,
   );
-  await card.getByRole("button", { name: "Deposit", exact: true }).click();
-  const review = shieldDock.getByRole("dialog", { name: "Review deposit" });
+  await card.getByRole("button", { name: "Shield", exact: true }).click();
+  const review = shieldDock.getByRole("dialog", { name: "Review shielding" });
   await expect(review).toContainText("Intent service fee");
-  await review.getByRole("button", { name: "Sign and deposit" }).click();
-  await expect(shieldDock).toContainText("Deposit complete", {
+  await review.getByRole("button", { name: "Sign and shield" }).click();
+  await expect(shieldDock).toContainText("Shielding complete", {
     timeout: 90_000,
   });
   const adapter = depositAdapter();

@@ -63,8 +63,7 @@
     align-self: flex-start;
   }
 }
-/* Swap, Limit and Private quotes, the quote clock and settings on one row down to 360 px: the
-   clock keeps its ring and drops the seconds, which the ring already shows. */
+/* The narrow swap header keeps the countdown ring and drops the seconds. */
 @media (max-width: 400px) {
   :root .swap-ticket-header .swap-order-tabs button {
     padding-inline: 7px;

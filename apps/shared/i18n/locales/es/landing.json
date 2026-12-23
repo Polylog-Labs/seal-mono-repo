@@ -381,5 +381,11 @@
   "“Your net worth should not be a public API.”": "«Tu patrimonio no debería ser una API pública».",
   "“…the banking transactions of an individual give a fairly accurate account of his religion, ideology, opinions, and interests…”": "«…las operaciones bancarias de una persona dan una idea bastante exacta de su religión, ideología, opiniones e intereses…».",
   "“…the right to maintain direct and exclusive control over our own assets is fundamental to the future of our liberty, privacy, and autonomy.”": "«…el derecho a mantener un control directo y exclusivo sobre nuestros propios activos es fundamental para el futuro de nuestra libertad, privacidad y autonomía».",
-  "“…what you do with the cash in your pocket and who you buy from or give money to is your business…”": "«…lo que haces con el efectivo de tu bolsillo, y a quién le compras o le das dinero, es asunto tuyo…»."
+  "“…what you do with the cash in your pocket and who you buy from or give money to is your business…”": "«…lo que haces con el efectivo de tu bolsillo, y a quién le compras o le das dinero, es asunto tuyo…».",
+  "Shield": "Blindar",
+  "Unshield": "Desblindar",
+  "Write your 24 recovery words on paper or save a printable PDF. Choose one and keep it offline.": "Anota tus 24 palabras de recuperación en papel o guarda un PDF para imprimir. Elige una opción y conserva la copia sin conexión.",
+  "Your words restore your account and open your encrypted backups on a new device. Your password, passkey or PIN unlocks the copy on this device.": "Tus palabras restauran la cuenta y abren tus copias de seguridad cifradas en un dispositivo nuevo. La contraseña, la llave de acceso o el PIN desbloquean la copia en este dispositivo.",
+  "Shield <0>→</0>": "Blindar <0>→</0>",
+  "Shield. Use. <0>Unshield.</0>": "Blinda. Usa. <0>Desblinda.</0>"
 }

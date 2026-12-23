@@ -262,9 +262,8 @@ describe("the private quotes", () => {
       text: "1,200 USDC",
       rounded: true,
     });
-    expect(idle).toContain(
-      "Get best quote asks up to 3 makers, picked at random, for 1,200 USDC, and takes the best quote within your max slippage. Sizes are rounded down to two significant figures, so your exact amount isn’t shared. Nothing is sent before you ask.",
-    );
+    expect(idle).toContain('aria-label="Quote request"');
+    expect(idle).toContain(">1,200 USDC<");
     // Neither quotes nor a request in flight.
     expect(idle).not.toContain("Asking makers");
     expect(idle).not.toMatch(/\d quotes?</);
@@ -272,9 +271,7 @@ describe("the private quotes", () => {
       text: "100 USDC",
       rounded: false,
     });
-    expect(exact).toContain(
-      "for 100 USDC, and takes the best quote within your max slippage. Nothing is sent before you ask.",
-    );
+    expect(exact).toContain(">100 USDC<");
     expect(exact).not.toContain("rounded");
   });
 
@@ -282,21 +279,20 @@ describe("the private quotes", () => {
     const before = quotes(view(), 100_000000n, undefined, halfPercent);
     expect(before).toContain(">Max slippage<");
     expect(before).toContain('aria-label="Max slippage 0.5%. Change">0.5%<');
+    expect(before).toContain('aria-label="Max slippage"');
+    // Available to screen readers before opening the tooltip. The quoted
+    // reference price itself belongs in the visible terms once we have it.
     expect(before).toContain(
-      "Measured against the market quote on Swap for the same size, or the best maker quote if the market has none.",
+      'aria-description="Measured against the market quote on Swap for the same size, or the best maker quote if the market has none."',
     );
-    expect(
-      quotes(view(), 100_000000n, undefined, { ...halfPercent, market: false }),
-    ).toContain(
-      "Measured against the best maker quote: this network has no market quote.",
-    );
+    expect(before.replace(/<[^>]*>/g, "")).not.toContain("Measured against");
     const against = quotes(
       view({ result: quoted([offer()], market(24.9)), selected: offer() }),
       100_000000n,
       undefined,
       halfPercent,
     );
-    expect(against).toContain(
+    expect(against.replace(/<[^>]*>/g, "")).toContain(
       "Measured against the market quote on Swap: 0.0249 WETH.",
     );
     expect(against).not.toContain("No quote is within");
@@ -658,9 +654,7 @@ describe("the swap ticket", () => {
       "rfq",
       view({ result: quoted([offer()]), selected: offer() }),
     );
-    expect(html).toContain(
-      "Maximum privacy: a maker pays you in one private transaction; assets and amounts never show onchain.",
-    );
+    expect(html).toContain('aria-label="Maker price · Private settlement"');
     expect(html).toContain("Exact, after fees · maker quote");
     expect(html).toMatch(
       /aria-label="Estimated swap output"[^>]*>[\s\S]*?0\.025</,
@@ -703,7 +697,7 @@ describe("the swap ticket", () => {
     expect(idle).toMatch(
       /<button class="button primary swap-page-review"(?! disabled)[^>]*>Get best quote</,
     );
-    expect(idle).toContain("for 1,200 USDC, and takes the best quote");
+    expect(idle).toContain(">1,200 USDC<");
     expect(idle).not.toContain("Review trade");
     // While makers are being asked it says so, and waits.
     expect(ticket("rfq", view({ asking: true }))).toMatch(

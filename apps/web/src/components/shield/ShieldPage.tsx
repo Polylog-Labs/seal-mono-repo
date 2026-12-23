@@ -14,6 +14,11 @@ import {
   Lock,
   Sprout,
 } from "lucide-react";
+import {
+  ShieldMethod,
+  shieldDescription,
+  shieldVisibility,
+} from "./ShieldMethod";
 import { ActionCard } from "../../../../shared/ActionCard";
 import { illustrations } from "../../../../shared/illustrations";
 import type { TokenSymbol } from "../../types";
@@ -61,7 +66,6 @@ import "./shield.css";
 
 type ShieldAction = "deposit" | "withdraw";
 /** Where a deposit comes from: the connected wallet, or a transfer to the account's deposit address. */
-type DepositSource = "wallet" | "address";
 
 /** From another page, wait for the Shield card to mount before drawing attention to it. */
 export function useShieldDepositFocus() {
@@ -201,7 +205,7 @@ export function ShieldPage({
   onSendNow,
   depositAddress,
 }: {
-  /** The action it opens on: the phone's Withdraw tile opens withdrawal. */
+  /** The action it opens on: the phone's Unshield tile opens withdrawal. */
   initialAction?: ShieldAction;
   focusDeposit?: Ref<() => void>;
   tokens: readonly TokenSymbol[];
@@ -270,10 +274,10 @@ export function ShieldPage({
   depositAddress?: (symbol: TokenSymbol) => ReactNode;
 }) {
   const highlight = useCardHighlight<HTMLDivElement>(true);
-  // Reviews and proofs open beside the card, in place of the guidance.
-  const setDock = usePageDock();
+  // Keep the form mounted while the review takes its place.
+  const setDock = usePageDock(true);
   const [action, setAction] = useState<ShieldAction>(initialAction);
-  const [source, setSource] = useState<DepositSource>("wallet");
+  const [useAddress, setUseAddress] = useState(false);
   const pulse = useRef<Animation>(null);
   useImperativeHandle(
     focusDeposit,
@@ -299,7 +303,7 @@ export function ShieldPage({
     [highlight],
   );
   const toAddress =
-    action === "deposit" && depositAddress && source === "address";
+    action === "deposit" && Boolean(depositAddress) && useAddress;
   const [symbol, setSymbol] = useState<TokenSymbol>(
     tokens.includes("USDC") ? "USDC" : tokens[0],
   );
@@ -478,7 +482,11 @@ export function ShieldPage({
         : walletStatus
       : "ready";
   const fundingMessage = {
-    disconnected: t("Connect a funding wallet to deposit."),
+    // The primary button already says what to do unless a local demo offers a choice.
+    disconnected:
+      connectWallet && !useLocalWallet
+        ? undefined
+        : t("Connect a funding wallet."),
     loading: t("Checking your wallet balance…"),
     "wrong-network": t("Your funding wallet is on a different network."),
     "wrong-fork": t("Your funding wallet is using a different local fork."),
@@ -516,10 +524,6 @@ export function ShieldPage({
   const day = events.filter((event) => now - event.time <= 86_400_000);
   const count = (kind: PoolEvent["kind"]) =>
     day.filter((event) => event.kind === kind).length;
-  const useAmount = (next: number) => {
-    setAction("withdraw");
-    setAmount(inputNumber(next, 8));
-  };
   const activity = (
     <div className="shield-activity">
       <header className="shield-activity-head">
@@ -659,15 +663,9 @@ export function ShieldPage({
                 <div className="shield-card-heading">
                   <div>
                     <h3>
-                      {action === "deposit" ? t("Deposit") : t("Withdraw")}
+                      {action === "deposit" ? t("Shield") : t("Unshield")}
                     </h3>
-                    <p>
-                      {toAddress
-                        ? t("Send to your own deposit address.")
-                        : action === "deposit"
-                          ? t("Shield funds from your wallet.")
-                          : t("Send shielded funds to any wallet.")}
-                    </p>
+                    <p>{shieldDescription(action, toAddress)}</p>
                   </div>
                   <img
                     src={illustrations.savings}
@@ -677,27 +675,11 @@ export function ShieldPage({
                   />
                 </div>
                 {action === "deposit" && depositAddress && (
-                  <div
-                    className="shield-source"
-                    role="group"
-                    aria-label={t("Deposit from")}
-                  >
-                    {(
-                      [
-                        ["wallet", t("From a wallet")],
-                        ["address", t("Send to an address")],
-                      ] as const
-                    ).map(([value, text]) => (
-                      <button
-                        type="button"
-                        key={value}
-                        aria-pressed={source === value}
-                        onClick={() => setSource(value)}
-                      >
-                        {text}
-                      </button>
-                    ))}
-                  </div>
+                  <ShieldMethod
+                    address={useAddress}
+                    select={setUseAddress}
+                    disabled={disabled}
+                  />
                 )}
                 {toAddress ? (
                   <div className="shield-exchange">
@@ -714,7 +696,7 @@ export function ShieldPage({
                         disabled={disabled}
                       />
                     </div>
-                    {depositAddress(symbol)}
+                    {depositAddress?.(symbol)}
                   </div>
                 ) : (
                   <>
@@ -829,7 +811,7 @@ export function ShieldPage({
                             <div className="shield-route shield-from">
                               <span>{t("From")}</span>
                               <FundsFrom
-                                label={t("Withdraw from")}
+                                label={t("Unshield from")}
                                 positions={token.positions}
                                 chosen={from.id}
                                 amount={shown}
@@ -881,7 +863,10 @@ export function ShieldPage({
                                 "A common {asset} amount, harder to pick out",
                                 { asset: symbol },
                               )}
-                              onClick={() => useAmount(guidance.suggested!)}
+                              disabled={disabled}
+                              onClick={() =>
+                                setAmount(inputNumber(guidance.suggested!, 8))
+                              }
                             >
                               {t("Use {amount}", {
                                 amount: formatAssetUnits(
@@ -947,28 +932,20 @@ export function ShieldPage({
                         ? (walletActionLabel ??
                           t("Use funded local test wallet"))
                         : action === "deposit"
-                          ? t("Deposit")
-                          : t("Withdraw")}{" "}
+                          ? t("Shield")
+                          : t("Unshield")}{" "}
                       <span aria-hidden="true">→</span>
                     </button>
                   </>
                 )}
-                {!toAddress && (
-                  <p className="shield-note">
-                    {action === "deposit"
-                      ? t(
-                          "The deposit is public. What happens after it is not.",
-                        )
-                      : t(
-                          "The withdrawal is public, but not which deposit it came from.",
-                        )}
-                    {demo ? ` ${t("Demo funds only.")}` : ""}
-                  </p>
-                )}
+                <p className="shield-note">
+                  {shieldVisibility(action)}
+                  {demo ? ` ${t("Demo funds only.")}` : ""}
+                </p>
               </form>
             </ActionCard>
           </div>
-          {/* Fills the space under the card while a taller review is open. */}
+          {/* Use the space under a short form for pool activity. */}
           <div className="shield-fill">
             <section
               className="panel shield-panel"
@@ -982,90 +959,100 @@ export function ShieldPage({
         <div className="shield-column shield-side">
           <section
             className="panel shield-panel shield-when"
-            aria-label={t("Withdrawal privacy")}
+            aria-label={
+              action === "withdraw"
+                ? t("Withdrawal privacy")
+                : t("Pool activity")
+            }
           >
-            <header className="shield-panel-head">
-              <h3>{t("Withdrawal privacy")}</h3>
-              <span className={`shield-pill is-${timing.tone}`}>
-                {say(timing.label)}
-                {!loading && (
-                  <PrivacyInfo symbol={symbol} from={guidance.from} />
+            {action === "withdraw" && (
+              <>
+                <header className="shield-panel-head">
+                  <h3>{t("Withdrawal privacy")}</h3>
+                  <span className={`shield-pill is-${timing.tone}`}>
+                    {say(timing.label)}
+                    {!loading && (
+                      <PrivacyInfo symbol={symbol} from={guidance.from} />
+                    )}
+                  </span>
+                </header>
+                {loading && (
+                  <div className="shield-meters" aria-hidden="true">
+                    <div>
+                      <div className="shield-meter-label">
+                        <span className="balance-skeleton shield-skeleton-label" />
+                        <span className="balance-skeleton shield-skeleton-count" />
+                      </div>
+                      <span className="balance-skeleton shield-skeleton-meter" />
+                    </div>
+                  </div>
                 )}
-              </span>
-            </header>
-            {loading && (
-              <div className="shield-meters" aria-hidden="true">
-                <div>
-                  <div className="shield-meter-label">
-                    <span className="balance-skeleton shield-skeleton-label" />
-                    <span className="balance-skeleton shield-skeleton-count" />
+                {!loading && (
+                  <div className="shield-meters">
+                    {meters.map((meter) => (
+                      <div key={meter.label}>
+                        <div className="shield-meter-label">
+                          <span>{meter.label}</span>
+                          <strong>
+                            {meter.shown}
+                            <small> / {meter.goalText}</small>
+                          </strong>
+                        </div>
+                        <div
+                          className="shield-meter"
+                          role="meter"
+                          aria-label={meter.label}
+                          aria-valuemin={0}
+                          aria-valuemax={meter.goal}
+                          aria-valuenow={Math.min(meter.value, meter.goal)}
+                          aria-valuetext={t("{value} of {goal}", {
+                            value: meter.shown,
+                            goal: meter.goalText,
+                          })}
+                        >
+                          <span
+                            style={{
+                              width: `${Math.min(100, (meter.value / meter.goal) * 100)}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                  <span className="balance-skeleton shield-skeleton-meter" />
-                </div>
-              </div>
-            )}
-            {!loading && (
-              <div className="shield-meters">
-                {meters.map((meter) => (
-                  <div key={meter.label}>
-                    <div className="shield-meter-label">
-                      <span>{meter.label}</span>
-                      <strong>
-                        {meter.shown}
-                        <small> / {meter.goalText}</small>
-                      </strong>
-                    </div>
-                    <div
-                      className="shield-meter"
-                      role="meter"
-                      aria-label={meter.label}
-                      aria-valuemin={0}
-                      aria-valuemax={meter.goal}
-                      aria-valuenow={Math.min(meter.value, meter.goal)}
-                      aria-valuetext={t("{value} of {goal}", {
-                        value: meter.shown,
-                        goal: meter.goalText,
-                      })}
-                    >
-                      <span
-                        style={{
-                          width: `${Math.min(100, (meter.value / meter.goal) * 100)}%`,
-                        }}
-                      />
+                )}
+                <p className="shield-advice">{advice}</p>
+                <p className="shield-fineprint">
+                  {t(
+                    "Each {asset} deposit or private action counts: a withdrawal shows its asset, so any of them could be where it came from.",
+                    { asset: symbol },
+                  )}
+                </p>
+                {guidance.commonAmounts.length > 0 && (
+                  <div className="shield-amounts">
+                    <span>
+                      {t("Common {asset} amounts", { asset: symbol })}
+                    </span>
+                    <div className="chip-row">
+                      {guidance.commonAmounts.map((common) => (
+                        <button
+                          type="button"
+                          key={common}
+                          className="chip"
+                          disabled={disabled || common > balance}
+                          title={
+                            common > balance
+                              ? t("More than your shielded balance")
+                              : t("Unshield this amount")
+                          }
+                          onClick={() => setAmount(inputNumber(common, 8))}
+                        >
+                          {formatAssetUnits(common, symbol)}
+                        </button>
+                      ))}
                     </div>
                   </div>
-                ))}
-              </div>
-            )}
-            <p className="shield-advice">{advice}</p>
-            <p className="shield-fineprint">
-              {t(
-                "Each {asset} deposit or private action counts: a withdrawal shows its asset, so any of them could be where it came from.",
-                { asset: symbol },
-              )}
-            </p>
-            {guidance.commonAmounts.length > 0 && (
-              <div className="shield-amounts">
-                <span>{t("Common {asset} amounts", { asset: symbol })}</span>
-                <div className="chip-row">
-                  {guidance.commonAmounts.map((common) => (
-                    <button
-                      type="button"
-                      key={common}
-                      className="chip"
-                      disabled={disabled || common > balance}
-                      title={
-                        common > balance
-                          ? t("More than your shielded balance")
-                          : t("Withdraw this amount")
-                      }
-                      onClick={() => useAmount(common)}
-                    >
-                      {formatAssetUnits(common, symbol)}
-                    </button>
-                  ))}
-                </div>
-              </div>
+                )}
+              </>
             )}
             {/* Recent activity fills the rest of the panel, to the card's height. */}
             <div className="shield-fill">{activity}</div>

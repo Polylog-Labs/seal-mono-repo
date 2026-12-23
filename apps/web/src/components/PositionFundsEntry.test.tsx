@@ -140,7 +140,7 @@ describe("a send the panel's position can't cover", () => {
 describe("a deposit's amount", () => {
   it("nudges an exact amount towards a round one", () => {
     expect(entry("deposit", { amount: "1234.56" })).toContain(
-      `Deposit 1,200 ${position.symbol}`,
+      `Shield 1,200 ${position.symbol}`,
     );
     expect(entry("deposit", { amount: "1200" })).not.toContain(
       "Round amounts blend in",

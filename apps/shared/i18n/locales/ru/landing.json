@@ -381,5 +381,11 @@
   "“Your net worth should not be a public API.”": "«Ваш капитал не должен быть публичным API».",
   "“…the banking transactions of an individual give a fairly accurate account of his religion, ideology, opinions, and interests…”": "«…банковские операции человека довольно точно раскрывают его религию, идеологию, мнения и интересы…»",
   "“…the right to maintain direct and exclusive control over our own assets is fundamental to the future of our liberty, privacy, and autonomy.”": "«…право сохранять прямой и исключительный контроль над собственными активами — основа будущего нашей свободы, приватности и самостоятельности».",
-  "“…what you do with the cash in your pocket and who you buy from or give money to is your business…”": "«…что вы делаете с наличными в своём кармане, у кого покупаете и кому даёте деньги — ваше личное дело…»"
+  "“…what you do with the cash in your pocket and who you buy from or give money to is your business…”": "«…что вы делаете с наличными в своём кармане, у кого покупаете и кому даёте деньги — ваше личное дело…»",
+  "Shield": "Шилдить",
+  "Unshield": "Снять шилд",
+  "Write your 24 recovery words on paper or save a printable PDF. Choose one and keep it offline.": "Запишите 24 слова восстановления на бумаге или сохраните PDF для печати. Выберите один способ и храните копию офлайн.",
+  "Your words restore your account and open your encrypted backups on a new device. Your password, passkey or PIN unlocks the copy on this device.": "С помощью этих слов вы восстановите аккаунт и откроете зашифрованные резервные копии на новом устройстве. Пароль, ключ доступа или ПИН-код разблокирует копию на этом устройстве.",
+  "Shield <0>→</0>": "Шилдить <0>→</0>",
+  "Shield. Use. <0>Unshield.</0>": "Зашилдите. Пользуйтесь. <0>Снимите шилд.</0>"
 }

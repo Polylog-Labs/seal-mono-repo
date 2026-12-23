@@ -103,7 +103,7 @@ export class PasswordCheckError extends Error {
         ? `${cause.name}: ${cause.message}`
         : String(cause);
     super(
-      en`This browser couldn’t check the password (${detail}). Nothing was changed. Reload SEAL and try again; if it keeps happening, restore from your recovery file.`,
+      en`This browser couldn’t check the password (${detail}). Nothing was changed. Reload SEAL and try again. If this continues, restore with your 24 words or recovery PDF.`,
       { cause },
     );
     this.name = "PasswordCheckError";
@@ -336,7 +336,8 @@ export function isUnsupportedAccountFormat(value: unknown) {
   return (
     isRecord(value) &&
     typeof value.format === "string" &&
-    value.format.startsWith("seal-") && value.format.split("-").includes("account") &&
+    value.format.startsWith("seal-") &&
+    value.format.split("-").includes("account") &&
     value.stack !== STACK
   );
 }
@@ -353,7 +354,8 @@ export function parseSealedAccountFile(text: string): SealedAccountFile {
       "Choose a SEAL account file (.json). This file isn’t readable.",
     );
   }
-  if (isUnsupportedAccountFormat(value)) throw new UnsupportedAccountFormatError();
+  if (isUnsupportedAccountFormat(value))
+    throw new UnsupportedAccountFormatError();
   if (
     !isRecord(value) ||
     value.format !== ACCOUNT_FILE_FORMAT ||

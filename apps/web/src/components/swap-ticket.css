@@ -9,27 +9,32 @@
 .swap-ticket-controls .swap-settings-toggle {
   justify-content: center;
 }
-.quotes-abbreviation {
-  display: none;
+/* Center the disclosure between the order type and the first field. */
+.swap-page-ticket .swap-ticket-header {
+  flex-wrap: wrap;
+  row-gap: 12px;
+  padding-bottom: 12px;
 }
-/* Leave both touch targets on the tab row, including for longer translations. */
-@media (max-width: 480px) {
-  .swap-order-tabs:is(:lang(ru), :lang(es), :lang(pt), :lang(ja))
-    .quotes-label {
-    display: none;
-  }
-  .swap-order-tabs:is(:lang(ru), :lang(es), :lang(pt), :lang(ja))
-    .quotes-abbreviation {
-    display: inline;
-  }
+.trade-visibility {
+  display: flex;
+  justify-content: center;
+  flex: 1 0 100%;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.4;
 }
-@media (max-width: 374px) {
-  .quotes-label {
-    display: none;
-  }
-  .quotes-abbreviation {
-    display: inline;
-  }
+/* Keep the icon with the last line when a translated label wraps. */
+.swap-ticket-header .trade-visibility button {
+  display: block;
+  text-align: center;
+  text-wrap: balance;
+}
+.trade-visibility svg {
+  display: inline-block;
+  margin-inline-start: 6px;
+  vertical-align: -0.2em;
+  color: var(--blue);
 }
 /* A swap's arithmetic under the amounts, top to bottom: the quote, each fee, the expected. */
 .swap-breakdown {
@@ -43,27 +48,44 @@
 .swap-breakdown + .swap-receive-least {
   margin-top: 8px;
 }
-/* If the tabs and controls cannot fit on one row, wrap the controls without breaking labels. */
+/* Keep the controls next to the tabs so the disclosure has a full row. */
+.swap-ticket-header .swap-order-tabs {
+  flex: 1;
+}
 .swap-ticket-header .swap-order-tabs button {
+  flex-shrink: 0;
   white-space: nowrap;
 }
-@media (max-width: 480px) {
-  .swap-ticket-header {
-    flex-wrap: wrap;
-    row-gap: 4px;
+.swap-ticket-header .swap-order-tabs button:nth-child(3) {
+  flex-shrink: 1;
+  white-space: normal;
+  text-wrap: balance;
+}
+@media (max-width: 760px) {
+  /* Extend the tap target into the gaps without making the header taller. */
+  .swap-ticket-header .trade-visibility button {
+    min-height: 44px;
+    margin-block: -8px;
   }
+}
+@media (max-width: 480px) {
   .swap-ticket-header .swap-order-tabs {
     gap: 0;
-    min-width: 0;
   }
   .swap-ticket-header .swap-order-tabs button {
     padding: 6px 8px;
   }
-  /* Give the longer Private quotes label a second line before
-     breaking short words in the Swap and Limit tabs. */
-  .swap-ticket-header .swap-order-tabs button:nth-child(3) {
-    white-space: normal;
-    overflow-wrap: break-word;
+  .swap-ticket-header .swap-order-tabs button:nth-child(-n + 2) {
+    min-width: 44px;
+  }
+}
+@media (max-width: 374px) {
+  .swap-page-ticket .swap-ticket-header {
+    column-gap: 0;
+  }
+  :root .swap-ticket-header .swap-order-tabs button {
+    padding-inline: clamp(1px, 10vw - 31px, 7px);
+    font-size: 14px;
   }
 }
 
@@ -75,12 +97,7 @@
   gap: 12px;
   margin-top: 12px;
 }
-.private-quotes > .private-quote-list,
-.private-quotes > .fine-print {
+.private-quotes > .private-quote-list {
   margin: 0;
   min-width: 0;
-}
-.private-quotes > .fine-print {
-  font-size: 12px;
-  line-height: 1.5;
 }

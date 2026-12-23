@@ -6,11 +6,11 @@ Mainnet deposits are not yet available. Use demonstration funds in the sandbox o
 
 ## Make a deposit
 
-1. Open your SEAL account and check the selected network. Connect any supported EVM wallet to fund it; changing funding wallets preserves your SEAL address and balances.
-2. Save and check your [recovery file](RECOVERY.md). No deposit goes through until you have.
-3. Choose **Deposit** in the header, **Deposit** on an asset's row in Overview, or the **Deposit** tab on Shield. The deposit panel opens beside the page.
+1. Open your SEAL account and check the network. Back up your [24 recovery words](RECOVERY.md) on paper or in a PDF. The browser checks your backup before you can shield funds.
+2. Choose **Shield funds** in the header, **Shield** on an asset in Overview, or the **Shield** tab on the Shield page.
+3. Choose **Connected wallet** to fund SEAL from a wallet you connect here. To transfer from an exchange or another wallet, see [My deposit address](#deposit-addresses).
 4. Choose a [supported asset](NETWORKS.md#support-by-network) and amount.
-5. Approve token spending if requested, then review and confirm the deposit.
+5. Review the asset, amount and fees. Approve token spending if requested and confirm shielding.
 6. Wait for confirmation and account synchronization before using the balance.
 
 ## Deposit address screening
@@ -25,7 +25,7 @@ For exchange deposits, an enabled frontend checks the deposit address and any co
 
 ## Earning or idle
 
-A deposit goes to the asset's Aave vault by default. The form says **Earns yield on Aave**: your deposit is supplied to Aave and starts earning. To hold the deposit without lending yield, choose **Advanced**, then **Idle** under **Deposit into**. An asset without an Aave vault shows the choice at once. You can convert between idle and Aave later from **Deposited positions and conversions** on Overview, or from the asset's panel. See [Earn](EARN.md).
+A deposit goes to the asset's Aave vault by default. The form says **Earns yield on Aave**: your deposit is supplied to Aave and starts earning. To hold the deposit without lending yield, choose **Advanced**, then **Idle** under **Shield into**. An asset without an Aave vault shows the choice at once. You can convert between idle and Aave later from **Deposited positions and conversions** on Overview, or from the asset's panel. See [Earn](EARN.md).
 
 A sufficient existing approval can be reused. Some tokens require resetting an old approval first. Keep native gas for wallet-submitted approvals and deposits.
 
@@ -54,11 +54,11 @@ the panel does not cancel an already submitted authorization.
 
 ## Deposit addresses
 
-If you skipped recovery during setup, save and check your recovery file before
-the app displays or registers a deposit address. You can still check for and
-recover funds already sent.
+In a browser, check your paper or PDF backup before SEAL displays or registers a new deposit address. You can still check for and recover funds already sent.
 
-In **Deposit** or **Shield**, choose **Send to an address** and the asset, and send that asset, on
+On **Shield**, choose **My deposit address** and the asset. This address funds your own private balance. For a payment to another person, use [Transfers](SEND.md).
+
+Send the selected asset on
 the network shown, to the address. On Sepolia or a local fork send only test tokens, never real
 funds or an exchange withdrawal. On an Ethereum mainnet release that enables exchange withdrawals,
 you can also withdraw to it from an exchange, choosing Ethereum mainnet as the network.
@@ -79,7 +79,7 @@ funds arrive, the screen follows them into your private balance.
 
 By default the relayer watches a new, unfunded address for 24 hours after registration.
 It can drop an unfunded watch earlier if it runs out of space. Once funded, the default
-watch lasts 30 days from the latest registration or deposit. Reopen **Send to an address**
+watch lasts 30 days from the latest registration or deposit. Reopen **My deposit address**
 before using a saved address. If funds arrive after a watch expires, the screen lists
 them under **Waiting to be swept**, tells the relayer again and offers a wallet sweep
 for gas only.
@@ -131,11 +131,11 @@ The deposit's submitting address, asset, amount and timing are public. Your priv
 
 Deposits carry no SEAL protocol fee, and none can be added later. Network gas and any authorized execution fees are separate; see [Fees & Costs](FEES.md).
 
-A SEAL payment address is used inside SEAL. Sending an ordinary ERC-20 transfer to it does not create a private payment. Deposit into your own account, then use [Send & Receive](SEND.md).
+A SEAL payment address is used inside SEAL. Sending an ordinary ERC-20 transfer to it does not create a private payment. Shield funds in your own account, then use [Send & Receive](SEND.md).
 
 ### Recover a token sent to the wrong deposit address
 
-Open the account that issued the address, choose **Send to an address** and then the lifebuoy icon, **Deposit recovery**. Enter the deposit address, the network where the funds arrived, the contract address of the token you sent (or `ETH`) and the wallet that should receive it. The app searches this account's first 500 addresses of every asset on your device; **Search further** goes on from there.
+Open the account that issued the address, choose **My deposit address**, then **Recover a stuck deposit**. Enter the deposit address, the network where the funds arrived, the contract address of the token you sent (or `ETH`) and the wallet that should receive it. The app searches this account's first 500 addresses of every asset on your device; **Search further** goes on from there.
 
 Select **Review recovery** and check the asset, full balance in base units and destination. Connect a gas-paying wallet on the same chain and select **Confirm recovery**. The account signs locally with the per-address recovery key. The gas-paying wallet submits the transaction to the factory and the recovery fee is zero. The factory can deploy the deposit address during recovery. For the token assigned to the address, use the ordinary sweep.
 

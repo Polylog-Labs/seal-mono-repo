@@ -106,17 +106,6 @@
   gap: 8px;
 }
 
-/* A swap, limit order or private quote is submitted from the ticket's own button while the review
-   sits beside the ticket (the swap page's dock, on a wide screen). Where the review takes the
-   ticket's place, in the shell's dock, the review carries that button itself. */
-.swap-page-dock .action-feedback > .review-ticket-submit {
-  display: none;
-}
-/* With nothing else to show (the review closes from its ✕), the row takes no room at all. */
-.swap-page-dock .action-feedback:not(:has(> :not(.review-ticket-submit))) {
-  display: none;
-}
-
 /* A trade: what is sold over what it must bring, then the price. */
 .review-kicker {
   flex-basis: 100%;

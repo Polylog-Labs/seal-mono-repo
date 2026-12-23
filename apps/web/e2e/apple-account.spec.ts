@@ -1,5 +1,10 @@
 import { expect, test, type Locator, type Page } from "./fixtures/test";
-import { enterPin, confirmPin, TEST_PIN } from "./fixtures/iphone-pin";
+import {
+  enterPin,
+  confirmPin,
+  optIntoFaceID,
+  TEST_PIN,
+} from "./fixtures/iphone-pin";
 import { fundedAccount } from "./fixtures/phone-reviews";
 import { navigateMobile } from "./mobile-navigation";
 import mock from "../test-support/fork-deployment.ts";
@@ -9,6 +14,7 @@ import { fakeRelayer, installBackupRelayer } from "./fixtures/backup-relayer";
 import {
   accountDock,
   accountSignup,
+  checkPaperBackup,
   DEVICE_PASSWORD,
   lockedAccount,
   shot,
@@ -86,7 +92,7 @@ async function background(page: Page) {
 async function startPasswordSetup(page: Page) {
   await accountSignup(page).click();
   const dock = accountDock(page);
-  const password = dock.getByRole("button", { name: "Use device password" });
+  const password = dock.getByRole("button", { name: "Use a password instead" });
   if (await password.isVisible()) await password.click();
   return dock;
 }
@@ -182,6 +188,23 @@ async function createAccount(page: Page) {
   return dock;
 }
 
+test("a paper backup alone completes setup and marks the account checked", async ({
+  page,
+}, info) => {
+  await installPool(page, mock);
+  const dock = await createAccount(page);
+  await dock.getByRole("button", { name: "Show my recovery words" }).click();
+  await checkWordLayout(page, 24);
+  await checkPaperBackup(dock);
+  await expect(page.locator(".recovery-notice")).toHaveCount(0);
+  await openSettings(page, info.project.name);
+  const section = page.getByRole("region", { name: "Account and backup" });
+  await expect(section).toContainText("Checked");
+  await expect(
+    section.getByRole("button", { name: "Show or save again" }),
+  ).toBeVisible();
+});
+
 test("recovery stays available when the first network sync fails", async ({
   page,
 }, info) => {
@@ -238,9 +261,10 @@ test("recovery stays available when the first network sync fails", async ({
     // A new account holds nothing: it opens at zero before any answer from the network.
     await expect(page.getByTestId("private-balance")).toContainText("$0");
     await expect(page.locator(".assets-panel")).toContainText(
-      "Deposit or receive an asset to get started.",
+      "Shield or receive an asset to get started.",
     );
-    await expect(reminder).toHaveCount(0);
+    await expect(reminder).toHaveCount(1);
+    await expect(reminder).toHaveAttribute("role", "status");
   } finally {
     release();
   }
@@ -252,7 +276,8 @@ test("recovery stays available when the first network sync fails", async ({
   await expect(page.getByTestId("private-balance")).toContainText("$0");
   await shot(page, info.project.name + "-New-Offline");
   await expect(page.locator(".signup-wave")).toHaveCount(0);
-  await expect(reminder).toHaveCount(0);
+  await expect(reminder).toHaveCount(1);
+  await expect(reminder).toHaveAttribute("role", "status");
   await expect(
     page.getByRole("dialog", { name: "Request status" }),
   ).toHaveCount(0);
@@ -263,7 +288,8 @@ test("recovery stays available when the first network sync fails", async ({
   await refresh.press("Enter");
   await expect(note).toHaveCount(0);
   await expect(page.getByTestId("private-balance")).toContainText("$0");
-  await expect(reminder).toHaveCount(0);
+  await expect(reminder).toHaveCount(1);
+  await expect(reminder).toHaveAttribute("role", "status");
 });
 
 test("the pool's history is read while the account is being set up", async ({
@@ -323,19 +349,24 @@ for (const method of ["Face ID", "PIN"]) {
     { tag: "@ios" },
     async ({ page }) => {
       const biometric = method === "Face ID";
-      if (biometric)
-        await page.addInitScript(() => {
-          document.addEventListener(
-            "readystatechange",
-            () => {
-              document.documentElement.dataset.biometry = "Face ID";
-            },
-            { once: true },
-          );
-        });
+      await page.addInitScript(() => {
+        document.addEventListener(
+          "readystatechange",
+          () => {
+            document.documentElement.dataset.biometry = "Face ID";
+          },
+          { once: true },
+        );
+      });
       await installPool(page, mock);
       const dock = accountDock(page);
-      await createAccount(page);
+      await accountSignup(page).click();
+      if (biometric) await optIntoFaceID(dock);
+      else
+        await expect(
+          dock.getByRole("switch", { name: "Unlock with Face ID" }),
+        ).toHaveAttribute("aria-checked", "false");
+      await confirmPin(dock);
       await dock.getByRole("button", { name: "Do this later" }).click();
       await expect(dock).toBeHidden();
       // An overlap with the tab bar would scroll the page when unlock opens.
@@ -400,6 +431,11 @@ for (const method of ["Face ID", "PIN"]) {
         await expect(
           dock.getByRole("button", { name: "Unlock with Face ID" }),
         ).toBeEnabled();
+      } else {
+        await expect(html).not.toHaveAttribute("data-prompts");
+        await expect(
+          dock.getByRole("button", { name: "Unlock with Face ID" }),
+        ).toHaveCount(0);
       }
       await shot(page, "iPhone-Lock-" + method);
       await enterPin(dock);
@@ -473,11 +509,11 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     const copies = page.locator("html");
     await expect(copies).toHaveAttribute("data-copies", "1");
     await page
-      .getByRole("button", { name: "Deposit assets", exact: true })
+      .getByRole("button", { name: "Shield assets", exact: true })
       .click();
     const deposit = page.locator(".shield-page .shield-card");
     await expect(
-      deposit.getByRole("tab", { name: "Deposit", exact: true }),
+      deposit.getByRole("tab", { name: "Shield", exact: true }),
     ).toHaveAttribute("aria-selected", "true");
     await deposit.getByRole("button", { name: "Connect wallet" }).click();
     const make = page.getByRole("button", {
@@ -775,6 +811,7 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
       await installPool(page, mock);
       await accountSignup(page).click();
       const dock = accountDock(page);
+      await optIntoFaceID(dock);
       await confirmPin(dock);
       await dock.getByRole("button", { name: "Do this later" }).click();
       await expect(dock).toBeHidden();
@@ -819,6 +856,7 @@ test.describe("app wallet account lifecycle", { tag: "@app" }, () => {
     const dock = accountDock(page);
     const ios = info.project.name === "iPhone";
     const start = dock.getByRole("button", { name: "Continue with " + method });
+    if (ios) await optIntoFaceID(dock);
     const enroll = () => (ios ? confirmPin(dock) : start.click());
     await page.evaluate(() => {
       document.documentElement.dataset.cancelBiometry = "1";
