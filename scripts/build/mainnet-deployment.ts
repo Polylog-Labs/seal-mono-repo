@@ -10,15 +10,21 @@ import {
   keccak256,
   ZeroAddress,
 } from "ethers";
-import ethereum from "../../seal-pool/packages/contracts/deployments/profiles/ethereum.json" with { type: "json" };
 import poolAbi from "../../seal-pool/packages/sdk/src/abi/SealPool.json" with { type: "json" };
 import intentAbi from "../../seal-pool/packages/sdk/src/abi/IntentAdapter.json" with { type: "json" };
 import {
-  ethereumLaunchPositions,
-  ethereumWeth,
-} from "../lib/ethereum-listings.ts";
+  productionProfile,
+  type NetworkName,
+  type ProductionProfile,
+} from "../lib/production-profile.ts";
+import {
+  marginLayout,
+  marginPins,
+  verifyMarginDependencies,
+} from "../lib/margin-deployment.ts";
+import type { MarginDeployment } from "../../apps/shared/margin-markets.ts";
 import type { SealJournalEntry, SealPosition } from "../lib/seal-deployment.ts";
-import { ethereumPlanSha256 } from "../lib/ethereum-creations.ts";
+import { checkInitcode } from "../release/ethereum-creations.ts";
 import { verifyEthereumVerifierWiring } from "../lib/ethereum-verifiers.ts";
 import { verifyDeploymentRoles } from "../lib/deployment-roles.ts";
 import { sha256Hex } from "../lib/deploy-plan.ts";
@@ -31,6 +37,17 @@ type DeploymentRpc = ContractRunner & {
     number: number;
     hash: string | null;
     transactions: readonly string[];
+  } | null>;
+  getTransaction?(hash: string): Promise<{
+    from: string;
+    to: string | null;
+    hash: string;
+    nonce: number;
+    chainId: bigint;
+    data: string;
+    value: bigint;
+    blockHash: string | null;
+    blockNumber: number | null;
   } | null>;
   getTransactionReceipt(hash: string): Promise<{
     hash: string;
@@ -68,11 +85,12 @@ async function checkReceipts(
   contracts: SealJournalEntry[],
   cutoff: { number: number; hash: string },
   rehearsal: boolean,
+  steps: string[],
 ) {
   assert.deepEqual(
     transactions.map((tx) => tx.step).sort(),
-    Object.keys(ethereum.deployment.creationCodeHashes).sort(),
-    "Deployment transactions differ from the Ethereum profile",
+    [...steps].sort(),
+    "Deployment transactions differ from the selected profile",
   );
   const creations = new Map<string, Creation>();
   const included = new Map<
@@ -145,10 +163,102 @@ async function checkReceipts(
   }
 }
 
+/** Recheck adapter creations from public transaction data. Compiled artifacts
+ * and the original deployment journal are not needed on a build machine. */
+async function checkMargin(
+  rpc: DeploymentRpc,
+  target: ProductionProfile,
+  pool: string,
+  generation: MarginDeployment,
+  cutoff: { number: number; hash: string },
+  rehearsal: boolean,
+  runtime: Map<string, string>,
+  contracts: Map<string, { name: string; creationTx: string }>,
+) {
+  const roles = Object.keys(marginPins) as (keyof typeof marginPins)[];
+  assert.ok(
+    rpc.getTransaction &&
+      Array.isArray(generation.creationTxs) &&
+      generation.creationTxs.length === roles.length,
+    "Missing margin creations",
+  );
+  const transactions = await Promise.all(
+    generation.creationTxs.map((hash) => {
+      assert.match(hash, /^0x[0-9a-f]{64}$/);
+      return rpc.getTransaction!(hash);
+    }),
+  );
+  const first = transactions[0];
+  assert.ok(
+    first && first.blockNumber === generation.fromBlock,
+    "Margin deployment block mismatch",
+  );
+  if (!rehearsal)
+    assert.equal(first.from, target.deployer, "Wrong margin deployer");
+  const layout = marginLayout(target, pool, first.from, first.nonce);
+  for (const key of [
+    "fees",
+    "walletAdapter",
+    "poolAdapter",
+    "sponsor",
+  ] as const)
+    assert.equal(generation[key], layout[key], "Wrong margin role " + key);
+  const steps = roles.map((step, i) => {
+    const tx = transactions[i];
+    assert.ok(
+      tx &&
+        tx.from === first.from &&
+        tx.to === null &&
+        tx.nonce === first.nonce + i &&
+        tx.hash === generation.creationTxs[i] &&
+        tx.value === 0n &&
+        tx.chainId === BigInt(target.chainId) &&
+        tx.blockHash &&
+        tx.blockNumber &&
+        tx.blockNumber >= generation.fromBlock,
+      "Invalid margin creation",
+    );
+    checkInitcode(tx.data, marginPins[step], layout.args[step]);
+    const address = layout.at(step);
+    contracts.set(address, { name: step, creationTx: tx.hash });
+    for (const [n, child] of (
+      layout.descendants.get(address) ?? []
+    ).entries()) {
+      contracts.set(child, {
+        name: n === 0 ? "SealMarginAccount" : "MarginLidoStaking",
+        creationTx: tx.hash,
+      });
+    }
+    return {
+      step,
+      hash: tx.hash,
+      blockHash: tx.blockHash,
+      block: tx.blockNumber,
+      address,
+    };
+  });
+  await checkReceipts(rpc, steps, [], cutoff, rehearsal, roles);
+  const addresses = [
+    ...steps.map((tx) => tx.address),
+    ...[...layout.descendants.values()].flat(),
+  ];
+  assert.deepEqual(
+    Object.keys(generation.codeHashes).sort(),
+    addresses.sort(),
+    "Wrong margin pins",
+  );
+  for (const address of addresses) {
+    assert.ok(!runtime.has(address), "Duplicate margin runtime");
+    const hash = generation.codeHashes[address];
+    assert.match(hash, /^0x[0-9a-f]{64}$/);
+    runtime.set(address, hash);
+  }
+}
+
 function checkLaunchPositions(rows: SealPosition[], expected: SealPosition[]) {
   assert.ok(
     Array.isArray(rows) && rows.length === expected.length,
-    "Ethereum launch position count mismatch",
+    "Launch position count mismatch",
   );
   const positions = new Map(rows.map((row) => [row.id.toLowerCase(), row]));
   for (const position of expected) {
@@ -159,7 +269,7 @@ function checkLaunchPositions(rows: SealPosition[], expected: SealPosition[]) {
         row.mode === position.mode &&
         row.symbol === position.symbol &&
         row.decimals === position.decimals,
-      `Ethereum launch position mismatch for ${position.symbol} ${position.mode}`,
+      `Launch position mismatch for ${position.symbol} ${position.mode}`,
     );
   }
 }
@@ -168,7 +278,17 @@ export async function verifyMainnetDeployment(
   directory: string,
   provider: (url: string) => DeploymentRpc = connect,
   rehearsal = false,
+  network: NetworkName = "ethereum",
 ) {
+  const target = productionProfile(network);
+  const label = network === "ethereum" ? "Ethereum" : "Base";
+  const {
+    chainId,
+    positions,
+    poolManager: manager,
+    weth,
+    aavePool: aave,
+  } = target;
   const records: Record<string, string> = {};
   const read = async (file: string) => {
     const bytes = await readFile(join(directory, file));
@@ -183,14 +303,20 @@ export async function verifyMainnetDeployment(
   assert.ok(
     !wallet.preview &&
       (rehearsal
-        ? wallet.local === true && wallet.fork?.chainId === 1
+        ? wallet.local === true && wallet.fork?.chainId === chainId
         : wallet.local === false && !wallet.fork),
     "Deployment record does not match the selected live or rehearsal target",
   );
   const pool = getAddress(wallet.pool);
   assert.notEqual(pool, ZeroAddress);
   for (const record of [wallet, wallet.sealPool, pins, receipts]) {
-    assert.equal(record.chainId, 1, "Expected Ethereum chain ID 1");
+    assert.equal(
+      record.chainId,
+      chainId,
+      network === "base"
+        ? "Expected Base chain ID 8453"
+        : "Expected Ethereum chain ID 1",
+    );
     assert.equal(getAddress(record.pool), pool, "Deployment pool mismatch");
   }
   assert.equal(wallet.version, 1);
@@ -241,10 +367,7 @@ export async function verifyMainnetDeployment(
   }
   verifyDeploymentRoles(wallet.sealPool, contracts);
   const release = receipts.release;
-  assert.equal(release?.chainId, 1, "Ethereum launch receipt record required");
-  const manager = getAddress(ethereum.authorities.poolManager);
-  const aave = getAddress(ethereum.aavePool);
-  const weth = getAddress(ethereumWeth);
+  assert.equal(release?.chainId, chainId, "Launch receipt record required");
   assert.equal(
     getAddress(release.poolManager),
     manager,
@@ -266,7 +389,6 @@ export async function verifyMainnetDeployment(
     weth,
     "Deployment WETH mismatch",
   );
-  const positions = ethereumLaunchPositions();
   assert.equal(
     release.positions,
     positions.length,
@@ -278,17 +400,17 @@ export async function verifyMainnetDeployment(
   assert.match(release.commit, /^[0-9a-f]{40}$/, "Invalid deployment commit");
   assert.equal(
     release.planSha256,
-    ethereumPlanSha256(release.commit),
-    "Wrong Ethereum deployment profile",
+    target.planSha256(release.commit),
+    `Wrong ${label} deployment profile`,
   );
   assert.equal(
     release.target,
-    rehearsal ? "fork-" + wallet.fork.blockHash : "ethereum",
-    "Wrong Ethereum deployment target",
+    rehearsal ? "fork-" + wallet.fork.blockHash : network,
+    `Wrong ${label} deployment target`,
   );
 
   if (!rehearsal) {
-    const deployer = getAddress(ethereum.authorities.deployer);
+    const deployer = target.deployer;
     assert.equal(release.deployer, deployer, "Release deployer mismatch");
     assert.equal(
       getAddress(receipts.deployer),
@@ -322,13 +444,13 @@ export async function verifyMainnetDeployment(
       : endpoint.protocol === "https:") &&
       !endpoint.username &&
       !endpoint.password,
-    "A public HTTPS Ethereum RPC is required",
+    `A public HTTPS ${label} RPC is required`,
   );
   const rpc = provider(endpoint.href);
   try {
     assert.equal(
       BigInt(String(await rpc.send("eth_chainId", []))),
-      1n,
+      BigInt(chainId),
       "RPC is on the wrong chain",
     );
     let fork: { number: number; hash: string } | null = null;
@@ -364,7 +486,29 @@ export async function verifyMainnetDeployment(
       receipts.contracts,
       cutoff,
       rehearsal,
+      Object.keys(target.creationCodeHashes),
     );
+
+    const margins: MarginDeployment[] = wallet.sealPool.marginAdapters ?? [];
+    assert.ok(
+      Array.isArray(margins) &&
+        margins.every((m) => typeof m.open === "boolean") &&
+        margins.filter((m) => m.open).length <= 1,
+      "Invalid active margin deployment",
+    );
+    for (const m of margins) {
+      assert.ok(m.fromBlock >= poolTx.block);
+      await checkMargin(
+        rpc,
+        target,
+        pool,
+        m,
+        cutoff,
+        rehearsal,
+        runtime,
+        contracts,
+      );
+    }
 
     if (finalized?.number === latest.number) {
       assert.equal(
@@ -382,9 +526,17 @@ export async function verifyMainnetDeployment(
         const code = await rpc.getCode(address, head.number);
         assert.ok(
           code !== "0x" && keccak256(code) === expected,
-          "Ethereum runtime mismatch at " + address,
+          `${label} runtime mismatch at ${address}`,
         );
       }
+      if (margins.length)
+        await verifyMarginDependencies(
+          rpc,
+          target,
+          pool,
+          runtime.get(pool)!,
+          head.number,
+        );
       const at = { blockTag: head.number };
       await verifyEthereumVerifierWiring(
         rpc,
@@ -407,7 +559,7 @@ export async function verifyMainnetDeployment(
       for (const position of positions)
         assert.ok(
           await deployedPool.registered(position.id, at),
-          `Unregistered Ethereum position: ${position.symbol} ${position.mode}`,
+          `Unregistered ${label} position: ${position.symbol} ${position.mode}`,
         );
       const adapter = new Contract(
         wallet.sealPool.intentAdapter,
@@ -430,7 +582,7 @@ export async function verifyMainnetDeployment(
     // Select only public fields from the records and RPC. Never carry forward
     // the wallet's endpoints, the private journal or the provider's fork URL.
     return {
-      chainId: 1,
+      chainId,
       pool,
       fork,
       verifiedAt: latest,

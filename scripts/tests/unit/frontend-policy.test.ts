@@ -55,8 +55,22 @@ test("the Sepolia page and Vercel both allow the RPC chosen in Settings", async 
   assert.match(meta, /script-src 'self' 'wasm-unsafe-eval';/);
   assert.doesNotMatch(meta, /ws:|unsafe-eval' 'unsafe-inline/);
   for (const path of ["/preview-config.json", "/mainnet-config.json"]) {
+    const documentPolicy = await builtPolicy(path);
+    for (const origin of [
+      "https://api.geckoterminal.com",
+      "https://eth.drpc.org",
+    ]) {
+      assert.ok(
+        documentPolicy
+          .split("connect-src ")[1]
+          .split(";")[0]
+          .split(" ")
+          .includes(origin),
+      );
+      assert.ok(!PROOF_WORKER_CSP.includes(origin));
+    }
     assert.doesNotMatch(
-      await builtPolicy(path),
+      documentPolicy,
       /connect-src [^;]*\shttps:(?:\s|;)|localhost|127\.0\.0\.1/,
     );
   }
@@ -386,6 +400,8 @@ test("a wallet build emits the document and worker policies and only falls back 
     catalog,
     base,
     { rpcUrl: "https://mainnet.base.org" },
+    { rpcUrl: "https://eth.drpc.org" },
+    { rpcUrl: "https://api.geckoterminal.com" },
   ]);
   assert.deepEqual(JSON.parse(files.get("security-headers.json")!), {
     document: expected.header,
@@ -393,13 +409,23 @@ test("a wallet build emits the document and worker policies and only falls back 
   });
 });
 
-test("the loopback catalog is usable in an Ethereum rehearsal", () => {
+test("loopback catalogs are confined to Ethereum and Base rehearsals", () => {
   const local = {
     local: true,
     fork: { chainId: 1 },
     rpcUrl: "http://localhost:8545",
   };
-  const policy = frontendPolicy([local], { rehearsal: true });
-  assert.match(policy.header, /http:\/\/localhost:8545/);
-  assert.throws(() => frontendPolicy([local]), /requires reviewed HTTPS/);
+  for (const chainId of [1, 8453]) {
+    const catalog = { ...local, fork: { chainId } };
+    const policy = frontendPolicy([catalog], { rehearsal: true });
+    assert.match(policy.header, /http:\/\/localhost:8545/);
+    assert.throws(() => frontendPolicy([catalog]), /requires reviewed HTTPS/);
+  }
+  assert.throws(
+    () =>
+      frontendPolicy([{ ...local, fork: { chainId: 10 } }], {
+        rehearsal: true,
+      }),
+    /requires reviewed HTTPS/,
+  );
 });

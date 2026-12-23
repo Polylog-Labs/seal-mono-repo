@@ -255,7 +255,8 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
                     || action.operation == MarginTypes.Operation.REDUCE
                     || partialUnloop)
         ) revert InvalidAction();
-        if (action.relayerFee != 0 && (action.relayer == address(0) || msg.sender != action.relayer)) {
+        // A sponsor is the only allowed sender even when it is paid separately in USDC.
+        if (action.relayer == address(0) ? action.relayerFee != 0 : msg.sender != action.relayer) {
             revert InvalidRelayer();
         }
         digest = actionHash(action);

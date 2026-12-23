@@ -17,6 +17,7 @@ import {
 import { lockDeploymentRun, writeAtomic } from "../lib/deploy-journal.ts";
 import { readEthereumCreations } from "../lib/ethereum-creations.ts";
 import { listingFile } from "../lib/ethereum-listings.ts";
+import { prepareMarginRelease, runMarginRelease } from "./margin.ts";
 import { deployProductionContracts } from "../lib/production-deployment.ts";
 import {
   productionProfile,
@@ -74,6 +75,7 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
   const { values } = parseArgs({
     options: {
       directory: { type: "string" },
+      margin: { type: "string" },
       fork: { type: "boolean" },
       broadcast: { type: "boolean" },
       verify: { type: "boolean" },
@@ -94,6 +96,8 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
           ".ts" +
           " [--directory PATH]",
         "  Default: verify the release build, network and Safe without sending transactions.",
+        "  --margin PATH    Use a finalized wallet for an independent margin deployment",
+        "                   Requires a separate --directory. --finalize writes an updated wallet.",
         "  --fork --budget ETH [--max-gwei GWEI]                  Local Anvil only",
         "  --broadcast --plan-sha256 DIGEST --budget ETH [--max-gwei GWEI]",
         "  --verify                                                Before activation",
@@ -109,13 +113,18 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
     "Select one deployment mode",
   );
   assert.ok(
-    values.finalize ? values.site : !values.site,
+    values.finalize && !values.margin ? values.site : !values.site,
     "Only --finalize takes a required --site file",
   );
   assert.ok(
-    values.nonce === undefined || values.finalize,
+    values.nonce === undefined || (values.finalize && !values.margin),
     "Use --nonce only with --finalize",
   );
+  if (values.margin !== undefined)
+    assert.ok(
+      values.margin && values.directory,
+      "Use a separate --directory for margin",
+    );
   const nonce =
     values.nonce === undefined
       ? undefined
@@ -129,10 +138,15 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
   );
   const output = (name: string, value: unknown) =>
     writeAtomic(join(directory, name), value);
-  checking("checking the build and 18 pinned creation bytecodes");
+  checking("checking the build and pinned creation bytecodes");
   const commit = git("rev-parse", "HEAD");
-  const creationArtifacts = await readEthereumCreations(root);
-  const planSha256 = network.planSha256(commit);
+  const margin = values.margin
+    ? await prepareMarginRelease(root, network, values.margin, commit)
+    : undefined;
+  const planSha256 = margin?.digest ?? network.planSha256(commit);
+  const creationArtifacts = margin
+    ? undefined
+    : await readEthereumCreations(root);
   checking("checking the RPC endpoint and chain ID");
   const rpc = connect(endpoint);
   let lock: Awaited<ReturnType<typeof lockDeploymentRun>> | undefined;
@@ -160,6 +174,37 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
     }
     const identity =
       target.kind === "fork" ? "fork-" + target.forkBlockHash : networkName;
+    const openSigner = async () => {
+      if (values.fork) return rpc.getSigner(0);
+      assert.ok(
+        values.broadcast && process.env.SEAL_DEPLOYER_PRIVATE_KEY,
+        "Set SEAL_DEPLOYER_PRIVATE_KEY",
+      );
+      return new Wallet(process.env.SEAL_DEPLOYER_PRIVATE_KEY, rpc);
+    };
+    if (margin) {
+      if (values.fork || values.broadcast)
+        assert.ok(values.budget, "Set --budget in ETH");
+      return await runMarginRelease(network, rpc, margin, {
+        directory,
+        commit,
+        identity,
+        live,
+        checking,
+        signer: openSigner,
+        budget: parseEther(values.budget ?? "0"),
+        limit: parseUnits(values["max-gwei"] ?? network.maxGwei, "gwei"),
+        mode:
+          values.fork || values.broadcast
+            ? "deploy"
+            : values.verify
+              ? "verify"
+              : values.finalize
+                ? "finalize"
+                : "preflight",
+      });
+    }
+    assert.ok(creationArtifacts);
     const readCandidate = values.verify || values.finalize;
     const selected = await anchor(
       rpc,
@@ -314,6 +359,14 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
           : {}),
         chainId,
         chainName: chainId === 1 ? "Ethereum" : "Base",
+        ...(network.gasPriceOracle
+          ? {
+              networkFees: {
+                model: "op-stack",
+                gasPriceOracle: network.gasPriceOracle,
+              },
+            }
+          : {}),
         deploymentId: networkName + "-" + config.pool.toLowerCase(),
         rpcUrl: walletRpc,
         relayerUrl: site.relayerUrl,
@@ -340,14 +393,7 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
     const budget = parseEther(values.budget);
     const limit = parseUnits(values["max-gwei"] ?? network.maxGwei, "gwei");
     checking("opening the deployment signer");
-    if (!values.fork)
-      assert.ok(
-        process.env.SEAL_DEPLOYER_PRIVATE_KEY,
-        "Set SEAL_DEPLOYER_PRIVATE_KEY",
-      );
-    const signer = values.fork
-      ? await rpc.getSigner(0)
-      : new Wallet(process.env.SEAL_DEPLOYER_PRIVATE_KEY ?? "", rpc);
+    const signer = await openSigner();
     checking("reconciling the signed journal and deployment plan");
     const { deployed, journal, deployer } = await deployProductionContracts(
       rpc,

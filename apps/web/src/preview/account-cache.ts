@@ -1,6 +1,8 @@
 import { validDemoOrders } from "./limit-orders";
 import { initialDemo, type DemoState, type DemoTokenSymbol } from "./demo";
 import { DEMO_SYMBOLS } from "./markets";
+import { isMarginSymbol } from "../../../shared/margin-markets";
+import { ASSETS } from "../assets";
 import { contactAddressProblem } from "../contacts";
 
 /** A sandbox saved before payments took SEAL addresses (v2) opens as a new one. */
@@ -107,13 +109,69 @@ export function parseDemoAccount(
     // trades are dropped, the rest of the demo is kept.
     delete state.margin;
     delete state.loops;
+    if (state.marginWallet !== undefined) {
+      if (
+        !state.marginWallet ||
+        typeof state.marginWallet !== "object" ||
+        Array.isArray(state.marginWallet)
+      )
+        return;
+      for (const [address, value] of Object.entries(state.marginWallet)) {
+        if (!/^0x[0-9a-fA-F]{40}$/.test(address) || !amount(value)) return;
+        state.marginWallet[address] = BigInt(value as string);
+      }
+    }
+    if (state.leveragedPositions !== undefined) {
+      if (!Array.isArray(state.leveragedPositions)) return;
+      const ids = new Set<string>();
+      for (const position of state.leveragedPositions) {
+        if (position && !position.instrument)
+          position.instrument =
+            position.side === "loop"
+              ? { base: "wstETH", quote: "WETH" }
+              : { base: "WETH", quote: "USDC" };
+        if (
+          !position ||
+          (position.eModeCategory !== undefined &&
+            (!Number.isInteger(position.eModeCategory) ||
+              position.eModeCategory < 0 ||
+              position.eModeCategory > 255)) ||
+          !isMarginSymbol(position.instrument.base) ||
+          !isMarginSymbol(position.instrument.quote) ||
+          (position.funding === "seal" &&
+            !symbols.includes(
+              position.side === "short"
+                ? position.instrument.quote
+                : position.instrument.base,
+            )) ||
+          position.instrument.base === position.instrument.quote ||
+          typeof position.account !== "string" ||
+          !/^[0-9a-f-]{36}$/.test(position.account) ||
+          ids.has(position.account) ||
+          !["long", "short", "loop"].includes(position.side) ||
+          !["wallet", "seal"].includes(position.funding) ||
+          !amount(position.collateral) ||
+          !amount(position.debt) ||
+          position.collateral === "0" ||
+          position.debt === "0"
+        )
+          return;
+        ids.add(position.account);
+        position.collateral = BigInt(position.collateral);
+        position.debt = BigInt(position.debt);
+      }
+    }
     if (Array.isArray(state.activity))
       state.activity = state.activity.filter(
         (entry: { kind?: unknown }) => entry?.kind !== "margin",
       );
     for (const entry of [...state.transfers, ...state.activity]) {
       if (
-        !symbols.includes(entry.token) ||
+        (!symbols.includes(entry.token) &&
+          !(
+            (entry.kind === "margin-open" || entry.kind === "margin-close") &&
+            isMarginSymbol(entry.token)
+          )) ||
         !amount(entry.amount) ||
         typeof entry.id !== "string" ||
         entry.id.length > 150
@@ -155,14 +213,30 @@ export function parseDemoAccount(
       return;
     for (const entry of state.activity) {
       if (
-        !["deposit", "send", "withdraw", "receive", "reclaim", "swap"].includes(
-          entry.kind,
-        ) ||
+        ![
+          "deposit",
+          "send",
+          "withdraw",
+          "receive",
+          "reclaim",
+          "swap",
+          "margin-open",
+          "margin-close",
+        ].includes(entry.kind) ||
         !Number.isSafeInteger(entry.time) ||
         (entry.method !== undefined && !SEND_KINDS.includes(entry.method)) ||
         (entry.address !== undefined && !sealAddress(entry.address))
       )
         return;
+      if (entry.kind === "margin-open" || entry.kind === "margin-close") {
+        entry.decimals ??= ASSETS[entry.token as DemoTokenSymbol]?.decimals;
+        if (
+          !Number.isInteger(entry.decimals) ||
+          entry.decimals < 0 ||
+          entry.decimals > 36
+        )
+          return;
+      } else if (entry.decimals !== undefined) return;
       if (entry.kind === "swap") {
         if (!symbols.includes(entry.to) || !amount(entry.received)) return;
         entry.received = BigInt(entry.received);

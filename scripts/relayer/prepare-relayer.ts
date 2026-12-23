@@ -1,3 +1,4 @@
+import type { MarginDeployment } from "../../apps/shared/margin-markets.ts";
 import { readFile, writeFile } from "node:fs/promises";
 import { parseXWingPublicKey } from "@seal-pool/sdk";
 import * as utils from "ethers";
@@ -33,6 +34,7 @@ type RelayerDeployment = {
     codeHashes?: Record<string, string>;
     intentAdapter?: string;
     depositAdapter?: string;
+    marginAdapters?: MarginDeployment[];
     depositAddressFactory?: string;
     rfqAdapter?: string;
     convertAdapter?: string;
@@ -74,6 +76,9 @@ export function relayerConfig(
     seal.positions.length > 128
   )
     throw new Error("Invalid intent service deployment identity");
+  const active = seal.marginAdapters?.filter((entry) => entry.open) ?? [];
+  if (active.length > 1) throw new Error("Multiple active margin deployments");
+  const margin = active[0];
   const contracts = new Set([
     seal.pool.toLowerCase(),
     keys.executor.toLowerCase(),
@@ -81,6 +86,10 @@ export function relayerConfig(
   for (const adapter of [
     seal.intentAdapter,
     seal.depositAdapter,
+    margin?.sponsor,
+    margin?.walletAdapter,
+    margin?.poolAdapter,
+    margin?.fees,
     seal.depositAddressFactory,
     seal.rfqAdapter,
     seal.convertAdapter,
@@ -173,6 +182,31 @@ export function relayerConfig(
     };
   }
   const codeHashes = { ...deployment.codeHashes };
+  if (margin) {
+    for (const address of [
+      margin.sponsor,
+      margin.walletAdapter,
+      margin.poolAdapter,
+      margin.fees,
+    ]) {
+      if (
+        !utils.isAddress(address) ||
+        !utils.isHexString(margin.codeHashes[address], 32)
+      )
+        throw new Error("Missing margin contract pin");
+    }
+    for (const [address, hash] of Object.entries(margin.codeHashes)) {
+      if (
+        !utils.isAddress(address) ||
+        !utils.isHexString(hash, 32) ||
+        Object.keys(codeHashes).some(
+          (key) => key.toLowerCase() === address.toLowerCase(),
+        )
+      )
+        throw new Error("Invalid margin contract pin");
+      codeHashes[address] = hash;
+    }
+  }
   const convertAdapter = seal.convertAdapter;
   const convertPin =
     convertAdapter &&
@@ -201,6 +235,7 @@ export function relayerConfig(
     ...(convertEnabled ? { convertAdapter } : {}),
     ...(seal.intentAdapter && { intentAdapter: seal.intentAdapter }),
     ...(seal.depositAdapter && { depositAdapter: seal.depositAdapter }),
+    ...(margin && { marginSponsor: margin.sponsor }),
     ...(seal.depositAddressFactory && {
       depositAddressFactory: seal.depositAddressFactory,
     }),

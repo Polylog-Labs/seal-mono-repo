@@ -21,7 +21,7 @@ abstract contract PoolMarginBase is SealPoolBase {
 
     function deployAdapter(address lending, address factory, address staking) internal {
         (controller, key) = makeAddrAndKey("fresh margin key");
-        fees = new MarginFees(address(this));
+        fees = new MarginFees(address(this), 0);
         adapter = new SealPoolMarginAdapter(
             pool, IMarginAave(lending), IUniswapV3Factory(factory), fees, IERC20(staking)
         );
@@ -156,6 +156,9 @@ contract PoolMarginTest is PoolMarginBase {
         order.relayer = relayer;
         rejectOrder(SealPoolMarginAdapter.InvalidRelayer.selector);
         order.relayerFee = 0;
+        // A sponsor paid separately in USDC must still be the sender.
+        rejectOrder(SealPoolMarginAdapter.InvalidRelayer.selector);
+        order.relayer = address(0);
         order.settlementPosition = address(token);
         rejectOrder(SealPoolMarginAdapter.InvalidSettlement.selector);
         order.settlementPosition = address(0);

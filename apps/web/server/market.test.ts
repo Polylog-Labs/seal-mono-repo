@@ -121,7 +121,8 @@ it("rejects arbitrary URLs, account data, duplicate parameters and unsupported s
     "/api/market?kind=rates&chainId=42161",
     "/api/market?kind=rates&chainId=1&chainId=8453",
     "/api/market?kind=prices&chainId=8453",
-    "/api/market?kind=staking",
+    "/api/market?kind=staking&chainId=8453",
+    "/api/market?kind=staking&token=stETH",
   ]) {
     const response = { statusCode: 200, setHeader: vi.fn(), end: vi.fn() };
     await handler(
@@ -131,6 +132,58 @@ it("rejects arbitrary URLs, account data, duplicate parameters and unsupported s
     expect(response.statusCode).toBe(400);
   }
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("derives the most recent L1 stETH APR from post-fee shares and rejects stale reports", async () => {
+  const reportedAt = Math.floor(now / 1000);
+  const word = (n: number) => n.toString(16).padStart(64, "0");
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+    const { id, method, params } = JSON.parse(String(init.body));
+    if (method === "eth_chainId") return Response.json({ id, result: "0x1" });
+    if (method === "eth_blockNumber")
+      return Response.json({ id, result: "0x1234567" });
+    expect(method).toBe("eth_getLogs");
+    const [{ address, topics }] = params;
+    expect(address).toBe("0xae7ab96520de3a18e5e111b5eaab095312d7fe84");
+    const report = {
+      address,
+      topics: [topics[0], "0x" + word(reportedAt)],
+      data:
+        "0x" + [86400, 100000, 100000, 100001, 100008, 1].map(word).join(""),
+    };
+    return Response.json({
+      id,
+      result: [
+        report,
+        { ...report, removed: true, data: "0x" + word(1).repeat(6) },
+        { ...report, topics: [topics[0], "0x" + word(reportedAt + 60)] },
+        {
+          ...report,
+          topics: [topics[0], "0x" + word(reportedAt - 3600)],
+          data: "0x" + word(1).repeat(6),
+        },
+      ],
+    });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const { cachedMarket } = await import("./market");
+  const rate = (await cachedMarket("staking")).staking!;
+  expect(rate.reportedAt).toBe(reportedAt * 1000);
+  expect(rate.apr).toBeCloseTo((365 * 7) / 100001, 10);
+  await cachedMarket("staking");
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  const { readStakingRate, currentStakingRate } = await import(
+    "../src/steth-apr"
+  );
+  vi.setSystemTime(now + 2 * 86400000 + 61000);
+  expect(currentStakingRate(rate)).toBeUndefined();
+  await expect(
+    readStakingRate("https://example.com", new AbortController().signal),
+  ).rejects.toThrow(/No recent/);
+  fetcher.mockResolvedValueOnce(Response.json({ id: 1, result: "0x2105" }));
+  await expect(
+    readStakingRate("https://example.com", new AbortController().signal),
+  ).rejects.toThrow(/Ethereum mainnet/);
 });
 
 it("keeps Base and Ethereum rate caches separate and uses each network's token contracts", async () => {

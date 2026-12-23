@@ -146,7 +146,10 @@ export function MarketSwapStatus({
   const explorer = swap && transactionExplorerUrl(swap.chainId, hash);
   const short = hash && `${hash.slice(0, 10)}…${hash.slice(-8)}`;
   const status = (
-    <div className="market-swap-status" data-failed={failed || undefined}>
+    <div
+      className="market-swap-status market-order-status"
+      data-failed={failed || undefined}
+    >
       {/* Read out when the phase changes; the ticking countdowns stay quiet. */}
       <p className="visually-hidden" role="status">
         {swap && phase
@@ -173,35 +176,37 @@ export function MarketSwapStatus({
         </small>
       )}
       {preparation?.controls}
-      {hash && (
-        <p className="submission-transaction market-swap-transaction">
-          <span>{t("Fill transaction")}</span>{" "}
-          {explorer ? (
-            <a
-              href={explorer}
-              target="_blank"
-              rel="noopener noreferrer"
-              title={hash}
-            >
-              <code>{short}</code>
-              <ArrowUpRight size={14} aria-hidden="true" />
-            </a>
-          ) : (
-            <code title={hash}>{short}</code>
-          )}
-        </p>
-      )}
-      {outcome && (
-        <div className="market-swap-outcome">
-          <strong>{say(outcome.text)}</strong>
-          {outcome.why && <p>{say(outcome.why)}</p>}
-        </div>
-      )}
-      {running && (
-        <p className="fine-print market-swap-note">
-          {t("Closing this doesn’t stop the swap.")}
-        </p>
-      )}
+      <div className="market-order-update">
+        {hash && (
+          <p className="submission-transaction market-swap-transaction">
+            <span>{t("Fill transaction")}</span>{" "}
+            {explorer ? (
+              <a
+                href={explorer}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={hash}
+              >
+                <code>{short}</code>
+                <ArrowUpRight size={14} aria-hidden="true" />
+              </a>
+            ) : (
+              <code title={hash}>{short}</code>
+            )}
+          </p>
+        )}
+        {outcome && (
+          <div className="market-swap-outcome">
+            <strong>{say(outcome.text)}</strong>
+            {outcome.why && <p>{say(outcome.why)}</p>}
+          </div>
+        )}
+        {!hash && running && (
+          <p className="fine-print market-swap-note">
+            {t("Closing this doesn’t stop the swap.")}
+          </p>
+        )}
+      </div>
     </div>
   );
   // Under the terms, where the review had its own button.
@@ -233,7 +238,9 @@ export function MarketSwapStatus({
       ) : (
         status
       )}
-      {actions}
+      {actions || (
+        <div aria-hidden="true" className="market-order-action-space" />
+      )}
     </>
   );
 }

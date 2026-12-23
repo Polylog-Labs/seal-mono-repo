@@ -321,9 +321,7 @@ test("the top bar works while an account opens in this tab, and its highlight fo
   // A second tab takes the account over ("Open in this tab") and picks a page at once.
   const next = await context.newPage();
   await installPool(next, mock);
-  const other = next.getByRole("dialog", {
-    name: "Account open in another tab",
-  });
+  const other = lockedAccount(next);
   await expect(other).toBeVisible();
   await other.getByRole("button", { name: "Open in this tab" }).click();
   const tabs = next.getByRole("navigation", { name: "Main navigation" });

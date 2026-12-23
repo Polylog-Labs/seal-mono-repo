@@ -31,6 +31,8 @@ import {
 import { freePort } from "./local-postgres.ts";
 import { startPositionWeb } from "./position-environment.ts";
 import { deployLocalSealPool, sealListings } from "./seal-deployment.ts";
+import { marginPlan, readMarginArtifacts } from "./margin-deployment.ts";
+import { productionProfile } from "./production-profile.ts";
 import { startLocalIntentService } from "../dev/local-intent-service.ts";
 
 const exec = promisify(execFile);
@@ -112,6 +114,8 @@ export type MakerMode = "live" | "paper" | "off";
 
 export interface ForkOptions {
   maker?: MakerMode;
+  /** Add the independent margin adapters to a fresh local app fixture. */
+  margin?: boolean;
   /** Enable timing evidence for synthetic, loopback batch rehearsals only. */
   traceBatchTiming?: boolean;
   /** Rehearse the Ethereum stablecoin profile with local wallets and Aave deposits. */
@@ -570,6 +574,32 @@ export async function startForkEnvironment(
       sealPool: sealPool.config,
       codeHashes: sealPool.config.codeHashes,
     };
+    if (options.margin) {
+      if (rehearsal || !webPort)
+        throw new Error("Margin tests require a fresh app fork.");
+      const deployer = await rpc.getSigner(ROLES.deployer);
+      const plan = marginPlan(
+        await readMarginArtifacts(repositoryRoot),
+        {
+          ...productionProfile("ethereum"),
+          poolManager: config.sealPool.poolManager,
+        },
+        poolAddress,
+        deployer.address,
+        await deployer.getNonce(),
+        chainId,
+      );
+      const deployed = await plan.deploy(async (role, _kind, request) => {
+        const receipt = await (await deployer.sendTransaction(request)).wait();
+        if (!receipt?.status) throw new Error("Failed to deploy " + role);
+        return receipt;
+      });
+      config.sealPool = {
+        ...config.sealPool,
+        marginAdapters: [deployed.config],
+      };
+      step("Deployed the optional margin adapters and USDC sponsor");
+    }
     const relayerPort = await freePort();
     const maker = await prepareMaker(directory, {
       mode: options.maker ?? "live",

@@ -1,3 +1,4 @@
+import { validateMarginDeployments } from "./margin/config";
 import { sealAppConfig } from "./seal-config";
 import { MAX_PROTOCOL_FEE_BPS } from "@seal-pool/sdk/protocol-fees";
 import type { Config, DeploymentCatalog } from "./types";
@@ -466,6 +467,11 @@ function validateSealPool(config: Config) {
     tokens.set(token, p);
     symbols.set(p.symbol, token);
   }
+  if (seal.marginAdapters !== undefined)
+    validateMarginDeployments(
+      config,
+      new Set([seal.pool, ...adapters].map((a) => a!.toLowerCase())),
+    );
 }
 function validateSwap(config: Config, tokens: Set<unknown>) {
   if (config.marketSwap && (!config.preview || config.swap))

@@ -84,7 +84,11 @@ export function constructors(
   } satisfies Record<keyof typeof pins, string[]>;
 }
 
-export function checkInitcode(data: string, pin: string, args: string[]) {
+export function checkInitcode(
+  data: string,
+  pin: string,
+  args: (string | bigint)[],
+) {
   const split = dataLength(data) - args.length * 32;
   assert.ok(
     split > 0 && keccak256(dataSlice(data, 0, split)) === pin,
@@ -93,7 +97,7 @@ export function checkInitcode(data: string, pin: string, args: string[]) {
   assert.equal(
     dataSlice(data, split),
     AbiCoder.defaultAbiCoder().encode(
-      args.map(() => "address"),
+      args.map((arg) => (typeof arg === "bigint" ? "uint256" : "address")),
       args,
     ),
     "Constructor argument mismatch",

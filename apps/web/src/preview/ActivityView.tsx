@@ -2,12 +2,15 @@ import { en, say, t } from "../../../shared/i18n/core";
 import { illustrations } from "../../../shared/illustrations";
 import { ActivityRows } from "../components/AccountSurfaces";
 import { EmptyState } from "../components/EmptyState";
+import { formatTokenAmount } from "../token-amount";
 import { demoFormat, demoLabel } from "./markets";
 import type { DemoActivity, DemoContact } from "./demo";
 import { demoAddressName } from "./demo-addresses";
 const labels = {
   deposit: en("Deposit", "noun"),
   swap: en("Private swap"),
+  "margin-open": en("Position opened"),
+  "margin-close": en("Position closed"),
   send: en("Private transfer"),
   receive: en("Payment received"),
   reclaim: en("Transfer reclaimed"),
@@ -47,7 +50,12 @@ export function ActivityView({
         />
       }
       rows={activity.map((item) => {
-        const positive = ["deposit", "receive", "reclaim"].includes(item.kind);
+        const positive = [
+          "deposit",
+          "receive",
+          "reclaim",
+          "margin-close",
+        ].includes(item.kind);
         return {
           id: item.id,
           title: labels[item.kind],
@@ -65,7 +73,7 @@ export function ActivityView({
             ? "••••"
             : item.amount === 0n
               ? "—"
-              : `${positive ? "+" : "−"}${demoFormat(item.amount, item.token)}`,
+              : `${positive ? "+" : "−"}${item.decimals === undefined ? demoFormat(item.amount, item.token) : formatTokenAmount(item.amount, item.decimals, item.token, "nearest")}`,
           asset:
             item.to && item.received !== undefined
               ? hidden

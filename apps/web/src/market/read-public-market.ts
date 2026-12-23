@@ -1,3 +1,4 @@
+import { readStakingRate, type StakingRate } from "../steth-apr";
 import { readNetworkGas } from "../../server/network-gas";
 import { loadSandboxConfig } from "../config";
 import { isMirrorHost } from "../mirror-host";
@@ -7,6 +8,7 @@ import { readPublicRates, type PublicRate } from "../public-rates";
 import { normalizeRpcUrl, rpcPreferenceKey } from "../rpc-preferences";
 
 type MarketData = {
+  staking?: StakingRate;
   gas?: PublicGas;
   rates?: PublicRate[];
 };
@@ -18,7 +20,7 @@ export async function readPublicMarket(
   chainId: number,
   signal: AbortSignal,
 ): Promise<MarketData> {
-  if (chainId !== 1 && chainId !== 8453)
+  if (chainId !== 1 && (chainId !== 8453 || kind === "staking"))
     throw new Error("Unsupported public market network.");
   let custom: string | null = null;
   try {
@@ -46,6 +48,8 @@ export async function readPublicMarket(
   const config = custom
     ? { ...market, rpcUrl: normalizeRpcUrl(custom, market) }
     : market;
+  if (kind === "staking")
+    return { staking: await readStakingRate(config.rpcUrl, signal) };
   if (kind === "rates") return { rates: await readPublicRates(config, signal) };
   return { gas: await readNetworkGas(config.rpcUrl, chainId, signal) };
 }

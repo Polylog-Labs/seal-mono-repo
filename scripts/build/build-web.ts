@@ -16,6 +16,7 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const { values } = parseArgs({
   options: {
     target: { type: "string" },
+    network: { type: "string" },
     "app-distribution": { type: "boolean" },
     rehearsal: { type: "string" },
     "fork-evidence": { type: "boolean" },
@@ -28,6 +29,16 @@ const { values } = parseArgs({
 const shell = values.shell ?? "web";
 assert.ok(["web", "app"].includes(shell), "Select the web or app shell.");
 const target = values.target ?? process.env.SEAL_WEB_TARGET ?? "preview";
+const network = values.network ?? "ethereum";
+assert.ok(
+  (network === "ethereum" || network === "base") &&
+    (values.network === undefined || target === "mainnet"),
+  "Select ethereum or base for a mainnet wallet",
+);
+assert.ok(
+  network === "ethereum" || !values["fork-evidence"],
+  "Fork evidence is specific to Ethereum",
+);
 const configUrl =
   target === "mainnet"
     ? "/mainnet-config.json"
@@ -50,6 +61,7 @@ const releaseApp =
 if (releaseApp) {
   const missing = walletInputs(
     target === "testnet" ? "testnet" : "mainnet",
+    network,
   ).filter((file) => !existsSync(resolve(root, file)));
   assert.ok(
     !missing.length,
@@ -114,9 +126,10 @@ const verified =
   target === "mainnet"
     ? await verifyMainnetDeployment(
         process.env.SEAL_WALLET_REHEARSAL_RUN ??
-          resolve(root, "config/ethereum"),
+          resolve(root, "config", network),
         undefined,
         Boolean(values.rehearsal),
+        network,
       )
     : null;
 if (verified?.finalizedAt) {
@@ -132,6 +145,7 @@ if (verified?.finalizedAt) {
   );
 }
 process.env.VITE_CONFIG_URL = configUrl;
+process.env.SEAL_WALLET_BUILD_NETWORK = network;
 
 function buildWorkspace(workspace: string) {
   const child = spawnSync(
@@ -161,7 +175,7 @@ if (verified) {
   assert.equal(
     createHash("sha256").update(wallet).digest("hex"),
     verified.records["mainnet-config.json"],
-    "Built wallet differs from verified Ethereum deployment",
+    "Built wallet differs from verified deployment",
   );
 }
 
@@ -229,7 +243,7 @@ if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
 
 // Publish the exact source tree and independently checkable hashes of the inputs selected by the hosted build.
 if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
-  const inputs = walletInputs(target);
+  const inputs = walletInputs(target, network);
   const hashes = Object.fromEntries(
     await Promise.all(
       inputs.map(async (file) => [
@@ -243,9 +257,9 @@ if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
   if (verified) {
     for (const [file, hash] of Object.entries(verified.records))
       assert.equal(
-        hashes["config/ethereum/" + file],
+        hashes["config/" + network + "/" + file],
         hash,
-        "Ethereum deployment record changed during build: " + file,
+        "Deployment record changed during build: " + file,
       );
   }
   // Match Vite's production mode, including the local .env files for self-hosted builds.

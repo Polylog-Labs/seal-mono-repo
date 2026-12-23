@@ -7,6 +7,74 @@
 .market-swap-status .review-steps {
   margin: 0;
 }
+/* Each step owns its detail line even while waiting. Keep the track and
+   transaction link in the same place when the countdown becomes a fill. */
+section[tabindex="-1"]:has(> .market-order-status) {
+  border-radius: 14px;
+  outline-offset: 4px;
+}
+.market-order-status {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.market-order-status .review-steps {
+  padding: 14px 16px;
+  gap: 9px;
+  background: var(--surface-soft);
+}
+.market-order-status .review-steps li {
+  position: relative;
+  min-height: 42px;
+  gap: 12px;
+}
+.market-order-status .review-steps li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  inset: 26px auto -5px 10px;
+  width: 2px;
+  background: var(--border);
+}
+.market-order-status .review-steps li[data-state="done"]::after {
+  background: color-mix(in srgb, var(--green) 35%, var(--border));
+}
+.market-order-status .review-steps li[data-state="running"] strong {
+  color: var(--blue-strong);
+}
+.market-order-status .review-step-text {
+  grid-template-rows: minmax(18px, auto) minmax(18px, auto);
+  overflow-wrap: anywhere;
+}
+.market-order-status .review-step-text small {
+  line-height: 1.5;
+}
+.market-order-update {
+  display: grid;
+  align-content: center;
+  min-height: 26px;
+}
+.market-order-update > :is(.market-swap-transaction, .market-swap-note) {
+  margin: 0 8px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.market-order-update .market-swap-transaction {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.market-order-update .market-swap-transaction a {
+  color: var(--blue-strong);
+}
+@container (max-width: 290px) {
+  .market-order-status .review-steps li:not(:first-child) {
+    min-height: 60px;
+  }
+  .market-order-update {
+    min-height: 42px;
+  }
+}
 .market-swap-status .seal-progress-track {
   margin-block: 12px 10px;
 }
@@ -46,6 +114,13 @@
 }
 .market-swap-status .proof-thread-note {
   margin: 0 14px 10px;
+}
+.market-order-action-space {
+  height: 60px;
+  flex: none;
+}
+.market-swap-actions > .button {
+  min-height: 44px;
 }
 .market-swap-actions {
   display: grid;

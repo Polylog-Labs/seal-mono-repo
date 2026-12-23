@@ -8,10 +8,35 @@ contract MarginFeesTest is Test {
     MarginFees private fees;
 
     function setUp() public {
-        fees = new MarginFees(address(this));
+        fees = new MarginFees(address(this), 2);
         fees.scheduleFees(10, 10);
         skip(fees.DELAY());
         fees.activateFees();
+    }
+
+    function test_initial_fee_on_both_routes_and_delayed_increase() public {
+        vm.expectEmit();
+        emit MarginFees.FeesActivated(2, 2);
+        MarginFees deployed = new MarginFees(address(this), 2);
+        assertEq(deployed.privateFeeBps(), 2);
+        assertEq(deployed.publicFeeBps(), 2);
+        assertEq(deployed.readyAt(), 0);
+        assertEq(deployed.quote(true, 30_000e6), 6e6);
+        assertEq(deployed.quote(false, 10_001), 2);
+        deployed.scheduleFees(3, 3);
+        assertEq(deployed.readyAt(), vm.getBlockTimestamp() + 14 days);
+        assertEq(deployed.publicFeeBps(), 2);
+        assertEq(deployed.privateFeeBps(), 2);
+        deployed.scheduleFees(0, 0);
+        assertEq(deployed.readyAt(), 0);
+        assertEq(deployed.quote(true, 30_000e6), 0);
+        assertEq(deployed.quote(false, 30_000e6), 0);
+    }
+
+    function test_initial_fee_obeys_ceiling() public {
+        uint256 over = fees.MAX_FEE_BPS() + 1;
+        vm.expectRevert(abi.encodeWithSelector(MarginFees.FeesAboveMaximum.selector, over, over));
+        new MarginFees(address(this), over);
     }
 
     function test_mixed_change_reports_only_active_rates_until_notice_expires() public {

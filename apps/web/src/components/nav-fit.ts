@@ -5,6 +5,8 @@ import type { Page } from "./navigation";
  * used first, so Overview, Swap and Transfers stay in view the longest.
  */
 export const FOLD_ORDER: readonly Page[] = [
+  "leverage",
+  "margin",
   "pool",
   "activity",
   "shield",

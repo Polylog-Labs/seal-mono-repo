@@ -61,8 +61,8 @@ import {SealMarginAccount} from "./SealMarginAccount.sol";
 import {IUniswapV3Factory} from "./IMarginSwap.sol";
 
 /// @notice Execute wallet-funded Aave margin actions for EOA and ERC-1271 controllers.
-/// @dev A controller submits directly or signs an EIP-712 authorization. A fee-bearing action
-/// must come from the named relayer. Each adapter deploys its own account implementation.
+/// @dev A controller submits directly or signs an EIP-712 authorization. An action naming
+/// a relayer must come from that relayer, including a USDC sponsor. Each adapter deploys its own account implementation.
 /// The public adapter grants no token allowances and never calls the privacy pool.
 contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
     using SafeERC20 for IERC20;
@@ -102,7 +102,7 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
     error UnsupportedOperation(MarginTypes.Operation operation);
     /// @notice The action specifies private settlement terms.
     error PrivateFieldSet();
-    /// @notice A nonzero relayer fee is payable only to the named relayer, which must submit the action.
+    /// @notice A named relayer must submit the action. A fee requires a named relayer.
     error UnauthorizedRelayer();
     /// @notice `asset` is not an Aave reserve with the token the market needs.
     error UnlistedReserve(address asset);
@@ -451,7 +451,7 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
                 || action.refundPrecommitment != 0 || action.minSharesOut != 0 || action.minRefundShares != 0
                 || action.recoveryHash != bytes32(0) || action.settlementPosition != address(0)
         ) revert PrivateFieldSet();
-        if (action.relayerFee != 0 && (action.relayer == address(0) || msg.sender != action.relayer)) {
+        if (action.relayer == address(0) ? action.relayerFee != 0 : msg.sender != action.relayer) {
             // forge-lint: disable-next-line
             revert UnauthorizedRelayer();
         }

@@ -1,3 +1,4 @@
+import { readStakingRate, type StakingRate } from "../src/steth-apr.js";
 import { readNetworkGas } from "./network-gas.js";
 import type { PublicGas } from "../src/public-gas.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -21,11 +22,12 @@ const rateConfigs: Record<number, Config> = {
 };
 
 type MarketData = {
+  staking?: StakingRate;
   gas?: PublicGas;
   quotes?: UsdPrices;
   rates?: PublicRate[];
 };
-type MarketKind = "prices" | "rates" | "gas";
+type MarketKind = "prices" | "rates" | "gas" | "staking";
 type Entry = {
   data?: MarketData;
   expires: number;
@@ -131,6 +133,16 @@ export async function readRates(chainId = 1): Promise<MarketData> {
   if (!rates.size) throw new Error("Rates unavailable");
   return { rates: [...rates.values()] };
 }
+async function readStaking(): Promise<MarketData> {
+  for (const url of rpcUrls(rateConfigs[1])) {
+    try {
+      return { staking: await readStakingRate(url, AbortSignal.timeout(4500)) };
+    } catch {
+      // Try the next Ethereum endpoint. Never invent a staking rate.
+    }
+  }
+  throw new Error("Ethereum staking rate unavailable");
+}
 export async function readGas(chainId: number): Promise<MarketData> {
   const config = rateConfigs[chainId];
   if (!config) throw new Error("Unsupported fee network");
@@ -169,7 +181,9 @@ export async function cachedMarket(
         ? readPrices()
         : kind === "rates"
           ? readRates(chainId)
-          : readGas(chainId));
+          : kind === "staking"
+            ? readStaking()
+            : readGas(chainId));
       if (data.quotes)
         data.quotes = parseMarketQuotes(
           mergeMarketQuotes(current.data?.quotes || {}, data.quotes),
@@ -184,7 +198,7 @@ export async function cachedMarket(
         ];
       current.data = data;
       current.savedAt = Date.now();
-      current.expires = Date.now() + 60_000;
+      current.expires = Date.now() + (kind === "staking" ? HOUR : 60_000);
       return data;
     } catch (error) {
       current.expires = Date.now() + 60_000;
@@ -216,7 +230,7 @@ export default async function marketHandler(
   // Fixed public market queries only. Never forward user URLs, wallets,
   // holdings, balances, arbitrary dates, or arbitrary contract addresses.
   if (
-    !["prices", "rates", "gas"].includes(kind || "") ||
+    !["prices", "rates", "gas", "staking"].includes(kind || "") ||
     (chainId !== null &&
       (!["rates", "gas"].includes(kind || "") ||
         !["1", "8453"].includes(chainId))) ||

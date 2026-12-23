@@ -20,6 +20,7 @@ export * from "./planner.js";
 export * from "./intent.js";
 export * from "./rfq.js";
 export * from "./convert.js";
+export * from "./margin.js";
 export * from "./deposit.js";
 export * from "./depositAddress.js";
 export * from "./relayEnvelope.js";

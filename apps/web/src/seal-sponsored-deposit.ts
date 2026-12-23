@@ -1,13 +1,4 @@
-import {
-  Contract,
-  Signature,
-  ZeroHash,
-  isAddress,
-  keccak256,
-  toUtf8Bytes,
-  verifyTypedData,
-  type Signer,
-} from "ethers";
+import { Contract, Signature, ZeroHash, type Signer } from "ethers";
 import {
   DEPOSIT_ADAPTER,
   depositDigest,
@@ -19,6 +10,7 @@ import {
   type DepositRequest,
 } from "@seal-pool/sdk/stark";
 import type { PoolPosition } from "./types";
+import { signedRelayerQuote } from "./relayer-quote";
 import { checkMainnetFee } from "./relay-fee-ceiling";
 import { en } from "../../shared/i18n/core";
 import type { SponsoredDepositStage } from "./deposit-stages";
@@ -37,7 +29,6 @@ const tokenAbi = [
   "function balanceOf(address) view returns(uint256)",
   "function allowance(address,address) view returns(uint256)",
 ];
-const quoteDomain = { name: "SEAL Relayer", version: "1" };
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 const uint = (value: unknown): value is string =>
   typeof value === "string" && /^(?:0|[1-9]\d{0,77})$/.test(value);
@@ -114,15 +105,8 @@ export async function reviewSealSponsoredDeposit(
     contract.nonces(owner) as Promise<bigint>,
     latestBlock(rpc),
   ]);
-  const attestation = (
-    info as typeof info & {
-      quoteSigner?: { address: string; certificate: string };
-    }
-  ).quoteSigner;
   if (
-    info.submissionKey !== config.relayerSubmissionKey ||
-    !isAddress(quote.executor) ||
-    !same(quote.executor, info.relayer) ||
+    !signedRelayerQuote(info, config.relayerSubmissionKey, quote) ||
     !same(quote.adapter, adapter) ||
     !same(String(quote.owner), owner) ||
     !same(quote.position, position.id) ||
@@ -132,36 +116,7 @@ export async function reviewSealSponsoredDeposit(
     !uint(quote.maxFee) ||
     !uint(quote.deadline) ||
     BigInt(quote.deadline) <= BigInt(block.timestamp) ||
-    BigInt(quote.deadline) > BigInt(block.timestamp) + 3720n ||
-    !attestation ||
-    !quote.signature ||
-    !same(
-      verifyTypedData(
-        quoteDomain,
-        {
-          QuoteSigner: [
-            { name: "executor", type: "address" },
-            { name: "signer", type: "address" },
-          ],
-        },
-        { executor: quote.executor, signer: attestation.address },
-        attestation.certificate,
-      ),
-      quote.executor,
-    ) ||
-    !same(
-      verifyTypedData(
-        quoteDomain,
-        { Quote: [{ name: "quote", type: "bytes32" }] },
-        {
-          quote: keccak256(
-            toUtf8Bytes(JSON.stringify({ ...quote, signature: "" })),
-          ),
-        },
-        quote.signature,
-      ),
-      attestation.address,
-    )
+    BigInt(quote.deadline) > BigInt(block.timestamp) + 3720n
   )
     throw new Error(
       "The intent service returned an invalid or expired deposit quote.",

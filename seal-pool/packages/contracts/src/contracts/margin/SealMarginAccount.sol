@@ -179,7 +179,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     error PendingShieldNotAllowed();
     /// @notice LOOP requires a zero withdrawal amount.
     error UnusedWithdrawAmount();
-    /// @notice An operation other than LOOP carries an E-mode category.
+    /// @notice Only a first OPEN or a LOOP can select an eMode category.
     error UnusedEModeCategory();
     /// @notice The account's debt, `debt`, exceeds the signed limit `limit`.
     error DebtLimitExceeded(uint256 debt, uint256 limit);
@@ -436,7 +436,12 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         // Use the same signed deadline as the adapter.
         // forge-lint: disable-next-line
         if (block.timestamp > action.deadline) revert ActionExpired();
-        if (action.eModeCategory != 0 && action.operation != MarginTypes.Operation.LOOP) revert UnusedEModeCategory();
+        // eMode is account-wide. An ordinary OPEN can select it only on
+        // the very first action, before the account has any other markets.
+        if (
+            action.eModeCategory != 0 && action.operation != MarginTypes.Operation.LOOP
+                && !(action.operation == MarginTypes.Operation.OPEN && purpose == Purpose.UNSET && nonce == 0)
+        ) revert UnusedEModeCategory();
 
         Purpose selected = _checkedPurpose(action);
         executing = true;
@@ -504,6 +509,7 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         if (action.flashAmount == 0) revert ZeroFlashAmount();
         if (action.maxDebt == 0) revert ZeroDebtLimit();
         if (action.pendingShield) revert PendingShieldNotAllowed();
+        _selectMode(action.eModeCategory);
         uint256 startingDebt = debtBalance();
         balances.collateral -= action.margin;
         _flash(action, address(collateral), action.flashAmount, balances);
@@ -707,17 +713,21 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         else _openLoop(action, balances, startingDebt);
     }
 
+    /// @dev The execution lock spans the mode change and the subsequent borrowing.
+    function _selectMode(uint8 category) private {
+        if (category != 0 && AAVE.getUserEMode(address(this)) != category) {
+            // forge-lint: disable-next-line
+            AAVE.setUserEMode(category);
+        }
+    }
+
     /// @dev Enter the signed E-mode before borrowing and staking the WETH.
     function _openLoop(MarginTypes.Action calldata action, Balances memory balances, uint256 startingDebt) private {
         if (action.margin == 0) revert ZeroMargin();
         if (action.flashAmount == 0) revert ZeroFlashAmount();
         if (action.maxDebt == 0) revert ZeroDebtLimit();
         if (action.withdrawAmount != 0) revert UnusedWithdrawAmount();
-        if (action.eModeCategory != 0 && AAVE.getUserEMode(address(this)) != action.eModeCategory) {
-            // The account execution lock spans the mode change and the subsequent borrowing.
-            // forge-lint: disable-next-line
-            AAVE.setUserEMode(action.eModeCategory);
-        }
+        _selectMode(action.eModeCategory);
         _borrowForLoop(action, balances);
         _checkDebtLimit(debtBalance(), startingDebt + action.maxDebt);
     }

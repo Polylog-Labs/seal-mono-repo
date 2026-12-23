@@ -24,7 +24,9 @@ async function addressOf(page: Page) {
   await expect(otherTab(page)).toHaveCount(0);
   await expect(accountDock(page)).toHaveCount(0);
   await openPage(page, "Overview");
-  return privateAddress(page);
+  const address = await privateAddress(page);
+  await openPage(page, "Overview");
+  return address;
 }
 /** The Overview says the account is locked. */
 async function locked(page: Page) {
@@ -32,7 +34,9 @@ async function locked(page: Page) {
   await expect(lockedAccount(page)).toBeVisible();
 }
 const otherTab = (page: Page) =>
-  page.getByRole("dialog", { name: "Account open in another tab" });
+  lockedAccount(page).filter({
+    has: page.getByRole("button", { name: "Open in this tab" }),
+  });
 async function settings(page: Page) {
   await page
     .getByRole("button", { name: "Settings", exact: true })
@@ -232,6 +236,7 @@ test("a new tab opens without the password; activity in either tab keeps both; L
   const { password } = await createAccount(page);
   const address = await privateAddress(page);
 
+  await openPage(page, "Overview");
   // A second tab: the account is open in the first, and moves here without a password.
   const next = await context.newPage();
   await installPool(next, mock);

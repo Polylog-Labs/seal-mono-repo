@@ -31,7 +31,7 @@ import {
 } from "@seal-pool/sdk";
 import { resolveAnvil, startAnvil } from "../../lib/deploy-chain.ts";
 import { freePort } from "../../lib/local-postgres.ts";
-import { marginController, marginSigningData } from "../../lib/pool-margin.ts";
+import { marginController, marginSigningData } from "@seal-pool/sdk/stark";
 import {
   FORK_ASSETS,
   FORK_CHAIN_ID,
@@ -124,7 +124,7 @@ try {
     await instance.waitForDeployment();
     return new Contract(await instance.getAddress(), abi, relayer);
   }
-  const fees = await deploy("MarginFees", deployer.address);
+  const fees = await deploy("MarginFees", deployer.address, "0");
   const adapter = await deploy(
     "SealPoolMarginAdapter",
     contracts.pool,

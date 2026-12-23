@@ -67,7 +67,8 @@ export function demoPoolHistory(
       }
     }
   for (const entry of account.activity) {
-    if (!symbols.includes(entry.token)) continue;
+    if (entry.decimals !== undefined || !symbols.includes(entry.token))
+      continue;
     if (entry.kind === "deposit" || entry.kind === "withdraw")
       events.push({
         id: `mine-${entry.id}`,

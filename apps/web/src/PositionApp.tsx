@@ -77,6 +77,10 @@ import { GasStationPage } from "./components/gas-station/GasStationPage";
 import { AmlPage } from "./components/AmlPage";
 import { GasStationRpcSettings } from "./components/gas-station/GasStationRpcSettings";
 import { ProtocolFeesPanel } from "./components/ProtocolFeesPanel";
+import {
+  TradingSettings,
+  useTradingSettings,
+} from "./components/TradingSettings";
 import { PriceSettings } from "./components/PriceSettings";
 import { RpcSettings } from "./components/RpcSettings";
 import { SettingsPage } from "./components/SettingsPage";
@@ -100,6 +104,15 @@ import {
   type ReactNode,
 } from "react";
 import type { AppWallet } from "./app-wallet";
+import { deferred } from "./components/deferred";
+import { MarketSkeleton } from "./margin/MarketSkeleton";
+const LiveMargin = deferred<
+  import("react").ComponentProps<typeof import("./margin/LiveMargin").default>
+>(
+  () => import("./margin/LiveMargin"),
+  en("Loading markets…"),
+  ({ loop }) => <MarketSkeleton loop={loop} />,
+);
 import { WALLET_CONNECTION_KEY } from "./wallet-cache";
 
 /**
@@ -710,11 +723,20 @@ export function PositionApp({
     config.chainId === 11155111 && !config.local
       ? mockSepoliaDeployment(deployments)
       : undefined;
+  const trading = useTradingSettings(
+    false,
+    !!config.sealPool?.marginAdapters?.length && !iPhoneApp(),
+  );
   const [page, setPage] = useState<Page>(() => {
     // Saving a custom RPC or relayer reloads the app; it reopens on Settings.
     // Only read here: a render that suspends runs this again before it commits.
     const back = pendingRpcSettingsReturn();
     const requested = new URLSearchParams(location.search).get("page");
+    if (
+      (requested === "margin" || requested === "leverage") &&
+      trading[requested]
+    )
+      return requested;
     return requested === "settings" ||
       requested === "notes" ||
       requested === "relayers" ||
@@ -726,6 +748,10 @@ export function PositionApp({
         ? "settings"
         : "overview";
   });
+  useEffect(() => {
+    if ((page === "margin" || page === "leverage") && !trading[page])
+      setPage("overview");
+  }, [page, trading.margin, trading.leverage]);
   useEffect(() => {
     consumeRpcSettingsReturn();
   }, []);
@@ -1104,6 +1130,9 @@ export function PositionApp({
   const depositAfterAccount = useRef<"create" | "unlock" | undefined>(
     undefined,
   );
+  const pendingProceeds = useRef<
+    { token: string; amount: string; owner?: string } | undefined
+  >(undefined);
   const { focusDeposit, showDeposit } = useShieldDepositFocus();
   const quickPages = useQuickActionPages(page, navigate);
   const [busy, setBusy] = useState(false),
@@ -2536,8 +2565,13 @@ export function PositionApp({
     depositAfterAccount.current = undefined;
     // Skipping recovery should land on the open wallet, not send the user
     // straight back to the recovery check on the deposit form.
-    if (access.session && (!creating || !depositGate(access.session.vault)))
-      openAction("deposit");
+    const proceeds = pendingProceeds.current;
+    pendingProceeds.current = undefined;
+    if (access.session && (!creating || !depositGate(access.session.vault))) {
+      if (proceeds && connection?.address === proceeds.owner)
+        depositProceeds(proceeds.token, proceeds.amount);
+      else openAction("deposit");
+    }
   }, [accountPanel, access.session]);
   /**
    * Opens a review at once and prepares it in place. `draft` is what the form already knows (its
@@ -5152,6 +5186,25 @@ export function PositionApp({
       next === "swap" ? "order" : next === "notes" ? "send" : "deposit",
     );
   }
+  /** A public close paid this wallet. Reuse the normal deposit confirmation,
+   * recovery-file and address checks for the exact proceeds. */
+  function depositProceeds(token: string, value: string) {
+    const idle = positions.find((p) => p.symbol === token && p.mode === "idle");
+    if (!idle) return;
+    if (!access.session) {
+      pendingProceeds.current = {
+        token,
+        amount: value,
+        owner: connection?.address,
+      };
+      openAction("deposit");
+      return;
+    }
+    openAction("deposit");
+    setSource(idle.id);
+    setAmount(value);
+    setAutoReview(true);
+  }
   function openAction(action: FundsAction | "receive" | "address" | "request") {
     // An account comes first: create one, or open the one saved here, and the deposit follows.
     if (
@@ -7554,6 +7607,8 @@ export function PositionApp({
   useProofWarmup(
     Boolean(session && wallet) &&
       (page === "swap" ||
+        page === "margin" ||
+        page === "leverage" ||
         page === "notes" ||
         actionDialog === "send" ||
         actionDialog === "withdraw"),
@@ -9184,15 +9239,13 @@ export function PositionApp({
   const feedbackError =
     error ||
     (!busy && access.error !== dismissedAccessError ? access.error : "");
+  // Another tab holding the lock is a normal signed-out state. Keep the
+  // handoff on the locked Overview. Everywhere else Unlock already calls
+  // openHere, and only a refused request needs feedback.
   const otherTab =
-    !!feedbackError &&
-    (access.state === "in-use-elsewhere" ||
-      feedbackError === "This account is open in another tab.");
-  const handoffMessage = otherTab
-    ? feedbackError.includes("saving")
-      ? say(feedbackError)
-      : t("You can continue here. The account will close in the other tab.")
-    : undefined;
+    feedbackError === "This account is open in another tab." ||
+    feedbackError === "This account is now open in another tab." ||
+    (unlockOnPage && !error && access.state === "in-use-elsewhere");
   const canDiscard =
     submission?.phase === "proving" || submission?.phase === "ready";
   const cancelProof = () => proofControl.current?.control.cancel();
@@ -9858,7 +9911,7 @@ export function PositionApp({
       }
       onRefresh={refreshOverview}
       onLock={session && !busy ? lockAccount : undefined}
-      pages={pages}
+      pages={trading.margin || trading.leverage ? trading.pages : pages}
       onNavigate={navigate}
       navigationLocked={busy && !busyNavigable}
       depositAction={
@@ -9961,23 +10014,6 @@ export function PositionApp({
             dismiss={() => setCollectNotice(undefined)}
           />
         )}
-        {handoffMessage &&
-          !unlockOnPage &&
-          !accountPanel &&
-          !access.session && (
-            <aside className="panel account-handoff" role="status">
-              <h2>{t("Account open in another tab")}</h2>
-              <p>{handoffMessage}</p>
-              <button
-                type="button"
-                className="button primary"
-                disabled={accountBusy}
-                onClick={retrySavedAccess}
-              >
-                {t("Open in this tab")}
-              </button>
-            </aside>
-          )}
         {session && <HistoryNotice openSettings={() => navigate("settings")} />}
         {connection && config.sealPool && (
           <DeferredEth
@@ -10059,7 +10095,9 @@ export function PositionApp({
         )}
         {!signup && unlockOnPage && (
           <LockedAccount
-            handoffMessage={handoffMessage}
+            handoffMessage={
+              otherTab && feedbackError ? say(feedbackError) : undefined
+            }
             config={config}
             access={access}
             disabled={accountBusy}
@@ -10246,6 +10284,28 @@ export function PositionApp({
               </details>
             )}
           </>
+        )}
+        {(page === "margin" || page === "leverage") && trading[page] && (
+          <LiveMargin
+            key={`${config.deploymentId}:${page}:${session?.storageKey}:${connection?.address}`}
+            config={config}
+            loop={page === "leverage"}
+            hidden={hidden}
+            wallet={wallet}
+            marginKey={session?.vault.keys.marginKey}
+            address={connection?.address}
+            signer={signer}
+            // Position review owns the progress and the USDC confirmation.
+            // A second dock panel would cover the fee prompt on small screens.
+            run={(action, sync) => run(action, sync, "", { needsNotes: sync })}
+            progress={busy && message ? say(message) : undefined}
+            busy={busy || walletConnecting || accountOpening}
+            connect={() => connectWallet()}
+            unlock={() =>
+              savedCount || appCopies ? unlock() : setAccountPanel("create")
+            }
+            deposit={depositProceeds}
+          />
         )}
         {page === "swap" && (
           <>
@@ -10824,6 +10884,7 @@ export function PositionApp({
               celebration={celebration}
               setCelebration={setCelebration}
             />
+            <TradingSettings trading={trading} />
             <ProtocolFeesPanel config={config} />
             <RelayerDashboardPanel config={config} />
             <PriceSettings />

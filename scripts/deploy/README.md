@@ -1,6 +1,6 @@
 # Base and Ethereum deployments
 
-Use the same reviewed commit for preflight, deployment, recovery and finalization. Each driver sends 18 contract creation transactions. Constructors create three additional contracts for a total of 21 verified runtimes. Neither driver deploys test tokens, faucets or simulated lending markets. Only a separate transaction through the pool-manager Safe can register positions and open deposits.
+Use the same reviewed commit for preflight, deployment, recovery and finalization. Each core deployment sends 18 contract creation transactions. Constructors create three additional contracts for a total of 21 verified runtimes. Neither driver deploys test tokens, faucets or simulated lending markets. Only a separate transaction through the pool-manager Safe can register positions and open deposits.
 
 | Network           | Driver                     | Primary and secondary RPC settings                  | Default execution fee limit |
 | ----------------- | -------------------------- | --------------------------------------------------- | --------------------------- |
@@ -11,7 +11,7 @@ The [Base profile](../../seal-pool/packages/contracts/deployments/profiles/base.
 
 Both profiles fix the [pool manager Safe](../../docs/operations/MULTISIGS.md) at `0x60e30eB6b7144e04C8D1636790f087D6f9Aa108f` and the live deployer at `0xDa498a7B790a01628C6b61401118FF25F92Aa1e8`. Each network has independent balances, nonces and approvals. Check the Safe owners and threshold separately on each network. A change to either account requires a new plan digest.
 
-The drivers write local records. They never publish a wallet or start a relayer. The hosted mainnet build currently accepts Ethereum only. A Base deployment needs a separately qualified wallet and exit path before activation.
+The drivers write local records. They never publish a wallet or start a relayer. Wallet builds select one network at a time. Ethereum is the default. Use `--network base` with the Base records for a Base build. Each network needs its own reviewed wallet and exit path.
 
 ## Build and rehearse
 
@@ -86,3 +86,28 @@ node --experimental-strip-types scripts/deploy/base.ts \
 ```
 
 Use the [Ethereum procedure](../../docs/operations/MAINNET_RELEASE.md#independently-check-the-deployment-before-opening-deposits) for chain 1. The site JSON supplies public `rpcUrl` and `relayerUrl` values without credentials. Review `mainnet-config.json`, `relayer-pins.json` and `deployment-receipts.json` before any promotion. Keep the original candidate and Safe file for comparison.
+
+## Optional margin and looped yield
+
+The extension uses a finalized pool and its existing `transactForAction` entry point. It needs no change to the core deployment, verifiers or listing batch. Keep the original run directory intact. Use a new directory for each chain and generation, and the same input file for all four steps. The preflight digest covers the reviewed commit, wallet file, network profile, dependencies, initial fee and creation code.
+
+The commands below illustrate a **local Base rehearsal**. Point `BASE_MAINNET_RPC` at the same loopback fork used for the finalized pool. For Ethereum, substitute `ethereum.ts`, the Ethereum RPC variable and its own files. The first command reads the network and prints the plan.
+
+```sh
+node --experimental-strip-types scripts/deploy/base.ts \
+  --margin "$BASE_RUN/mainnet-config.json" --directory "$BASE_MARGIN_RUN"
+node --experimental-strip-types scripts/deploy/base.ts \
+  --margin "$BASE_RUN/mainnet-config.json" --directory "$BASE_MARGIN_RUN" --fork --budget 1
+node --experimental-strip-types scripts/deploy/base.ts \
+  --margin "$BASE_RUN/mainnet-config.json" --directory "$BASE_MARGIN_RUN" --verify
+node --experimental-strip-types scripts/deploy/base.ts \
+  --margin "$BASE_RUN/mainnet-config.json" --directory "$BASE_MARGIN_RUN" --finalize
+```
+
+For an independently approved live deployment, use the live pool records. Replace `--fork` with `--broadcast --plan-sha256 "$MARGIN_PLAN"` and use the approved budget. Follow the same signing, journal recovery and finality procedure as the core driver. Verify and finalize without the signing key. Margin finalization reuses the existing site settings and never submits a Safe transaction.
+
+Four creations deploy `MarginFees`, the wallet and pool adapters and `SealMarginSponsor`. Both adapters create their own account implementation. Ethereum also gets two Lido staking helpers. Check the four transaction hashes and eight Ethereum or six Base runtime pins in `margin-receipts.json`. Both [closing rates](../../docs/operations/MULTISIGS.md#optional-margin-fees) start at 2 bps.
+
+Finalization writes the extended `mainnet-config.json` to the new directory. Stage it alongside the original `deployment-receipts.json` and `relayer-pins.json` for the wallet verifier. Run `node --experimental-strip-types scripts/build/build-web.ts --target mainnet --network base --rehearsal "$BASE_MARGIN_RUN"` for the local build. A live build uses the three reviewed public files under `config/base/` or `config/ethereum/` and omits `--rehearsal`. Use the same verified wallet file to prepare the [relayer](../../intent-service-rs/README.md#margin-sponsorship). Keep private journal files out of the published inputs.
+
+To replace the adapters, pass the latest extended wallet as the next input. The app uses the new generation for openings and retains prior generations for discovery and exits. The adapters are immutable. Marking an older generation as exit-only changes client behavior and does not disable calls from other clients.

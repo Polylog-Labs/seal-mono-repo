@@ -189,7 +189,14 @@ export default defineConfig(({ command, mode, isPreview }) => {
     configName === "mainnet-config.json"
       ? join(
           process.env.SEAL_WALLET_REHEARSAL_RUN ||
-            fileURLToPath(new URL("../../config/ethereum", import.meta.url)),
+            fileURLToPath(
+              new URL(
+                process.env.SEAL_WALLET_BUILD_NETWORK === "base"
+                  ? "../../config/base"
+                  : "../../config/ethereum",
+                import.meta.url,
+              ),
+            ),
           configName,
         )
       : configName === "testnet-config.json"
