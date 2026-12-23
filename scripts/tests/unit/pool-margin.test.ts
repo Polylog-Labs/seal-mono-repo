@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ZeroAddress, ZeroHash, id } from "ethers";
-import { marginController } from "../../lib/pool-margin.ts";
+import { marginController } from "@seal-pool/sdk/stark";
 
 test("margin controller recovery is stable and scoped to one chain, adapter and position", () => {
   const key = new Uint8Array(32).fill(42);

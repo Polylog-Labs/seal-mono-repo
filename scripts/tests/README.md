@@ -188,6 +188,8 @@ See the [integration guide](../../docs/INTEGRATION.md) for the fork and real ser
 With Foundry 1.5.1 and an Ethereum archive RPC, run `just test-seal-fork --block 26614174`
 to replay the deployment journal, listing and deposit checks at a fixed block. Anvil
 receives every transaction. The upstream RPC supplies historical state.
+Run `just test-margin-ui-fork ethereum` or `just test-margin-ui-fork base` for local Aave and Uniswap round trips with both funding routes and the Rust relayer. Set `MARGIN_FORK_BLOCK` to replay a specific block. Use `just full-e2e-test --margin margin.spec.ts` for the Chromium flow with real signatures, proofs, USDC sponsor payments and closes. See the [margin account guide](../../seal-pool/packages/contracts/src/contracts/margin/README.md).
+
 `just test-release-prover` uses the pinned browser prover and compiled EVM verifiers.
 
 To refresh gas with a native release on a clean Linux checkout, build it with

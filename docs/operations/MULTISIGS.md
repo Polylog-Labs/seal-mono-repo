@@ -1,6 +1,6 @@
 # Pool Manager Multisig
 
-One canonical Safe is the **pool manager**: it administers position admission and capped fees, and receives every protocol fee: the intent fill fee. It launches at 0% and is capped at 0.25%. Deposits, withdrawals, transfers, conversions and Aave yield carry no protocol fee. Safe **1.4.1** and **1.5.0** are supported, with a threshold of at least two. No SEAL token is required.
+One canonical Safe is the **pool manager**. It administers position admission and capped fees and receives the protocol fees. The intent fill fee launches at 0% and is capped at 0.25%. The optional margin extension has a separate closing fee. Deposits, withdrawals, transfers, conversions and Aave yield carry no protocol fee. Safe **1.4.1** and **1.5.0** are supported, with a threshold of at least two. No SEAL token is required.
 
 The pool manager address is immutable. Owners and the threshold can change through transactions approved by the Safe's existing quorum. Choose and verify owners out of band, keep keys under independent custody and rehearse losing one signer. SEAL verifier routes are fixed permanently.
 
@@ -37,9 +37,15 @@ The pool manager **address** is immutable. The contracts only check that a call 
 - **A new implementation.** The Safe is a proxy. Its owners can point it at different code through a delegatecall, so the address keeps its role but stops being a Safe. This loses Safe's audited code and tooling.
 - **Forwarding fees.** Fees land at the pool manager address. A Safe transaction, or a module limited to that call, can forward them to any other contract, such as one that distributes them.
 
-Whoever controls the address gets every pool manager power: listing positions, add-only, and setting the intent fee within the 25 bps cap, with 14 days' notice for increases. Receiving fees cannot be separated from these powers without a contract change. Even under different control, the pool manager still cannot move user funds, pause anything or change the SEAL contracts. A governance contract that can be captured by a vote should sit behind a timelock.
+Whoever controls the address can add positions and set intent fill and optional margin closing fees within the 25 bps cap, with 14 days’ notice for increases. Receiving fees cannot be separated from these powers without a contract change. Even under different control, the pool manager still cannot move user funds, pause anything or change the SEAL contracts. A governance contract that can be captured by a vote should sit behind a timelock.
 
 Deployment and monitoring (`scripts/lib/deploy-chain.ts`) currently reject a pool manager Safe with modules, guards, a threshold below two or an unpinned singleton. Adopting any of the options above means updating those checks and this page in the same change.
+
+## Optional margin fees
+
+Each [adapter deployment](../../scripts/deploy/README.md#optional-margin-and-looped-yield) creates its own `MarginFees`. Both margin and looped yield start at 2 bps (0.02%) on gross collateral withdrawn. The Safe can call `scheduleFees(privateBps, publicBps)` on that contract. The first argument covers SEAL funding and the second covers wallet funding. Both are capped at 25 bps.
+
+Decreases take effect immediately. Increases require 14 days, then anyone can call `activateFees()`. Check the current rates and `readyAt()` before scheduling. A new schedule replaces the pending pair and the Safe can cancel it with `cancelFees()`. Existing positions keep the fee contract of the adapter that opened them. Claims use `claimFees(token)` on each adapter.
 
 ## Fee collection
 

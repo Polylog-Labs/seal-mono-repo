@@ -24,6 +24,7 @@ const serve = args.includes("--serve");
 const restore = args.includes("--restore-db");
 const failover = args.includes("--failover-rpc");
 const stableMaker = args.includes("--stable-maker");
+const margin = args.includes("--margin");
 const builderModes = ["fallback", "restart", "expiry"] as const;
 const builders = builderModes.filter((mode) =>
   args.includes(`--builder-${mode}`),
@@ -37,6 +38,7 @@ const playwrightArgs = args.filter(
       "--failover-rpc",
       ...builderModes.map((mode) => `--builder-${mode}`),
       "--stable-maker",
+      "--margin",
     ].includes(arg),
 );
 if (stableMaker && !serve) playwrightArgs.push("stable-market.spec.ts");
@@ -84,6 +86,7 @@ const environment = await startForkEnvironment(directory, {
   // The upstream is an archive endpoint: market quotes read it at the fork block, not Anvil.
   marketRpc: upstream,
   stableMaker,
+  margin,
   block,
 });
 const { config, service, stack } = environment;

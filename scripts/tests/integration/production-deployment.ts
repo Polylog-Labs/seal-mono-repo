@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { spawn, execFileSync, spawnSync } from "node:child_process";
 import {
+  copyFile,
   mkdir,
   mkdtemp,
   readFile,
@@ -26,6 +27,7 @@ import {
 import base from "../../../seal-pool/packages/contracts/deployments/profiles/base.json" with { type: "json" };
 import ethereum from "../../../seal-pool/packages/contracts/deployments/profiles/ethereum.json" with { type: "json" };
 import { connect, resolveAnvil, startAnvil } from "../../lib/deploy-chain.ts";
+import { verifyMainnetDeployment } from "../../build/mainnet-deployment.ts";
 import { freePort } from "../../lib/local-postgres.ts";
 import { productionProfile } from "../../lib/production-profile.ts";
 import poolAbi from "../../../seal-pool/packages/sdk/src/abi/SealPool.json" with { type: "json" };
@@ -312,11 +314,76 @@ try {
   assert.equal(await pool.nextIndex(), 2n);
   assert.equal((await (await pool.commitRoot()).wait()).status, 1);
   assert.equal(await pool.knownRoot(await pool.currentRoot()), true);
+  // Add margin to the already activated pool, then replace it. Each release
+  // owns its own journal. A retry can never replace a previously signed step.
+  let source = "mainnet-config.json";
+  for (const generation of [1, 2]) {
+    const directory = "margin-" + generation;
+    const plan = [
+      ...cli.slice(0, -1),
+      join(run, directory),
+      "--margin",
+      join(run, source),
+    ];
+    const initial = await rpc.getTransactionCount(account);
+    const draft = JSON.parse(invoke(plan));
+    assert.equal(draft.pool, config.pool);
+    assert.equal(draft.initialFeeBps, 2);
+    assert.deepEqual(draft.creations, [
+      "MarginFees",
+      "SealPublicMarginAdapter",
+      "SealPoolMarginAdapter",
+      "SealMarginSponsor",
+    ]);
+    assert.equal(await rpc.getTransactionCount(account), initial);
+    const fork = [...plan, "--fork", "--budget", "1"];
+    const deployed = JSON.parse(invoke(fork));
+    assert.equal(
+      Object.keys(deployed.margin.codeHashes).length,
+      name === "ethereum" ? 8 : 6,
+    );
+    assert.deepEqual(JSON.parse(invoke(fork)).margin, deployed.margin);
+    const verified = JSON.parse(invoke([...plan, "--verify"]));
+    assert.deepEqual(verified.margin[0], deployed.margin);
+    assert.deepEqual(
+      JSON.parse(invoke([...plan, "--finalize"])).margin,
+      verified.margin,
+    );
+    assert.equal(
+      await rpc.getTransactionCount(account),
+      initial + draft.creations.length,
+    );
+    const next = await read(join(directory, "mainnet-config.json"));
+    const { marginAdapters, ...unchanged } = next.sealPool;
+    assert.deepEqual({ ...next, sealPool: unchanged }, config);
+    assert.equal(marginAdapters.length, generation);
+    assert.equal(marginAdapters[0].open, true);
+    if (generation > 1)
+      assert.deepEqual(marginAdapters[1], {
+        ...(await read(source)).sealPool.marginAdapters[0],
+        open: false,
+      });
+    for (const file of ["deployment-receipts.json", "relayer-pins.json"]) {
+      await copyFile(join(run, file), join(run, directory, file));
+    }
+    const checked = await verifyMainnetDeployment(
+      join(run, directory),
+      undefined,
+      true,
+      name,
+    );
+    assert.equal(checked.chainId, profile.chainId);
+    assert.ok(
+      checked.contracts.some((c) => c.address === marginAdapters[0].sponsor),
+    );
+    source = join(directory, "mainnet-config.json");
+  }
+  assert.deepEqual(await read("mainnet-config.json"), config);
   console.log(
     name +
       " passed: 18 signed transactions, 21 runtimes, " +
       target.positions.length +
-      " positions activated through the Safe, idle and Aave deposits",
+      " positions activated through the Safe, idle and Aave deposits, two independent margin generations",
   );
 } finally {
   rpc.destroy();

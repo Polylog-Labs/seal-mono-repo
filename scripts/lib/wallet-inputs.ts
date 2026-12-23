@@ -1,8 +1,11 @@
 /** Files named by the hosted wallet's public build record. */
 export const walletBuildRecord = ".well-known/seal-build-inputs.json";
 
-export function walletInputs(target: "mainnet" | "testnet") {
-  const network = target === "mainnet" ? "ethereum" : "sepolia";
+export function walletInputs(
+  target: "mainnet" | "testnet",
+  mainnet: "ethereum" | "base" = "ethereum",
+) {
+  const network = target === "mainnet" ? mainnet : "sepolia";
   return [
     "config/npm/package-lock.json",
     "config/node-version",

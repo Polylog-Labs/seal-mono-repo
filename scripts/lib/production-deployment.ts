@@ -9,6 +9,7 @@ import {
   type JsonRpcProvider,
   type Signer,
   type TransactionRequest,
+  type TransactionReceipt,
 } from "ethers";
 import ethereum from "../../seal-pool/packages/contracts/deployments/profiles/ethereum.json" with { type: "json" };
 import { checkInitcode } from "../release/ethereum-creations.ts";
@@ -35,10 +36,13 @@ import { expectedCreations, verifyCreation } from "./production-runtime.ts";
 import type { SealArtifact } from "./seal-artifacts.ts";
 import { deploySealPool } from "./seal-deployment.ts";
 
-const pins = ethereum.deployment.creationCodeHashes;
-const order = Object.keys(pins) as (keyof typeof pins)[];
+const poolPins = ethereum.deployment.creationCodeHashes;
 
-export function checkJournalOrder(steps: JournalStep[], firstNonce: number) {
+export function checkJournalOrder(
+  steps: JournalStep[],
+  firstNonce: number,
+  order: readonly string[] = Object.keys(poolPins),
+) {
   assert.ok(
     Number.isSafeInteger(firstNonce) &&
       firstNonce >= 0 &&
@@ -99,22 +103,84 @@ export async function broadcastCreation(
   }
 }
 
+export type ProductionRun = {
+  directory: string;
+  commit: string;
+  identity: string;
+  live: boolean;
+  budget: bigint;
+  limit: bigint;
+  checking: (step: string) => void;
+};
+
 export async function deployProductionContracts(
   rpc: JsonRpcProvider,
   signer: Signer,
   root: string,
   creationArtifacts: ReadonlyMap<string, SealArtifact>,
   target: ProductionProfile,
-  run: {
-    directory: string;
-    commit: string;
-    identity: string;
-    live: boolean;
-    budget: bigint;
-    limit: bigint;
-    checking: (step: string) => void;
+  run: ProductionRun,
+) {
+  return deployPinnedCreations(rpc, signer, target, run, {
+    pins: poolPins,
+    digest: target.planSha256(run.commit),
+    prepare: async (deployer, firstNonce) => ({
+      ...(await expectedCreations(
+        root,
+        creationArtifacts,
+        target,
+        deployer,
+        firstNonce,
+      )),
+      deploy: (submit) =>
+        deploySealPool(
+          rpc,
+          signer,
+          root,
+          {
+            poolManager: target.poolManager,
+            weth: target.weth,
+            aavePool: target.aavePool,
+            creationArtifacts,
+          },
+          submit,
+        ),
+    }),
+  });
+}
+
+/** A separate journal for each reviewed CREATE sequence. The optional margin
+ * extension never changes the core release digest or its creation order. */
+export async function deployPinnedCreations<
+  T extends { config: { codeHashes: Record<string, string> } },
+>(
+  rpc: JsonRpcProvider,
+  signer: Signer,
+  target: ProductionProfile,
+  run: ProductionRun,
+  plan: {
+    pins: Record<string, string>;
+    digest: string;
+    prepare: (
+      deployer: string,
+      firstNonce: number,
+    ) => Promise<{
+      at: (name: string) => string;
+      runtimes: Map<string, string>;
+      args: Record<string, (string | bigint)[]>;
+      descendants?: Map<string, string[]>;
+      deploy: (
+        submit: (
+          name: string,
+          kind: "deploy" | "call",
+          tx: TransactionRequest,
+        ) => Promise<TransactionReceipt>,
+      ) => Promise<T>;
+    }>;
   },
 ) {
+  const { pins } = plan;
+  const order = Object.keys(pins);
   const { poolManager, chainId, gasPriceOracle, profile } = target;
   const { directory, commit, identity, live, budget, limit } = run;
   const deployer = await signer.getAddress();
@@ -130,6 +196,7 @@ export async function deployProductionContracts(
     "deployment-candidate.json",
     "safe-launch.json",
     "deployment-receipts.json",
+    "margin-receipts.json",
     "mainnet-config.json",
   ].some((file) => existsSync(join(directory, file)));
   assert.ok(
@@ -139,7 +206,7 @@ export async function deployProductionContracts(
   const journal = await DeploymentJournal.open(directory, rpc, {
     chainId,
     deployer,
-    plan: target.planSha256(commit),
+    plan: plan.digest,
     commit,
     target: identity,
   });
@@ -154,13 +221,12 @@ export async function deployProductionContracts(
   const firstNonce = steps.length
     ? steps[0].nonce!
     : await retry(() => rpc.getTransactionCount(deployer, "latest"));
-  checkJournalOrder(steps, firstNonce);
-  const expected = await expectedCreations(
-    root,
-    creationArtifacts,
-    target,
-    deployer,
-    firstNonce,
+  checkJournalOrder(steps, firstNonce, order);
+  const expected = await plan.prepare(deployer, firstNonce);
+  assert.deepEqual(
+    Object.keys(expected.args),
+    order,
+    "Wrong production creation order",
   );
   const cap = profile.deployment.txGasCap;
   const sample = () => deploymentFees(rpc, chainId, live);
@@ -319,6 +385,14 @@ export async function deployProductionContracts(
       name + " receipt does not match the signed gas limits and journal",
     );
     await verifyCreation(rpc, expected, name, receipt, step.hash, deployer);
+    for (const child of expected.descendants?.get(expected.at(name)) ?? []) {
+      const code = await retry(() => rpc.getCode(child, receipt.blockNumber));
+      assert.equal(
+        keccak256(code),
+        expected.runtimes.get(child),
+        "Unexpected runtime of " + name + " child",
+      );
+    }
     spent += await includedCost(rpc, receipt, gasPriceOracle, live);
     assert.ok(spent <= budget, "Confirmed costs exceed the deployment budget");
     console.error(
@@ -337,18 +411,7 @@ export async function deployProductionContracts(
     return receipt;
   }
 
-  const deployed = await deploySealPool(
-    rpc,
-    signer,
-    root,
-    {
-      poolManager,
-      weth: target.weth,
-      aavePool: target.aavePool,
-      creationArtifacts,
-    },
-    submit,
-  );
+  const deployed = await expected.deploy(submit);
   assert.equal(index, order.length);
   assert.deepEqual(
     deployed.config.codeHashes,

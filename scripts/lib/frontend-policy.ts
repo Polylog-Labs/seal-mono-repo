@@ -1,4 +1,8 @@
 import type { Connect, Plugin } from "vite";
+import {
+  candleOrigin,
+  ethereumMarketFallback,
+} from "../../apps/shared/margin-markets.ts";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
@@ -121,7 +125,7 @@ export function frontendPolicy(
             !(
               rehearsal &&
               config.local &&
-              config.fork?.chainId === 1 &&
+              (config.fork?.chainId === 1 || config.fork?.chainId === 8453) &&
               ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)
             ))
         )
@@ -259,15 +263,28 @@ export function frontendPolicyPlugin({
           "utf8",
         ),
       );
-      // The Gas Station also reads the public Base fee oracle.
+      const customRpc = development || path === "/testnet-config.json";
+      // The Gas Station also reads the public Base fee oracle. On builds
+      // with pinned origins include the sandbox RPC fallback and opt-in
+      // candles. Neither endpoint belongs in the proof worker policy.
       policy = frontendPolicy(
-        [config, preview, basePreview, { rpcUrl: "https://mainnet.base.org" }],
+        [
+          config,
+          preview,
+          basePreview,
+          { rpcUrl: "https://mainnet.base.org" },
+          ...(!customRpc
+            ? [ethereumMarketFallback, candleOrigin].map((rpcUrl) => ({
+                rpcUrl,
+              }))
+            : []),
+        ],
         {
           development,
           rehearsal: Boolean(process.env.SEAL_WALLET_REHEARSAL_RUN),
           // The Sepolia settings accept a browser-local RPC. Its origin isn't
           // known at build time. Keep the mainnet and sandbox policies pinned.
-          customRpc: development || path === "/testnet-config.json",
+          customRpc,
           walletConnect: false,
           relayer: env.VITE_SEAL_RELAYER,
         },

@@ -400,6 +400,11 @@ qualify-mixed-batches binaries *args: build-sdk build-contracts check-stark-prov
 test-pool-margin-fork: build-sdk build-contracts
     {{node}} scripts/tests/integration/pool-margin-fork.ts
 
+# Exercise the wallet and SEAL margin and looped yield flows on a local Ethereum or Base fork.
+[group('fork')]
+test-margin-ui-fork network: build-sdk build-contracts
+    {{node}} scripts/tests/integration/margin-ui-fork.ts {{network}}
+
 # Account statements (key proofs, PDF, verification, tampering) on an Anvil mainnet fork, real proofs.
 [group('fork')]
 test-statement-fork *args: build-sdk build-contracts
