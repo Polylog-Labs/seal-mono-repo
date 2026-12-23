@@ -1,13 +1,69 @@
 /* Transfers share the Shield layout (shield.css); these are its own parts. */
-/* A payment panel is as tall as what it shows: it shrinks as its review gives way to transaction
-   progress, then to the receipt. */
+/* Keep both cards flush during review. Progress and receipts can then
+   shrink to their own content without leaving an empty column. */
+@media (min-width: 1021px) {
+  .transfers-page .shield-main {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .transfers-page .shield-card {
+    padding: 22px;
+  }
+  .transfers-page .shield-main:has(.dock-panel:not([hidden]) .funds-review) {
+    & .shield-account,
+    & .shield-card {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+    }
+    & .shield-card .action-card-height {
+      flex: 1;
+    }
+    & .shield-card .action-card-content,
+    & .shield-card form {
+      min-height: 100%;
+    }
+    & .shield-card form {
+      align-content: space-between;
+    }
+    & .shield-column:first-child > .shield-fill {
+      display: none;
+    }
+    & .shield-side .modal {
+      border-radius: 22px;
+      padding: 22px;
+    }
+    & .funds-review .review-amount {
+      padding-block: 6px;
+    }
+    & .funds-review .review-amount > strong {
+      font-size: 30px;
+    }
+    & .funds-review .action-fields {
+      gap: 12px;
+    }
+    & .funds-review .action-fields dl {
+      padding: 6px 16px;
+    }
+    & .funds-review .action-fields dl > div {
+      padding-block: 7px;
+    }
+    & .funds-review .action-fields dl dd {
+      font-weight: 600;
+    }
+    & .funds-review .action-feedback {
+      margin-top: auto;
+      padding-top: 16px;
+    }
+    & .funds-review .action-feedback > .button {
+      min-height: 48px;
+    }
+    & .funds-review .transaction-body {
+      gap: 12px;
+    }
+  }
+}
 .transfers-page
-  .shield-main:has(
-    > .shield-side
-      > .shield-dock
-      > .dock-panel:not([hidden])
-      :is(.funds-review, .transaction-completion)
-  ) {
+  .shield-main:has(.dock-panel:not([hidden]) .transaction-completion) {
   align-items: start;
 }
 .transfers-page

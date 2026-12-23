@@ -166,6 +166,19 @@ for (const [name, viewport] of [
     await open(page);
     await expect(dockTitle(page)).toHaveText("Swap in progress");
     const statusPanel = page.locator(".modal.swap-status-panel");
+    await page.evaluate(() => document.fonts.ready);
+    const geometry = () =>
+      panel(page).evaluate((element) => {
+        const card = element.getBoundingClientRect();
+        const steps = element
+          .querySelector(".review-steps")!
+          .getBoundingClientRect();
+        const bar = element
+          .querySelector(".seal-progress-track")!
+          .getBoundingClientRect();
+        return [card.height, steps.height, bar.top - card.top];
+      });
+    const initial = await geometry();
     await expect(statusPanel).toHaveCSS("box-shadow", "none");
     await expect(statusPanel).toHaveCSS("background-image", "none");
     await expect
@@ -203,6 +216,7 @@ for (const [name, viewport] of [
     await expect(step(page, "Published to solvers")).toContainText(
       "In the relayer’s order book · 0.6 s",
     );
+    expect(await geometry()).toEqual(initial);
     await shot(page, `published-${name}`);
 
     // The price falls, and the countdown with it.
@@ -229,6 +243,7 @@ for (const [name, viewport] of [
     await expect(step(page, "Filled by a solver")).toContainText(
       "Waiting for a solver · expires in 3:48",
     );
+    expect(await geometry()).toEqual(initial);
     await shot(page, `waiting-${name}`);
 
     // A solver fills it: the adapter's events say so, then the sync reads the fill.
@@ -259,6 +274,7 @@ for (const [name, viewport] of [
       actions(page).getByRole("button", { name: "Done" }),
     ).toBeVisible();
     await expect(panel(page)).not.toContainText("Closing this");
+    expect(await geometry()).toEqual(initial);
     await shot(page, `filled-${name}`);
     // The status panel: a plain edge, not the pointer-lit outline, and as tall as what it shows.
     const fit = await page

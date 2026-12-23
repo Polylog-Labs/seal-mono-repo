@@ -744,6 +744,12 @@ export async function createSealWallet(
     deploymentBlock: seal.deploymentBlock,
     positions: seal.positions,
     adapters: {
+      margin: seal.marginAdapters?.find((adapter) => adapter.open)?.poolAdapter,
+      marginSponsor: seal.marginAdapters?.find((adapter) => adapter.open)
+        ?.sponsor,
+      previousMargins: seal.marginAdapters
+        ?.filter((adapter) => !adapter.open)
+        .map((adapter) => adapter.poolAdapter),
       intent: seal.intentAdapter,
       rfq: seal.rfqAdapter,
       convert: seal.convertAdapter,

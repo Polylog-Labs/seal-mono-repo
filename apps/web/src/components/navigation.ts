@@ -1,6 +1,8 @@
 import {
   Activity,
   ArrowLeftRight,
+  ChartCandlestick,
+  Repeat2,
   Network,
   FileCheck,
   Fuel,
@@ -38,6 +40,18 @@ export const navigation = [
     mobileLabel: en("Transfers"),
     description: en("Send and receive privately"),
     icon: ShieldCheck,
+  },
+  {
+    page: "margin",
+    label: en("Margin"),
+    description: en("Trade with leverage on Aave"),
+    icon: ChartCandlestick,
+  },
+  {
+    page: "leverage",
+    label: en("Looped yield"),
+    description: en("Leverage a wstETH position"),
+    icon: Repeat2,
   },
   {
     page: "activity",

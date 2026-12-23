@@ -1,6 +1,6 @@
 import { expect, test } from "./fixtures/test";
 
-for (const width of [390, 1280]) {
+for (const width of [390, 820, 1280]) {
   test(`the swap panel changes height without resizing its contents at ${width}px`, async ({
     page,
   }) => {
@@ -44,6 +44,12 @@ for (const width of [390, 1280]) {
       // A height animation can exist even when a CSS rule overrides it.
       if (!glide()) await frame();
       const animation = glide();
+      // A phone uses a page, not the resizable side dock. Its content
+      // should take its natural height without animating the page.
+      if (element.parentElement?.hasAttribute("data-page")) {
+        if (animation) throw new Error("Unexpected page height animation");
+        return { before, during: undefined, after: height() };
+      }
       if (!animation)
         throw new Error("No height animation after the size changed");
       animation.pause();
@@ -55,8 +61,12 @@ for (const width of [390, 1280]) {
       const after = height();
       return { before, during, after };
     });
-    expect(result.during).toBeGreaterThan(result.before);
-    expect(result.during).toBeLessThan(result.after);
+    if (width === 390) {
+      expect(result.during).toBeUndefined();
+    } else {
+      expect(result.during).toBeGreaterThan(result.before);
+      expect(result.during).toBeLessThan(result.after);
+    }
     expect(result.after - result.before).toBeCloseTo(120, 0);
     // The next change must snap to its natural height on the very first
     // frame, even when Reduce Motion is enabled while the panel is open.

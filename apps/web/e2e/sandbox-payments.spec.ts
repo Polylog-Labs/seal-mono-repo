@@ -41,6 +41,35 @@ async function submit(page: Page, confirm: string) {
     .click({ timeout: 180_000 });
 }
 
+test("leaving Transfers dismisses its review without carrying it to Swap", async ({
+  page,
+}) => {
+  await page.goto("/sandbox#notes");
+  await page.getByRole("button", { name: "As a link", exact: true }).click();
+  await page.locator("#transfer-amount").fill("100");
+  await page.getByRole("button", { name: /Review payment link/ }).click();
+  const confirm = page.getByRole("button", { name: "Confirm demo transfer" });
+  await expect(confirm).toBeVisible();
+  const cards = page.locator(
+    ".transfers-page .shield-card, .transfers-page .modal:has(.funds-review)",
+  );
+  await expect
+    .poll(() =>
+      cards.evaluateAll((nodes) => {
+        if (nodes.length !== 2) return false;
+        const [a, b] = nodes.map((node) => node.getBoundingClientRect());
+        return Math.abs(a.top - b.top) < 1 && Math.abs(a.bottom - b.bottom) < 1;
+      }),
+    )
+    .toBe(true);
+  await page.locator("nav").getByText("Swap", { exact: true }).first().click();
+  await expect(page).toHaveURL(/#swap$/);
+  await expect(confirm).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(/#notes$/);
+  await expect(confirm).toHaveCount(0);
+});
+
 test("sends to a SEAL address directly, reclaimably or by link, as on Sepolia", async ({
   page,
 }) => {

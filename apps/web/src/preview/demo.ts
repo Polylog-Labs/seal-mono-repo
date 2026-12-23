@@ -25,16 +25,24 @@ export type DemoKind =
   | "withdraw"
   | "receive"
   | "reclaim"
+  | "margin-open"
+  | "margin-close"
   | "swap";
 /**
  * How a sandbox payment goes out, as on the live app's send card: reclaimable (the recipient
  * claims it, the sender can take it back after 7 days), direct (final on arrival) or a link.
  */
 export type DemoSendKind = "refundable" | "direct" | "link";
-export interface DemoActivity {
+type MarginEvent = "margin-open" | "margin-close";
+export type DemoActivity = (
+  | { kind: MarginEvent; token: string; decimals: number }
+  | {
+      kind: Exclude<DemoKind, MarginEvent>;
+      token: TokenSymbol;
+      decimals?: never;
+    }
+) & {
   id: string;
-  kind: DemoKind;
-  token: TokenSymbol;
   amount: bigint;
   received?: bigint;
   to?: TokenSymbol;
@@ -42,7 +50,7 @@ export interface DemoActivity {
   address?: string;
   method?: DemoSendKind;
   time: number;
-}
+};
 export interface DemoTransfer {
   id: string;
   token: TokenSymbol;
@@ -63,6 +71,9 @@ export interface DemoContact {
 }
 export interface DemoState {
   orders?: import("./limit-orders").DemoLimitOrder[];
+  leveragedPositions?: import("./margin").DemoMargin[];
+  /** Demo wallet assets outside the SEAL listing, keyed by reserve address. */
+  marginWallet?: Record<string, bigint>;
   balances: Record<TokenSymbol, bigint>;
   idleBalances?: Partial<Record<TokenSymbol, bigint>>;
   wallet: Record<TokenSymbol, bigint>;
@@ -231,8 +242,8 @@ export function initialDemo(
   state.transfers = state.transfers.filter((transfer) =>
     symbols.includes(transfer.token),
   );
-  state.activity = state.activity.filter((entry) =>
-    symbols.includes(entry.token),
+  state.activity = state.activity.filter(
+    (entry) => entry.decimals === undefined && symbols.includes(entry.token),
   );
   state.notes = Object.fromEntries(
     Object.entries(state.notes).filter(([key]) =>

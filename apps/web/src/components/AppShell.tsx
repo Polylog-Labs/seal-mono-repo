@@ -227,6 +227,8 @@ const OPENING: Record<Page, string> = {
   overview: en("Opening overview…"),
   shield: en("Opening shield…"),
   swap: en("Opening swap…"),
+  margin: en("Opening margin…"),
+  leverage: en("Opening looped yield…"),
   notes: en("Opening shielded transfers…"),
   activity: en("Opening activity…"),
   pool: en("Opening pool…"),

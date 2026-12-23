@@ -57,6 +57,7 @@ import {
 } from "react";
 import { ArrowRight, Eye, EyeOff } from "lucide-react";
 import { ConnectWalletButton } from "../components/ConnectedWalletButton";
+import { useTradingSettings } from "../components/TradingSettings";
 import { AppShell } from "../components/AppShell";
 import { BalanceCard } from "../components/BalanceCard";
 import { portfolioYield as valueTotalPortfolio } from "../portfolio-yield";
@@ -95,7 +96,7 @@ const SwapPage = deferred<
   () => import("../components/SwapPage").then((m) => ({ default: m.SwapPage })),
   en("Loading swap…"),
 );
-import { navigation, type Page } from "../components/navigation";
+import type { Page } from "../components/navigation";
 import { useTheme } from "../use-theme";
 import { apyFromApr, money } from "../math";
 import type { Config, TokenConfig } from "../types";
@@ -158,7 +159,14 @@ function morePane(page: Page) {
       return SandboxServices;
   }
 }
-const sandboxPages = navigation.map(({ page }) => page);
+import { MarketSkeleton } from "../margin/MarketSkeleton";
+const DemoMargin = deferred<
+  ComponentProps<typeof import("./DemoMargin").default>
+>(
+  () => import("./DemoMargin"),
+  en("Loading markets…"),
+  ({ loop }) => <MarketSkeleton loop={loop} />,
+);
 const PreviewTransfers = deferred<
   ComponentProps<typeof import("./PreviewTransfers").PreviewTransfers>
 >(
@@ -183,12 +191,9 @@ const DEMO_MAKERS = [
   { name: en("Northwind (demo maker)"), improvementBps: 8 },
   { name: en("Harbor (demo maker)"), improvementBps: 3 },
 ];
-function pageFromHash(): Page {
+function pageFromHash(pages: readonly Page[]): Page {
   const value = location.hash.slice(1);
-  // Links to the margin and looped yield pages, and margin order drafts, from earlier releases.
-  return navigation.some((item) => item.page === value)
-    ? (value as Page)
-    : "overview";
+  return pages.some((page) => page === value) ? (value as Page) : "overview";
 }
 export default function PreviewApp({
   config: listed,
@@ -203,7 +208,9 @@ export default function PreviewApp({
     (token): token is TokenConfig & { symbol: TokenSymbol } =>
       DEMO_SYMBOLS.includes(token.symbol as TokenSymbol),
   );
-  const [page, setPage] = useState<Page>(pageFromHash);
+  const trading = useTradingSettings(true, !iPhoneApp());
+  const { pages } = trading;
+  const [page, setPage] = useState<Page>(() => pageFromHash(pages));
   // Keep More in the previous frame until its destination can paint. A
   // deferred pane on its own would commit an empty fallback on first use.
   const pane = iPhoneApp() && morePane(page);
@@ -285,7 +292,8 @@ export default function PreviewApp({
     transferText?: string;
     id: number;
     previousHeight?: number;
-    /** Opened from the Shield card, which already chose the amount. */
+    /** Reviews belong to the form that supplied the amount. */
+    origin?: Page;
     review?: boolean;
   }>();
   // Examples prove too (use-demo-proving.ts): ready the prover where they do.
@@ -486,7 +494,7 @@ export default function PreviewApp({
   useEffect(() => {
     const read = () => {
       proving.cancel();
-      setPage(pageFromHash());
+      setPage(pageFromHash(pages));
       setRequestError("");
       if (location.hash.startsWith("#request=")) {
         setRequestError(
@@ -543,7 +551,12 @@ export default function PreviewApp({
       window.removeEventListener("hashchange", read);
       window.removeEventListener("popstate", read);
     };
-  }, [proving.cancel]);
+  }, [proving.cancel, pages]);
+  // Dismiss a docked review on sidebar navigation, browser history and deep links.
+  // Keep the editable draft so it can be reused without reviving confirmation.
+  useEffect(() => {
+    if (dialog?.origin && dialog.origin !== page) close();
+  }, [dialog?.origin, page, close]);
   // A review opened from the swap ticket belongs to the swap page: it waits
   // there, with its proof still running, while other pages are open.
   const swapPanel = dialog?.kind === "swap" && Boolean(swapDraft);
@@ -756,7 +769,7 @@ export default function PreviewApp({
       <AppShell
         config={config}
         page={page}
-        pages={sandboxPages}
+        pages={pages}
         asset={
           detailToken
             ? { symbol: detailToken.symbol, back: detail.back }
@@ -849,6 +862,32 @@ export default function PreviewApp({
                 ? (earn) => setAssetYield({ token: detailToken.symbol, earn })
                 : undefined
             }
+          />
+        )}
+        {(page === "margin" || page === "leverage") && trading[page] && (
+          <DemoMargin
+            key={page}
+            loop={page === "leverage"}
+            config={config}
+            account={account}
+            positions={demoPositions(account, demoTokens)}
+            hidden={hidden}
+            commit={async (update) => {
+              const save = () =>
+                setAccount(update(snapshotRef.current.account));
+              if (navigator.locks)
+                await navigator.locks.request(
+                  `seal-demo:${accrualScope}`,
+                  save,
+                );
+              else save();
+              playPaymentSound();
+            }}
+            deposit={(token, amount) => {
+              actionDrafts.current.deposit = { token, amount, recipient: "" };
+              open("deposit", token);
+              setDialog((current) => current && { ...current, review: true });
+            }}
           />
         )}
         {page === "swap" && (
@@ -1133,7 +1172,10 @@ export default function PreviewApp({
                 ...choice,
               };
               open("send", token);
-              setDialog((current) => current && { ...current, review: true });
+              setDialog(
+                (current) =>
+                  current && { ...current, origin: "notes", review: true },
+              );
             }}
             saveContact={(address, name) => {
               const current = snapshotRef.current.account;
@@ -1263,6 +1305,7 @@ export default function PreviewApp({
         )}
         {page === "settings" && (
           <PreviewSettingsPage
+            trading={trading}
             key={demoStartedAt}
             config={config}
             preferences={{
@@ -1296,49 +1339,52 @@ export default function PreviewApp({
           />
         </Suspense>
       )}
-      {dialog && dialog.kind !== "connect" && dialog.kind !== "swap" && (
-        <Suspense
-          fallback={
-            <PendingContent label={t("Opening action…")}>
-              <div className="wallet-dialog-loading" role="status">
-                {t("Opening action…")}
-              </div>
-            </PendingContent>
-          }
-        >
-          <PreviewDialog
-            config={config}
-            key={dialog.id}
-            kind={dialog.kind}
-            startInReview={dialog.review}
-            tokens={demoTokens.map((token) => token.symbol)}
-            token={dialog.token}
-            initialDraft={
-              isAccountAction(dialog.kind)
-                ? actionDrafts.current[dialog.kind]
-                : undefined
+      {dialog &&
+        (!dialog.origin || dialog.origin === page) &&
+        dialog.kind !== "connect" &&
+        dialog.kind !== "swap" && (
+          <Suspense
+            fallback={
+              <PendingContent label={t("Opening action…")}>
+                <div className="wallet-dialog-loading" role="status">
+                  {t("Opening action…")}
+                </div>
+              </PendingContent>
             }
-            onDraftChange={(draft) => {
-              if (isAccountAction(dialog.kind))
-                actionDrafts.current[dialog.kind] = draft;
-            }}
-            request={dialog.request}
-            transferText={dialog.transferText}
-            account={account}
-            onClose={close}
-            onOperation={operate}
-            proving={proving}
-            onAction={(kind, source) => {
-              if (isAccountAction(kind)) void switchAction(kind, source);
-              else open(kind);
-            }}
-            previousHeight={dialog.previousHeight}
-            notify={notify}
-            chainId={config.chainId}
-            rate={rate}
-          />
-        </Suspense>
-      )}
+          >
+            <PreviewDialog
+              config={config}
+              key={dialog.id}
+              kind={dialog.kind}
+              startInReview={dialog.review}
+              tokens={demoTokens.map((token) => token.symbol)}
+              token={dialog.token}
+              initialDraft={
+                isAccountAction(dialog.kind)
+                  ? actionDrafts.current[dialog.kind]
+                  : undefined
+              }
+              onDraftChange={(draft) => {
+                if (isAccountAction(dialog.kind))
+                  actionDrafts.current[dialog.kind] = draft;
+              }}
+              request={dialog.request}
+              transferText={dialog.transferText}
+              account={account}
+              onClose={close}
+              onOperation={operate}
+              proving={proving}
+              onAction={(kind, source) => {
+                if (isAccountAction(kind)) void switchAction(kind, source);
+                else open(kind);
+              }}
+              previousHeight={dialog.previousHeight}
+              notify={notify}
+              chainId={config.chainId}
+              rate={rate}
+            />
+          </Suspense>
+        )}
       {assetYield && yieldToken && (
         <DemoAssetYieldConversion
           symbol={yieldToken.symbol}

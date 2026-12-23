@@ -55,7 +55,12 @@ export function useShellNavigation({
   // A restricted deployment may expose just the primary pages.
   const items = pages
     ? navigation.filter((item) => pages.includes(item.page))
-    : navigation.filter((item) => !SECONDARY.includes(item.page));
+    : navigation.filter(
+        (item) =>
+          !SECONDARY.includes(item.page) &&
+          item.page !== "margin" &&
+          item.page !== "leverage",
+      );
   const title = (items.find((item) => item.page === destination) ??
     navigation.find((item) => item.page === destination))!.label;
   const settings = items.find((item) => item.page === "settings");

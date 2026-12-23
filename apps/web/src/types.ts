@@ -27,6 +27,8 @@ export interface SealPoolDeployment {
   fromBlock?: number;
   aavePool?: string;
   weth?: string;
+  /** Optional generations of the margin extension. Earlier ones remain available for closing. */
+  marginAdapters?: import("../../shared/margin-markets").MarginDeployment[];
   intentAdapter?: string;
   rfqAdapter?: string;
   depositAdapter?: string;
