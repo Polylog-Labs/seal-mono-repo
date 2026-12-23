@@ -69,10 +69,12 @@
     />
     <link rel="icon" href="../web/public/seal-icon.png" type="image/png" />
     <link rel="apple-touch-icon" href="../web/public/seal-icon.png" />
+    <link rel="alternate" type="text/markdown" href="/agents.md" />
     <link rel="stylesheet" href="./style.css" />
     <link rel="stylesheet" href="./polish.css" />
     <link rel="stylesheet" href="./action-card.css" />
     <link rel="stylesheet" href="./wallet-comparison.css" />
+    <link rel="stylesheet" href="./agents.css" />
     <script type="module" src="./main.ts"></script>
   </head>
   <body>
@@ -106,6 +108,7 @@
         <nav class="landing-nav" id="landing-nav" aria-label="Main navigation">
           <a href="#why-seal" aria-current="location">About</a>
           <a href="#trading" data-context="menu">Trade</a>
+          <a href="#agents">Agents</a>
           <a href="#build">Build</a>
           <a href="#how-it-works">How it works</a>
           <a href="#principles">Principles</a>
@@ -1100,6 +1103,147 @@
       </section>
 
       <section
+        id="agents"
+        class="section-wrap account-section agents-section"
+        aria-labelledby="agents-title"
+      >
+        <div class="agents-copy">
+          <div class="section-intro">
+            <p class="eyebrow">SEAL CLI</p>
+            <h2 id="agents-title">
+              A private wallet <span>for you and your agent.</span>
+            </h2>
+            <p>
+              Paste the link into your chat. Your agent can help you plan
+              transfers, check positions or review trades. You decide what to
+              sign.
+            </p>
+          </div>
+          <div class="agents-actions">
+            <button class="button" type="button" data-copy-guide hidden>
+              <svg
+                width="19"
+                height="19"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <g>
+                  <rect x="8" y="8" width="13" height="13" rx="2.5" />
+                  <path
+                    d="M16 8V5.5A2.5 2.5 0 0 0 13.5 3h-8A2.5 2.5 0 0 0 3 5.5v8A2.5 2.5 0 0 0 5.5 16H8"
+                  />
+                </g>
+                <path
+                  class="agents-check"
+                  d="m4 12 5 5L20 6"
+                  stroke-linecap="round"
+                  stroke-width="2.4"
+                />
+              </svg>
+              Copy and give to your agent
+            </button>
+            <a class="agents-link" href="/agents.md" translate="no"
+              >https://sealpool.app/agents.md</a
+            >
+          </div>
+          <p class="agents-status visually-hidden" role="status"></p>
+          <a
+            class="agents-skill"
+            data-docs-link
+            href="https://docs.sealpool.app/agents/#use-the-wallet-skill-again"
+            >Add the optional skill for future chats →</a
+          >
+        </div>
+        <div class="agents-chat">
+          <div class="agents-chat-header">
+            <h3 id="agents-examples">Example chat</h3>
+            <div
+              class="agents-goals"
+              role="radiogroup"
+              aria-labelledby="agents-examples"
+            >
+              <label
+                ><input
+                  type="radio"
+                  name="agent-goal"
+                  value="shield"
+                  checked
+                /><span>Shield ETH</span></label
+              >
+              <label
+                ><input type="radio" name="agent-goal" value="earn" /><span
+                  >Earn</span
+                ></label
+              >
+              <label
+                ><input type="radio" name="agent-goal" value="trade" /><span
+                  data-context="menu"
+                  >Trade</span
+                ></label
+              >
+            </div>
+          </div>
+          <div class="agents-messages">
+            <p class="agents-intro">
+              <img
+                src="../web/public/seal-icon.png"
+                width="40"
+                height="40"
+                alt=""
+                loading="lazy"
+              />
+              SEAL is a private wallet you can use with me. What would you like
+              to do?
+            </p>
+            <div aria-live="polite">
+              <div data-example="shield">
+                <p class="agents-request">
+                  I want to shield ETH and withdraw to a fresh account.
+                </p>
+                <p>
+                  Which network is your ETH on, how much do you want to shield
+                  and how long do you want to wait?
+                </p>
+              </div>
+              <div data-example="earn">
+                <p class="agents-request">
+                  I want to earn yield on USDC for a month.
+                </p>
+                <p>
+                  Deposits start idle. Earning requires a separate move into
+                  Aave. I can show you the risks and how to check your balance
+                  in a month.
+                </p>
+              </div>
+              <div data-example="trade">
+                <p class="agents-request">
+                  I want to trade USDC for WETH privately and withdraw the
+                  proceeds.
+                </p>
+                <p>
+                  I can plan a private trade and a withdrawal to a fresh
+                  address. I'll ask before sharing the pair and size with a
+                  maker.
+                </p>
+              </div>
+            </div>
+          </div>
+          <p class="agents-note">
+            Mainnet deposits are closed.
+            <a
+              data-sandbox-link
+              href="https://app.sealpool.app/sandbox?network=ethereum"
+              >Try the sandbox →</a
+            >
+          </p>
+        </div>
+      </section>
+
+      <section
         id="build"
         class="section-wrap account-section build-section"
         aria-labelledby="build-title"
@@ -1974,6 +2118,7 @@
         <a href="#principles">SEAL's principles</a
         ><a href="#how-it-works">How it works</a><a href="#build">Build</a
         ><a data-docs-link href="https://docs.sealpool.app/">Docs</a
+        ><a href="/agents.md">For agents</a
         ><a
           data-app-link
           data-app-page="gas"
