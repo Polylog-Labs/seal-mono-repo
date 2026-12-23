@@ -736,7 +736,7 @@ test("the language picker fits the phone and preserves the current page", async 
 
 test.describe("mobile swap controls", () => {
   test.use({ hasTouch: true, isMobile: true });
-  for (const lang of ["ru", "en"]) {
+  for (const lang of ["ru", "en", "es"]) {
     test(`order types stay together with their full names and no stuck highlight in ${lang}`, async ({
       page,
     }) => {
@@ -753,7 +753,7 @@ test.describe("mobile swap controls", () => {
           useInnerText: true,
         });
       }
-      for (const mode of [0, 1]) {
+      for (const mode of [0, 1, 2]) {
         await tabs.nth(mode).tap();
         for (const width of [320, 360, 375, 393, 430]) {
           await page.setViewportSize({ width, height: 852 });
@@ -764,23 +764,30 @@ test.describe("mobile swap controls", () => {
             }),
           );
           expect(centers).toHaveLength(3);
+          expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1);
           const controls = header.locator(".swap-ticket-controls button");
-          await expect(controls).toHaveCount(2);
+          await expect(controls).toHaveCount(mode === 2 ? 1 : 2);
           const visibility = header.locator(".trade-visibility button");
           const row = (await visibility.boundingBox())!;
+          const frame = (await header.boundingBox())!;
+          const lastTab = (await tabs.last().boundingBox())!;
+          expect(
+            Math.abs(row.x + row.width / 2 - frame.x - frame.width / 2),
+          ).toBeLessThan(1);
           for (const control of await controls.all()) {
             const box = (await control.boundingBox())!;
-            expect(box.x).toBeGreaterThanOrEqual(row.x + row.width);
-            expect(
-              Math.abs(box.y + box.height / 2 - row.y - row.height / 2),
-            ).toBeLessThan(1);
+            expect(box.x).toBeGreaterThanOrEqual(lastTab.x + lastTab.width);
+            expect(row.y).toBeGreaterThanOrEqual(box.y + box.height);
+            expect(Math.abs(box.y + box.height / 2 - centers[0])).toBeLessThan(
+              1,
+            );
           }
-          expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1);
           expect(
             await header.evaluate((el) => el.scrollWidth - el.clientWidth),
           ).toBe(0);
         }
       }
+      await tabs.nth(1).tap();
       const toggle = header.locator(".swap-market-toggle");
       for (const state of ["false", "true"]) {
         await toggle.tap();

@@ -15,11 +15,13 @@ export function InfoTooltip({
   children,
   icon,
   showLabel = false,
+  align = "start",
 }: {
   label: string;
   children: ReactNode;
   icon?: ReactNode;
   showLabel?: boolean;
+  align?: "start" | "center";
 }) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
@@ -33,8 +35,13 @@ export function InfoTooltip({
     const place = () => {
       const bounds = button.current?.getBoundingClientRect();
       if (!bounds) return;
-      const width = Math.min(280, window.innerWidth - 24);
-      const height = panel.current?.getBoundingClientRect().height || 150;
+      const detail = panel.current?.getBoundingClientRect();
+      if (!detail) return;
+      const { width, height } = detail;
+      const left =
+        align === "center"
+          ? bounds.left + (bounds.width - width) / 2
+          : bounds.left;
       // When review details sit above a sticky confirmation button, use
       // the space above the label so the explanation leaves the action clear.
       const above =
@@ -42,10 +49,7 @@ export function InfoTooltip({
         (bounds.top > window.innerHeight / 2 && bounds.top >= height + 18);
       setPosition({
         above,
-        left: Math.max(
-          12,
-          Math.min(bounds.left, window.innerWidth - width - 12),
-        ),
+        left: Math.max(12, Math.min(left, window.innerWidth - width - 12)),
         top: above ? Math.max(12, bounds.top - height - 6) : bounds.bottom + 6,
       });
     };
@@ -64,17 +68,22 @@ export function InfoTooltip({
         setOpen(false);
     };
     place();
+    // The sidebar can resize the page after the window's resize event.
+    const main = button.current?.closest("main");
+    const observer = new ResizeObserver(place);
+    if (main) observer.observe(main);
     window.addEventListener("scroll", place, true);
     window.addEventListener("resize", place);
     document.addEventListener("keydown", escape, true);
     document.addEventListener("pointerdown", outside);
     return () => {
+      observer.disconnect();
       window.removeEventListener("scroll", place, true);
       window.removeEventListener("resize", place);
       document.removeEventListener("keydown", escape, true);
       document.removeEventListener("pointerdown", outside);
     };
-  }, [open]);
+  }, [open, align]);
   return (
     <span
       className={

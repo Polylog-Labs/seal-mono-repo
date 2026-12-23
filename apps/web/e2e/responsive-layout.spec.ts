@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "./fixtures/test";
+import { expect, test, type Locator, type Page } from "./fixtures/test";
 import mock from "../test-support/fork-deployment.ts";
 import { navigateMobile } from "./mobile-navigation";
 import { installPool, rpcUrl } from "./fixtures/seal-pool";
@@ -434,6 +434,31 @@ test.describe("order privacy on a phone", () => {
       await expect(tooltip).toBeHidden();
     }
   });
+});
+
+test("the order privacy label and open tooltip stay centered when the sidebar appears", async ({
+  page,
+}) => {
+  await serveRates(page);
+  await page.setViewportSize({ width: 980, height: 900 });
+  await page.goto("/sandbox#swap");
+  const card = page.locator(".swap-page-ticket");
+  const trigger = card.locator(".trade-visibility button");
+  const tooltip = page.getByRole("tooltip");
+  const center = (item: Locator) =>
+    item.evaluate((el) => {
+      const { left, width } = el.getBoundingClientRect();
+      return left + width / 2;
+    });
+  await trigger.focus();
+  await expect(tooltip).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await expect(page.locator(".mac-sidebar")).toBeVisible();
+  for (const item of [trigger, tooltip]) {
+    await expect
+      .poll(async () => Math.abs((await center(item)) - (await center(card))))
+      .toBeLessThan(1);
+  }
 });
 
 test("the Swap page has three tabs, and Swap is a market order with no route", async ({

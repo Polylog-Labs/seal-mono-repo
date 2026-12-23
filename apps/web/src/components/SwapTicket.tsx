@@ -41,7 +41,7 @@ function TradeVisibility({ kind }: { kind: TradeMode }) {
         : t("Market price · Public liquidity");
   return (
     <div className="trade-visibility">
-      <InfoTooltip key={kind} label={label} showLabel>
+      <InfoTooltip key={kind} label={label} showLabel align="center">
         {kind === "rfq"
           ? t(
               "Makers see the pair and rounded amount. The trade skips the public order book. Assets and amounts stay hidden onchain.",
