@@ -282,7 +282,7 @@ test("asset actions keep the selected sandbox token", async ({
   ).toContainText("USDT");
   await expect(
     page.getByRole("button", { name: "Swap to", exact: true }),
-  ).not.toContainText("USDT");
+  ).toHaveText("USDC");
 });
 
 test(

@@ -17,6 +17,7 @@ import { readSwapEstimate } from "../swap-estimate";
 import { formatSwapAmount } from "../swap-amount";
 import { decimalUnits } from "../number-format";
 import { demoAmount, demoSwapInput } from "../preview/demo";
+import { demoSwapPair } from "../preview/markets";
 import { PrivateQuotesTab, SwapTicket } from "./SwapTicket";
 import { canEarn } from "../swap-asset";
 import { useEarnOnSwap } from "../use-earn-preference";
@@ -87,17 +88,9 @@ export function SwapPage({
   const tokens = [...new Set(config.tokens.map((t) => t.symbol))];
   // Received assets earn yield unless turned off in swap settings.
   const [earnYield, setEarnYield] = useEarnOnSwap();
-  const [sourceKey, setSourceKey] = useState<TokenSymbol>(
-    initialDraft?.source ?? (tokens.includes("USDC") ? "USDC" : tokens[0]),
+  const [{ source, destination }, setPair] = useState(
+    () => initialDraft ?? demoSwapPair(tokens, available),
   );
-  const [destinationKey, setDestinationKey] = useState<TokenSymbol>(
-    () =>
-      initialDraft?.destination ??
-      tokens.find((t) => t !== sourceKey) ??
-      tokens[0],
-  );
-  const source = sourceKey;
-  const destination = destinationKey;
   // The ticket opens on Swap; Limit is one click away. Where Swap can't be used, on Limit.
   const [kind, setKind] = useState<"market" | "limit" | "rfq">(
     initialDraft?.kind === "rfq" && !privateQuotes
@@ -468,8 +461,8 @@ export function SwapPage({
       )}
       <SwapAmountCards
         network={networkName(config)}
-        source={sourceKey}
-        destination={destinationKey}
+        source={source}
+        destination={destination}
         sources={tokens}
         destinations={tokens.filter((t) => t !== source)}
         amount={amount}
@@ -479,20 +472,21 @@ export function SwapPage({
           if (limitMode && limitPrice) applyLimit(next, limitPrice);
         }}
         onSource={(value) => {
-          setSourceKey(value);
-          if (value === destination) setDestinationKey(sourceKey);
+          setPair({
+            source: value,
+            destination: value === destination ? source : destination,
+          });
           resetPair();
         }}
         onDestination={(value) => {
-          setDestinationKey(value);
+          setPair({ source, destination: value });
           resetPair();
         }}
         onReverse={() => {
-          setSourceKey(destinationKey);
-          setDestinationKey(sourceKey);
+          setPair({ source: destination, destination: source });
           resetPair();
         }}
-        balance={balances?.[sourceKey]}
+        balance={balances?.[source]}
         onMax={
           maximum === 0n
             ? undefined

@@ -67,6 +67,18 @@ describe("readLandingDraft", () => {
     ).toMatchObject({ destination: "WETH" });
   });
 
+  it("defaults a missing buy asset to the other dollar token when listed", () => {
+    const hash = actionIntentHash({
+      action: "swap",
+      asset: "USDC",
+      amount: "1",
+    });
+    expect(readLandingDraft(hash, ["ETH", "USDC", "USDT"])).toMatchObject({
+      destination: "USDT",
+    });
+    expect(readLandingDraft(hash, ["USDC"])).toBeUndefined();
+  });
+
   it("ignores invalid drafts and assets this network does not offer", () => {
     for (const hash of [
       "",

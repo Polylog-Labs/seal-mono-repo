@@ -26,7 +26,8 @@ import { Modal } from "../components/Modal";
 import { DemoProofStatus } from "./DemoProofStatus";
 import type { DemoProving } from "./use-demo-proving";
 import { demoSwapInput, type DemoOperation, type DemoState } from "./demo";
-import { demoValue, type DemoTokenSymbol } from "./markets";
+import { demoSwapPair, demoValue, type DemoTokenSymbol } from "./markets";
+import { preferredSwapToken } from "../swap-asset";
 import { ASSETS } from "../assets";
 import { decimalUnits } from "../number-format";
 import { money, units, normalizeAmountInput } from "../math";
@@ -82,7 +83,11 @@ export function DemoSwapDialog({
   rate: (symbol: DemoTokenSymbol) => number | undefined;
 }) {
   const [source, setSource] = useState<DemoTokenSymbol>(
-    initialDraft?.source ?? (initialDestination === "USDC" ? "WETH" : "USDC"),
+    () =>
+      initialDraft?.source ??
+      (initialDestination
+        ? preferredSwapToken(tokens, initialDestination)
+        : demoSwapPair(tokens, account.balances).source),
   );
   const [destination, setDestination] = useState<DemoTokenSymbol | undefined>(
     initialDraft?.destination ?? initialDestination,
@@ -107,7 +112,7 @@ export function DemoSwapDialog({
   const destinations = tokens.filter((token) => token !== source);
   const to = destinations.includes(destination!)
     ? destination!
-    : destinations[0];
+    : preferredSwapToken(tokens, source);
   const {
     amount: input,
     fees,

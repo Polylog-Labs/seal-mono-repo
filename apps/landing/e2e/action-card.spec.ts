@@ -95,12 +95,18 @@ for (const [width, preview] of [
         if (action === "Withdraw")
           await expect(card.getByRole("textbox")).toHaveCount(1);
       } else {
+        await expect(
+          card.getByRole("button", { name: "You pay asset" }),
+        ).toHaveText("USDC");
+        await expect(
+          card.getByRole("button", { name: "You receive asset" }),
+        ).toHaveText("USDT");
         await card
           .getByRole("textbox", { name: "You pay", exact: true })
           .fill("500");
         await expect(
           card.getByLabel("You receive", { exact: true }),
-        ).toHaveText("≈ 0.2");
+        ).toHaveText("≈ 500");
         await card.getByRole("button", { name: "You receive asset" }).click();
         await page.getByRole("option", { name: /WBTC/ }).click();
         await expect(

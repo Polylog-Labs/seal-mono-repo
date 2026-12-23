@@ -361,6 +361,7 @@ import {
 } from "./portfolio-valuation";
 import { useLastValuation } from "./saved-valuation";
 import { ASSETS, type TokenSymbol } from "./assets";
+import { preferredSwapToken } from "./swap-asset";
 import { formatSwapAmount } from "./swap-amount";
 import { orderTerms, reviewAmount } from "./order-terms";
 import {
@@ -693,24 +694,6 @@ const SLOW_FIRST_PRICE_MS = 8_000;
  */
 function shareDecimalsOf(position: PoolPosition) {
   return position.decimals + (position.mode === "aave" ? 6 : 0);
-}
-
-/** The ticket chooses idle or Aave for each asset once it knows the balances. */
-function defaultSwapPair(
-  positions: readonly PoolPosition[],
-  from: string = "USDC",
-) {
-  const sell =
-    positions.find((p) => p.symbol === from) ??
-    positions.find((p) => p.symbol !== "ETH") ??
-    positions[0];
-  const others = positions.filter((p) => p.symbol !== sell.symbol);
-  const buy =
-    others.find((p) => p.symbol === "ETH") ??
-    others.find((p) => p.symbol === "USDT") ??
-    others[0] ??
-    sell;
-  return { sell: sell.id, buy: buy.id };
 }
 
 export function PositionApp({
@@ -1281,8 +1264,8 @@ export function PositionApp({
     [destination, setDestination] = useState(
       positions[1]?.id ?? positions[0].id,
     );
-  // Deposits, transfers and yield conversions also use source and destination.
-  const lastSwap = useRef<ReturnType<typeof defaultSwapPair> | null>(null);
+  // Only remember an explicit pair. Other actions share source and destination.
+  const [lastSwap, setLastSwap] = useState<{ sell: string; buy: string }>();
   const [amount, setAmount] = useState(""),
     [orderType, setOrderType] = useState<TicketMode>("market"),
     [expiry, setExpiry] = useState(() =>
@@ -2156,6 +2139,7 @@ export function PositionApp({
       setActiveAccount(undefined);
       setCompleted(undefined);
       setReview(undefined);
+      setLastSwap(undefined);
       setBalances({});
       setInFlightFunds({});
       setBalancesKnown(false);
@@ -2172,6 +2156,7 @@ export function PositionApp({
       setActionDialog(undefined);
       setCompleted(undefined);
       setReview(undefined);
+      setLastSwap(undefined);
       setIntentRows([]);
       setUnsentOrders({});
     }
@@ -5147,7 +5132,7 @@ export function PositionApp({
   function goToDeposit() {
     showDeposit(() => navigate("shield"));
   }
-  function navigate(next: Page) {
+  function navigate(next: Page, requestedSwap?: typeof lastSwap) {
     if (busy && !busyNavigable) return;
     setActionDialog(undefined);
     setPage(next);
@@ -5157,10 +5142,9 @@ export function PositionApp({
     // A review started on the swap page stays with it, order and all, until
     // you come back or start something else.
     if (panelPage === "swap" && (review || completed)) return;
-    if (page === "swap" && operation === "order")
-      lastSwap.current = { sell: source, buy: destination };
     if (next === "swap") {
-      const pair = lastSwap.current ?? defaultSwapPair(positions);
+      if (requestedSwap) setLastSwap(requestedSwap);
+      const pair = requestedSwap ?? lastSwap ?? swapPositions();
       setSource(pair.sell);
       setDestination(pair.buy);
     }
@@ -9020,6 +9004,16 @@ export function PositionApp({
   const privateTokens = [
     ...new Set(positions.map((p) => p.symbol as TokenSymbol)),
   ];
+  // The ticket selects the idle or Aave position once balances are known.
+  function swapPositions(
+    from = preferredSwapToken(privateTokens),
+    to = preferredSwapToken(privateTokens, from),
+  ) {
+    return {
+      sell: positions.find((p) => p.symbol === from)!.id,
+      buy: positions.find((p) => p.symbol === to)!.id,
+    };
+  }
   /** Private balance per asset, in asset units, for the Shield and Transfers cards. */
   const shieldedBalances = Object.fromEntries(
     privateTokens.map((symbol) => {
@@ -9161,8 +9155,7 @@ export function PositionApp({
     setLandingDraft(undefined);
     if (step === "drop") return;
     if (draft.action === "swap") {
-      navigate("swap");
-      setDestination(positions.find((p) => p.symbol === draft.destination)!.id);
+      navigate("swap", swapPositions(draft.asset, draft.destination));
     } else if (draft.action === "deposit") selectAsset("deposit", draft.asset);
     else openAction(draft.action);
     // Like the Shield card: the position that covers the amount, in the asset.
@@ -10041,11 +10034,7 @@ export function PositionApp({
               if (kind === "send")
                 return quickPages.go("send", detailToken.symbol);
               if (kind === "swap") {
-                lastSwap.current = defaultSwapPair(
-                  positions,
-                  detailToken.symbol,
-                );
-                navigate("swap");
+                navigate("swap", swapPositions(detailToken.symbol));
               } else selectAsset(kind, detailToken.symbol);
             }}
             convert={
@@ -10264,7 +10253,12 @@ export function PositionApp({
               config={config}
               sell={selected}
               buy={target}
-              select={(sell, buy) => {
+              defaultToBalances={
+                !lastSwap && !review && !completed && !followedSwap
+              }
+              select={(sell, buy, reason) => {
+                if (reason === "choose")
+                  setLastSwap({ sell: sell.id, buy: buy.id });
                 setSource(sell.id);
                 setDestination(buy.id);
                 setReview(undefined);

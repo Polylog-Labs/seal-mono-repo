@@ -45,6 +45,12 @@ type Draft = {
   recipient: string;
   destination: TokenSymbol;
 };
+const emptyDraft: Draft = {
+  asset: "USDC",
+  amount: "",
+  recipient: "",
+  destination: "USDT",
+};
 
 function AmountCard({
   name,
@@ -134,20 +140,10 @@ function LandingActionCard({
 }) {
   const [action, setAction] = useState<LandingAction>("deposit");
   const [drafts, setDrafts] = useState<Partial<Record<AccountAction, Draft>>>({
-    deposit: {
-      asset: "USDC",
-      amount: initialAmount,
-      recipient: "",
-      destination: "WETH",
-    },
+    deposit: { ...emptyDraft, amount: initialAmount },
   });
   const [error, setError] = useState("");
-  const draft = drafts[action] || {
-    asset: "USDC",
-    amount: "",
-    recipient: "",
-    destination: "WETH",
-  };
+  const draft = drafts[action] ?? emptyDraft;
   const update = (next: Partial<Draft>) => {
     setDrafts({ ...drafts, [action]: { ...draft, ...next } });
     setError("");

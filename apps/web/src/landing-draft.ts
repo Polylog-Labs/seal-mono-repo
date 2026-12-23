@@ -1,6 +1,7 @@
 import { readActionIntent } from "../../shared/action-intent";
 import type { AccountAccessState } from "./account-access";
 import type { TokenSymbol } from "./assets";
+import { preferredSwapToken } from "./swap-asset";
 
 /**
  * A form the landing page's "Continue in the app" prepared, in the URL
@@ -35,8 +36,8 @@ export function readLandingDraft<Symbol extends string>(
     const named = intent.destination ?? "";
     const destination = offered(named)
       ? named
-      : symbols.find((symbol) => symbol !== asset);
-    if (!destination) return;
+      : preferredSwapToken(symbols, asset);
+    if (!destination || destination === asset) return;
     return { action: "swap", asset, amount, destination };
   }
   return {

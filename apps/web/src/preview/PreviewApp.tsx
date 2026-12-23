@@ -18,6 +18,7 @@ import {
 } from "../../../shared/ActionCard";
 import { decimalUnits } from "../number-format";
 import { ASSETS } from "../assets";
+import { preferredSwapToken } from "../swap-asset";
 import { bookFromOrders, exampleBook } from "../components/trade/order-book";
 import { demoOrderStatus } from "./limit-orders";
 import {
@@ -832,13 +833,9 @@ export default function PreviewApp({
               if (kind === "send")
                 return quickPages.go("send", detailToken.symbol);
               if (kind === "swap") {
-                const destination = symbols.find(
-                  (symbol) => symbol !== detailToken.symbol,
-                );
-                if (!destination) return;
                 setAssetSwap({
                   source: detailToken.symbol,
-                  destination,
+                  destination: preferredSwapToken(symbols, detailToken.symbol),
                   amount: "",
                 });
                 navigate("swap");

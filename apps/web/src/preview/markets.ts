@@ -6,6 +6,7 @@ import {
   type TokenSymbol,
 } from "../assets";
 import { units } from "../math";
+import { defaultSwapPair } from "../swap-asset";
 
 export const DEMO_SYMBOLS: readonly TokenSymbol[] = [
   "USDC",
@@ -45,6 +46,16 @@ export function demoUnits(value: bigint, symbol: DemoTokenSymbol) {
 }
 export function demoValue(value: bigint, symbol: DemoTokenSymbol) {
   return demoUnits(value, symbol) * Number(DEMO_USD_PRICES[symbol]);
+}
+export function demoSwapPair(
+  tokens: readonly DemoTokenSymbol[],
+  balances?: Record<DemoTokenSymbol, bigint>,
+) {
+  return defaultSwapPair(
+    tokens,
+    (symbol) => demoUnits(balances?.[symbol] ?? 0n, symbol),
+    (symbol) => Number(DEMO_USD_PRICES[symbol]),
+  );
 }
 export function demoFormat(value: bigint, symbol: DemoTokenSymbol) {
   return formatAssetUnits(demoUnits(value, symbol), symbol);
