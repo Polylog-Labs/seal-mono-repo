@@ -26,6 +26,15 @@ deployment's `sealPool` section. Its wire contract is
 
 See [the operator guide](../docs/operations/SIMPLE_RELAYER.md) for the endpoints and their limits.
 
+### Margin sponsorship
+
+On Ethereum or Base, prepare the service from a [verified wallet configuration](../scripts/deploy/README.md#optional-margin-and-looped-yield) with one active margin generation. The launcher includes its code hashes and sets `marginSponsor`. The routes are unavailable without a configured sponsor and direct executor, in simulation mode or while signing is paused.
+
+- `POST /relay/margin/quote` receives the USDC payer, opening digest, byte size and estimated gas. The signed quote lasts 120 seconds and includes the network estimate in wei and USDC and the total USDC charge with a 10% markup rounded up. Base includes L1 data and operator charges.
+- `POST /relay/margin` receives the quote, opening bytes and USDC authorization. The service verifies the quote, simulates the complete call, checks its cost and applies the direct executor's spend limits. The wallet must review a new quote if the signed amount no longer covers the transaction. A successful opening and the exact USDC payment settle together. The wallet pays for approvals and closes separately in ETH.
+
+The payer, executor and position are public, including for a SEAL withdrawal. The service never receives the controller key. See the [contract flow](../seal-pool/packages/contracts/src/contracts/margin/README.md#fees-and-sponsorship).
+
 ### Settings the service refuses
 
 The service validates its SealPool deployment identity and accepts budgets for `withdraw`, `transfer` and `consolidate`. Unknown configuration fields fail validation.

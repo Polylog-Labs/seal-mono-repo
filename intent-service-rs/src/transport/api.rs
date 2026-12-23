@@ -57,6 +57,8 @@ pub(crate) enum RpcRoute {
     Register,
     DepositQuote,
     Deposit,
+    MarginQuote,
+    Margin,
     Publish,
     Cancel,
     SwapQuote,
@@ -69,18 +71,20 @@ impl RpcRoute {
             Self::Register => 2,
             Self::Cancel => 3,
             Self::DepositQuote | Self::Deposit | Self::Publish => 4,
-            Self::SwapQuote => 6,
+            Self::SwapQuote | Self::MarginQuote | Self::Margin => 6,
         }
     }
 
     fn scope(self) -> Option<(&'static str, Option<&'static [u8]>)> {
         match self {
             Self::Grid { batch: true } => Some(("quote", Some(b"batch"))),
-            Self::Grid { batch: false } | Self::SwapQuote | Self::DepositQuote => {
-                Some(("quote", None))
-            }
+            Self::Grid { batch: false }
+            | Self::SwapQuote
+            | Self::DepositQuote
+            | Self::MarginQuote => Some(("quote", None)),
             Self::Register => Some(("deposit-address", None)),
             Self::Deposit => Some(("deposit", None)),
+            Self::Margin => Some(("margin", None)),
             Self::Publish | Self::Cancel => None,
         }
     }
@@ -1544,6 +1548,8 @@ pub fn router(api: Arc<Api>) -> Router {
             "/relay/deposit-addresses/{address}",
             get(super::deposit_addresses::status),
         )
+        .route("/relay/margin", post(super::margin::submit))
+        .route("/relay/margin/quote", post(super::margin::quote_open))
         .route("/relay/deposits", post(super::deposits::submit))
         .route("/relay/deposits/quote", post(super::deposits::quote))
         .route("/relay/deposits/{id}", get(super::deposits::status))

@@ -631,6 +631,9 @@ pub struct Config {
     /// `SealDepositAdapter` on this pool: deposits the owner signs and this executor submits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deposit_adapter: Option<Address>,
+    /// Optional immutable USDC sponsor for the active pair of margin adapters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub margin_sponsor: Option<Address>,
     /// The deployment's `BatchSettlement`, the pool's root verifier: with it this relayer offers
     /// the batch route (`batch`). From the selected run's `sealPool.batchSettlement`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1620,6 +1623,18 @@ impl Config {
                         && self.code_hashes.contains_key(&adapter)
                 }),
                 "Relayed conversions require a pinned ConvertAdapter"
+            );
+        }
+        if let Some(sponsor) = self.margin_sponsor {
+            config_ensure!(
+                !sponsor.is_zero()
+                    && sponsor != self.pool
+                    && sponsor != self.executor
+                    && Some(sponsor) != self.deposit_adapter
+                    && Some(sponsor) != self.intent_adapter
+                    && Some(sponsor) != self.convert_adapter
+                    && self.code_hashes.contains_key(&sponsor),
+                "Margin sponsorship requires a distinct pinned contract"
             );
         }
         if let Some(adapter) = self.deposit_adapter {

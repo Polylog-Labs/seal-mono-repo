@@ -11,6 +11,7 @@ pub(crate) mod errors;
 pub(crate) mod feed;
 pub(crate) mod health;
 pub(crate) mod history;
+pub(crate) mod margin;
 pub(crate) mod memos;
 pub(crate) mod metrics;
 pub(crate) mod reference_gas;
