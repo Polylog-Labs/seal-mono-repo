@@ -6,6 +6,7 @@ import { paymentAddress } from "../src/files";
 import { expect, test, type Page } from "./fixtures/test";
 import mock from "../test-support/fork-deployment.ts";
 import {
+  deferredResponse,
   installPool,
   rpcUrl,
   servePool,
@@ -243,6 +244,65 @@ async function gasPage(page: Page) {
 }
 
 const shots = process.env.SEAL_GAS_LEVEL_SHOTS;
+
+test("Base costs stay in place through a missed reading and fill on refresh", async ({
+  page,
+}) => {
+  await ethereum(page, 2500);
+  await relayer(page);
+  const pending = deferredResponse();
+  await page.route("https://mainnet.base.org/**", async (route) => {
+    await pending.promise;
+    await route.abort();
+  });
+  await servePool(page, deployment);
+  await page.goto("/?page=gas");
+  const gas = page.locator(".gas-station");
+  const card = gas.locator(".status-card").filter({
+    has: page.getByRole("heading", { name: "Base", exact: true }),
+  });
+  const refresh = gas.locator(".status-refresh");
+  await expect(gas).toContainText("Ethereum as of block 24,000,000");
+  await expect(card.locator("dd .balance-skeleton")).toHaveCount(3);
+  await expect(gas.locator(".gas-table-head .balance-skeleton")).toBeVisible();
+  const costs = gas.locator('td[data-label="Base"]');
+  await expect(costs.locator("strong .balance-skeleton")).toHaveCount(
+    await costs.count(),
+  );
+  await expect(gas.locator(".gas-fee .balance-skeleton").first()).toBeVisible();
+  pending.release();
+  await expect(refresh).toBeEnabled();
+  await expect(card).not.toContainText(/unavailable/i);
+  await expect(costs.first().locator("strong .balance-skeleton")).toBeVisible();
+  if (shots) await page.screenshot({ path: `${shots}/gas-base-loading.png` });
+
+  await page.route("https://mainnet.base.org/**", (route) => {
+    const calls: { id: number; method: string }[] = route
+      .request()
+      .postDataJSON();
+    const results: Record<string, unknown> = {
+      eth_chainId: "0x2105",
+      eth_getBlockByNumber: {
+        number: "0x100",
+        timestamp: "0x" + Math.floor(Date.now() / 1000).toString(16),
+      },
+      eth_gasPrice: "0x5b8d80",
+      eth_call: AbiCoder.defaultAbiCoder().encode(["uint256"], [0]),
+    };
+    return route.fulfill({
+      json: calls.map(({ id, method }) => ({
+        id,
+        jsonrpc: "2.0",
+        result: results[method],
+      })),
+    });
+  });
+  await refresh.click();
+  await expect(card).toContainText("0.006 gwei");
+  await expect(gas).toContainText("Base as of block 256");
+  await expect(costs.first()).toContainText("ETH");
+  await expect(gas.locator(".balance-skeleton")).toHaveCount(0);
+});
 
 test("sandbox gas prices a measured send from the network tip and ETH price", async ({
   page,

@@ -129,7 +129,34 @@ it("labels per-action markups when the relayer's differ", () => {
   expect(page).toContain("· +5%");
 });
 
-it("shows unavailable fees as unavailable, never a number", () => {
+it.each([
+  { state: "loading" },
+  { state: "unavailable", reason: "RPC unreachable" },
+  { state: "unavailable", reason: "Gas price unavailable" },
+] as const)("keeps placeholders for missing Base fees ($state)", (reading) => {
+  const html = render({ base: reading });
+  const page = text(html);
+  expect(page).toContain("L2 gas price Loading value");
+  expect(page).toContain("L1 data fee · one send Loading value");
+  expect(page).toContain("Operator fee · one send Loading value");
+  expect(page).toContain(
+    "Ethereum as of block 23,456,789 · Base Loading value",
+  );
+  expect(page).not.toMatch(/unavailable/i);
+  expect(html).toContain("balance-skeleton");
+});
+
+it("keeps a usable cached Base price and replaces the skeleton with real values", () => {
+  const html = render({
+    base: { state: "ok", value: base, cached: true, receivedAt: 1 },
+  });
+  expect(text(html)).toContain("Saved block 34,567,890");
+  expect(text(html)).toContain("L2 gas price 0.006 gwei");
+  expect(text(html)).toContain("Operator fee · one send 0 ETH");
+  expect(html).not.toContain("balance-skeleton");
+});
+
+it("keeps Ethereum RPC errors visible and never makes up gas prices", () => {
   const html = render({
     ethereum: {
       state: "unavailable",
@@ -141,12 +168,9 @@ it("shows unavailable fees as unavailable, never a number", () => {
   expect(page).toContain(
     "This RPC is not Ethereum mainnet. No estimate is shown.",
   );
-  expect(page).toContain("Ethereum unavailable · Base unavailable");
+  expect(page).toContain("Ethereum unavailable · Base Loading value");
   expect(page).not.toMatch(/\d ETH/);
   expect(page).not.toMatch(/\d USDC/);
-  expect(html.match(/Unavailable/g)!.length).toBeGreaterThanOrEqual(
-    gasRows().length * 2,
-  );
 });
 
 it("prices nothing in USD without a price, and keeps the ETH amount", () => {
