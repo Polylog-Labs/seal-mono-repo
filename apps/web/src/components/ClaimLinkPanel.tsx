@@ -14,7 +14,6 @@ export function ClaimLinkPanel({
   expired,
   hasAccount,
   accountOpen,
-  recoveryNotice,
   busy,
   syncing = false,
   waiting,
@@ -32,7 +31,6 @@ export function ClaimLinkPanel({
   /** An account is saved on this device. */
   hasAccount: boolean;
   accountOpen: boolean;
-  recoveryNotice?: ReactNode;
   busy: boolean;
   /** `busy` only opening or syncing the account: Claim waits for it rather than being blocked. */
   syncing?: boolean;
@@ -78,7 +76,6 @@ export function ClaimLinkPanel({
             </p>
           ) : accountOpen ? (
             <>
-              {recoveryNotice}
               {/* The relayer claims it, but didn't answer: the button below connects a wallet. */}
               {needsWallet && <RelayerDownNotice />}
               <button

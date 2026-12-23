@@ -244,7 +244,7 @@ test("asset actions keep the selected sandbox token", async ({
   await expect(daily).toContainText("Estimated per day");
   await expect(daily.locator("strong")).toHaveText(/^0\.\d+ USDT$/);
   await shot(page, info.project.name + "-Tether");
-  for (const label of ["Deposit", "Withdraw"]) {
+  for (const label of ["Shield", "Unshield"]) {
     await asset.getByRole("button", { name: label, exact: true }).click();
     const panel = page.getByRole("dialog");
     await expect(panel).toBeVisible();
@@ -286,7 +286,7 @@ test("asset actions keep the selected sandbox token", async ({
 });
 
 test(
-  "private address fits the Receive column and only the user collapses the sidebar",
+  "private address replaces Receive and keeps the sidebar preference",
   { tag: "@mac" },
   async ({ page }) => {
     await page.setViewportSize({ width: 1271, height: 825 });
@@ -333,6 +333,11 @@ test(
     await codes.click();
     await expect(panel.locator(".receive-owners")).toHaveCount(0);
     await expect(collapse).toBeVisible();
+    await expect(ticket).toBeHidden();
+    await expect(share).toBeHidden();
+    await expect.poll(() => sidebar.boundingBox()).toEqual(before[0]);
+    await shot(page, "macOS-ReceiveAddress");
+    await panel.getByRole("button", { name: "Close dialog" }).click();
     await expect
       .poll(async () =>
         Promise.all([
@@ -342,8 +347,6 @@ test(
         ]),
       )
       .toEqual(before);
-    await shot(page, "macOS-ReceiveAddress");
-    await panel.getByRole("button", { name: "Close dialog" }).click();
     await collapse.click();
     const expand = sidebar.getByRole("button", { name: "Expand sidebar" });
     await expect(

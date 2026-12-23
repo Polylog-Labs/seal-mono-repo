@@ -236,6 +236,18 @@ test("a payment arrives whole: the fees, a reclaimable payment's claim fee too, 
   await expect(terms(page)).toContainText(
     "Their claim fee is today’s quote plus 20%. Any left over is theirs.",
   );
+  const explanation = terms(page).getByRole("button", {
+    name: /Their claim fee is today’s quote/,
+  });
+  await expect(explanation).toHaveAccessibleDescription(
+    /the rest comes out of the payment/,
+  );
+  await explanation.click();
+  await expect(page.getByRole("tooltip")).toContainText(
+    "the rest comes out of the payment",
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("tooltip")).toBeHidden();
   // The claim is a relayed transfer in this position too, quoted with the root it may commit.
   expect(asked).toContainEqual({ operation: "transfer" });
   expect(asked.every(({ operation }) => operation === "transfer")).toBe(true);
@@ -367,16 +379,18 @@ test("the send card is the only form: a kind is only picked, and Review shows th
     await expect(dialog).toHaveCount(0);
   }
 
-  // Review opens the kind picked, beside the card, which stays the only form.
+  // Review shows only the selected payment. Back returns to the same draft.
   await pick("Direct");
   const review = card(page).getByRole("button", { name: /^Review transfer/ });
   await review.click();
   await expect(dialog).toHaveAccessibleName("Review direct payment");
-  await expect(arrives).toHaveCount(1);
+  await expect(arrives).toHaveCount(0);
   await expect(terms(page)).toContainText("Total", { timeout: 30_000 });
-
-  // Picking the other kind meanwhile closes that review, rather than leave it showing the old
-  // kind; Review then shows the new one.
+  await close(page);
+  await expect(kind(page, "Direct")).toBeChecked();
+  await expect(card(page).getByLabel("Amount", { exact: true })).toHaveValue(
+    "10",
+  );
   await pick("Reclaimable");
   await expect(kind(page, "Reclaimable")).toBeChecked();
   await expect(dialog).toHaveCount(0);

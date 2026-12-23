@@ -81,7 +81,7 @@ function Panel({
 function Fixture() {
   if (view === "success")
     return (
-      <Panel title="Deposit complete" className="transaction-complete">
+      <Panel title="Shielding complete" className="transaction-complete">
         <TransactionSuccess
           amountLabel="Received"
           amount="99.75 USDC"
@@ -106,7 +106,7 @@ function Fixture() {
       </Panel>
     );
   return (
-    <Panel title="Depositing funds" className="funds-modal">
+    <Panel title="Shielding funds" className="funds-modal">
       <ActionReview
         busy
         review={{
@@ -125,7 +125,7 @@ function Fixture() {
           note: "Your deposit is supplied to Aave to earn variable yield.",
           summaryTitle: "Deposit terms",
           network: "Sepolia",
-          confirmLabel: "Sign and deposit",
+          confirmLabel: "Sign and shield",
         }}
         progress={
           <div>

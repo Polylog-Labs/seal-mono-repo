@@ -1,11 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 /**
- * The dock is where reviews, proof progress and account steps appear. It sits
- * beside the page instead of covering it, so nothing is modal.
- *
- * The shell provides one at the edge of the page. A page can offer its own
- * (the swap page puts it right beside the ticket); the newest one wins.
+ * The shell shows reviews, proof progress and account steps at the edge of the
+ * page. A page may supply its own location for these steps. The newest wins.
  */
 let shell: HTMLElement | null = null;
 const local: HTMLElement[] = [];
@@ -47,15 +44,11 @@ export function useDock() {
 }
 
 /**
- * A page's own dock, beside its main card: returns the ref callback for the
- * dock element. On narrow screens there is no room, so the shell's dock takes
- * panels as a page instead. A panel here gets `--panel-floor`, its tallest
- * height while it stays open, for pages whose panels never shrink (the Shield
- * and Transfers pages; the Swap page's panels size to what they show); when it
- * outgrows the row it extends below it, and the row's container gets
- * `--dock-overflow` of room.
+ * On narrow screens the shell already presents panels as their own page.
+ * Shield and Transfers use the tallest measured height to keep the panel
+ * from shrinking during a step.
  */
-export function usePageDock() {
+export function usePageDock(keepHeight = false) {
   const [dock, setDock] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (!dock) return;
@@ -67,7 +60,11 @@ export function usePageDock() {
     };
     sync();
     wide.addEventListener("change", sync);
-    const page = dock.parentElement!;
+    const unregister = () => {
+      wide.removeEventListener("change", sync);
+      withdraw?.();
+    };
+    if (!keepHeight) return unregister;
     let panel: HTMLElement | null = null;
     let floor = 0;
     const resize = new ResizeObserver(() => measure());
@@ -89,10 +86,6 @@ export function usePageDock() {
         floor = height;
         panel.style.setProperty("--panel-floor", `${height}px`);
       }
-      page.style.setProperty(
-        "--dock-overflow",
-        `${Math.max(0, height - dock!.getBoundingClientRect().height)}px`,
-      );
     }
     const panels = new MutationObserver(() => measure());
     panels.observe(dock, {
@@ -104,12 +97,10 @@ export function usePageDock() {
     resize.observe(dock);
     measure();
     return () => {
-      wide.removeEventListener("change", sync);
+      unregister();
       panels.disconnect();
       resize.disconnect();
-      page.style.removeProperty("--dock-overflow");
-      withdraw?.();
     };
-  }, [dock]);
+  }, [dock, keepHeight]);
   return setDock;
 }

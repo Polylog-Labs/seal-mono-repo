@@ -49,7 +49,14 @@ test("landing scrolls through the account, trading, privacy and recovery guides 
   await expect(page.locator("#how-it-works")).toContainText(
     "deposits are public.",
   );
-  await expect(page.locator("#recovery")).toContainText(/encrypted/i);
+  await expect(page.locator("#how-it-works .simple-steps h3")).toHaveText([
+    "Shield",
+    "Use",
+    "Unshield",
+  ]);
+  const recovery = page.locator("#recovery");
+  await expect(recovery).toContainText("on paper or save a printable PDF");
+  await expect(recovery).toContainText(/encrypted/i);
   await expect(page.locator('meta[name="description"]')).toHaveAttribute(
     "content",
     /Testnet only; mainnet is not live\./,

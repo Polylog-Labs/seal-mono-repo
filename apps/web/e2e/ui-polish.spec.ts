@@ -316,7 +316,12 @@ for (const theme of ["light", "blue"]) {
     const dialog = page.getByRole("dialog", { name: "How SEAL works" });
     await expect(dialog).toBeVisible();
     await expect(dialog).toHaveAttribute("aria-modal", "false");
-    await expect(dialog).toContainText("Deposit a supported asset");
+    await expect(dialog).toContainText(
+      "Move funds from a connected wallet into your private SEAL balance.",
+    );
+    await expect(dialog).toContainText(
+      "Move funds from your private SEAL balance to a public wallet address.",
+    );
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(help).toBeFocused();
@@ -661,7 +666,7 @@ test("each Overview tile opens the matching phone page and tab", async ({
   await serveRates(page);
   await page.goto("/sandbox");
   const actions = page.getByRole("navigation", { name: "Account actions" });
-  for (const name of ["Deposit", "Swap", "Receive", "Withdraw", "Send"]) {
+  for (const name of ["Shield", "Swap", "Receive", "Unshield", "Send"]) {
     await actions.getByRole("button", { name, exact: true }).click();
     if (name === "Swap")
       await expect(
@@ -682,7 +687,7 @@ test("a tap on the phone's bar closes the open panel, on the same page too", asy
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/sandbox");
   const bar = page.getByRole("navigation", { name: "Mobile navigation" });
-  const deposit = page.getByRole("dialog", { name: "Deposit", exact: true });
+  const deposit = page.getByRole("dialog", { name: "Shield", exact: true });
   const more = page.getByRole("dialog", { name: "More", exact: true });
   for (const name of ["Activity", "Overview"]) {
     await openSandboxDeposit(page);
@@ -732,7 +737,7 @@ test("the language picker fits the phone and preserves the current page", async 
 test.describe("mobile swap controls", () => {
   test.use({ hasTouch: true, isMobile: true });
   for (const lang of ["ru", "en"]) {
-    test(`swap and limit stay on one row without a stuck highlight in ${lang}`, async ({
+    test(`order types stay together with their full names and no stuck highlight in ${lang}`, async ({
       page,
     }) => {
       await page.setViewportSize({ width: 393, height: 852 });
@@ -744,21 +749,32 @@ test.describe("mobile swap controls", () => {
       await page.evaluate(() => document.fonts.ready);
       if (lang === "ru") {
         await expect(tabs.nth(2)).toHaveAccessibleName("Приватные котировки");
-        await expect(tabs.nth(2)).toHaveText("RFQ", { useInnerText: true });
+        await expect(tabs.nth(2)).toHaveText("Приватные котировки", {
+          useInnerText: true,
+        });
       }
       for (const mode of [0, 1]) {
         await tabs.nth(mode).tap();
         for (const width of [320, 360, 375, 393, 430]) {
           await page.setViewportSize({ width, height: 852 });
-          const centers = await header
-            .locator("button")
-            .evaluateAll((buttons) =>
-              buttons.map((button) => {
-                const rect = button.getBoundingClientRect();
-                return rect.y + rect.height / 2;
-              }),
-            );
-          expect(centers).toHaveLength(5);
+          const centers = await tabs.evaluateAll((buttons) =>
+            buttons.map((button) => {
+              const rect = button.getBoundingClientRect();
+              return rect.y + rect.height / 2;
+            }),
+          );
+          expect(centers).toHaveLength(3);
+          const controls = header.locator(".swap-ticket-controls button");
+          await expect(controls).toHaveCount(2);
+          const visibility = header.locator(".trade-visibility button");
+          const row = (await visibility.boundingBox())!;
+          for (const control of await controls.all()) {
+            const box = (await control.boundingBox())!;
+            expect(box.x).toBeGreaterThanOrEqual(row.x + row.width);
+            expect(
+              Math.abs(box.y + box.height / 2 - row.y - row.height / 2),
+            ).toBeLessThan(1);
+          }
           expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1);
           expect(
             await header.evaluate((el) => el.scrollWidth - el.clientWidth),

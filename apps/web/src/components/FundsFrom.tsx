@@ -20,7 +20,7 @@ export function FundsFrom({
   onChoose,
   disabled = false,
 }: {
-  /** What the switch picks, for assistive technology: "Sell from", "Withdraw from". */
+  /** What the switch picks, for assistive technology: "Sell from", "Unshield from". */
   label: string;
   positions: readonly PositionFunds[];
   chosen: string;

@@ -24,7 +24,7 @@ export const navigation = [
   {
     page: "shield",
     label: en("Shield"),
-    description: en("Deposit and withdraw"),
+    description: en("Shield and unshield funds"),
     icon: Shield,
   },
   {

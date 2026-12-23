@@ -2,6 +2,13 @@ import { expect, type Locator } from "@playwright/test";
 
 export const TEST_PIN = "017294";
 
+export async function optIntoFaceID(dock: Locator) {
+  const toggle = dock.getByRole("switch", { name: "Unlock with Face ID" });
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await toggle.tap();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+}
+
 export async function enterPin(dock: Locator, value = TEST_PIN) {
   for (const name of value)
     await dock

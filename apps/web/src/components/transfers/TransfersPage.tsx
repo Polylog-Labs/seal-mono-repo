@@ -237,7 +237,7 @@ export function TransfersPage({
       ? []
       : otherAccounts(directory.accounts, directory.open);
   const named = [...known, ...yours];
-  const setDock = usePageDock();
+  const setDock = usePageDock(true);
   const [tab, setTab] = useState<"send" | "receive">(initialTab);
   /**
    * Sending to several in one batch (`several`), in place of the form: what it opened with. Kept
@@ -694,7 +694,7 @@ export function TransfersPage({
               )}
             </ActionCard>
           </div>
-          {/* Under the card while a taller review is open. */}
+          {/* Use the space under a short form for guidance. */}
           <div className="shield-fill">
             <section
               className="panel shield-panel"

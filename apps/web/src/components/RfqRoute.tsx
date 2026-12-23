@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { LockKeyhole, RefreshCw, Users } from "lucide-react";
+import { RefreshCw, Users } from "lucide-react";
 import type { BigNumberish } from "ethers";
 import { formatTokenAmount, type AmountRounding } from "../token-amount";
 import type { PoolPosition, TokenSymbol } from "../types";
 import { shortAddress } from "./rfq/maker-terms";
+import { InfoTooltip } from "./InfoTooltip";
 import { RfqMakerSummary } from "./rfq/RfqMakerSummary";
 import type { ActionReviewDetails } from "./FundsReview";
 import {
@@ -92,20 +93,6 @@ const amount = (
   symbol: string,
   rounding: AmountRounding,
 ) => formatTokenAmount(BigInt(value), decimals, symbol, rounding);
-
-/** One line under the tabs: what Private quotes are for, and their catch. */
-export function DarkPoolIntro() {
-  return (
-    <p className="dark-pool-intro">
-      <LockKeyhole size={14} aria-hidden="true" />
-      <span>
-        {t(
-          "Maximum privacy: a maker pays you in one private transaction; assets and amounts never show onchain.",
-        )}
-      </span>
-    </p>
-  );
-}
 
 /** What the Private quotes tab knows about the ticket's sale. */
 export interface DarkPoolView {
@@ -218,7 +205,13 @@ function SlippageLine({
   return (
     <p className="dark-pool-slippage">
       <span className="dark-pool-slippage-head">
-        <span>{t("Max slippage")}</span>
+        {reference || slippage.bps === undefined ? (
+          <span>{t("Max slippage")}</span>
+        ) : (
+          <InfoTooltip label={t("Max slippage")} showLabel>
+            {text}
+          </InfoTooltip>
+        )}
         {slippage.edit ? (
           <button
             type="button"
@@ -233,9 +226,13 @@ function SlippageLine({
           <strong>{value}</strong>
         )}
       </span>
-      <small className={slippage.bps === undefined ? "form-error" : undefined}>
-        {text}
-      </small>
+      {(reference || slippage.bps === undefined) && (
+        <small
+          className={slippage.bps === undefined ? "form-error" : undefined}
+        >
+          {text}
+        </small>
+      )}
     </p>
   );
 }
@@ -375,8 +372,8 @@ export function DarkPoolQuotes({
         result.why === "chosen",
       )
     ) : !result ? (
-      <p className="dark-pool-status dark-pool-ask" role="status">
-        <span>
+      <p className="dark-pool-status dark-pool-ask">
+        <InfoTooltip label={t("Quote request")} showLabel>
           {size
             ? t(
                 "Get best quote asks up to {makers} makers, picked at random, for {size}, and takes the best quote within your max slippage.",
@@ -389,7 +386,8 @@ export function DarkPoolQuotes({
           {size?.rounded &&
             ` ${t("Sizes are rounded down to two significant figures, so your exact amount isn’t shared.")}`}{" "}
           {t("Nothing is sent before you ask.")}
-        </span>
+        </InfoTooltip>
+        {size && <strong role="status">{size.text}</strong>}
       </p>
     ) : offers.length ? (
       <>

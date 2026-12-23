@@ -91,7 +91,7 @@
   flex-direction: column;
   gap: 16px;
 }
-.shield-when .shield-activity {
+.shield-when .shield-fill:not(:first-child) .shield-activity {
   padding-top: 16px;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
 }
@@ -102,7 +102,16 @@
   line-height: 1.5;
 }
 
-/* A review or proof replaces the guidance and grows the row if it is taller. */
+/* A single focused step replaces both the form and the guidance. Retain
+   the editor in the DOM so closing a review restores the exact draft. */
+.shield-main:has(> .shield-side > .shield-dock > .dock-panel:not([hidden])) {
+  grid-template-columns: minmax(0, 500px);
+  justify-content: center;
+}
+.shield-main:has(> .shield-side > .shield-dock > .dock-panel:not([hidden]))
+  > .shield-column:not(.shield-side) {
+  display: none;
+}
 .shield-side > .shield-dock.side-dock,
 .shield-side > .shield-dock.side-dock:has(> .dock-panel:not([hidden])) {
   position: relative;
@@ -123,13 +132,13 @@
   flex: 1 0 auto;
   display: flex;
   flex-direction: column;
-  /* Two open panels (an address, then the unlock it asks for) sit apart like the page's cards. */
-  gap: 20px;
 }
 .shield-side:has(> .shield-dock > .dock-panel:not([hidden])) > .shield-when {
   display: none;
 }
-.shield-side > .shield-dock > .dock-panel {
+.shield-side
+  > .shield-dock
+  > .dock-panel:not([hidden]):not(:has(> .modal[inert])) {
   position: static;
   flex: 1 0 auto;
   display: flex;
@@ -239,7 +248,7 @@
 /* A deposit from the wallet, or from an exchange to a one-time address. */
 .shield-source {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
   padding: 4px;
   border: 1px solid var(--border);
@@ -248,7 +257,10 @@
 }
 .shield-source button {
   min-height: 40px;
-  padding: 0 8px;
+  min-width: 0;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
   border: 0;
   border-radius: 9px;
   background: transparent;

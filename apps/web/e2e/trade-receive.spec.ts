@@ -1,7 +1,9 @@
 import { expect, test, type Locator, type Page } from "./fixtures/test";
 import { AbiCoder, formatUnits, id } from "ethers";
 import {
+  browserWallet,
   closeButton,
+  connectOnShield,
   fundedAccount,
   reviewWaits,
 } from "./fixtures/phone-reviews";
@@ -258,11 +260,10 @@ for (const [name, viewport] of VIEWPORTS) {
     ]);
     expect(bold).toEqual(["You receive exactly"]);
     await shot(page, `rfq-review-${name}`);
-    // The ticket (beside the review, or back from it on a phone) shows the same amount, exact.
-    if (!(await ticket.isVisible())) {
-      await closeButton(review).click();
-      await expect(review).toHaveCount(0);
-    }
+    // Return to the same quote and amount.
+    await expect(ticket).toBeHidden();
+    await closeButton(review).click();
+    await expect(review).toHaveCount(0);
     await expect(ticket.getByLabel("Estimated swap output")).toHaveText(
       "10.005",
     );
@@ -282,7 +283,11 @@ for (const [name, viewport] of VIEWPORTS) {
     page,
   }) => {
     await page.setViewportSize(viewport);
+    // A split needs the fixture wallet to commit the fresh root.
+    await browserWallet(page.context());
     await account(page);
+    await connectOnShield(page);
+    await openPage(page, "Swap");
     const ticket = await ticketFor(page, "Limit", "10");
     await ticket.getByLabel("Buy amount (minimum receive)").fill("9.9");
     await expect(ticket.locator(".swap-output-note")).toHaveText(

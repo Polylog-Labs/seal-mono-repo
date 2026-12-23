@@ -67,13 +67,14 @@ test("a swap using the full balance does not warn about its own hold while watch
   await expect(note).toHaveCount(0);
   await expect(submit).toBeDisabled();
   await expect(submit).toHaveText("Swap in progress");
-  // An edit is a new request. Closing the panel also returns the ticket to normal.
+  await expect(ticket).toBeHidden();
+  // Close the tracker to edit. The existing order keeps its hold.
+  await page.locator(".modal .close-modal").click();
+  await expect(amount).toHaveValue("100");
   await amount.fill("75");
   await expect(note).toContainText("held by an open order");
   await expect(submit).toBeDisabled();
   await amount.fill("100");
-  await expect(note).toHaveCount(0);
-  await page.locator(".modal .close-modal").click();
   await expect(note).toContainText("held by an open order");
   await expect(
     note.getByRole("button", { name: "Cancel the order" }),
@@ -157,6 +158,12 @@ for (const [name, viewport] of [
       .getByRole("button", { name: "How it works" })
       .click();
     await expect(page.getByRole("tooltip")).toContainText(PRIVACY);
+    // Escape dismisses the explanation first, then goes back to the ticket.
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("tooltip")).toBeHidden();
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
   });
 
   test(`a swap's status: published, the auction's countdown, waiting, then filled with its transaction (${name})`, async ({

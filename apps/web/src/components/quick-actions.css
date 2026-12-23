@@ -59,7 +59,15 @@
   .quick-action:disabled {
     opacity: 0.5;
   }
-  @container actions (max-width: 309px) {
+  /* Let longer labels borrow space from their shorter neighbours. */
+  @container actions (min-width: 326px) {
+    :root:not([data-text-size]) .quick-action {
+      flex: 1 0 0;
+      min-width: max-content;
+      padding-inline: 3px;
+    }
+  }
+  @container actions (width < 326px) {
     .quick-action {
       width: 33.333%;
     }

@@ -115,18 +115,29 @@ final class SEALUITests: XCTestCase {
       let (app, page, start) = launchAtWelcome()
       defer { app.terminate() }
       start.tap()
+      // Wait for the web view to expose the PIN pad before testing the first key.
+      checkTarget(page.buttons["0"].firstMatch, "0")
       func enter(_ text: String) {
         for digit in text {
           let key = page.buttons[String(digit)].firstMatch
+          XCTAssertTrue(key.wait(for: \.isEnabled, toEqual: true, timeout: 8))
           XCTAssertTrue(key.wait(for: \.isHittable, toEqual: true, timeout: 8))
           key.tap()
         }
       }
       let pin = "017294"
       enter(pin)
+      XCTAssertTrue(page.staticTexts["Confirm your PIN"].firstMatch.waitForExistence(timeout: 8))
       enter(pin)
       let later = page.buttons["Do this later"].firstMatch
       XCTAssertTrue(later.waitForExistence(timeout: 30))
+      // Both backups are choices. Leave the words hidden on this simulator.
+      for method in ["Show my recovery words", "Save recovery file (PDF)"] {
+        let choice = page.buttons.matching(
+          NSPredicate(format: "label BEGINSWITH %@", method)
+        ).firstMatch
+        checkTarget(choice, method)
+      }
       later.tap()
       XCTAssertTrue(later.waitForNonExistence(timeout: 8))
       app.terminate()
@@ -283,6 +294,15 @@ final class SEALUITests: XCTestCase {
       for name in ["Swap settings", "Swap from", "Swap to"] {
         XCTAssertTrue(page.buttons[name].firstMatch.waitForExistence(timeout: 10), name)
       }
+      let liquidity = page.buttons["Market price · Public liquidity"].firstMatch
+      checkTarget(liquidity, "Market price · Public liquidity")
+      let privacyText = controls.matching(
+        NSPredicate(format: "label BEGINSWITH 'Your order fills without revealing who placed it.'")
+      ).firstMatch
+      liquidity.tap()
+      XCTAssertTrue(privacyText.waitForExistence(timeout: 5))
+      liquidity.tap()
+      XCTAssertTrue(privacyText.waitForNonExistence(timeout: 5))
       capture("Swap")
       tabs.buttons["Overview"].firstMatch.tap()
       XCTAssertTrue(demo.waitForExistence(timeout: 5))

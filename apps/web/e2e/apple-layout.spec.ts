@@ -65,6 +65,34 @@ test("the first frame reserves the welcome art while it decodes", async ({
   expect(await layout()).toEqual(first);
 });
 
+test(
+  "landscape welcome keeps account actions in reach with Larger Text",
+  { tag: "@phone" },
+  async ({ page }) => {
+    await installPool(page, mock);
+    await page.locator(".system-text-size").evaluate((probe) => {
+      (probe as HTMLElement).style.fontSize = "53px";
+    });
+    await expect(page.locator("html")).toHaveAttribute("data-text-size", /.*/);
+    for (const [width, height] of [
+      [844, 390],
+      [568, 320],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await expect(accountSignup(page)).toBeInViewport({ ratio: 1 });
+      await expect(page.locator(".signup-restore")).toBeInViewport({
+        ratio: 1,
+      });
+      await expect(page.locator(".signup-sandbox")).toBeInViewport({
+        ratio: 1,
+      });
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+      ).toBeLessThanOrEqual(width);
+    }
+  },
+);
+
 test("first visit offers signup and recovery without requiring biometrics", async ({
   page,
 }, info) => {
@@ -847,7 +875,7 @@ test("Settings switches between a funded account and the separate sandbox", asyn
   await expect(amount).toContainText("$25.00");
   const live = await layout();
   expect(live).toEqual(
-    mac ? [] : ["Deposit", "Swap", "Send", "Receive", "Withdraw"],
+    mac ? [] : ["Shield", "Swap", "Send", "Receive", "Unshield"],
   );
   if (!mac) {
     const banner = page.getByRole("banner");
@@ -987,8 +1015,9 @@ test(
   { tag: "@ios" },
   async ({ page }) => {
     const pool = await fundedAccount(page, { recoveryChecked: false });
-    const reminder = page.locator(".overview-top > .recovery-notice");
-    await expect(reminder).toContainText("Protect your funds");
+    const reminder = page.locator(".main-column > .recovery-notice");
+    await expect(reminder).toHaveAccessibleName("Protect your funds");
+    await expect(reminder).toContainText("Back up your recovery words");
     pool.hold();
     try {
       await page.reload();
@@ -1155,7 +1184,7 @@ test("macOS overview", { tag: "@mac" }, async ({ page }, info) => {
       await expect(
         page
           .getByRole("banner")
-          .getByRole("button", { name: "Deposit", exact: true }),
+          .getByRole("button", { name: "Shield funds", exact: true }),
       ).toHaveCount(1);
     }
     await shot(page, info.project.name + "-Overview");
@@ -1391,7 +1420,7 @@ test("the asset page opens from the balance, restores Overview and starts a priv
   await expect(sheet).toContainText("Net APY");
   await expect(
     sheet.getByRole("group", { name: "Actions" }).getByRole("button"),
-  ).toHaveText(["Deposit", "Swap", "Send", "Withdraw"]);
+  ).toHaveText(["Shield", "Swap", "Send", "Unshield"]);
   await sheet.getByRole("button", { name: "Hide balance" }).click();
   // Hiding the balance must also hide the derived daily amount.
   await expect(sheet.locator(".asset-page-balance strong")).toHaveText([

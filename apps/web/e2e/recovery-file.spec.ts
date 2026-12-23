@@ -9,14 +9,20 @@ import {
   accountRestore,
   accountSignup,
   createAccount,
+  checkPaperBackup,
   DEVICE_PASSWORD,
   openAccountDock,
+  lockAccount,
   openPage,
   privateAddress,
   restoreAccount,
   setupCode,
+  startAccount,
   unlockAccount,
 } from "./fixtures/account-setup";
+
+// Never persist recovery words or a PDF in test artifacts.
+test.use({ trace: "off", screenshot: "off", video: "off" });
 
 /** Drags a file from the desktop onto a drop target, as a person does. */
 async function dropFile(target: Locator, path: string, name: string) {
@@ -163,6 +169,80 @@ test("the PDF downloaded at setup passes the drag-in check and restores the acco
   }
 });
 
+test.describe("backup on a phone", () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test("one reminder follows Receive into the address view and back", async ({
+    page,
+  }) => {
+    await installPool(page, mock);
+    const { create } = await startAccount(page);
+    await create.getByRole("button", { name: "Do this later" }).tap();
+    await openPage(page, "Shielded transfers");
+    await page.getByRole("tab", { name: "Receive" }).tap();
+    const notice = page.locator(".recovery-notice");
+    await expect(notice).toHaveCount(1);
+    await expect(notice).toBeVisible();
+    await page.getByRole("button", { name: "My private address" }).tap();
+    const address = page.getByRole("dialog", { name: "Your private address" });
+    await expect(address).toBeVisible();
+    await expect(notice).toHaveCount(1);
+    await expect(notice).toBeInViewport();
+    await notice.getByRole("button", { name: "Save and check" }).tap();
+    const dock = accountDock(page);
+    await expect(
+      dock.getByRole("button", { name: "Show my recovery words" }),
+    ).toBeVisible();
+    await expect(notice).toHaveCount(0);
+    await dock.getByRole("button", { name: "Back", exact: true }).tap();
+    await expect(address).toBeVisible();
+    await expect(notice).toHaveCount(1);
+    await expect(notice).toBeVisible();
+    await address.getByRole("button", { name: "Back", exact: true }).tap();
+    await expect(notice).toHaveCount(1);
+    await expect(notice).toBeVisible();
+  });
+});
+
+test.describe("paper backup", () => {
+  test("revealing words is optional and only a correct paper check clears the reminder", async ({
+    page,
+  }) => {
+    let downloaded = false;
+    page.on("download", () => {
+      downloaded = true;
+    });
+    await installPool(page, mock);
+    const { create } = await startAccount(page);
+    const words = create.locator(".recovery-word");
+    const show = create.getByRole("button", { name: "Show my recovery words" });
+    await expect(words).toHaveCount(0);
+    await show.click();
+    await expect(words).toHaveCount(24);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", {
+        configurable: true,
+        value: true,
+      });
+      document.dispatchEvent(new Event("visibilitychange"));
+      Reflect.deleteProperty(document, "hidden");
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await expect(words).toHaveCount(0);
+    await create.getByRole("button", { name: "Do this later" }).click();
+    const notice = page.locator(".recovery-notice");
+    await expect(notice).toBeVisible();
+    await notice.getByRole("button", { name: "Save and check" }).click();
+    await show.click();
+    await checkPaperBackup(create);
+    await expect(notice).toHaveCount(0);
+    await lockAccount(page);
+    await page.reload();
+    await unlockAccount(page);
+    await expect(notice).toHaveCount(0);
+    expect(downloaded).toBe(false);
+  });
+});
+
 test("skip without a download, then check the PDF from Receive without choosing a file", async ({
   page,
 }) => {
@@ -188,18 +268,24 @@ test("skip without a download, then check the PDF from Receive without choosing 
     .click();
   await expect(dock).toHaveCount(0);
   await expect(
-    page.getByRole("dialog", { name: "Deposit", exact: true }),
+    page.getByRole("dialog", { name: "Shield", exact: true }),
   ).toHaveCount(0);
   expect(downloads).toHaveLength(0);
   const bell = page.getByRole("button", { name: /^Notifications/ });
   await bell.click();
   await expect(
     page.getByRole("dialog", { name: "Notifications" }),
-  ).toContainText("Save your recovery file");
+  ).not.toContainText("Save your recovery file");
   await bell.click();
+  const notice = page.locator(".recovery-notice");
+  for (const tab of ["Shield", "Swap", "Shielded transfers", "Overview"]) {
+    await openPage(page, tab);
+    await expect(notice).toHaveCount(1);
+    await expect(notice).toBeVisible();
+  }
   await privateAddress(page);
-  const notice = page.locator(".transfer-receive-tab .recovery-notice");
-  await expect(notice).toContainText("Before you receive money");
+  await expect(notice).toHaveCount(1);
+  await expect(notice).toContainText("Back up your recovery words");
   await notice.getByRole("button", { name: "Save and check" }).click();
   const [pdf] = await Promise.all([
     page.waitForEvent("download"),
@@ -261,9 +347,10 @@ test("a funded account keeps a visible reminder until checked and keeps its bala
   await page.reload();
   await unlockAccount(page, password);
   await expectRestoredBalance(page);
-  const notice = page.locator("main > .recovery-notice");
+  const notice = page.locator(".main-column > .recovery-notice");
   await expect(notice).toHaveAttribute("role", "alert");
-  await expect(notice).toContainText("Protect your funds");
+  await expect(notice).toHaveAccessibleName("Protect your funds");
+  await expect(notice).toContainText("Back up your recovery words");
   await notice.getByRole("button", { name: "Save and check" }).click();
   const dock = accountDock(page);
   const [download] = await Promise.all([

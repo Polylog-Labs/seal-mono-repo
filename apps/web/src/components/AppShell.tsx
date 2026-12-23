@@ -1,8 +1,12 @@
-import type { ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { WifiOff } from "lucide-react";
 import { en, say, t } from "../../../shared/i18n/core";
-import { usePhonePage } from "../../../shared/use-phone-layout";
+import {
+  usePhonePage,
+  useSidebarLayout,
+} from "../../../shared/use-phone-layout";
 import { registerDock } from "../dock";
+import { modalActivity } from "../modal-state";
 import { FirstFrame } from "../platform/FirstFrame";
 import { iPhoneApp } from "../platform/shell";
 import { useMacApp } from "../platform/use-mac-app";
@@ -45,6 +49,7 @@ export function AppShell({
   pages,
   held: bootHeld = false,
   faceIdPending = false,
+  accountNotice,
   accountScreen,
   accountDock,
   onRefresh,
@@ -60,7 +65,7 @@ export function AppShell({
   onNavigateIntent?: (page: Page) => void;
   /** Opens the funds panel (deposit, withdraw, send). */
   onDeposit?: () => void;
-  /** The top navigation's main button: "Deposit", or the account step that comes before it. */
+  /** The top navigation's main button: "Shield funds", or the account step that comes before it. */
   depositAction?: DepositAction;
   celebration?: number;
   incoming?: number;
@@ -80,12 +85,21 @@ export function AppShell({
   accountScreen?: "signup" | "locked";
   /** Keep the account steps mounted as the wallet opens or locks. */
   accountDock?: ReactNode;
+  /** One reminder across pages, including panels that fill a narrow screen. */
+  accountNotice?: ReactNode;
   children: ReactNode;
 }) {
   const online = useOnlineStatus();
   const locked = accountScreen === "locked";
   const mac = useMacApp();
   const desktop = !usePhonePage();
+  const wide = useSidebarLayout();
+  const panelOpen = useSyncExternalStore(
+    modalActivity.subscribe,
+    () => Boolean(modalActivity.getSnapshot()),
+    () => false,
+  );
+  const noticeInPanel = !wide && panelOpen;
   const { sidebar, collapsed, toggle } = useSidebar(desktop);
   // Resolve the host before showing a toolbar that would move into the sidebar.
   const held = bootHeld || faceIdPending || mac === undefined;
@@ -171,6 +185,7 @@ export function AppShell({
             />
           </AppToolbar>
         )}
+        {!accountScreen && !noticeInPanel && accountNotice}
         <div className={accountScreen ? "signup-layout" : "app-body"}>
           {!accountScreen && page === "overview" && !asset && onRefresh && (
             <PullToRefresh onRefresh={onRefresh} />
@@ -204,7 +219,13 @@ export function AppShell({
             className={accountScreen ? "signup-dock" : "side-dock"}
             data-theme={accountScreen && iPhoneApp() ? "blue" : undefined}
             aria-label={t("Details")}
-          />
+          >
+            {!accountScreen && !wide && (
+              <div className="panel-notice">
+                {noticeInPanel && accountNotice}
+              </div>
+            )}
+          </aside>
         </div>
       </div>
       {!accountScreen && (

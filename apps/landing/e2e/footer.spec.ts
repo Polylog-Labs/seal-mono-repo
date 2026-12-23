@@ -53,11 +53,18 @@ test("X and GitHub stay side by side at phone and desktop widths", async ({
   );
   await expect(github).toHaveAttribute("rel", "noopener noreferrer");
   await expect(github).toHaveAttribute("target", "_blank");
+  const links = x.or(github);
+  await expect(links.first()).toHaveAccessibleName(/SEAL on X/);
   for (const width of [320, 390, 1024, 1440]) {
     await page.setViewportSize({ width, height: 850 });
     await github.click({ trial: true });
-    const left = (await x.boundingBox())!;
-    const right = (await github.boundingBox())!;
+    // The page can still be settling after a resize. Compare the same frame.
+    const [left, right] = await links.evaluateAll((elements) =>
+      elements.map((element) => {
+        const { x, y, width } = element.getBoundingClientRect();
+        return { x, y, width };
+      }),
+    );
     expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
     expect(right.y).toBeCloseTo(left.y, 0);
     expect(right.x + right.width).toBeLessThanOrEqual(width);

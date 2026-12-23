@@ -12,7 +12,7 @@ test("a sponsored deposit lists its stages, and the running one says what is hap
   page,
 }) => {
   await page.goto(fixture("stage=send"));
-  const panel = page.getByRole("dialog", { name: "Depositing funds" });
+  const panel = page.getByRole("dialog", { name: "Shielding funds" });
   await expect(panel).toHaveCSS("background-image", "none");
   await expect(panel).toHaveCSS("box-shadow", "none");
   const steps = panel
@@ -67,8 +67,8 @@ for (const theme of ["light", "dark"] as const)
   }) => {
     await page.goto(fixture("view=success"));
     if (theme === "dark") await dark(page);
-    const panel = page.getByRole("dialog", { name: "Deposit complete" });
-    const title = panel.getByRole("heading", { name: "Deposit complete" });
+    const panel = page.getByRole("dialog", { name: "Shielding complete" });
+    const title = panel.getByRole("heading", { name: "Shielding complete" });
     const timer = panel.locator(".transaction-completion-timer");
     const icon = panel.locator(".transaction-completion-icon");
     for (const width of [1440, 1024, 768, 390, 320]) {

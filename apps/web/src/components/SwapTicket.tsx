@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { InfoTooltip } from "./InfoTooltip";
 import { MarketPanel, type LimitMarket } from "./trade/MarketPanel";
 import { MarketToggle } from "./trade/MarketToggle";
 import { usePageDock } from "../dock";
@@ -24,15 +25,41 @@ export function PrivateQuotesTab({
       disabled={disabled}
       onClick={onClick}
     >
-      <span className="quotes-label">{label}</span>
-      <span className="quotes-abbreviation" aria-hidden="true">
-        RFQ
-      </span>
+      {label}
     </button>
   );
 }
 
+type TradeMode = "market" | "limit" | "rfq";
+
+function TradeVisibility({ kind }: { kind: TradeMode }) {
+  const label =
+    kind === "rfq"
+      ? t("Maker price · Private settlement")
+      : kind === "limit"
+        ? t("Your price · Public liquidity")
+        : t("Market price · Public liquidity");
+  return (
+    <div className="trade-visibility">
+      <InfoTooltip key={kind} label={label} showLabel>
+        {kind === "rfq"
+          ? t(
+              "Makers see the pair and rounded amount. The trade skips the public order book. Assets and amounts stay hidden onchain.",
+            )
+          : kind === "limit"
+            ? t(
+                "Your order fills in full at your price or better without revealing who placed it. The order book and onchain fill show the pair, amounts and price. Your balance stays private.",
+              )
+            : t(
+                "Your order fills without revealing who placed it. The order book and onchain fill show the pair, amounts and price. Your balance stays private.",
+              )}
+      </InfoTooltip>
+    </div>
+  );
+}
+
 export function SwapTicket({
+  kind,
   mode,
   controls,
   children,
@@ -40,6 +67,7 @@ export function SwapTicket({
   orders,
   ordersCount = 0,
 }: {
+  kind: TradeMode;
   mode?: ReactNode;
   controls?: ReactNode;
   children: ReactNode;
@@ -60,7 +88,7 @@ export function SwapTicket({
   }, [ordersCount]);
   const open = market && expanded;
   const highlight = useCardHighlight<HTMLDivElement>(true);
-  // Reviews and proof progress open right beside the ticket.
+  // Replace the ticket visually while keeping the draft mounted behind each step.
   const setDock = usePageDock();
   return (
     <section
@@ -85,6 +113,7 @@ export function SwapTicket({
               )}
             </div>
           )}
+          <TradeVisibility kind={kind} />
         </div>
         {children}
       </div>

@@ -145,34 +145,43 @@ export function AccountSignup({
 }) {
   return (
     <section className="account-signup" aria-labelledby="signup-title">
-      <div className="signup-brand">
-        <img
-          src="/illustrations/seal-privacy.webp"
-          alt=""
-          width="74"
-          height="74"
-        />
-        <span>
-          seal<span className="brand-dot">.</span>
-        </span>
+      <div className="signup-intro">
+        <div className="signup-brand">
+          <img
+            src="/illustrations/seal-privacy.webp"
+            alt=""
+            width="74"
+            height="74"
+          />
+          <span>
+            seal<span className="brand-dot">.</span>
+          </span>
+        </div>
+        <h1 id="signup-title">{t("Save, swap, and send privately")}</h1>
+        <p className="signup-purpose">
+          {t(
+            "Your SEAL account holds your private balance and gives you an address to receive payments. No email or wallet needed.",
+          )}
+        </p>
       </div>
-      <h1 id="signup-title">{t("Save, swap, and send privately")}</h1>
-      <div className="signup-actions">
-        <button
-          type="button"
-          className="signup-create"
-          disabled={disabled}
-          onClick={() => open("create")}
-        >
-          {t("Create account")} <ArrowRight size={18} aria-hidden="true" />
-        </button>
-        <RestoreAccountButton
-          disabled={disabled}
-          onClick={() => open("restore")}
-        />
+      <div className="signup-options">
+        <div className="signup-actions">
+          <button
+            type="button"
+            className="signup-create"
+            disabled={disabled}
+            onClick={() => open("create")}
+          >
+            {t("Create account")} <ArrowRight size={18} aria-hidden="true" />
+          </button>
+          <RestoreAccountButton
+            disabled={disabled}
+            onClick={() => open("restore")}
+          />
+        </div>
+        <SandboxSwitch placement="signup" disabled={disabled} />
+        <LegalLinks />
       </div>
-      <SandboxSwitch placement="signup" disabled={disabled} />
-      <LegalLinks />
     </section>
   );
 }
@@ -226,8 +235,8 @@ function SandboxSwitch({
             <CirclePlay size={18} aria-hidden="true" />
             {t("Try sandbox mode")}
           </button>
-          <span hidden id={description}>
-            {detail}
+          <span className="signup-demo-hint" id={description}>
+            {t("Explore with demo funds. No account needed.")}
           </span>
         </>
       ) : placement === "welcome" ? (

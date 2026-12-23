@@ -4,13 +4,13 @@ Return funds from SEAL to a public wallet. The withdrawn assets, amounts, destin
 
 ## Make a withdrawal
 
-1. Open your account and select **Withdraw**.
-2. Choose one asset and an amount, or **All available assets**.
+1. Open **Shield → Unshield** to move funds from your private SEAL balance to a public wallet.
+2. Choose an asset and enter an amount. Use **MAX** to unshield the available balance of the selected position.
 3. Enter and verify the public destination address on the selected network.
 4. Review the amount received, who pays it out, gas and any intent service charge. Withdrawals carry no SEAL protocol fee.
 5. Generate the proof locally, submit, and wait for confirmation.
 
-Start from **Withdraw** on an asset's row in Overview, or from the **Withdraw** tab on Shield, where **Withdrawal privacy** shows how hard a withdrawal now would be to link to your funds, and common amounts ([Shield](APP_TOUR.md#shield)). **Withdraw** on a row starts from your Aave balance of that asset when you hold one, because Aave then pays it out in one step.
+Start from **Unshield** on an asset's row in Overview, or from the **Unshield** tab on Shield, where **Withdrawal privacy** shows how hard a withdrawal now would be to link to your funds, and common amounts ([Shield](APP_TOUR.md#shield)). **Unshield** on a row starts from your Aave balance of that asset when you hold one, because Aave then pays it out in one step.
 
 ## Who pays it out
 

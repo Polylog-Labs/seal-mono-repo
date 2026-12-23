@@ -7,6 +7,22 @@
   gap: 14px;
   min-width: 0;
 }
+.exchange-deposit-locked {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.exchange-deposit-locked svg {
+  flex: none;
+  color: var(--muted);
+}
 .exchange-deposit h4 {
   margin: 0;
 }
@@ -83,6 +99,15 @@
   padding: 0;
   cursor: pointer;
   list-style: none;
+}
+.exchange-deposit > .deposit-rescue > summary.button {
+  display: inline-flex;
+  gap: 8px;
+  width: auto;
+  padding-inline: 14px;
+}
+.exchange-deposit-controls .deposit-rescue > summary span {
+  display: none;
 }
 .exchange-deposit-controls .deposit-rescue > summary {
   position: absolute;

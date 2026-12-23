@@ -13,8 +13,9 @@ made natively instead of in WebAssembly.
   gets it. In the app, `apps/web/src/stark-prover.ts` sends proofs there
   (`apps/web/src/platform/native.ts`). The synchronous helpers still use the pinned WASM build.
 - **iPhone PIN.** Creating or restoring an account requires a six-digit PIN and confirmation.
-  Each account has its own PIN. Existing users can opt in under **Settings → Account and backup →
-  Set up PIN** after unlocking. Changing the PIN verifies the current unlock and keeps the vault.
+  Biometric unlock is opt-in on the first PIN screen. Each account has its own PIN.
+  Existing users can opt in under **Settings → Account and backup → Set up PIN** after unlocking.
+  Changing the PIN verifies the current unlock and keeps the vault.
   The version 4 local record stores a wrap of the vault key, with a separate biometric wrap when
   enabled. Neither is part of an exported account file.
   The Keychain holds a random 32-byte private salt, a verifier and a retry counter in one
@@ -37,10 +38,10 @@ made natively instead of in WebAssembly.
   Clearing local data requires confirmation and fresh authentication. It removes local accounts,
   native copies and unlock items. It cannot withdraw funds or erase exported files, copies on
   other devices, relayer backups or blockchain history.
-- **Account recovery.** The 24 words stay hidden until requested. Leaving the app or starting
-  a PDF export hides them again. Either the words or the PDF can restore the account in the app
-  or on the website. Copying the words or saving the PDF ends the reminders
-  (`account-root.ts` `recoveryKept`). A cancelled export leaves the reminder in place.
+- **Account recovery.** Choose a handwritten backup or a PDF. The 24 words stay hidden until
+  requested. Leaving the app hides them again. Either copy restores the account in the app or
+  on the website. Checking three words from the paper copy, copying the words or saving the PDF
+  clears the shared reminder (`account-root.ts` `recoveryKept`). A cancelled export leaves it in place.
   Only the website requires a recovery check before the first deposit.
 - **Your own words (advanced).** Signup can take 24 BIP39 words instead of fresh ones
   (`OwnRecoveryWords.tsx`). Words that already have a SEAL account, in the app's folder or on a

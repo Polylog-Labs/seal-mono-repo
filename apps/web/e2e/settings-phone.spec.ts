@@ -68,7 +68,7 @@ function layoutProblems(page: Page) {
 const STATES = {
   none: "No account on this device",
   locked: "Account locked",
-  open: "Recovery file",
+  open: "Recovery words",
 } as const;
 
 for (const language of ["en", "ru"] as const) {

@@ -2,7 +2,7 @@ import { expect, test } from "./fixtures/test";
 import { createRootPhrase } from "../src/account-root";
 import { mockAppleBridge } from "./fixtures/apple-bridge";
 import { accountDock, accountSignup, shot } from "./fixtures/account-setup";
-import { confirmPin, enterPin } from "./fixtures/iphone-pin";
+import { confirmPin, enterPin, optIntoFaceID } from "./fixtures/iphone-pin";
 import { FIXTURE_PASSWORD } from "./fixtures/account-access";
 import { fundedAccount } from "./fixtures/phone-reviews";
 import { installPool } from "./fixtures/seal-pool";
@@ -417,6 +417,7 @@ test(
     await installPool(page, mock);
     const dock = accountDock(page);
     await accountSignup(page).click();
+    await optIntoFaceID(dock);
     await confirmPin(dock);
     await dock.getByRole("button", { name: "Do this later" }).click();
     await expect(dock).toBeHidden();

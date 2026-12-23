@@ -8,7 +8,6 @@
   text-align: center;
 }
 .pin-options {
-  grid-row: 3;
   min-height: 44px;
   max-width: 100%;
 }
@@ -113,6 +112,12 @@
 }
 .pin-keys > button:active:not(:disabled) {
   background: color-mix(in srgb, var(--blue) 28%, transparent);
+}
+.pin-choice {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-height: 48px;
 }
 .pin-setup .text-button,
 .pin-biometric {

@@ -222,10 +222,10 @@ export function PreviewDialog({
     [],
   );
   const titles = {
-    deposit: t("Deposit"),
+    deposit: t("Shield"),
     send: t("Send privately"),
     receive: t("Receive"),
-    withdraw: t("Withdraw"),
+    withdraw: t("Unshield"),
     request: t("Request a payment"),
     help: t("How SEAL works"),
     connect: t("Explore before connecting"),
@@ -393,9 +393,9 @@ export function PreviewDialog({
         <div className="help-steps">
           {[
             [
-              en("Deposit"),
+              en("Shield"),
               en(
-                "Deposit a supported asset to create a shielded balance in SEAL.",
+                "Move funds from a connected wallet into your private SEAL balance.",
               ),
             ],
             [
@@ -411,9 +411,9 @@ export function PreviewDialog({
               ),
             ],
             [
-              en("Withdraw and back up"),
+              en("Unshield"),
               en(
-                "Withdraw to your wallet. Export a recovery backup after transactions to restore your private balance on another device.",
+                "Move funds from your private SEAL balance to a public wallet address.",
               ),
             ],
           ].map(([title, text], index) => (
@@ -757,11 +757,14 @@ export function PreviewDialog({
                 {kind === "send"
                   ? t("Confirm demo transfer")
                   : kind === "deposit"
-                    ? t("Confirm demo deposit")
-                    : t("Confirm demo withdraw")}
+                    ? t("Confirm demo shielding")
+                    : t("Confirm demo unshielding")}
                 <ArrowRight size={17} />
               </button>
-              <button className="text-button" onClick={() => setStage("edit")}>
+              <button
+                className="text-button"
+                onClick={startInReview ? onClose : () => setStage("edit")}
+              >
                 {t("Edit details")}
               </button>
             </>
@@ -782,10 +785,10 @@ export function PreviewDialog({
                   kind === "request"
                     ? t("Amount to request")
                     : kind === "deposit"
-                      ? t("You deposit")
+                      ? t("You shield")
                       : kind === "send"
                         ? t("You send")
-                        : t("You withdraw")
+                        : t("You unshield")
                 }
                 amountId="demo-amount"
                 dollar={token === "USDC" || token === "USDT"}
@@ -949,8 +952,8 @@ export function PreviewDialog({
                     : kind === "send"
                       ? t("Review transfer")
                       : kind === "deposit"
-                        ? t("Review deposit")
-                        : t("Review withdraw")}
+                        ? t("Review shielding")
+                        : t("Review unshielding")}
                   <ArrowRight size={17} />
                 </button>
               )}

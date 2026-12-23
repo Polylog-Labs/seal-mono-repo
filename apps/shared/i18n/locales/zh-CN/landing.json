@@ -381,5 +381,11 @@
   "“Your net worth should not be a public API.”": "“你的净资产不应该是一个公开的 API。”",
   "“…the banking transactions of an individual give a fairly accurate account of his religion, ideology, opinions, and interests…”": "“……一个人的银行交易相当准确地反映其宗教、意识形态、观点和兴趣……”",
   "“…the right to maintain direct and exclusive control over our own assets is fundamental to the future of our liberty, privacy, and autonomy.”": "“……对自己的资产保持直接且排他的控制，这一权利对我们的自由、隐私和自主的未来至关重要。”",
-  "“…what you do with the cash in your pocket and who you buy from or give money to is your business…”": "“……你怎么用口袋里的现金、从谁那里买东西、把钱给谁，都是你自己的事……”"
+  "“…what you do with the cash in your pocket and who you buy from or give money to is your business…”": "“……你怎么用口袋里的现金、从谁那里买东西、把钱给谁，都是你自己的事……”",
+  "Shield": "屏蔽",
+  "Unshield": "解除屏蔽",
+  "Write your 24 recovery words on paper or save a printable PDF. Choose one and keep it offline.": "把 24 个助记词按顺序写在纸上，或保存一份可打印的 PDF。任选一种，离线保管。",
+  "Your words restore your account and open your encrypted backups on a new device. Your password, passkey or PIN unlocks the copy on this device.": "在新设备上，用助记词恢复账户并打开加密备份。密码、通行密钥或 PIN 码用于解锁本机副本。",
+  "Shield <0>→</0>": "屏蔽 <0>→</0>",
+  "Shield. Use. <0>Unshield.</0>": "屏蔽。使用。<0>解除屏蔽。</0>"
 }

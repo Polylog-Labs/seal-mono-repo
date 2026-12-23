@@ -7,7 +7,7 @@ import {
   readAccessRecord,
   savePasskeyUnlock,
 } from "../../private-account";
-import { heldDeviceKey, type DeviceKey } from "../../account-session";
+import type { DeviceKey } from "../../account-session";
 import {
   PasskeyCancelledError,
   PasskeyUnsupportedError,
@@ -99,23 +99,6 @@ function turnOnLabel() {
     : t("Turn on passkey unlock");
 }
 
-const offeredKey = (id: string) => `seal:passkey-unlock-offered:${id}`;
-/** Offered once per account, after it is created or restored here. */
-export function passkeyOffered(id: string) {
-  try {
-    return localStorage.getItem(offeredKey(id)) !== null;
-  } catch {
-    return true;
-  }
-}
-export function notePasskeyOffered(id: string) {
-  try {
-    localStorage.setItem(offeredKey(id), String(Date.now()));
-  } catch {
-    /* Offered again next time. */
-  }
-}
-
 const passkeyError = (failure: unknown) =>
   failure instanceof PasskeyCancelledError ||
   failure instanceof PasskeyUnsupportedError
@@ -123,27 +106,22 @@ const passkeyError = (failure: unknown) =>
     : accountError(failure);
 
 /**
- * Turns passkey unlock on. First the device password is checked (except in the one offer right
- * after the account was created or restored here, when its key is still held from being typed);
- * then a tap makes the passkey. Safari shows the passkey prompt only straight after a tap, so
+ * Turns passkey unlock on in Settings. First check the device password. Safari shows the
+ * passkey prompt only straight after a tap, so
  * nothing slow runs between the two, and a passkey that gives its key only on a sign-in gets a
  * tap of its own when the browser wouldn't show the second prompt at once.
  */
 export function PasskeySetup({
   session,
-  offer = false,
   onBusy,
   done,
 }: {
   session: Session;
-  offer?: boolean;
   onBusy: (busy: boolean) => void;
   done: () => void;
 }) {
   const [password, setPassword] = useState("");
-  const [device, setDevice] = useState<DeviceKey | null>(() =>
-    offer ? heldDeviceKey() : null,
-  );
+  const [device, setDevice] = useState<DeviceKey | null>(null);
   /** Made, but its key comes from a sign-in still to be tapped. */
   const [pending, setPending] = useState<NewPasskey>();
   const unsaved = useRef<NewPasskey | undefined>(undefined);
@@ -326,7 +304,7 @@ export function PasskeySetup({
         disabled={!!working}
         onClick={done}
       >
-        {offer ? t("Not now") : t("Cancel")}
+        {t("Cancel")}
       </button>
       {working && <Working label={working} />}
       {error && (

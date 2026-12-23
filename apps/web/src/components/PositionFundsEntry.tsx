@@ -23,6 +23,11 @@ import { roundDepositSuggestion } from "../exit-linkage";
 import { normalizeAmountInput } from "../math";
 import { parsePaymentAddress } from "../files";
 import { formatSwapAmount } from "../swap-amount";
+import {
+  ShieldMethod,
+  shieldDescription,
+  shieldVisibility,
+} from "./shield/ShieldMethod";
 import { FundsEntry, FundsEntryFields } from "./FundsEntry";
 import { TokenSelect } from "./TokenSelect";
 import { SwapDetail } from "./SwapDetail";
@@ -46,8 +51,8 @@ import { en, say, t } from "../../../shared/i18n/core";
 
 export type FundsAction = "deposit" | "withdraw" | "send";
 export const fundsActionTitles = {
-  deposit: en("Deposit"),
-  withdraw: en("Withdraw"),
+  deposit: en("Shield"),
+  withdraw: en("Unshield"),
   send: en("Send privately"),
 };
 export function PositionFundsEntry({
@@ -341,25 +346,19 @@ export function PositionFundsEntry({
     setAmount("");
     choose(next);
   };
-  const sourceChoice = deposit && depositAddress && (
-    <div className="transfer-mode" role="group" aria-label={t("Deposit from")}>
-      {(
-        [
-          [false, en("From a wallet")],
-          [true, en("Send to an address")],
-        ] as const
-      ).map(([value, text]) => (
-        <button
-          type="button"
-          key={text}
-          aria-pressed={toAddress === value}
+  const sourceChoice = action !== "send" && (
+    <>
+      <p className="fine-print shield-description">
+        {shieldDescription(action, toAddress)}
+      </p>
+      {deposit && depositAddress && (
+        <ShieldMethod
+          address={toAddress}
+          select={setToAddress}
           disabled={busy}
-          onClick={() => setToAddress(value)}
-        >
-          {say(text)}
-        </button>
-      ))}
-    </div>
+        />
+      )}
+    </>
   );
   const submit = () => {
     if (busy || !canSubmit) return;
@@ -383,9 +382,9 @@ export function PositionFundsEntry({
           ? t("Review payment link")
           : t("Review transfer")
         : deposit
-          ? t("Review deposit")
-          : t("Review withdrawal");
-  if (sourceChoice && toAddress)
+          ? t("Review shielding")
+          : t("Review unshielding");
+  if (deposit && depositAddress && toAddress)
     return (
       <div className="transaction-form deposit-to-address">
         {sourceChoice}
@@ -403,6 +402,7 @@ export function PositionFundsEntry({
           />
         </div>
         {depositAddress}
+        <p className="fine-print">{shieldVisibility("deposit")}</p>
       </div>
     );
   return (
@@ -417,7 +417,7 @@ export function PositionFundsEntry({
           <FundsEntryFields
             label={
               deposit
-                ? t("Deposit amount")
+                ? t("Amount to shield")
                 : action === "withdraw"
                   ? withdrawAll
                     ? t("Amount before fees")
@@ -518,7 +518,7 @@ export function PositionFundsEntry({
             </div>
           ) : (
             <PositionModePicker
-              label={deposit ? t("Deposit into") : t("From position")}
+              label={deposit ? t("Shield into") : t("From position")}
               positions={positions}
               selected={position}
               disabled={busy}
@@ -588,7 +588,7 @@ export function PositionFundsEntry({
                 disabled={busy}
                 onClick={() => setAmount(formatUnits(roundDeposit, decimals))}
               >
-                {t("Deposit {amount} {symbol}", {
+                {t("Shield {amount} {symbol}", {
                   amount: formatSwapAmount(
                     roundDeposit,
                     decimals,
@@ -750,10 +750,11 @@ export function PositionFundsEntry({
                     ? t(
                         "Public: only that a private payment happened. The amount, asset, sender and recipient stay private.",
                       )
-                    : t(
-                        "The withdrawal address and amount are public onchain.",
-                      )}
+                    : shieldVisibility("withdraw")}
             </p>
+            {deposit && (
+              <p className="fine-print">{shieldVisibility("deposit")}</p>
+            )}
           </div>
         </>
       }

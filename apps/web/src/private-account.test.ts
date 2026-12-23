@@ -30,6 +30,7 @@ import {
   unlockWithWords,
   verifyRecoveryFile,
   verifyRecoveryCode,
+  paperRecoveryCheck,
   checkedDeviceKey,
   disablePasskeyUnlock,
   openPrivateAccount,
@@ -256,8 +257,8 @@ it("creates an account from 24 fresh words; this device keeps only the device-pa
   expect(JSON.stringify(record)).not.toContain(
     phrase.split(" ")[0] + " " + phrase.split(" ")[1],
   );
-  // No deposit before the recovery file is checked.
-  expect(depositGate(session.vault)).toMatch(/recovery file/);
+  // No browser deposit before a recovery backup is checked.
+  expect(depositGate(session.vault)).toMatch(/recovery words/);
 });
 
 it("prints offline backup hints without links, credentials or changes to the attached words", async () => {
@@ -348,6 +349,26 @@ it("the recovery file is a static PDF that holds the words, and checks locally",
   ).rejects.toThrow("24 words");
 });
 
+it("checks three different parts of the paper backup without requiring a download", async () => {
+  const { session } = await create();
+  const words = (await recoveryPhrase(session)).split(" ");
+  const check = paperRecoveryCheck();
+  expect(check.positions.map((i) => Math.floor(i / 8))).toEqual([0, 1, 2]);
+  const answers = check.positions.map((i) => words[i]);
+  await expect(check.verify(session, [])).rejects.toThrow(/don’t match/);
+  await expect(
+    check.verify(session, [...answers.slice(0, 2), "wrong-word"]),
+  ).rejects.toThrow(/don’t match/);
+  expect(depositGate(session.vault)).toBeDefined();
+  await check.verify(
+    session,
+    answers.map((word) => " " + word.toUpperCase()),
+  );
+  expect(session.vault.recoverySavedAt).toBeUndefined();
+  expect(session.vault.recoveryVerifiedAt).toBeGreaterThan(0);
+  expect(depositGate(session.vault)).toBeUndefined();
+});
+
 it("only the latest download for this account can confirm its setup code", async () => {
   const phrase = createRootPhrase((size) => new Uint8Array(size));
   const { session } = await create(phrase);
@@ -364,7 +385,7 @@ it("only the latest download for this account can confirm its setup code", async
   await expect(verifyRecoveryCode(session, code)).rejects.toThrow(
     /doesn’t match/,
   );
-  expect(depositGate(session.vault)).toMatch(/recovery file/);
+  expect(depositGate(session.vault)).toMatch(/recovery words/);
   await verifyRecoveryCode(session, recoverySetupCode(session.address, 123457));
   expect(depositGate(session.vault)).toBeUndefined();
 });

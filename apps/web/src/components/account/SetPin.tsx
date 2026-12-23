@@ -10,7 +10,7 @@ import { useHideOnBackground } from "./use-hide-on-background";
 export function SetPin({
   disabled,
   onConfirm,
-  enableBiometrics = true,
+  enableBiometrics = false,
   error,
   children,
 }: {
@@ -41,10 +41,40 @@ export function SetPin({
         detail={
           first
             ? t("Enter the same six digits again.")
-            : t("This PIN unlocks your account on this iPhone.")
+            : available && method
+              ? t(
+                  "Your PIN unlocks SEAL on this iPhone. {method} is optional.",
+                  { method },
+                )
+              : t("This PIN unlocks your account on this iPhone.")
         }
         disabled={disabled || available === undefined}
         onComplete={enter}
+        choice={
+          first ? (
+            <button
+              className="text-button"
+              type="button"
+              disabled={disabled}
+              onClick={() => setFirst("")}
+            >
+              {t("Start over")}
+            </button>
+          ) : available && method ? (
+            <button
+              className="pin-biometric"
+              type="button"
+              role="switch"
+              aria-checked={useBiometrics}
+              disabled={disabled}
+              onClick={() => setUseBiometrics(!useBiometrics)}
+            >
+              <PasskeyIcon size={22} />
+              {t("Unlock with {method}", { method })}
+              <span aria-hidden="true" />
+            </button>
+          ) : null
+        }
         error={
           mismatch
             ? t("The PINs didn’t match. Try again.")
@@ -53,29 +83,6 @@ export function SetPin({
               : error
         }
       />
-      {first ? (
-        <button
-          className="text-button"
-          type="button"
-          disabled={disabled}
-          onClick={() => setFirst("")}
-        >
-          {t("Start over")}
-        </button>
-      ) : available && method ? (
-        <button
-          className="pin-biometric"
-          type="button"
-          role="switch"
-          aria-checked={useBiometrics}
-          disabled={disabled}
-          onClick={() => setUseBiometrics(!useBiometrics)}
-        >
-          <PasskeyIcon size={22} />
-          {t("Unlock with {method}", { method })}
-          <span aria-hidden="true" />
-        </button>
-      ) : null}
       {children && <div className="pin-options">{!first && children}</div>}
     </div>
   );

@@ -1,10 +1,4 @@
-import {
-  ArrowDown,
-  ArrowRight,
-  Info,
-  LoaderCircle,
-  ShieldAlert,
-} from "lucide-react";
+import { ArrowDown, ArrowRight, LoaderCircle, ShieldAlert } from "lucide-react";
 import { InfoTooltip } from "./InfoTooltip";
 import { SwapDetail } from "./SwapDetail";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
@@ -278,13 +272,8 @@ type ActionReviewProps = {
     retry: () => void;
     back: () => void;
   };
-  /** Absent when another control submits, e.g. the swap ticket's button. */
   confirm?: (recipientName?: string) => void;
-  /**
-   * The swap ticket's button, for a review the ticket submits. Beside the ticket (the swap page's
-   * own dock, on a wide screen) it stays hidden; where the review takes the ticket's place (a phone
-   * or tablet) it is the review's own primary action.
-   */
+  /** Orders and private quotes supply their own action and availability. */
   submit?: { label: string; submit: () => void; disabled?: boolean };
   recipientName?: string;
 };
@@ -428,16 +417,9 @@ export function ActionReview({
           <GasLevelNotice level={gasLevel} />
           {shown.proofNote && (
             <p className="review-proof-note">
-              {say(shown.proofNote.text)}
-              <span
-                className="review-note-tip"
-                role="img"
-                tabIndex={0}
-                title={say(shown.proofNote.tip)}
-                aria-label={say(shown.proofNote.tip)}
-              >
-                <Info size={14} aria-hidden="true" />
-              </span>
+              <InfoTooltip label={shown.proofNote.text} showLabel>
+                {say(shown.proofNote.tip)}
+              </InfoTooltip>
             </p>
           )}
         </div>
@@ -468,8 +450,6 @@ export function ActionReview({
               </button>
             </>
           ) : (
-            // Disabled, and saying what it waits for. An order's stays the swap ticket's own
-            // button beside the ticket, as it is once the review is ready.
             <button
               type="button"
               className={`button primary full-width review-pending-button${submit ? " review-ticket-submit" : ""}`}

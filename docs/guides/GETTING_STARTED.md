@@ -11,36 +11,38 @@ the sandbox, which needs no wallet and no tokens.
 
 ## The basic flow
 
-1. Open the [sandbox](https://app.sealpool.app/sandbox?network=ethereum), or open Sepolia in the
-   [application](https://app.sealpool.app/).
-2. Set up your account and save its [recovery file](RECOVERY.md).
-3. [Deposit](DEPOSIT.md) a supported asset. Deposits are public.
+1. Explore the [sandbox](https://app.sealpool.app/sandbox?network=ethereum) with demo funds, or open Sepolia in the [application](https://app.sealpool.app/).
+2. For Sepolia, create or restore a SEAL account and [back up the 24 recovery words](RECOVERY.md).
+3. [Shield](DEPOSIT.md) a supported asset to move it into your private balance. This deposit is public.
 4. [Earn](EARN.md), [send and receive](SEND.md), or [swap](SWAP.md).
-5. [Withdraw](WITHDRAW.md) to a public wallet when you want to leave SEAL, subject to liquidity and
-   token rules.
+5. [Unshield](WITHDRAW.md) to move funds to a public wallet, subject to liquidity and token rules.
 
 ## Your account
 
-Choose **Get started** beside **Open an account**. On a supported phone you can use a passkey
-such as **Face ID** without setting a SEAL password. You can also use a device password on any
-device. Once your account is ready, choose
-**Do this later** to explore. Before receiving money, save your recovery PDF offline. Open the PDF
-and enter the six-digit setup code in SEAL. The check happens on this device.
+Your account holds your private balance and gives you a SEAL payment address. Choose
+**Create account** without connecting a wallet or entering an email. To use an existing
+account, choose **Restore account**.
 
-Your 24 recovery words let you restore on another device. Keep an up-to-date encrypted backup too,
-since some incoming payments need additional data. See [Backup & Recovery](RECOVERY.md).
+On supported browsers, choose a passkey or a password just for SEAL. The Mac app offers
+Touch ID when available. The iPhone app requires a six-digit PIN and offers optional
+biometric unlock. Your chosen method unlocks your account on this device.
+
+Your 24 recovery words restore the account on a new device. Write them down in order and
+check three words, or save the PDF offline and check its setup code in your browser.
+**Do this later** lets you explore first. The amber reminder brings you back to this step.
+Keep a current encrypted account backup too, since some incoming payments need additional
+data. See [Backup & Recovery](RECOVERY.md).
 
 > [!WARNING]
 >
-> Nobody can recover your account for you, including the SEAL team. Save the recovery file somewhere
-> safe and check it before you deposit.
+> Nobody can recover your account for you, including the SEAL team. Keep your 24 words
+> private and check your backup before receiving funds.
 
-Your browser generates your 24 recovery words, and every key comes from them, not from a wallet.
 Choose **Receive** to view your SEAL payment address. Connect any supported EVM wallet for direct or
 permit deposits. Connecting, switching or disconnecting it keeps the same SEAL address and balances.
 
-One browser can keep several SEAL accounts, each with its own words, device password and account
-file. Switch between them from the account name on Overview; see
+One browser can keep several SEAL accounts, each with its own words and account
+file. Select the account name on Overview to switch between them. See
 [Several accounts](RECOVERY.md#several-accounts).
 
 Hiding a balance is a display preference, not a lock. The account locks after a period without
@@ -50,7 +52,7 @@ count as activity) and when the browser closes. To lock it now, choose
 
 ## Where things are
 
-Deposit from the header or from an asset's row on Overview. Swap and Transfers each have a
+Choose **Shield funds** in the header or **Shield** on an asset’s row in Overview. Swap and Transfers each have a
 page. The intent service can submit sends, withdrawals and conversions and pay their gas. Swaps and
 limit orders go to the order hub, and solvers fill them. Private quotes come from makers.
 

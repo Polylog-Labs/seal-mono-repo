@@ -268,7 +268,7 @@ test("a hash-based account offers its one payment address and no second one", as
     page.getByRole("button", { name: "New address for someone" }),
   ).toHaveCount(0);
   await expect(dialog).toContainText(
-    "Share your address as often as you like: each payment to it is private.",
+    "Share it to get paid. Takes reclaimable and direct payments.",
   );
   await expect(
     dialog.getByRole("textbox", { name: "Your private address" }),

@@ -381,5 +381,11 @@
   "“Your net worth should not be a public API.”": "“Net varlığınız herkese açık bir API olmamalı.”",
   "“…the banking transactions of an individual give a fairly accurate account of his religion, ideology, opinions, and interests…”": "“…bir kişinin banka işlemleri; dini, ideolojisi, görüşleri ve ilgi alanları hakkında oldukça doğru bir tablo sunar…”",
   "“…the right to maintain direct and exclusive control over our own assets is fundamental to the future of our liberty, privacy, and autonomy.”": "“…kendi varlıklarımız üzerinde doğrudan ve münhasır denetimi sürdürme hakkı, özgürlüğümüzün, gizliliğimizin ve özerkliğimizin geleceği için temeldir.”",
-  "“…what you do with the cash in your pocket and who you buy from or give money to is your business…”": "“…cebinizdeki nakitle ne yaptığınız, kimden alışveriş ettiğiniz ya da kime para verdiğiniz sizi ilgilendirir…”"
+  "“…what you do with the cash in your pocket and who you buy from or give money to is your business…”": "“…cebinizdeki nakitle ne yaptığınız, kimden alışveriş ettiğiniz ya da kime para verdiğiniz sizi ilgilendirir…”",
+  "Shield": "Korumaya al",
+  "Unshield": "Korumadan çıkar",
+  "Write your 24 recovery words on paper or save a printable PDF. Choose one and keep it offline.": "24 kurtarma kelimenizi kâğıda yazın veya yazdırılabilir PDF olarak kaydedin. Birini seçin ve çevrimdışı saklayın.",
+  "Your words restore your account and open your encrypted backups on a new device. Your password, passkey or PIN unlocks the copy on this device.": "Kurtarma kelimeleri yeni bir cihazda hesabınızı geri yükler ve şifreli yedeklerinizi açar. Parola, geçiş anahtarı veya PIN bu cihazdaki kopyanın kilidini açar.",
+  "Shield <0>→</0>": "Korumaya al <0>→</0>",
+  "Shield. Use. <0>Unshield.</0>": "Korumaya alın. Kullanın. <0>Korumadan çıkarın.</0>"
 }

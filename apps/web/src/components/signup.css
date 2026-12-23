@@ -98,10 +98,14 @@
 
 .account-signup {
   color: #f7faff;
+  text-align: center;
+}
+.signup-intro,
+.signup-options {
   display: flex;
   flex-direction: column;
   align-items: center;
-  text-align: center;
+  min-width: 0;
 }
 .signup-brand {
   display: flex;
@@ -117,7 +121,7 @@
   height: 74px;
 }
 .account-signup h1 {
-  margin: 20px 0 36px;
+  margin: 20px 0 14px;
   max-width: 17ch;
   font:
     750 clamp(31px, 4vw, 40px) / 1.14 "Manrope",
@@ -125,6 +129,21 @@
   letter-spacing: -0.045em;
   text-wrap: balance;
   overflow-wrap: anywhere;
+}
+.signup-purpose {
+  margin: 0 0 28px;
+  max-width: 38ch;
+  color: #c4d6ed;
+  font-size: 16px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.signup-demo-hint {
+  max-width: 36ch;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #adc6e5;
+  text-wrap: balance;
 }
 .signup-actions {
   display: grid;
@@ -193,6 +212,53 @@
   }
 }
 
+/* Fit the welcome screen on short phones without shrinking the tap targets. */
+@media (max-height: 640px) {
+  .signup-layout:has(.account-signup) {
+    padding-block: calc(12px + var(--safe-top)) calc(12px + var(--safe-bottom));
+  }
+  .signup-brand img {
+    width: 56px;
+    height: 56px;
+  }
+  .signup-brand {
+    font-size: 36px;
+  }
+  .account-signup h1 {
+    margin: 14px 0 10px;
+  }
+  .signup-purpose {
+    margin-bottom: 18px;
+    font-size: 15px;
+  }
+  .account-signup .legal-links {
+    margin-top: 14px;
+  }
+}
+
+/* In landscape, large text can push every action below the fold. Give
+   actions their own column without changing the text size or reading order. */
+@media (min-width: 540px) and (max-height: 520px) {
+  .signup-layout > main:has(.account-signup) {
+    width: min(100%, 840px);
+  }
+  .account-signup {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: clamp(16px, 4vw, 40px);
+    align-items: center;
+  }
+  .signup-purpose {
+    margin-bottom: 0;
+  }
+  :root[data-text-size] .signup-options {
+    align-self: start;
+  }
+  .account-signup .legal-links {
+    column-gap: 16px;
+  }
+}
+
 /* The iPhone lock screen uses the signup keypad without a panel or Back button. */
 .account-lock {
   display: grid;
@@ -202,11 +268,6 @@
   justify-self: center;
   width: min(100%, 300px);
 }
-.signup-dock[data-theme="blue"] .pin-setup {
-  /* Keep the same keypad position with and without Face ID. */
-  grid-template-rows: auto minmax(48px, auto);
-}
-
 .signup-dock[data-theme="blue"]:has(.pin-setup, .recovery-step) {
   /* Leave Back in place as the keyboard, word count and messages change. */
   align-self: start;
@@ -311,20 +372,20 @@
       gap: 6px;
       margin-top: clamp(0px, 2dvh - 12px, 12px);
     }
-    & .recovery-actions .button {
+    & .button {
       border-radius: 999px;
       min-height: 52px;
       font:
         600 17px/1.25 system-ui,
         sans-serif;
     }
-    & .recovery-actions .button.primary {
+    & .button.primary {
       color: #092d66;
       background: #f4f8ff;
       border-color: transparent;
       box-shadow: none;
     }
-    & .recovery-actions .text-button {
+    & .text-button {
       color: #c4daf7;
       font:
         500 16px/1.25 system-ui,
@@ -346,7 +407,8 @@
   & .pin-detail {
     grid-row: 2;
     font-size: 15px;
-    max-width: 30ch;
+    max-width: 32ch;
+    min-height: 2.7em;
   }
   & .pin-dots {
     gap: 18px;

@@ -176,7 +176,9 @@ function BackupCard({
               <HomeScreenSteps notice={notice} />
             </>
           ) : (
-            t("It restores payments the chain alone can’t.")
+            t(
+              "This encrypted copy saves payment records your 24 words alone can’t restore.",
+            )
           )}
         </div>
         {error && <p className="backup-nudge-error">{say(error)}</p>}
@@ -278,7 +280,7 @@ function HomeScreenSteps({ notice }: { notice: BrowserNotice }) {
           )}
           <li>
             {t(
-              "The app there keeps its own storage, separate from this tab: restore your account in it once with your recovery file.",
+              "The app uses separate storage. Restore your account there once with your 24 words or recovery PDF.",
             )}
           </li>
         </ol>

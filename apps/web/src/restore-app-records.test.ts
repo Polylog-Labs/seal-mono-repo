@@ -276,7 +276,7 @@ it("only words the person brings count as kept, not a transfer's or the open acc
   track(moved.session);
   await mergeRecoveredBackups(config, moved.session, [text], () => {});
   expect(moved.session.vault.recoveryVerifiedAt).toBeUndefined();
-  expect(depositGate(moved.session.vault)).toMatch("Save your recovery file");
+  expect(depositGate(moved.session.vault)).toMatch("Check your recovery words");
   await freshDevice();
   const typed = await restorePrivateAccount(config, phrase, password, { cost });
   track(typed.session);

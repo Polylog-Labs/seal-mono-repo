@@ -6,9 +6,9 @@ import { selectedAccount } from "../../account-access";
 import type { AccountAccess } from "../../use-account-access";
 import type { Config, Session } from "../../types";
 import { nextAccountName } from "../../account-names";
-import { touchDevice, Working } from "./AccountFlowParts";
+import { Working } from "./AccountFlowParts";
 import { ChangePin } from "./ChangePin";
-import { appShell, iPhoneApp } from "../../platform/shell";
+import { appShell } from "../../platform/shell";
 import { CreateAccountFlow, RecoveryFileSteps } from "./CreateAccountFlow";
 import { RestoreAccountFlow } from "./RestoreAccountFlow";
 import { AccountWelcomeChoices, UnlockAccount } from "./UnlockAccount";
@@ -16,12 +16,9 @@ import { ChangePassword, PasswordCheck } from "./ManageAccess";
 import { AutoBackupFlow } from "./AutoBackupFlow";
 import {
   PasskeySetup,
-  notePasskeyOffered,
-  passkeyOffered,
   unlockWithPasskeyLabel,
   usePasskeySupport,
 } from "./PasskeyUnlock";
-import { readAccessRecord } from "../../private-account";
 import { accountLabel } from "../../saved-accounts";
 import { heldDeviceKey, type DeviceKey } from "../../account-session";
 import { en, say, t } from "../../../../shared/i18n/core";
@@ -48,7 +45,6 @@ export type AccountPanel =
   | "restore-backup"
   | "recovery-file"
   | "passkey"
-  | "passkey-offer"
   | "share";
 
 const titles: Record<AccountPanel, [string, string?]> = {
@@ -69,10 +65,9 @@ const titles: Record<AccountPanel, [string, string?]> = {
     en("Restore your account"),
     en("Your recovery words find your backup."),
   ],
-  "recovery-file": [en("Your recovery file")],
+  "recovery-file": [en("Recovery words")],
   // Named for the platform where it is known ("Unlock with Face ID").
   passkey: [en("Unlock with passkey")],
-  "passkey-offer": [en("Unlock with passkey")],
   share: [en("Share to another device"), en("By QR codes, with no network.")],
 };
 
@@ -134,26 +129,7 @@ export function AccountDock({
     if (panel === "create" && editingWords) setEditingWords(false);
     else setPanel(undefined);
   };
-  /**
-   * The end of creating or restoring an account: where this browser can, passkey unlock is offered
-   * once for it, while the device password typed for it is still held.
-   */
-  const finish = () => {
-    const open = access.session;
-    if (
-      iPhoneApp() ||
-      !passkeys ||
-      !open?.vault.access ||
-      passkeyOffered(open.address)
-    )
-      return setPanel(undefined);
-    notePasskeyOffered(open.address);
-    void readAccessRecord(open.address)
-      .then((record) =>
-        setPanel(record && !record.passkey ? "passkey-offer" : undefined),
-      )
-      .catch(() => setPanel(undefined));
-  };
+  const finish = () => setPanel(undefined);
   const opened = async (
     next: Session,
     vaultKey: Uint8Array,
@@ -177,8 +153,7 @@ export function AccountDock({
     panel === "pin" ||
     panel === "backup" ||
     panel === "recovery-file" ||
-    panel === "passkey" ||
-    panel === "passkey-offer";
+    panel === "passkey";
   if (needsSession && !session?.vault.access && !resumeRecovery) return null;
   /** Another account is open in this tab: unlocking one of the others switches to it. */
   const switching = session?.vault.access ? session.address : undefined;
@@ -187,22 +162,12 @@ export function AccountDock({
   );
   const openName = accountLabel(access.accounts, switching);
   const mobileUnlock = phone && panel === "open" && unlockable.length > 0;
-  // Keep the same options when a phone rotates. A narrow desktop window is still a desktop. The
-  // SEAL app, on a Mac too, leads with Face ID or Touch ID; a password is the person's choice.
-  const mobileSignup =
-    panel === "create" &&
-    (appShell ||
-      (touchDevice() &&
-        /iPhone|iPod|Android.*Mobile/.test(navigator.userAgent)));
   const noPassword = unlockable.some(
     (account) => account.passkeyOnly || account.hasPin,
   );
   const [title, subtitle] =
     panel === "open" && !unlockable.length
-      ? [
-          t("Your private account"),
-          t("Create one, or restore a file you saved."),
-        ]
+      ? [t("Your private account"), ""]
       : panel === "open" && switching && noPassword
         ? [t("Switch account"), ""]
         : panel === "open" && switching
@@ -217,7 +182,7 @@ export function AccountDock({
                     { account: openName },
                   ),
             ]
-          : panel === "passkey" || panel === "passkey-offer"
+          : panel === "passkey"
             ? [unlockWithPasskeyLabel(), ""]
             : panel === "open"
               ? [
@@ -328,7 +293,7 @@ export function AccountDock({
           hasDevicePassword={access.accounts.some(
             (account) => !account.passkeyOnly && !account.hasPin,
           )}
-          mobilePasskeys={mobileSignup ? passkeys : false}
+          passkeys={passkeys}
           nextName={nextAccountName(access.accounts)}
           open={session}
           restore={(words) => {
@@ -352,7 +317,13 @@ export function AccountDock({
             session={session}
             onBusy={setBusy}
             done={() => setPanel(undefined)}
-            start={session.vault.recoverySavedAt ? 1 : 0}
+            start={
+              !appShell &&
+              session.vault.recoverySavedAt &&
+              !session.vault.recoveryVerifiedAt
+                ? 1
+                : 0
+            }
           />
         </div>
       )}
@@ -392,10 +363,9 @@ export function AccountDock({
           done={() => setPanel(undefined)}
         />
       )}
-      {(panel === "passkey" || panel === "passkey-offer") && session && (
+      {panel === "passkey" && session && (
         <PasskeySetup
           session={session}
-          offer={panel === "passkey-offer"}
           onBusy={setBusy}
           done={() => setPanel(undefined)}
         />

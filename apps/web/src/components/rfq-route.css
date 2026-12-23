@@ -1,23 +1,5 @@
 /* Quote details, request status and slippage on the Private quotes tab. */
 
-.dark-pool-intro {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 0 0 12px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: var(--blue-soft);
-  color: var(--text);
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-.dark-pool-intro > svg {
-  flex: none;
-  margin-top: 2px;
-  color: var(--green);
-}
-
 /* Max slippage: what a quote is held to, and the price it is measured against. */
 .dark-pool-slippage {
   display: grid;
@@ -58,6 +40,16 @@
   color: var(--muted);
   font-size: 12.5px;
   line-height: 1.4;
+}
+.dark-pool-ask {
+  justify-content: space-between;
+  padding: 0 2px;
+  background: transparent;
+  font-weight: 600;
+}
+.dark-pool-ask > strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 .dark-pool-status > svg {
   flex: none;

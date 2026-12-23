@@ -17,15 +17,15 @@ for (const action of Object.keys(reviewedActions))
     hasTouch,
   }) => checkReview({ page, context, hasTouch }, action, PHONES));
 
-test("on a phone the Withdraw panel's Review withdrawal stays in reach, above the keyboard while one is open", async ({
+test("on a phone the Withdraw panel's Review unshielding stays in reach, above the keyboard while one is open", async ({
   page,
   context,
 }) => {
   // Back from the review, the panel keeps its amount and address.
   const review = await openReview(page, context, "withdrawal", PHONES[1]);
   await closeButton(review).click();
-  const panel = reviewPanel(page, "Withdraw");
-  const action = panel.getByRole("button", { name: "Review withdrawal" });
+  const panel = reviewPanel(page, "Unshield");
+  const action = panel.getByRole("button", { name: "Review unshielding" });
   await inReach(action, "as the panel opens");
   // Safari and Chrome shrink only the visual viewport for a keyboard: as a 300 px one does.
   const keyboard = 300;
@@ -48,7 +48,7 @@ test("Escape closes a swap review back to the ticket, as its ✕ does", async ({
   context,
 }) => {
   await openReview(page, context, "market swap", PHONES[0]);
-  // On a wide screen the review moves beside the ticket, into the Swap page's own dock.
+  // On a wide screen the review replaces the ticket in the Swap page's own dock.
   await page.setViewportSize({ width: 1440, height: 1000 });
   const review = page.getByRole("dialog", { name: "Review swap" });
   await expect(review).toBeVisible();
@@ -85,8 +85,8 @@ test("the desktop transfer panel shrinks when the review becomes progress", asyn
     .poll(() => panel.evaluate((modal) => modal.getBoundingClientRect().height))
     .toBeLessThan(reviewHeight);
   await expect(
-    page.getByRole("region", { name: "Your transfers" }),
-  ).toBeVisible();
+    page.getByRole("region", { name: "Your transfers", includeHidden: true }),
+  ).toBeHidden();
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await page.screenshot({
     path: info.outputPath("compact-transfer-progress.png"),
@@ -102,7 +102,7 @@ test("Escape steps a Withdraw review back to its form, as its ✕ does; again, i
   await expect(review).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(review).toHaveCount(0);
-  const panel = reviewPanel(page, "Withdraw");
+  const panel = reviewPanel(page, "Unshield");
   await expect(panel.getByLabel("Amount to receive")).toHaveValue("10");
   await expect(panel).toContainText(/dEaD/i);
   await page.keyboard.press("Escape");

@@ -22,11 +22,11 @@ export function QuickActions({
   disabled?: boolean;
 }) {
   const actions = [
-    { action: "deposit", label: t("Deposit"), icon: Plus },
+    { action: "deposit", label: t("Shield"), icon: Plus },
     { action: "swap", label: t("Swap"), icon: ArrowDownUp },
     { action: "send", label: t("Send"), icon: Send },
     { action: "receive", label: t("Receive"), icon: ArrowDownToLine },
-    { action: "withdraw", label: t("Withdraw"), icon: ArrowUpFromLine },
+    { action: "withdraw", label: t("Unshield"), icon: ArrowUpFromLine },
   ] as const;
   return (
     <nav className="quick-actions" aria-label={t("Account actions")}>
@@ -51,7 +51,7 @@ export function QuickActions({
 }
 
 /**
- * Where a tile goes: Deposit and Withdraw open the Shield page, Send and Receive the Transfers
+ * Where a tile goes: Shield and Unshield open the Shield page, Send and Receive the Transfers
  * page, each on its own tab, and Swap its page; no tile opens a panel over the page. The tab
  * holds while its page is open: the next visit, from the tab bar, starts on the page's first tab.
  */

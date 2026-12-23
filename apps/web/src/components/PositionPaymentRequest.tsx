@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { ArrowRight, Link2 } from "lucide-react";
 import { errorText } from "../errors";
 import { normalizeAmountInput } from "../math";
@@ -13,10 +13,8 @@ import { say, t } from "../../../shared/i18n/core";
 export function PositionPaymentRequest({
   config,
   recipient,
-  recoveryNotice,
   close,
 }: {
-  recoveryNotice?: ReactNode;
   config: Config;
   recipient: string;
   close: () => void;
@@ -60,7 +58,6 @@ export function PositionPaymentRequest({
       fitContent
       title={t("Request a payment")}
       close={close}
-
       className="account-dialog transaction-modal request-dialog"
     >
       <FundsEntry
@@ -68,7 +65,6 @@ export function PositionPaymentRequest({
         submit={createLink}
         details={
           <>
-            {recoveryNotice}
             <FundsEntryFields
               symbol={symbol}
               symbols={config.tokens.map((token) => token.symbol)}

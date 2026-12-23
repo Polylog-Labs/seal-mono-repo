@@ -1,5 +1,12 @@
 import { popupType } from "../../../shared/apple-webkit";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useImperativeHandle,
+  type Ref,
+  type ReactNode,
+} from "react";
 import { SlidersHorizontal } from "lucide-react";
 import type { Config, TokenSymbol } from "../types";
 import { money, units, normalizeAmountInput, parseAmount } from "../math";
@@ -42,6 +49,8 @@ export interface SwapDraft {
   /** The private quote chosen on the Private quotes tab. */
   maker?: PrivateQuoteMaker;
   minimum?: string;
+  /** An in-progress limit price may be set before an amount has been entered. */
+  limitPrice?: string;
   expiryMinutes?: string;
   source: TokenSymbol;
   destination: TokenSymbol;
@@ -61,13 +70,14 @@ export function SwapPage({
   balances: available,
   marketAvailable = true,
   initialDraft,
+  draft,
   book,
   orders,
   ordersCount = 0,
   privateQuotes,
 }: {
   /** The Private quotes tab, where makers quote the ticket's amount; absent, no tab. */
-  privateQuotes?: { makers: readonly PrivateQuoteMaker[]; note: string };
+  privateQuotes?: readonly PrivateQuoteMaker[];
   config: Config;
   open: (draft: SwapDraft) => void;
   disabled: boolean;
@@ -75,6 +85,7 @@ export function SwapPage({
   balances?: Record<TokenSymbol, bigint>;
   /** The order under review, when returning to the page while it waits. */
   initialDraft?: SwapDraft;
+  draft?: Ref<SwapDraft>;
   /** Open orders for the selected pair, priced in the buy asset per sell asset. */
   book?: (
     base: TokenSymbol,
@@ -110,11 +121,12 @@ export function SwapPage({
   )!.decimals;
   const [minimum, setMinimum] = useState(initialDraft?.minimum ?? "");
   const [limitPrice, setLimitPrice] = useState(() => {
+    if (initialDraft?.limitPrice !== undefined) return initialDraft.limitPrice;
     const rate = Number(initialDraft?.minimum) / Number(initialDraft?.amount);
     return rate > 0 && Number.isFinite(rate) ? inputNumber(rate, 12) : "";
   });
   const [priceEdited, setPriceEdited] = useState(
-    Boolean(initialDraft?.minimum),
+    Boolean(initialDraft?.minimum || initialDraft?.limitPrice),
   );
   const [expiry, setExpiry] = useState<OrderExpiry>(
     initialDraft?.expiryMinutes
@@ -129,6 +141,33 @@ export function SwapPage({
   const slippage =
     ownSlippage ??
     defaultSlippage(source, destination, rfqMode ? "rfq" : "market");
+  // Preserve the user's inputs when visiting Shield, without carrying a quote back.
+  useImperativeHandle(
+    draft,
+    () => ({
+      kind,
+      source,
+      destination,
+      amount,
+      slippage: ownSlippage,
+      minimum: limitMode && priceEdited ? minimum : undefined,
+      limitPrice: limitMode && priceEdited ? limitPrice : undefined,
+      expiryMinutes:
+        limitMode && expiryMinutes ? String(expiryMinutes) : undefined,
+    }),
+    [
+      kind,
+      source,
+      destination,
+      amount,
+      ownSlippage,
+      limitMode,
+      priceEdited,
+      minimum,
+      limitPrice,
+      expiryMinutes,
+    ],
+  );
   const [settings, setSettings] = useState(false);
   const settingsTrigger = useRef<HTMLButtonElement>(null);
   const [quoting, setQuoting] = useState(false);
@@ -218,7 +257,7 @@ export function SwapPage({
         parseSlippageBps(slippage),
       );
       if (controller.signal.aborted) return;
-      const list = privateQuotes.makers
+      const list = privateQuotes
         .map((maker) => ({
           maker,
           assetsOut:
@@ -355,6 +394,7 @@ export function SwapPage({
       : undefined;
   return (
     <SwapTicket
+      kind={kind}
       orders={orders}
       ordersCount={ordersCount}
       mode={
@@ -538,37 +578,33 @@ export function SwapPage({
             onChange={setExpiry}
             disabled={disabled}
           />
-          <p className="fine-print">
-            {limitAvailable
-              ? t(
-                  "Fills in full at your limit price or better. Funds remain available until execution.",
-                )
-              : t("Limit order placement is unavailable on this deployment.")}
-          </p>
+          {!limitAvailable && (
+            <p className="fine-print">
+              {t("Limit order placement is unavailable on this deployment.")}
+            </p>
+          )}
         </div>
       ) : rfqMode ? (
-        <div className="private-quotes" aria-live="polite">
-          {rfqOffers && pickedOffer ? (
-            <>
-              <DemoQuotePicker
-                offers={rfqOffers}
-                pick={(picked) => setOffers({ ...rfqOffers, picked })}
-                destination={destination}
-                destinationDecimals={destinationDecimals}
-                disabled={disabled || asking}
-              />
-              <button
-                type="button"
-                className="button secondary full-width"
-                disabled={disabled || !valid || asking}
-                onClick={() => void askMakers()}
-              >
-                {asking ? t("Asking makers…") : t("Ask again")}
-              </button>
-            </>
-          ) : null}
-          <p className="fine-print">{say(privateQuotes!.note)}</p>
-        </div>
+        rfqOffers &&
+        pickedOffer && (
+          <div className="private-quotes" aria-live="polite">
+            <DemoQuotePicker
+              offers={rfqOffers}
+              pick={(picked) => setOffers({ ...rfqOffers, picked })}
+              destination={destination}
+              destinationDecimals={destinationDecimals}
+              disabled={disabled || asking}
+            />
+            <button
+              type="button"
+              className="button secondary full-width"
+              disabled={disabled || !valid || asking}
+              onClick={() => void askMakers()}
+            >
+              {asking ? t("Asking makers…") : t("Ask again")}
+            </button>
+          </div>
+        )
       ) : (
         <div className="swap-ticket-rate" aria-live="polite">
           <span>

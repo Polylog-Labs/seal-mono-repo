@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, LockKeyhole } from "lucide-react";
 import type { Signer } from "ethers";
 import { positionOf, type DepositAddress } from "@seal-pool/sdk";
 import type { PoolPosition } from "../types";
@@ -1185,8 +1185,9 @@ export function DepositFromExchange({
         </div>
       ) : recoveryRequired ? (
         <>
-          <p className="fine-print" role="status">
-            {say(recoveryRequired)}
+          <p className="exchange-deposit-locked" role="status">
+            <LockKeyhole size={17} aria-hidden="true" />
+            {t("Your deposit address will appear after you check your backup.")}
           </p>
           {recovery}
         </>

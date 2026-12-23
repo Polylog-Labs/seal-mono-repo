@@ -187,13 +187,7 @@ for (const width of [390, 1440]) {
     await expect(dialog).toContainText("ZK Intent Service");
     const panel = (await dialog.boundingBox())!;
     expect(panel.width).toBeLessThanOrEqual(480);
-    if (width > 1020) {
-      // Docked beside the ticket, within its row.
-      const card = (await ticket.boundingBox())!;
-      expect(panel.x).toBeGreaterThanOrEqual(card.x + card.width);
-      expect(Math.abs(panel.y - card.y)).toBeLessThanOrEqual(2);
-      expect(panel.height).toBeLessThanOrEqual(card.height + 2);
-    }
+    await expect(ticket).toBeHidden();
     await dialog.getByRole("button", { name: "Edit order" }).click();
     await expect(review).toBeFocused();
     await expect(buyAmount).toHaveValue("102");
@@ -258,9 +252,11 @@ test("sandbox submission method reaches the proof and review for both choices", 
     await openSandboxDeposit(page);
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("radio", { name: new RegExp(method) }).check();
-    await dialog.getByLabel("You deposit", { exact: true }).fill("100");
-    await dialog.getByRole("button", { name: /Review deposit/i }).click();
-    await dialog.getByRole("button", { name: /Confirm demo deposit/i }).click();
+    await dialog.getByLabel("You shield", { exact: true }).fill("100");
+    await dialog.getByRole("button", { name: /Review shielding/i }).click();
+    await dialog
+      .getByRole("button", { name: /Confirm demo shielding/i })
+      .click();
     await expect(dialog).toContainText(
       method === "Wallet"
         ? "Proof prepared for your demo wallet"
@@ -295,7 +291,7 @@ async function expectNetworkUi(page: Page, offers: { limitOrders: boolean }) {
   if (page.viewportSize()!.width > 760)
     await expect(
       page.getByRole("button", {
-        name: /^(Get started|Deposit|Deposit assets)$/,
+        name: /^(Get started|Shield funds|Shield assets)$/,
       }),
     ).toHaveCount(0);
 
@@ -325,11 +321,11 @@ async function expectNetworkUi(page: Page, offers: { limitOrders: boolean }) {
   await expect(
     ticket.getByRole("button", { name: "Open account" }),
   ).toBeEnabled();
-  await expect(ticket).toContainText(
-    offers.limitOrders
-      ? "Fills in full at your limit price or better."
-      : "Limit order placement is unavailable on this deployment.",
-  );
+  await expect(
+    ticket.getByText(
+      "Limit order placement is unavailable on this deployment.",
+    ),
+  ).toHaveCount(offers.limitOrders ? 0 : 1);
 
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth),
@@ -456,11 +452,12 @@ test("Sepolia limit orders need the intent adapter and an order hub", async ({
       .click();
     const ticket = page.getByRole("region", { name: "Swap assets" });
     await ticket.getByRole("button", { name: "Limit", exact: true }).click();
-    await expect(ticket).toContainText(
-      available
-        ? "Fills in full at your limit price or better."
-        : "Limit order placement is unavailable on this deployment.",
-    );
+    await expect(
+      ticket.getByText(
+        "Limit order placement is unavailable on this deployment.",
+      ),
+    ).toHaveCount(available ? 0 : 1);
+
     await ticket.getByRole("button", { name: "Swap settings" }).click();
     await expect(
       ticket
@@ -555,8 +552,8 @@ for (const width of [390, 1280]) {
       details.getByText("2,400 USDT", { exact: true }),
     ).toBeVisible();
     await expect(details.getByText("100 USDT", { exact: true })).toBeVisible();
-    await details.getByRole("button", { name: "Deposit", exact: true }).click();
-    await expect(dialog.getByLabel("You deposit")).toBeVisible();
+    await details.getByRole("button", { name: "Shield", exact: true }).click();
+    await expect(dialog.getByLabel("You shield")).toBeVisible();
     await expect(
       dialog.getByRole("button", { name: "Choose asset" }),
     ).toHaveText("USDT");

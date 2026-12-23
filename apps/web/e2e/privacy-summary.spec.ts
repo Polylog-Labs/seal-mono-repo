@@ -14,8 +14,8 @@ import { FIXTURE_PASSWORD } from "./fixtures/account-access";
 /**
  * The account's privacy (how many notes hide its own, how long since its last deposit, when a
  * withdrawal is hard to link to it) is its own panel directly above Activity, whichever view of
- * Activity is on. The Overview keeps its side card beside the balance: an all-clear with the
- * money seal when there is nothing to act on, the locked seal when locked. SEAL_ACCOUNT_SHOTS=<dir>
+ * Activity is on. The desktop balance takes the full width when there is no side message.
+ * SEAL_ACCOUNT_SHOTS=<dir>
  * saves screenshots.
  */
 
@@ -94,7 +94,7 @@ const box = async (page: Page, selector: string) =>
   (await page.locator(selector).first().boundingBox())!;
 
 for (const theme of ["light", "blue"] as const)
-  test(`the privacy summary sits above Activity, and the Overview keeps its side card (${theme})`, async ({
+  test(`the privacy summary above Activity opens Unshield and keeps Overview focused on the balance (${theme})`, async ({
     page,
   }) => {
     await page.addInitScript(
@@ -103,42 +103,15 @@ for (const theme of ["light", "blue"] as const)
     );
     await openAccount(page);
 
-    // Overview: the side card beside the balance, with the money seal and a calm all-clear;
-    // the privacy figures are on Activity.
     const top = page.locator(".overview-top");
-    const side = top.locator(".peace-card");
-    await expect(top.locator(".balance-card")).toBeVisible();
-    await expect(side).toBeVisible();
-    await expect(side.getByRole("heading")).toHaveText("You’re all caught up.");
-    await expect(side).toContainText("NOTIFICATIONS");
-    await expect(side.locator("img.privacy-mascot")).toHaveAttribute(
-      "src",
-      /seal-savings/,
-    );
-    await expect(side.locator("img.privacy-mascot")).toBeVisible();
+    const balance = top.locator(".balance-card");
+    await expect(balance).toBeVisible();
+    await expect(top.locator(".peace-card[data-all-clear]")).toBeHidden();
     await expect(page.locator("main")).not.toContainText("Hidden among");
-    // Two columns, side by side, nothing overlapping.
-    const card = await box(page, ".overview-top .balance-card");
-    const beside = await box(page, ".overview-top .peace-card");
-    expect(beside.x).toBeGreaterThanOrEqual(card.x + card.width);
-    expect(Math.abs(beside.y - card.y)).toBeLessThan(2);
-    const seal = await box(
-      page,
-      ".overview-top .peace-card img.privacy-mascot",
+    expect((await balance.boundingBox())!.width).toBeCloseTo(
+      (await top.boundingBox())!.width,
+      0,
     );
-    expect(seal.x).toBeGreaterThanOrEqual(card.x + card.width);
-    for (const selector of [
-      ".overview-top .peace-card h2",
-      ".overview-top .peace-card p",
-    ]) {
-      const text = await box(page, selector);
-      const overlaps =
-        text.x < seal.x + seal.width &&
-        seal.x < text.x + text.width &&
-        text.y < seal.y + seal.height &&
-        seal.y < text.y + text.height;
-      expect(overlaps, `${selector} under the seal`).toBe(false);
-    }
     await shot(page, "privacy-1-overview");
 
     await openPage(page, "Activity");
@@ -235,18 +208,20 @@ for (const theme of ["light", "blue"] as const)
     // The link opens the Shield page's withdrawal privacy.
     await summary.getByRole("button", { name: "Withdrawal privacy" }).click();
     await expect(summary).toHaveCount(0);
-    await expect(page.locator("main")).toContainText(/Withdraw/);
-
-    // The phone's Overview: the balance card, then the side card with its seal, stacked.
-    await openPage(page, "Overview");
-    await expect(page.locator(".overview-top .balance-card")).toBeVisible();
-    await expect(page.locator(".overview-top .peace-card")).toBeVisible();
-    const balanceCard = await box(page, ".overview-top .balance-card");
-    const sideCard = await box(page, ".overview-top .peace-card");
-    expect(sideCard.y).toBeGreaterThanOrEqual(
-      balanceCard.y + balanceCard.height - 1,
+    await expect(page.getByRole("tab", { name: "Unshield" })).toHaveAttribute(
+      "aria-selected",
+      "true",
     );
-    expect(sideCard.x + sideCard.width).toBeLessThanOrEqual(390);
+    await expect(
+      page.getByRole("region", { name: "Withdrawal privacy" }),
+    ).toBeVisible();
+
+    // The phone also keeps the all-clear out of the way.
+    await openPage(page, "Overview");
+    await expect(balance).toBeVisible();
+    await expect(top.locator(".peace-card[data-all-clear]")).toBeHidden();
+    const phoneBalance = await box(page, ".overview-top .balance-card");
+    expect(phoneBalance.x + phoneBalance.width).toBeLessThanOrEqual(390);
     await shot(page, "privacy-4-overview-phone");
   });
 

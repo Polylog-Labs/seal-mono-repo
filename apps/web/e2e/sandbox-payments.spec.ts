@@ -50,18 +50,15 @@ test("leaving Transfers dismisses its review without carrying it to Swap", async
   await page.getByRole("button", { name: /Review payment link/ }).click();
   const confirm = page.getByRole("button", { name: "Confirm demo transfer" });
   await expect(confirm).toBeVisible();
-  const cards = page.locator(
-    ".transfers-page .shield-card, .transfers-page .modal:has(.funds-review)",
-  );
-  await expect
-    .poll(() =>
-      cards.evaluateAll((nodes) => {
-        if (nodes.length !== 2) return false;
-        const [a, b] = nodes.map((node) => node.getBoundingClientRect());
-        return Math.abs(a.top - b.top) < 1 && Math.abs(a.bottom - b.bottom) < 1;
-      }),
-    )
-    .toBe(true);
+  const amount = page.locator("#transfer-amount");
+  await expect(amount).toBeHidden();
+  await expect(page.getByRole("region", { name: "Address book" })).toBeHidden();
+  await expect(transfers(page)).toBeHidden();
+  await page.getByRole("button", { name: "Edit details" }).click();
+  await expect(amount).toBeVisible();
+  await expect(amount).toHaveValue("100");
+  await page.getByRole("button", { name: /Review payment link/ }).click();
+  await expect(confirm).toBeVisible();
   await page.locator("nav").getByText("Swap", { exact: true }).first().click();
   await expect(page).toHaveURL(/#swap$/);
   await expect(confirm).toHaveCount(0);
@@ -171,24 +168,32 @@ test("Shield takes deposits at an address and sponsored deposits pay their fee f
 }) => {
   test.setTimeout(300_000);
   await page.goto("/sandbox#shield");
-  await page.getByRole("button", { name: "Send to an address" }).click();
+  await page.getByRole("button", { name: "My deposit address" }).click();
   await expect(page.getByText(/No address in the sandbox/)).toBeVisible();
   await page.getByRole("button", { name: /Simulate receiving/ }).click();
   await expect(page.getByText(/credited · .* relay fee/)).toBeVisible();
 
-  await page.getByRole("button", { name: "From a wallet" }).click();
-  await page.locator("#shield-amount").fill("500");
-  await page
-    .getByRole("button", { name: /^Deposit/ })
-    .last()
-    .click();
+  await page.getByRole("button", { name: "Connected wallet" }).click();
+  const amount = page.locator("#shield-amount");
+  await amount.fill("500");
+  const shield = page
+    .getByRole("button", { name: "Shield", exact: true })
+    .last();
+  await shield.click();
+  const edit = page.getByRole("button", { name: "Edit details" });
+  await expect(edit).toBeVisible();
+  await expect(amount).toBeHidden();
+  await edit.click();
+  await expect(amount).toBeVisible();
+  await expect(amount).toHaveValue("500");
+  await shield.click();
   const terms = page.getByRole("definition").filter({
     hasText: /About .* USDC · up to .* USDC if gas rises/,
   });
   await expect(terms).toBeVisible();
   await expect(page.getByText(/At least .* USDC/)).toBeVisible();
   await expect(page.getByText("Paid by the intent service")).toBeVisible();
-  await submit(page, "Confirm demo deposit");
+  await submit(page, "Confirm demo shielding");
   await expect(page.getByText("Demo deposit complete")).toBeVisible();
 });
 

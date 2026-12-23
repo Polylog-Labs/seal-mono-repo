@@ -11,7 +11,7 @@ test("Private quotes separate the ticket, makers and action on phones and deskto
     await page.evaluate(() => document.fonts.ready);
     const cards = await page
       .locator(
-        ".dark-pool-intro, .swap-amount-cards, .dark-pool-makers, .swap-page-review",
+        ".trade-visibility, .swap-amount-cards, .dark-pool-makers, .swap-page-review",
       )
       .evaluateAll((nodes) =>
         nodes.map((el) => el.getBoundingClientRect().toJSON()),

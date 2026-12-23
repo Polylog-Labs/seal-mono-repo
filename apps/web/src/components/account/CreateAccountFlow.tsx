@@ -6,7 +6,6 @@ import {
   FileCheck2,
   KeyRound,
   Printer,
-  ShieldAlert,
 } from "lucide-react";
 import { PasskeyIcon } from "./PasskeyUnlock";
 import {
@@ -71,7 +70,6 @@ import {
 } from "./AccountFlowParts";
 import type { Config, Session } from "../../types";
 import { en, say, t } from "../../../../shared/i18n/core";
-import { Rich } from "../../../../shared/i18n/Rich";
 
 /**
  * Download the account's recovery file: a printable PDF with its 24 words, which SEAL reads back.
@@ -124,20 +122,9 @@ type RecoveryStepsProps = {
   start?: 0 | 1;
 };
 
-/**
- * Both clients use the same PDF. In the app the account is kept locally and the
- * person can also write down the words directly (RecoveryWords.tsx).
- */
-export function RecoveryFileSteps(props: RecoveryStepsProps) {
-  if (appShell) return <RecoveryWordsSteps {...props} />;
-  return <RecoveryPdfSteps {...props} />;
-}
-
-/**
- * Optional after creation. The code lets people check their download without selecting a file
- * or entering any recovery words. Previously issued sheets still work through the file picker.
- */
-function RecoveryPdfSteps({
+/** The web checks the downloaded PDF. Native export reports completion
+ * directly. Both can instead check a handwritten copy without a file. */
+export function RecoveryFileSteps({
   config,
   session,
   onBusy,
@@ -145,7 +132,7 @@ function RecoveryPdfSteps({
   later,
   start = 0,
 }: RecoveryStepsProps) {
-  /** 2: the check passed; print the file and delete the download. */
+  /** 0 chooses a method, 1 checks a web download, 2 confirms a completed backup. */
   const [step, setStep] = useState<0 | 1 | 2>(start);
   const [working, setWorking] = useState("");
   const [error, setError] = useState("");
@@ -206,12 +193,12 @@ function RecoveryPdfSteps({
         setUnrecorded(savedAt);
       }
       choose("code");
-      setStep(1);
+      setStep(appShell ? 2 : 1);
     });
   const skip = later && (
     <button
       type="button"
-      className={step === 0 ? "text-button" : "button secondary full-width"}
+      className="button secondary full-width"
       disabled={!!working}
       onClick={later}
     >
@@ -221,38 +208,15 @@ function RecoveryPdfSteps({
   return (
     <>
       {step === 0 && (
-        <div className="account-step recovery-step">
-          <h3>
-            <Download size={20} aria-hidden="true" />
-            {t("Save your recovery file")}
-          </h3>
-          <p>
-            {t(
-              "This PDF contains your 24 recovery words. Save it before receiving money. You’ll need to check it before your first deposit.",
-            )}
-          </p>
-          <p className="account-warning" role="note">
-            <ShieldAlert size={16} aria-hidden="true" />
-            <span>
-              <Rich
-                text="<strong>Anyone with this file controls your funds.</strong> Keep it offline: print it, or put it on an encrypted USB drive kept somewhere safe. Never upload it, email it or photograph it."
-                tags={{ strong: (text) => <strong>{text}</strong> }}
-              />
-            </span>
-          </p>
-          <div className="recovery-actions">
-            <button
-              type="button"
-              className="button primary full-width"
-              disabled={!!working || session.locked}
-              onClick={download}
-            >
-              <Download size={16} aria-hidden="true" />{" "}
-              {t("Save recovery file")}
-            </button>
-            {skip}
-          </div>
-        </div>
+        <RecoveryWordsSteps
+          session={session}
+          disabled={!!working}
+          onBusy={onBusy}
+          download={download}
+          onCopied={() => recordRecoverySaved(session, Date.now())}
+          done={done}
+          later={later}
+        />
       )}
       {step === 1 && (
         <form
@@ -358,7 +322,17 @@ function RecoveryPdfSteps({
           >
             <Download size={15} /> {t("Can’t find it? Download again")}
           </button>
-          {skip}
+          <button
+            type="button"
+            className="text-button account-back"
+            disabled={!!working}
+            onClick={() => {
+              choose("code");
+              setStep(0);
+            }}
+          >
+            {t("Back to recovery options")}
+          </button>
           <button
             type="button"
             className="text-button account-back"
@@ -381,9 +355,30 @@ function RecoveryPdfSteps({
                 : t("Type the words instead")}
             </button>
           )}
+          {skip}
         </form>
       )}
-      {step === 2 && (
+      {step === 2 && appShell && (
+        <div className="account-step">
+          <p className="account-success" role="status">
+            <Check size={16} aria-hidden="true" />
+            {t("Export complete. Keep your recovery file offline.")}
+          </p>
+          <p className="field-note">
+            {t(
+              "This app keeps encrypted copies on this device. To back up with relayers, turn on Automatic backup in Settings.",
+            )}
+          </p>
+          <button
+            type="button"
+            className="button primary full-width"
+            onClick={done}
+          >
+            {t("Done")}
+          </button>
+        </div>
+      )}
+      {step === 2 && !appShell && (
         <div className="account-step">
           <span className="account-step-icon">
             <Printer size={22} />
@@ -438,7 +433,7 @@ export function CreateAccountFlow({
   setEditingWords,
   device,
   hasDevicePassword,
-  mobilePasskeys,
+  passkeys,
   nextName,
   open,
   onBusy,
@@ -460,8 +455,8 @@ export function CreateAccountFlow({
    */
   open: Session | null;
   hasDevicePassword: boolean;
-  /** Undefined only while checking the mobile platform authenticator. */
-  mobilePasskeys: boolean | undefined;
+  /** Undefined only while checking the platform authenticator. */
+  passkeys: boolean | undefined;
   nextName: string;
   onBusy: (busy: boolean) => void;
   onCreated: (
@@ -602,7 +597,10 @@ export function CreateAccountFlow({
       onBusy(false);
     }
   }
-  const showPasskey = !usePassword && (mobilePasskeys || pending);
+  // Device discovery can be slow. Only the passkey option needs to wait.
+  const checkingPasskey = passkeys === undefined && !pending;
+  const showPasskey = !usePassword && (passkeys !== false || !!pending);
+  const passwordLabel = t("Use a password instead");
   return (
     <div className="account-flow">
       {!created && usePin && (
@@ -632,38 +630,41 @@ export function CreateAccountFlow({
           )}
         </>
       )}
-      {!created && !usePin && mobilePasskeys === undefined && !pending && (
-        <Working label={en("Waiting for your passkey…")} />
-      )}
       {!created && !usePin && showPasskey && (
         <div className="account-step account-passkey-signup">
-          <span className="account-step-icon">
-            <PasskeyIcon size={28} />
-          </span>
-          <p className="account-lede">
+          <h3>
             {pending
               ? t("One more check: confirm the new passkey.")
-              : appShell
-                ? t(
-                    "{method} unlocks SEAL on this device. Your 24 recovery words restore your account on another one.",
-                    { method: method ?? "Face ID" },
-                  )
-                : t(
-                    "Your passkey unlocks SEAL here. Keep your 24 recovery words to restore your account on another device.",
-                  )}
-          </p>
+              : t("Choose how to unlock SEAL on this device.")}
+          </h3>
           <button
             type="button"
-            className="button primary full-width"
-            disabled={!!working || ownInvalid}
+            className="account-choice primary"
+            disabled={checkingPasskey || !!working || ownInvalid}
+            aria-busy={checkingPasskey}
+            aria-label={pending ? t("Confirm") : passkeyLabel}
             onClick={() => void createWithPasskey()}
           >
-            {pending ? t("Confirm") : passkeyLabel}
+            <PasskeyIcon size={24} />
+            <span>
+              <strong>{pending ? t("Confirm") : passkeyLabel}</strong>
+              <small>
+                {checkingPasskey
+                  ? t("Checking…")
+                  : appShell
+                    ? t("Unlock with {method} without a SEAL password.", {
+                        method: method ?? "Touch ID",
+                      })
+                    : t("Use a passkey without a SEAL password.")}
+              </small>
+            </span>
+            <ChevronRight size={18} aria-hidden="true" />
           </button>
           <button
             type="button"
-            className="button secondary full-width"
+            className="account-choice"
             disabled={!!working}
+            aria-label={passwordLabel}
             onClick={() => {
               abandonPending();
               setPending(undefined);
@@ -671,15 +672,29 @@ export function CreateAccountFlow({
               setError("");
             }}
           >
-            {appShell ? t("Use a password instead") : t("Use device password")}
+            <KeyRound size={24} aria-hidden="true" />
+            <span>
+              <strong>{passwordLabel}</strong>
+              <small>
+                {asks === "new"
+                  ? t("Set a password just for SEAL.")
+                  : t("Your device password will unlock this account.")}
+              </small>
+            </span>
+            <ChevronRight size={18} aria-hidden="true" />
           </button>
+          <p className="account-lede">
+            {t(
+              "Either way, your 24 recovery words let you restore the account on a new device.",
+            )}
+          </p>
         </div>
       )}
-      {!created && !usePin && !showPasskey && mobilePasskeys !== undefined && (
+      {!created && !usePin && !showPasskey && (
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            if (working) return;
+            if (working || !ready || ownInvalid) return;
             setWorking(en("Creating your account…"));
             setError("");
             onBusy(true);
@@ -707,6 +722,7 @@ export function CreateAccountFlow({
                 recordPasswordCheck(created.address);
                 account.current = undefined;
                 setCurrent("");
+                setChosen({ password: "", ready: false });
                 await keepBrought(created);
                 await onCreated(created, pending.rawKey, pending.device);
                 setCreated(created);
@@ -757,7 +773,7 @@ export function CreateAccountFlow({
           >
             {t("Create account")}
           </button>
-          {mobilePasskeys && (
+          {passkeys && (
             <button
               type="button"
               className="text-button account-back"
@@ -769,22 +785,18 @@ export function CreateAccountFlow({
                 setCurrent("");
               }}
             >
-              <PasskeyIcon /> {passkeyLabel}
+              {t("Change unlock method")}
             </button>
           )}
         </form>
       )}
-      {appShell &&
-        !usePin &&
-        !created &&
-        mobilePasskeys !== undefined &&
-        !pending && (
-          <OwnRecoveryWords
-            value={own}
-            onChange={changeWords}
-            disabled={!!working}
-          />
-        )}
+      {appShell && !usePin && !created && !pending && (
+        <OwnRecoveryWords
+          value={own}
+          onChange={changeWords}
+          disabled={!!working}
+        />
+      )}
       {!editingWords && existing && brought.phrase && !created && (
         <div className="account-note" role="alert">
           <p>

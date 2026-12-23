@@ -200,10 +200,11 @@ export function DepositRescue(props: Props) {
     <details className="deposit-rescue">
       <summary
         className="button secondary"
-        aria-label={t("Deposit recovery")}
-        title={t("Deposit recovery")}
+        aria-label={t("Recover a stuck deposit")}
+        title={t("Recover a stuck deposit")}
       >
         <LifeBuoy size={17} aria-hidden="true" />
+        <span>{t("Recover a stuck deposit")}</span>
       </summary>
       {props.children}
       <fieldset

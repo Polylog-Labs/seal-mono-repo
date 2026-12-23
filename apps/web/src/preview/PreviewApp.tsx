@@ -221,6 +221,7 @@ export default function PreviewApp({
   const detailToken =
     detail.symbol && demoTokens.find((token) => token.symbol === detail.symbol);
   const [assetSwap, setAssetSwap] = useState<SwapDraft>();
+  const swapInputs = useRef<SwapDraft>(null);
   const [snapshot, setSnapshot] = useState(
     () => readDemoAccount(accrualScope, symbols) ?? newDemoAccount(symbols),
   );
@@ -294,7 +295,6 @@ export default function PreviewApp({
     previousHeight?: number;
     /** Reviews belong to the form that supplied the amount. */
     origin?: Page;
-    review?: boolean;
   }>();
   // Examples prove too (use-demo-proving.ts): ready the prover where they do.
   useProofWarmup(
@@ -413,12 +413,12 @@ export default function PreviewApp({
     (
       kind: PreviewDialogKind | "swap",
       token: TokenSymbol = "USDC",
-      previousHeight?: number,
+      options?: { previousHeight?: number; origin?: Page },
     ) => {
       proving.cancel();
       setSwapDraft(undefined);
       setAssetYield(undefined);
-      setDialog({ kind, token, id: Date.now(), previousHeight });
+      setDialog({ kind, token, id: Date.now(), ...options });
     },
     [proving.cancel],
   );
@@ -446,7 +446,9 @@ export default function PreviewApp({
     const draft = isAccountAction(kind)
       ? actionDrafts.current[kind]
       : undefined;
-    open(kind, draft?.token, source?.getBoundingClientRect().height);
+    open(kind, draft?.token, {
+      previousHeight: source?.getBoundingClientRect().height,
+    });
     if (kind === "swap") setSwapDraft(rememberedSwapDraft.current);
   };
   const landingIntentConsumed = useRef(false);
@@ -456,20 +458,21 @@ export default function PreviewApp({
     if (!draft) return;
     landingIntentConsumed.current = true;
     const symbol = draft.asset;
-    actionDrafts.current[draft.action] = {
-      token: symbol,
-      amount: draft.amount,
-      recipient: draft.action === "send" ? sandboxAddress("Alex") : "",
-    };
-    open(draft.action, symbol);
-    // A swap draft is the swap page's ticket: it opens on that page.
     if (draft.action === "swap") {
-      setSwapDraft({
+      // A link fills the editable ticket. Review starts only after the user asks.
+      setAssetSwap({
         source: symbol,
         destination: draft.destination,
         amount: draft.amount,
       });
       setPage("swap");
+    } else {
+      actionDrafts.current[draft.action] = {
+        token: symbol,
+        amount: draft.amount,
+        recipient: draft.action === "send" ? sandboxAddress("Alex") : "",
+      };
+      open(draft.action, symbol);
     }
     history.replaceState(
       null,
@@ -561,7 +564,9 @@ export default function PreviewApp({
   // there, with its proof still running, while other pages are open.
   const swapPanel = dialog?.kind === "swap" && Boolean(swapDraft);
   function navigate(next: Page) {
-    if (next !== "swap") setAssetSwap(undefined);
+    if (page === "swap" && next === "shield")
+      setAssetSwap(swapInputs.current ?? undefined);
+    else if (next !== "swap" && next !== "shield") setAssetSwap(undefined);
     if (!swapPanel) proving.cancel();
     if (page !== next) history.pushState(null, "", "#" + next);
     setPage(next);
@@ -574,6 +579,7 @@ export default function PreviewApp({
     setSnapshot(next);
     setDialog(undefined);
     setSwapDraft(undefined);
+    setAssetSwap(undefined);
     setHidden(false);
     notify(empty ? en("Empty demo account ready") : en("Demo account reset"));
   }
@@ -885,14 +891,14 @@ export default function PreviewApp({
             }}
             deposit={(token, amount) => {
               actionDrafts.current.deposit = { token, amount, recipient: "" };
-              open("deposit", token);
-              setDialog((current) => current && { ...current, review: true });
+              open("deposit", token, { origin: page });
             }}
           />
         )}
         {page === "swap" && (
           <>
             <SwapPage
+              draft={swapInputs}
               initialDraft={swapPanel ? swapDraft : assetSwap}
               config={config}
               balances={account.balances}
@@ -901,12 +907,7 @@ export default function PreviewApp({
                 setSwapDraft(draft);
               }}
               disabled={proving.running}
-              privateQuotes={{
-                makers: DEMO_MAKERS,
-                note: en(
-                  "Demo makers quote privately over the market swap: only you see their prices. The fill settles from your private balance, as a swap does.",
-                ),
-              }}
+              privateQuotes={DEMO_MAKERS}
               book={(base, quote, market) => ({
                 book: bookFromOrders(
                   (account.orders ?? [])
@@ -1141,13 +1142,11 @@ export default function PreviewApp({
             )}
             onDeposit={(token, amount) => {
               actionDrafts.current.deposit = { token, amount, recipient: "" };
-              open("deposit", token);
-              setDialog((current) => current && { ...current, review: true });
+              open("deposit", token, { origin: page });
             }}
             onWithdraw={(token, amount, to) => {
               actionDrafts.current.withdraw = { token, amount, recipient: to };
-              open("withdraw", token);
-              setDialog((current) => current && { ...current, review: true });
+              open("withdraw", token, { origin: page });
             }}
           />
         )}
@@ -1171,11 +1170,7 @@ export default function PreviewApp({
                 recipient,
                 ...choice,
               };
-              open("send", token);
-              setDialog(
-                (current) =>
-                  current && { ...current, origin: "notes", review: true },
-              );
+              open("send", token, { origin: page });
             }}
             saveContact={(address, name) => {
               const current = snapshotRef.current.account;
@@ -1356,7 +1351,7 @@ export default function PreviewApp({
               config={config}
               key={dialog.id}
               kind={dialog.kind}
-              startInReview={dialog.review}
+              startInReview={!!dialog.origin}
               tokens={demoTokens.map((token) => token.symbol)}
               token={dialog.token}
               initialDraft={
@@ -1440,8 +1435,7 @@ export default function PreviewApp({
           }
         >
           <DemoSwapDialog
-            // The ticket stays live beside its review: each "Review swap"
-            // reviews the ticket's current terms, not the first draft.
+            // Each review starts with the current terms of the mounted ticket.
             key={dialog.id}
             active={!swapPanel || page === "swap"}
             onAction={

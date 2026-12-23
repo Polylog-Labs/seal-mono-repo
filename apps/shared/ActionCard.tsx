@@ -8,8 +8,8 @@ export const isAccountAction = (value: unknown): value is AccountAction =>
   ACTIONS.includes(value as AccountAction);
 export type CardAction = AccountAction | "receive";
 export const ACTION_LABELS: Record<CardAction, string> = {
-  deposit: en("Deposit"),
-  withdraw: en("Withdraw"),
+  deposit: en("Shield"),
+  withdraw: en("Unshield"),
   send: en("Send"),
   swap: en("Swap"),
   receive: en("Receive"),
@@ -95,6 +95,7 @@ export function ActionCard<Action extends CardAction = AccountAction>({
     if (!animateHeight || !panel.current || !content.current) return;
     const frame = panel.current;
     const measure = () => {
+      if (!content.current?.getClientRects().length) return;
       frame.style.height = `${content.current!.getBoundingClientRect().height}px`;
     };
     measure();

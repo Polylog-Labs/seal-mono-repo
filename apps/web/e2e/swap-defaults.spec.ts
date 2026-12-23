@@ -99,6 +99,27 @@ test("Swap picks the largest available token when balances arrive", async ({
   await expect(ticket(page)).toContainText("Balance: 75 · Aave");
 });
 
+test("returning from Shield preserves the chosen selling position and amount", async ({
+  page,
+}) => {
+  const pool = await openWhileSyncing(page);
+  pool.release();
+  await expectPair(page, "USDT", "USDC");
+  const idle = ticket(page)
+    .getByRole("group", { name: "Sell from" })
+    .getByRole("button", { name: /^Idle/ });
+  await idle.click();
+  const amount = ticket(page).getByRole("textbox", { name: "Swap amount" });
+  await amount.fill("35");
+  await openPage(page, "Shield");
+  await expect(ticket(page)).toBeHidden();
+  await openPage(page, "Swap");
+  await expectPair(page, "USDT", "USDC");
+  await expect(amount).toHaveValue("35");
+  await expect(idle).toHaveAttribute("aria-pressed", "true");
+  await expect(ticket(page)).toContainText("Balance: 60 · Idle");
+});
+
 test("an asset's Swap button keeps that asset even when another holds more", async ({
   page,
 }) => {

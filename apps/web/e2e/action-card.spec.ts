@@ -14,12 +14,12 @@ for (const width of [390, 1440]) {
     );
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
-    // The funds panel switches between Deposit and Withdraw only.
+    // The funds panel switches between Shield and Unshield only.
     await expect(
       dialog.getByRole("tablist", { name: "Account actions" }).getByRole("tab"),
-    ).toHaveText(["Deposit", "Withdraw"]);
+    ).toHaveText(["Shield", "Unshield"]);
     await expect(
-      dialog.getByRole("tab", { name: "Deposit", exact: true }),
+      dialog.getByRole("tab", { name: "Shield", exact: true }),
     ).toHaveAttribute("aria-selected", "true");
     await expect(dialog.locator("#demo-amount")).toHaveValue("12.34");
     await dialog
@@ -36,25 +36,25 @@ for (const width of [390, 1440]) {
     await expect(
       dialog.getByRole("button", { name: "Choose asset", exact: true }),
     ).toContainText("WETH");
-    await dialog.getByRole("tab", { name: "Withdraw", exact: true }).click();
+    await dialog.getByRole("tab", { name: "Unshield", exact: true }).click();
     await expect(
-      dialog.getByRole("tab", { name: "Withdraw", exact: true }),
+      dialog.getByRole("tab", { name: "Unshield", exact: true }),
     ).toHaveAttribute("aria-selected", "true");
     await dialog.locator("#demo-amount").fill("5");
-    await dialog.getByRole("tab", { name: "Deposit", exact: true }).click();
+    await dialog.getByRole("tab", { name: "Shield", exact: true }).click();
     await expect(dialog.locator("#demo-amount")).toHaveValue("12.34");
     await expect(
       dialog.getByRole("button", { name: "Choose asset", exact: true }),
     ).toContainText("WETH");
     // Arrow keys move between the tabs and keep each draft.
-    const deposit = dialog.getByRole("tab", { name: "Deposit", exact: true });
+    const deposit = dialog.getByRole("tab", { name: "Shield", exact: true });
     await expect(deposit).toBeFocused();
     await deposit.press("ArrowRight");
     await expect(
-      dialog.getByRole("tab", { name: "Withdraw", exact: true }),
+      dialog.getByRole("tab", { name: "Unshield", exact: true }),
     ).toHaveAttribute("aria-selected", "true");
     await expect(
-      dialog.getByRole("tab", { name: "Withdraw", exact: true }),
+      dialog.getByRole("tab", { name: "Unshield", exact: true }),
     ).toBeFocused();
     await expect(dialog.locator("#demo-amount")).toHaveValue("5");
     const box = await dialog.boundingBox();
@@ -149,13 +149,13 @@ test("the sandbox deposit panel docks in place and never scrolls on its own", as
   await expect(
     page
       .getByRole("complementary", { name: "Details", exact: true })
-      .getByRole("dialog", { name: "Deposit", exact: true }),
+      .getByRole("dialog", { name: "Shield", exact: true }),
   ).toBeVisible();
   await expect(dialog).toHaveAttribute("aria-modal", "false");
   await expect(page.getByRole("main")).toBeVisible();
   const label = dialog.locator('label[for="demo-amount"]');
   const input = dialog.locator(".amount-input");
-  await expect(label).toHaveText("You deposit");
+  await expect(label).toHaveText("You shield");
   const labelBox = (await label.boundingBox())!;
   expect(
     (await input.boundingBox())!.y - labelBox.y - labelBox.height,
@@ -166,38 +166,46 @@ test("the sandbox deposit panel docks in place and never scrolls on its own", as
   expectInPlace(
     await framesDuring(
       page,
-      click(dialog.getByRole("tab", { name: "Withdraw", exact: true })),
+      click(dialog.getByRole("tab", { name: "Unshield", exact: true })),
     ),
   );
-  const deposit = dialog.getByRole("tab", { name: "Deposit", exact: true });
+  const deposit = dialog.getByRole("tab", { name: "Shield", exact: true });
   await deposit.click();
   await expect(deposit).toBeFocused();
-  await expect(dialog.getByLabel("You deposit", { exact: true })).toHaveValue(
+  await expect(dialog.getByLabel("You shield", { exact: true })).toHaveValue(
     "100",
   );
   // The review replaces the form in the same panel, which does not shrink.
   const review = await framesDuring(
     page,
-    click(dialog.getByRole("button", { name: "Review deposit", exact: true })),
+    click(
+      dialog.getByRole("button", { name: "Review shielding", exact: true }),
+    ),
   );
   expectInPlace(review);
   expectNeverShrinks(review);
   await expect(
-    dialog.getByRole("button", { name: "Confirm demo deposit", exact: true }),
+    dialog.getByRole("button", { name: "Confirm demo shielding", exact: true }),
   ).toBeVisible();
 });
 
-test("the sandbox top-bar Deposit opens Shield and pulses its form", async ({
+test("the sandbox top-bar Shield funds opens Shield and pulses its form", async ({
   page,
 }) => {
   await servePublicGas(page);
   await page.goto("/sandbox?network=ethereum#swap");
+  const ticket = page.getByRole("region", { name: "Swap assets" });
+  await ticket.getByRole("button", { name: "Limit", exact: true }).click();
+  const sell = ticket.getByLabel("Swap amount", { exact: true });
+  const buy = ticket.getByLabel("Buy amount (minimum receive)");
+  await sell.fill("12");
+  await buy.fill("11.9");
   await page
     .getByRole("banner")
-    .getByRole("button", { name: "Deposit", exact: true })
+    .getByRole("button", { name: "Shield funds", exact: true })
     .click();
   await expect(
-    page.getByRole("tab", { name: "Deposit", exact: true }),
+    page.getByRole("tab", { name: "Shield", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
   await expect
     .poll(() =>
@@ -211,37 +219,38 @@ test("the sandbox top-bar Deposit opens Shield and pulses its form", async ({
     )
     .toBe(true);
   await expect(
-    page.getByRole("dialog", { name: "Deposit", exact: true }),
+    page.getByRole("dialog", { name: "Shield", exact: true }),
   ).toHaveCount(0);
+  await page
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("button", { name: "Swap", exact: true })
+    .click();
+  await expect(sell).toHaveValue("12");
+  await expect(buy).toHaveValue("11.9");
 });
 
-test("the Shield review stays beside the form when the wallet sidebar opens", async ({
+test("the Shield review replaces the form and keeps the draft when the wallet sidebar opens", async ({
   page,
 }) => {
   await servePublicGas(page);
   await page.goto("/sandbox?network=ethereum#shield");
   const card = page.getByRole("region", { name: "Private account actions" });
   await card.getByLabel("Amount", { exact: true }).fill("100");
-  await card.getByRole("button", { name: /^Deposit/ }).click();
+  await card.getByRole("button", { name: "Shield", exact: true }).click();
   const panel = page.locator(".shield-page aside .modal");
   await expect(panel).toBeVisible();
   for (const width of [1440, 1071, 1021, 1440]) {
     await page.setViewportSize({ width, height: 990 });
-    await expect
-      .poll(async () => {
-        const left = (await card.boundingBox())!;
-        const right = (await panel.boundingBox())!;
-        return (
-          left.x + left.width < right.x &&
-          Math.abs(left.y - right.y) < 1 &&
-          right.x + right.width <= width
-        );
-      })
-      .toBe(true);
+    await expect(card).toBeHidden();
+    const box = (await panel.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
     expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(
       0,
     );
   }
+  await panel.getByRole("button", { name: "Close dialog" }).click();
+  await expect(card.getByLabel("Amount", { exact: true })).toHaveValue("100");
 });
 
 test("a Shield deposit panel never shrinks from review through the proof to success", async ({
@@ -276,9 +285,9 @@ test("a Shield deposit panel never shrinks from review through the proof to succ
   });
   await card.getByLabel("Amount", { exact: true }).fill("100");
   const frames = await framesDuring(page, async () => {
-    await card.getByRole("button", { name: /^Deposit/ }).click();
-    const dialog = page.getByRole("dialog", { name: "Deposit", exact: true });
-    // The review opens in the Shield page's own dock, beside the card.
+    await card.getByRole("button", { name: "Shield", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Shield", exact: true });
+    await expect(card).toBeHidden();
     await expect(
       page
         .locator(".shield-page")
@@ -287,7 +296,7 @@ test("a Shield deposit panel never shrinks from review through the proof to succ
     ).toBeVisible();
     await expect(dialog).toContainText("$100.00 USDC");
     await dialog
-      .getByRole("button", { name: "Confirm demo deposit", exact: true })
+      .getByRole("button", { name: "Confirm demo shielding", exact: true })
       .click();
     await expect(dialog).toHaveCSS("box-shadow", "none");
     await expect(dialog).toHaveCSS("background-image", "none");

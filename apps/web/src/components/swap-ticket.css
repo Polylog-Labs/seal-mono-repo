@@ -9,26 +9,27 @@
 .swap-ticket-controls .swap-settings-toggle {
   justify-content: center;
 }
-.quotes-abbreviation {
-  display: none;
+/* Keep the privacy boundary next to the choice, ahead of any order details. */
+.swap-page-ticket .swap-ticket-header {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  padding-bottom: 12px;
 }
-/* Leave both touch targets on the tab row, including for longer translations. */
+.trade-visibility {
+  flex: 1 0 100%;
+  padding-inline-start: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+.trade-visibility svg {
+  color: var(--blue);
+}
+/* Keep the icon beside the text even when a translated label wraps. */
 @media (max-width: 480px) {
-  .swap-order-tabs:is(:lang(ru), :lang(es), :lang(pt), :lang(ja))
-    .quotes-label {
-    display: none;
-  }
-  .swap-order-tabs:is(:lang(ru), :lang(es), :lang(pt), :lang(ja))
-    .quotes-abbreviation {
-    display: inline;
-  }
-}
-@media (max-width: 374px) {
-  .quotes-label {
-    display: none;
-  }
-  .quotes-abbreviation {
-    display: inline;
+  .trade-visibility svg {
+    order: -1;
   }
 }
 /* A swap's arithmetic under the amounts, top to bottom: the quote, each fee, the expected. */
@@ -48,11 +49,21 @@
   white-space: nowrap;
 }
 @media (max-width: 480px) {
-  .swap-ticket-header {
-    flex-wrap: wrap;
-    row-gap: 4px;
+  /* Give the tabs a full row. The explanation shares a row with the controls. */
+  .swap-ticket-header .swap-ticket-controls {
+    order: 1;
+  }
+  .swap-ticket-header .trade-visibility {
+    flex: 1;
+    min-width: 0;
+    padding-inline-start: 7px;
+  }
+  .swap-ticket-header .trade-visibility button {
+    min-height: 44px;
+    text-wrap: balance;
   }
   .swap-ticket-header .swap-order-tabs {
+    flex-basis: 100%;
     gap: 0;
     min-width: 0;
   }
@@ -75,12 +86,7 @@
   gap: 12px;
   margin-top: 12px;
 }
-.private-quotes > .private-quote-list,
-.private-quotes > .fine-print {
+.private-quotes > .private-quote-list {
   margin: 0;
   min-width: 0;
-}
-.private-quotes > .fine-print {
-  font-size: 12px;
-  line-height: 1.5;
 }

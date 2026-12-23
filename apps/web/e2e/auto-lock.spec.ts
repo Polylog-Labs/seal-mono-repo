@@ -150,7 +150,9 @@ test("a reload into another build asks for the password, and the worker drops th
         ),
       }),
     );
-  const document = (url: URL) => url.pathname === "/";
+  // The mock RPC also uses "/" and can still be syncing after signup.
+  const origin = new URL(page.url()).origin;
+  const document = (url: URL) => url.origin === origin && url.pathname === "/";
   await page.route(document, release);
   await page.reload();
   await locked(page);

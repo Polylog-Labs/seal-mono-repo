@@ -232,6 +232,7 @@ import {
   PositionSwapTicket,
   type SwapRelayFee,
   type TicketMode,
+  type SwapInputs,
 } from "./components/PositionSwapTicket";
 import { MakerFailedNotice, darkPoolReview } from "./components/RfqRoute";
 import { RfqMakersPanel } from "./components/rfq/RfqMakersPanel";
@@ -640,8 +641,8 @@ const pages = [
   "aml",
 ] as const;
 const actionCopy = {
-  deposit: "Deposit",
-  withdraw: "Withdraw",
+  deposit: "Shield",
+  withdraw: "Unshield",
   convert: en("Convert idle / Aave"),
   order: "Swap",
   send: "Send privately",
@@ -1295,6 +1296,15 @@ export function PositionApp({
     );
   // Only remember an explicit pair. Other actions share source and destination.
   const [lastSwap, setLastSwap] = useState<{ sell: string; buy: string }>();
+  // The funds forms share the amount and position fields with Swap. Remember
+  // the ticket only in memory during a trip to Shield, never across accounts.
+  const ticketInputs = useRef<SwapInputs>(null);
+  const [fundingDraft, setFundingDraft] = useState<{
+    sell: string;
+    buy: string;
+    amount: string;
+    inputs: SwapInputs;
+  }>();
   const [amount, setAmount] = useState(""),
     [orderType, setOrderType] = useState<TicketMode>("market"),
     [expiry, setExpiry] = useState(() =>
@@ -2169,6 +2179,7 @@ export function PositionApp({
       setCompleted(undefined);
       setReview(undefined);
       setLastSwap(undefined);
+      setFundingDraft(undefined);
       setBalances({});
       setInFlightFunds({});
       setBalancesKnown(false);
@@ -2186,6 +2197,7 @@ export function PositionApp({
       setCompleted(undefined);
       setReview(undefined);
       setLastSwap(undefined);
+      setFundingDraft(undefined);
       setIntentRows([]);
       setUnsentOrders({});
     }
@@ -2705,7 +2717,7 @@ export function PositionApp({
       const ethDeposit = BigInt(selected.underlying) === 0n;
       return {
         ...draftFields(
-          en("Review deposit"),
+          en("Review shielding"),
           enteredAmount(),
           en("Deposit terms"),
           sponsored ? en("Getting fee…") : en("Checking wallet…"),
@@ -2860,7 +2872,7 @@ export function PositionApp({
     if (operation === "withdraw")
       return {
         ...draftFields(
-          en("Review withdrawal"),
+          en("Review unshielding"),
           withdrawAll === source ? "" : enteredAmount(),
           en("Withdrawal terms"),
           waitsFor,
@@ -2982,7 +2994,7 @@ export function PositionApp({
     belowMarket?: number,
   ) {
     if (!wallet) return;
-    // No funds go in before the account's recovery file is saved and checked.
+    // Web deposits require a checked recovery backup.
     const gate =
       operation === "deposit" ? depositGate(session?.vault) : undefined;
     if (gate) {
@@ -3098,10 +3110,10 @@ export function PositionApp({
         await synced;
         setReview({
           ...reviewFields(
-            en("Review deposit"),
+            en("Review shielding"),
             depositAmount(assets),
             en("Deposit terms"),
-            en("Sign and deposit"),
+            en("Sign and shield"),
           ),
           noticesBeforeConfirm: depositRiskNotices(config, selected),
           relayed: true,
@@ -3194,10 +3206,10 @@ export function PositionApp({
       if (minShares <= 0n) throw new Error("Enter a larger deposit amount.");
       setReview({
         ...reviewFields(
-          en("Review deposit"),
+          en("Review shielding"),
           depositAmount(assets),
           en("Deposit terms"),
-          en("Confirm deposit"),
+          en("Confirm shielding"),
         ),
         noticesBeforeConfirm: depositRiskNotices(config, selected),
         details: [
@@ -4336,7 +4348,7 @@ export function PositionApp({
               ? undefined
               : await batchOffer({
                   gate,
-                  now: en("Withdraw now"),
+                  now: en("Unshield now"),
                   direct: now,
                   slot: async (slotRelay, window) => {
                     const plan = withdrawal.price(slotRelay);
@@ -4357,10 +4369,10 @@ export function PositionApp({
                 });
           setReview({
             ...reviewFields(
-              en("Review withdrawal"),
+              en("Review unshielding"),
               now.review.amount,
               en("Withdrawal terms"),
-              en("Confirm withdrawal"),
+              en("Confirm unshielding"),
             ),
             ...now.review,
             convertedAssets: direct.assets,
@@ -4730,12 +4742,12 @@ export function PositionApp({
         en("Your private balance has been updated."),
       ],
       deposit: [
-        en("Deposit complete"),
+        en("Shielding complete"),
         en("Deposited"),
         en("Your private balance has been updated."),
       ],
       withdraw: [
-        en("Withdrawal complete"),
+        en("Unshielding complete"),
         en("Withdrawn"),
         en("Sent to the wallet address you reviewed."),
       ],
@@ -5088,7 +5100,7 @@ export function PositionApp({
           : en("Placing swap")
         : proving
           ? en("Processing transaction")
-          : en("Depositing funds"),
+          : en("Shielding funds"),
     ).finally(() => {
       proofControl.current = undefined;
       setSubmission(undefined);
@@ -5168,23 +5180,44 @@ export function PositionApp({
   }
   function navigate(next: Page, requestedSwap?: typeof lastSwap) {
     if (busy && !busyNavigable) return;
+    if (page === "swap" && next === page && !requestedSwap) return;
     setActionDialog(undefined);
     setPage(next);
     setError("");
     // A sync running meanwhile keeps its own status line.
     if (!busy) setMessage("");
-    // A review started on the swap page stays with it, order and all, until
-    // you come back or start something else.
-    if (panelPage === "swap" && (review || completed)) return;
+    // Preserve edits, never an old quote, across the funding trip. A review
+    // stays with Swap until you come back or start another operation.
+    const pendingSwap = panelPage === "swap" && (review || completed);
+    if (
+      page === "swap" &&
+      (next === "shield" || pendingSwap) &&
+      ticketInputs.current
+    ) {
+      setFundingDraft({
+        sell: source,
+        buy: destination,
+        amount,
+        inputs: ticketInputs.current,
+      });
+    } else if (
+      !pendingSwap &&
+      (requestedSwap || (next !== "swap" && next !== "shield"))
+    ) {
+      setFundingDraft(undefined);
+    }
+    if (pendingSwap) return;
     if (next === "swap") {
       if (requestedSwap) setLastSwap(requestedSwap);
-      const pair = requestedSwap ?? lastSwap ?? swapPositions();
+      const pair = requestedSwap ?? fundingDraft ?? lastSwap ?? swapPositions();
       setSource(pair.sell);
       setDestination(pair.buy);
     }
     selectOperation(
       next === "swap" ? "order" : next === "notes" ? "send" : "deposit",
     );
+    if (next === "swap" && !requestedSwap && fundingDraft)
+      setAmount(fundingDraft.amount);
   }
   /** A public close paid this wallet. Reuse the normal deposit confirmation,
    * recovery-file and address checks for the exact proceeds. */
@@ -6078,7 +6111,7 @@ export function PositionApp({
     hold,
   }: {
     gate: BatchGate | undefined;
-    /** The immediate option, in English, named for the action: "Withdraw now". */
+    /** The immediate option, in English, named for the action: "Unshield now". */
     now?: string;
     direct: { fee: string; units: bigint; review: ChoiceReview };
     slot: (
@@ -7979,7 +8012,7 @@ export function PositionApp({
   /** The open account's balances are on screen: as saved, then as synced. */
   const balancesShown = !!session && balancesKnown;
   const phoneOverview = usePhoneLayout() && page === "overview";
-  // A test payment can be claimed before the user saves a recovery file.
+  // A test payment can be claimed before the user backs up the recovery words.
   // Leave the account unverified so deposits still require the real check.
   const sepoliaClaim =
     !appShell &&
@@ -7988,20 +8021,13 @@ export function PositionApp({
     claim.link.file.pool.toLowerCase() === config.pool.toLowerCase() &&
     !claim.error &&
     Date.now() < (claim.link.expiresAt ?? Infinity);
-  const needsRecovery = session?.vault.access && !recoveryKept(session.vault);
+  // An open account needs its reminder even before the first network read.
+  const needsRecovery = walletSession && !recoveryKept(walletSession.vault);
   const protectFunds =
-    // Avoid flashing an urgent warning on an empty phone account during
-    // its first read. A failed read still gets the warning, as do known
-    // funds and incoming payments even while the account is refreshing.
-    (page === "overview" && !balancesShown && !(phoneOverview && syncing)) ||
     incoming.length > 0 ||
     (balancesShown &&
       (Object.values(balances).some((b) => b.shares > 0n) ||
         Object.values(inFlightFunds).some((hold) => hold.assets > 0n)));
-  const openRecovery = () => setAccountPanel("recovery-file");
-  const recoveryNotice = needsRecovery && !accountPanel && (
-    <RecoveryNotice urgent={protectFunds} open={openRecovery} disabled={busy} />
-  );
   /** A send in the asset: each of the asset's positions' funds, once the balances show. */
   const sendFundsOf = (symbol: string) =>
     balancesShown
@@ -8340,7 +8366,7 @@ export function PositionApp({
             : waitFor(hint)
       }
       sinceDeposit={sinceLastDeposit(session.vault.activity, now)}
-      onWithdrawalPrivacy={() => navigate("shield")}
+      onWithdrawalPrivacy={() => quickPages.go("withdraw")}
     />
   );
   /** The status card's seal: the party seal for a minute after a deposit, then the card's own. */
@@ -8429,7 +8455,7 @@ export function PositionApp({
         badge={t("GET STARTED")}
         title={t("Add funds to your account")}
         description={t(
-          "Deposit from your wallet or share your SEAL address to receive a private payment.",
+          "Shield funds from your wallet or share your SEAL address to receive a private payment.",
         )}
         action={
           <div className="funding-actions">
@@ -8438,7 +8464,7 @@ export function PositionApp({
               disabled={accountBusy}
               onClick={goToDeposit}
             >
-              {t("Deposit assets")} <ArrowRight size={16} aria-hidden="true" />
+              {t("Shield assets")} <ArrowRight size={16} aria-hidden="true" />
             </button>
             <button
               className="text-button"
@@ -9017,7 +9043,7 @@ export function PositionApp({
               <EmptyState
                 title={t("Your story starts here")}
                 description={t(
-                  "Deposit or swap assets to build your private account.",
+                  "Shield funds from your wallet or share your SEAL address to receive a private payment.",
                 )}
                 illustration={illustrations.transfer}
                 action={
@@ -9025,7 +9051,7 @@ export function PositionApp({
                     className="button primary"
                     onClick={() => openAction("deposit")}
                   >
-                    {t("Deposit an asset")}
+                    {t("Shield an asset")}
                   </button>
                 }
               />
@@ -9224,7 +9250,7 @@ export function PositionApp({
       setSendAuto(true);
       setRecipient(draft.recipient ?? "");
     }
-    // No funds go in before the recovery file is checked: that step shows first.
+    // Show the recovery check before a first web deposit.
     if (draft.action === "deposit" && depositGate(session?.vault))
       setAccountPanel("recovery-file");
   }, [
@@ -9400,11 +9426,7 @@ export function PositionApp({
     !fundsAction &&
     !assetYieldConversion;
   const visibleReceipt = !busy && !executingReview ? completed : undefined;
-  /**
-   * What submits the swap, limit order or private quote under review: the swap ticket's button,
-   * beside the review on a wide screen. On a phone or tablet the review takes the ticket's place,
-   * so it shows the same button itself (`ActionReview`'s `submit`).
-   */
+  /** The review owns the only submit action on every screen size. */
   function orderAction() {
     if (!review?.publish || completed || executingReview) return;
     if (review.pending)
@@ -9493,7 +9515,7 @@ export function PositionApp({
     (!feedbackError || preparingFailed) &&
     !executingReview;
   /**
-   * On the Swap page, the panel beside the ticket once it stops being the review: the swap in
+   * On the Swap page, the panel that follows review: the swap in
    * progress, sent and filled. It sizes to what it shows, glides between sizes, and has a plain
    * edge (no pointer-lit outline).
    */
@@ -9825,20 +9847,17 @@ export function PositionApp({
       }}
       known={known}
       depositAddress={
-        <>
-          {recoveryNotice}
-          <DepositFromExchange
-            key={`${config.deploymentId}:${selected.symbol}:${session?.storageKey ?? "locked"}`}
-            config={config}
-            position={depositAddressPosition(config, selected.symbol)}
-            vault={session?.vault}
-            cache={session ?? undefined}
-            signer={connection?.signer}
-            openAccount={accountBusy ? undefined : unlock}
-            connect={() => connectWallet()}
-            onSwept={refreshQuietly}
-          />
-        </>
+        <DepositFromExchange
+          key={`${config.deploymentId}:${selected.symbol}:${session?.storageKey ?? "locked"}`}
+          config={config}
+          position={depositAddressPosition(config, selected.symbol)}
+          vault={session?.vault}
+          cache={session ?? undefined}
+          signer={connection?.signer}
+          openAccount={accountBusy ? undefined : unlock}
+          connect={() => connectWallet()}
+          onSwept={refreshQuietly}
+        />
       }
       amountProblem={
         fundsAction === "send" && sendMode === "link" && amount
@@ -9881,7 +9900,7 @@ export function PositionApp({
       {transactionBody}
     </section>
   );
-  // A session can open before the recovery and passkey steps are finished.
+  // A session can open before the recovery step is finished.
   const signup =
     page === "overview" &&
     !detailToken &&
@@ -9927,7 +9946,15 @@ export function PositionApp({
         (desktopSetup && (page === "overview" || page === "settings"))
           ? undefined
           : () => {
-              if (desktopSetup) {
+              if (
+                page === "swap" &&
+                !access.session &&
+                access.state !== "opening-local"
+              ) {
+                // The header promises Create or Unlock. Leave the swap draft in place.
+                if (savedLocked) unlock();
+                else setAccountPanel("create");
+              } else if (desktopSetup) {
                 setAccountPanel("create");
               } else if (access.session || access.state === "opening-local") {
                 goToDeposit();
@@ -9942,7 +9969,6 @@ export function PositionApp({
       notifications={
         <NotificationsMenu
           session={session}
-          openRecovery={openRecovery}
           checkPassword={() => setAccountPanel("check-password")}
           changePassword={() => setAccountPanel("change-password")}
           openBackup={() => setAccountPanel("backup")}
@@ -9952,6 +9978,17 @@ export function PositionApp({
         />
       }
       celebration={celebration}
+      accountNotice={
+        needsRecovery &&
+        !accountPanel &&
+        !sepoliaClaim && (
+          <RecoveryNotice
+            urgent={protectFunds}
+            open={() => setAccountPanel("recovery-file")}
+            disabled={busy && !busyNavigable}
+          />
+        )
+      }
       accountDock={
         <AccountDock
           config={config}
@@ -10040,7 +10077,6 @@ export function PositionApp({
             }
           />
         )}
-        {protectFunds && !phoneOverview && recoveryNotice}
         {detailToken && (
           <AssetPage
             symbol={detailToken.symbol}
@@ -10124,9 +10160,6 @@ export function PositionApp({
               }
               welcome={
                 <>
-                  {/* Keep the phone's balance and actions in place when the
-                      first sync resolves whether this reminder is needed. */}
-                  {phoneOverview && protectFunds && recoveryNotice}
                   {/* The balance already shows sync progress. Keep the asset list
                       and the Mac's full-width balance in place while it loads. */}
                   {/* Nothing to try the wallet with yet: test tokens come before a deposit. */}
@@ -10310,6 +10343,8 @@ export function PositionApp({
         {page === "swap" && (
           <>
             <PositionSwapTicket
+              draft={ticketInputs}
+              initialInputs={fundingDraft?.inputs}
               config={config}
               sell={selected}
               buy={target}
@@ -10416,7 +10451,7 @@ export function PositionApp({
               relayFee={
                 session && wallet && relaySpends ? swapRelayFee : undefined
               }
-              reviewing={orderSubmit}
+              reviewing={Boolean(orderSubmit)}
               followedSwap={actionModal ? followedSwap : undefined}
               darkPool={
                 rfq.offered
@@ -10524,20 +10559,17 @@ export function PositionApp({
               setAutoReview(true);
             }}
             depositAddress={(symbol) => (
-              <>
-                {!protectFunds && recoveryNotice}
-                <DepositFromExchange
-                  key={`${config.deploymentId}:${symbol}:${session?.storageKey ?? "locked"}`}
-                  config={config}
-                  position={depositAddressPosition(config, symbol)}
-                  vault={session?.vault}
-                  cache={session ?? undefined}
-                  signer={connection?.signer}
-                  openAccount={accountBusy ? undefined : unlock}
-                  connect={() => connectWallet()}
-                  onSwept={refreshQuietly}
-                />
-              </>
+              <DepositFromExchange
+                key={`${config.deploymentId}:${symbol}:${session?.storageKey ?? "locked"}`}
+                config={config}
+                position={depositAddressPosition(config, symbol)}
+                vault={session?.vault}
+                cache={session ?? undefined}
+                signer={connection?.signer}
+                openAccount={accountBusy ? undefined : unlock}
+                connect={() => connectWallet()}
+                onSwept={refreshQuietly}
+              />
             )}
             funds={fundsBySymbol}
             onCancelOrder={setCancelling}
@@ -10670,7 +10702,6 @@ export function PositionApp({
             }
             receive={
               <>
-                {!protectFunds && recoveryNotice}
                 {privateAddress && (
                   <div className="transfer-receive-address">
                     <SealAddressChip
@@ -10990,7 +11021,6 @@ export function PositionApp({
       {receiveModal && (
         <PositionReceiveDialog
           key={actionDialog}
-          recoveryNotice={recoveryNotice}
           address={privateAddress || undefined}
           addresses={
             privateAddress && (
@@ -11034,7 +11064,6 @@ export function PositionApp({
       {actionDialog === "request" && privateAddress && (
         <PositionPaymentRequest
           config={config}
-          recoveryNotice={recoveryNotice}
           recipient={privateAddress}
           close={() => setActionDialog(undefined)}
         />
@@ -11095,7 +11124,6 @@ export function PositionApp({
         )}
       {claim && !actionModal && !receiveModal && !otherTab && (
         <ClaimLinkPanel
-          recoveryNotice={!sepoliaClaim && recoveryNotice}
           amount={claim.amount && say(claim.amount)}
           expired={Date.now() >= (claim.link.expiresAt ?? Infinity)}
           hasAccount={access.accounts.length > 0}

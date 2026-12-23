@@ -129,18 +129,18 @@ describe("an amount that doesn't fit the chosen position", () => {
   it("fits neither: one at a time, the larger first", () => {
     expect(copy(split, "aave", 2500, "Withdraw")).toEqual({
       lines: [
-        "Your USDC is split: 897.336728 in Aave, 1,993.94 idle. Withdraw from one at a time.",
+        "Your USDC is split: 897.336728 in Aave, 1,993.94 idle. Unshield from one at a time.",
       ],
       remedies: [
         {
           kind: "use",
-          label: "Withdraw 1,993.94 from Idle",
+          label: "Unshield 1,993.94 from Idle",
           position: "idle",
           amount: usdc(1993.94),
         },
         {
           kind: "use",
-          label: "Withdraw 897.336728 from Aave",
+          label: "Unshield 897.336728 from Aave",
           position: "aave",
           amount: usdc(897.336728),
         },
@@ -158,7 +158,7 @@ describe("an amount that doesn't fit the chosen position", () => {
       remedies: [
         {
           kind: "use",
-          label: "Withdraw 2,791.28 instead",
+          label: "Unshield 2,791.28 instead",
           position: "idle",
           amount: usdc(2791.28),
         },
@@ -174,19 +174,19 @@ describe("an amount that doesn't fit the chosen position", () => {
     expect(chosen.mode).toBe("idle");
     expect(copy(list, chosen.id, 2891.28, "Withdraw")).toEqual({
       lines: [
-        "Your USDC is split: 1,893.94 idle, 897.34 in Aave. Withdraw from one at a time.",
+        "Your USDC is split: 1,893.94 idle, 897.34 in Aave. Unshield from one at a time.",
         "100 USDC is held by an open order until it fills or expires (in 3 min).",
       ],
       remedies: [
         {
           kind: "use",
-          label: "Withdraw 1,893.94 from Idle",
+          label: "Unshield 1,893.94 from Idle",
           position: "idle",
           amount: usdc(1893.94),
         },
         {
           kind: "use",
-          label: "Withdraw 897.34 from Aave",
+          label: "Unshield 897.34 from Aave",
           position: "aave",
           amount: usdc(897.34),
         },
@@ -533,7 +533,7 @@ describe("an amount that actions in flight stand in the way of", () => {
     expect(out.lines).toEqual([
       "100 USDC is held by an action that hasn’t settled yet.",
       "Its change, 60 USDC, returns when it settles.",
-      "You can withdraw up to 10 USDC now.",
+      "You can unshield up to 10 USDC now.",
     ]);
     expect(out.remedies.map((r) => r.kind)).toEqual(["use"]);
   });

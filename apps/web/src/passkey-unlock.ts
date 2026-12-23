@@ -1,6 +1,6 @@
 /**
  * Passkey unlock: Face ID, Touch ID, Windows Hello or an Android screen lock opens this browser's
- * copy of an account. A mobile signup may use this as the only local unlock method.
+ * copy of an account. Signup may use this as the only local unlock method.
  *
  * A discoverable, user-verifying platform passkey for this site (RP ID = the page's hostname)
  * evaluates the WebAuthn PRF extension (CTAP hmac-secret) on a random 32-byte salt kept with the

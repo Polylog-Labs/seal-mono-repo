@@ -1,10 +1,10 @@
 # Swap
 
-Exchange one asset in your shielded balance for another. The Swap page has three tabs, **Swap · Limit · Private quotes**:
+Trade from your private balance. Tap, focus or hover over the info label below the tabs to see what each route shares.
 
-- **Swap:** a market order at the current price. It starts near the market quote, and a solver fills it. A larger amount moves the price more.
-- **Limit:** an order at your price. It waits on the relayers' order hubs and fills if the market reaches your price, or expires.
-- **Private quotes:** a maker's private quote. The trade settles in one transaction that shows neither the assets nor the amounts. This is the most private way to trade, but few makers quote for now. See [Private quotes](#private-quotes).
+- **Swap** uses public liquidity at the market price. A solver fills your order. The public order book and the onchain fill show the pair, amounts and price without identifying who placed the order. Your SEAL address and balance stay private. Timing and amounts can still help observers link trades.
+- **Limit** uses the same public liquidity and reveals the same details. You set the price. Your order waits for a fill at that price or better until it expires.
+- **Private quotes** bypass the public order book. Each maker you ask sees the pair and the rounded amount. The assets and trade amounts stay hidden onchain. See [Private quotes](#private-quotes).
 
 Your browser proves the trade. The solver or maker arranges settlement, and the received asset returns to your private balance. For a limit order using funds that just arrived, the pool may need to record a snapshot containing those funds first. You can wait or connect a wallet to sign this extra transaction and pay its gas. See [Order fees](FEES.md#order-fees).
 
@@ -42,14 +42,14 @@ A limit order can hold its notes for hours, so when its note holds more than the
 
 ## Review and publish
 
-Choose **Review limit order** or **Review swap**. The review opens beside the ticket and shows:
+Choose **Review limit order** or **Review swap**. The review replaces the ticket. Use Back or close the review to return to the filled ticket. Check the following details before submitting.
 
 - **Sell** and **Receive at least** (a limit order: **You receive**), and for a limit order the price: **At 1 … = … or better**. The (i) beside the price explains it.
 - **Sell from** and **Receive into**: the positions that pay and receive.
 - **Order terms**, starting with the arithmetic of what you receive. A swap: **Market quote**, then each fee with the token it is charged in (**Solver gas**, **Protocol fee**, **Relayer fee**), **Expected** after them, and in bold **You receive at least**, your minimum. A limit order: **At your limit**, **Relayer fee** and in bold **You receive exactly**. Publishing an order costs no relayer fee; when the app splits your note first, the split's fee shows as the **Relayer fee**, charged in the asset you sell on top of the order. Then the auction (market orders: where it starts and how long it takes to reach your minimum), **Fill: Whole order, any solver**, the expiry, a limit order's protocol fee and **Network gas**. A protocol fee of 0% reads **None**.
 - What the chain shows: the trade comes from SEAL, not from you, so nobody can see it was yours. Its amounts and timing are public, so how well that hides you depends on how many others use the pool.
 
-While the review is open, the ticket's button reads **Place limit order** or **Submit swap**. Choose it to go ahead. The progress panel, **Placing limit order** or **Placing swap**, shows the proof as it is made in your browser. When the proof is ready, choose **Publish order** to send it to the order hub. Publishing needs no wallet transaction and no gas. Choose **Discard proof** instead and nothing is published.
+Choose **Place limit order** or **Submit swap** in the review to go ahead. The progress panel, **Placing limit order** or **Placing swap**, shows the proof as it is made in your browser. When the proof is ready, choose **Publish order** to send it to the order hub. Publishing needs no wallet transaction and no gas. Choose **Discard proof** instead and nothing is published.
 
 A published order is not yet a fill. Follow a limit order under **Open orders** until a solver fills it.
 
@@ -69,13 +69,13 @@ The steps follow the intent contract's events and your account's sync; only the 
 
 The **Private quotes** tab asks the configured services which makers are available. Each service lists one maker by ID, the pairs it quotes and the sizes it accepts. The service supplies that ID. The app checks the trade terms, but the ID carries no signature proving who operates the maker.
 
-Enter an amount with your account open and choose **Get best quote**. The app asks up to three randomly selected makers for the amount rounded down to two significant figures. It also checks the market quote for the same size. Before showing an offer, the app checks the pair, amount, network, adapter, receiving note, trade hash and deadlines.
+Enter an amount with your account open. **Quote request** shows the amount the makers will see. Select its info label for the rounding rules. Choose **Get best quote** to request quotes. The app asks up to three randomly selected makers for the amount rounded down to two significant figures. It also checks the market quote for the same size. Before showing an offer, the app checks the pair, amount, network, adapter, receiving note, trade hash and deadlines.
 
 **Max slippage.** Set it with the settings button, as on Swap (0.5% by default on every pair, since a maker quotes under the reference by its spread), or choose the percentage under the amounts. The tab takes the best quote that pays at least the reference less your max slippage, and opens its review at once, so you confirm once and never have to click fast. The line under the amounts names the reference: **the market quote on Swap**, or, when the market has no quote for the size (a thin test market, or a network without one), **the best maker quote when you asked**.
 
 **When no quote is within your slippage.** The tab says so, with the best price on offer, how far it is below the reference and how far past your limit, and offers **Use Swap**, **Ask again** and **Change slippage**. Quotes outside your limit stay listed but can't be selected.
 
-Below the quotes, each listed maker shows the sizes it accepts, such as **From 1 USDC** or **Up to 2.5 WETH**. **Makers** opens the full list beside the ticket: each maker's pairs and sizes, and how often it refused you on this device. Ask all makers, your own list or one maker. All makers skips a maker after three refusals.
+Below the quotes, each listed maker shows the sizes it accepts, such as **From 1 USDC** or **Up to 2.5 WETH**. **Makers** opens the full list with each maker’s pairs, sizes and refusal history on this device. Ask all makers, your own list or one maker. All makers skips a maker after three refusals.
 
 **When no maker can fill.** If the amount is above every maker's size, or no maker answers in time, the tab says **Insufficient maker liquidity for this size. Try a smaller amount, or use Swap.** **Use Swap** opens the Swap tab with the same amount. The Private quotes tab never sends your trade to the public market by itself. When no maker is listed, the tab says **No makers are quoting right now** and links to [Run a Maker](MAKER.md).
 

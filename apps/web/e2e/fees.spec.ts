@@ -104,16 +104,16 @@ test("configured swap tiers apply in the sandbox while deposits and withdrawals 
   await dialog.getByRole("button", { name: /^(Back|Close dialog)$/ }).click();
   // Deposit and Withdraw share the detailed funds panel.
   await openSandboxDeposit(page);
-  await dialog.getByRole("tab", { name: "Withdraw", exact: true }).click();
-  await page.getByLabel("You withdraw", { exact: true }).fill("100");
+  await dialog.getByRole("tab", { name: "Unshield", exact: true }).click();
+  await page.getByLabel("You unshield", { exact: true }).fill("100");
   await openReviewPanel(page);
   await page
-    .getByRole("button", { name: "Review withdraw", exact: true })
+    .getByRole("button", { name: "Review unshielding", exact: true })
     .click();
   await expect(dialog.getByText("Privacy fee", { exact: true })).toHaveCount(0);
   await dialog.getByRole("button", { name: /^(Back|Close dialog)$/ }).click();
   await openSandboxDeposit(page);
-  await page.getByLabel("You deposit", { exact: true }).fill("100");
+  await page.getByLabel("You shield", { exact: true }).fill("100");
   await expect(dialog).not.toContainText("SEAL deposit fee");
   await expect(dialog).toContainText("Network costs");
 });

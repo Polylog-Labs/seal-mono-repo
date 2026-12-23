@@ -161,7 +161,9 @@ test("a handoff never inserts a notice above Shield or blocks browsing", async (
   for (const tab of [page, next]) {
     await openPage(tab, "Shield");
     await expect(
-      tab.getByRole("heading", { name: "Withdrawal privacy" }),
+      tab
+        .locator(".shield-card")
+        .getByRole("heading", { name: "Shield", exact: true }),
     ).toBeVisible();
     await expect(
       tab.getByText(

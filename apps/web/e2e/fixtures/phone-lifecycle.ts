@@ -83,7 +83,7 @@ export async function createAndCheckAfterLeaving(
   const downloaded = page.waitForEvent("download");
   if (duringSave) await leaveWhenDownloading(page);
   await create
-    .getByRole("button", { name: "Save recovery file", exact: true })
+    .getByRole("button", { name: "Save recovery file (PDF)" })
     .click();
   const file = (await (await downloaded).path())!;
   await expect(create).not.toContainText("locked");

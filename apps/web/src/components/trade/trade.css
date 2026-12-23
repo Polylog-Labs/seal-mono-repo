@@ -433,51 +433,26 @@
   text-align: center;
 }
 
-/* ---------- the swap page's own dock: review and proof beside the ticket ---------- */
-.swap-page > .swap-page-dock.side-dock,
-.swap-page > .swap-page-dock.side-dock:has(> .dock-panel:not([hidden])) {
-  /* In the page's flow: it scrolls with the ticket rather than staying pinned. */
-  position: static;
-  inset: auto;
-  width: auto;
-  height: auto;
-  min-width: 0;
-  padding: 0;
-  overflow: visible;
-  background: none;
-  align-self: start;
-}
+/* Replace the editor, including the open book, with one focused step. */
 .swap-page > .swap-page-dock:not(:has(> .dock-panel:not([hidden]))) {
   display: none;
 }
-/* The panel is as tall as what it shows and never scrolls: if a stage needs
-   more room than the swap card's row it runs down below it. It holds no floor
-   (not the card's height, nor an earlier, taller stage's), so the review never
-   ends in empty space. */
+.app-shell
+  main
+  > .swap-page:has(> .swap-page-dock > .dock-panel:not([hidden])) {
+  display: grid;
+  grid-template-columns: minmax(0, 480px);
+  align-items: start;
+}
+.swap-page:has(> .swap-page-dock > .dock-panel:not([hidden]))
+  > :is(.swap-page-ticket, .market-panel, .swap-page-orders) {
+  display: none;
+}
 .swap-page > .swap-page-dock.side-dock:has(> .dock-panel:not([hidden])) {
-  position: relative;
-  /* Above the page beside it: nothing of the ticket or the orders (a disabled button's opacity
-     makes a layer of its own) ever paints over the panel. */
-  z-index: 1;
-  align-self: stretch;
-  min-height: 0;
-}
-.swap-page > .swap-page-dock > .dock-panel {
-  position: absolute;
-  inset: 0;
-}
-.swap-page > .swap-page-dock > .dock-panel > .modal {
-  height: auto;
-  min-height: 0 !important;
-  max-height: none !important;
-  display: flex;
-  flex-direction: column;
-}
-.swap-page > .swap-page-dock > .dock-panel > .modal:not(.swap-status-panel) {
-  overflow: visible !important;
-}
-.swap-page:has(> .swap-page-dock > .dock-panel:not([hidden])) {
-  padding-bottom: var(--dock-overflow, 0px);
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  animation: none;
 }
 /* The swap in progress, sent and filled: gliding between sizes (useSmoothHeight), with a plain
    edge. */
@@ -513,7 +488,7 @@
 .swap-page-dock .funds-review > .action-feedback {
   padding-top: 18px;
 }
-/* Compact proof progress beside the ticket. */
+/* Compact proof progress. */
 .swap-page-dock .limit-order-stage {
   margin-top: 12px;
   gap: 12px;
@@ -535,113 +510,7 @@
   gap: 10px;
   padding-top: 4px;
 }
-/* The sidebar changes the width of the workspace without resizing the window.
-   Keep the ticket's tabs and both controls clear of the review as it opens. */
-.app-shell main:has(> .swap-page) {
-  container: swap-layout / inline-size;
-}
-/* Ticket and panel side by side, centred together. */
-.app-shell
-  main
-  > .swap-page:has(> .swap-page-dock > .dock-panel:not([hidden])) {
-  display: grid;
-  grid-template-columns: minmax(416px, 480px) minmax(320px, 440px);
-  justify-content: center;
-  align-items: start;
-  gap: 16px;
-}
-.swap-page:has(> .swap-page-dock > .dock-panel:not([hidden]))
-  > .swap-page-ticket {
-  grid-column: 1;
-  grid-row: 1;
-  max-width: none;
-}
-.swap-page:has(> .swap-page-dock > .dock-panel:not([hidden]))
-  > .swap-page-dock {
-  grid-column: 2;
-  grid-row: 1;
-}
-/* With the book open: book, ticket, panel. The panel may run down past the
-   ticket, alongside the orders. The ticket keeps its full width (narrower,
-   its header's buttons run under the panel); the book and the panel share
-   what is left. */
-.app-shell
-  main
-  > .swap-page.swap-page-with-market:has(
-    > .swap-page-dock > .dock-panel:not([hidden])
-  ) {
-  grid-template-columns:
-    minmax(260px, 380px) 480px
-    minmax(320px, 440px);
-  align-items: stretch;
-}
-.swap-page.swap-page-with-market:has(
-    > .swap-page-dock > .dock-panel:not([hidden])
-  )
-  > .swap-page-ticket {
-  grid-column: 2;
-}
-.swap-page.swap-page-with-market:has(
-    > .swap-page-dock > .dock-panel:not([hidden])
-  )
-  > .swap-page-dock {
-  grid-column: 3;
-  grid-row: 1;
-}
-@container swap-layout (max-width: 1176px) {
-  /* Not enough room for three: the book waits while the panel is open. */
-  .app-shell
-    main
-    > .swap-page.swap-page-with-market:has(
-      > .swap-page-dock > .dock-panel:not([hidden])
-    ) {
-    grid-template-columns: minmax(416px, 480px) minmax(320px, 440px);
-  }
-  .swap-page.swap-page-with-market:has(
-      > .swap-page-dock > .dock-panel:not([hidden])
-    )
-    > .market-panel {
-    display: none;
-  }
-  .swap-page.swap-page-with-market:has(
-      > .swap-page-dock > .dock-panel:not([hidden])
-    )
-    > .swap-page-ticket {
-    grid-column: 1;
-  }
-  .swap-page.swap-page-with-market:has(
-      > .swap-page-dock > .dock-panel:not([hidden])
-    )
-    > .swap-page-dock {
-    grid-column: 2;
-  }
-  .swap-page.swap-page-with-market:has(
-      > .swap-page-dock > .dock-panel:not([hidden])
-    )
-    > .swap-page-orders {
-    grid-column: 1 / 3;
-  }
-  /* The orders span both columns here, under the panel too, so the panel
-     can't run down past the ticket: it stays in the row, which holds all of
-     it, and the orders start below it. */
-  .swap-page.swap-page-with-market:has(
-      > .swap-page-dock > .dock-panel:not([hidden])
-    )
-    > .swap-page-dock {
-    display: grid;
-  }
-  .swap-page.swap-page-with-market:has(
-      > .swap-page-dock > .dock-panel:not([hidden])
-    )
-    > .swap-page-dock
-    > .dock-panel {
-    position: relative;
-    inset: auto;
-    align-self: start;
-  }
-}
-
-/* ---------- the swap review beside the ticket: compact, nothing repeated ---------- */
+/* Compact review and progress steps. */
 .swap-page-dock .action-review-form > .demo-proof-status,
 .swap-page-dock .modal > .modal-content > .action-review-form {
   flex: 1 0 auto !important;
@@ -1006,16 +875,6 @@
   color: var(--muted);
   font-size: 12px;
   line-height: 1.5;
-}
-.swap-sell-note .review-note-tip {
-  display: inline-flex;
-  margin: 0 4px 0 4px;
-  color: var(--muted);
-  cursor: help;
-}
-.swap-sell-note .review-note-tip:hover,
-.swap-sell-note .review-note-tip:focus-visible {
-  color: var(--text);
 }
 .swap-proofs-use {
   margin-left: 4px;

@@ -21,7 +21,7 @@ import {
   rpcUrl,
   type PoolConfig,
 } from "./seal-pool";
-import { openAssetAction, unlockAccount } from "./account-setup";
+import { openAssetAction, openPage, unlockAccount } from "./account-setup";
 import { FIXTURE_PASSWORD } from "./account-access";
 import { fundedSealPool } from "./funded-pool";
 import { navigateMobile } from "../mobile-navigation";
@@ -227,7 +227,7 @@ async function chain(page: Page) {
  * A browser wallet on Sepolia: it reads through the pool's (intercepted) node and never answers a
  * signature or a transaction, so a deposit stays at its wallet step.
  */
-async function browserWallet(context: BrowserContext) {
+export async function browserWallet(context: BrowserContext) {
   const address = new Wallet("0x" + "3c".repeat(32)).address;
   await context.addInitScript(
     ({ address, rpcUrl }) => {
@@ -398,11 +398,20 @@ export async function inReach(button: Locator, where: string, keyboard = 0) {
       box.top + box.height / 2,
     );
     const nav = document.querySelector(".mobile-nav");
-    const header = document.querySelector(".app-shell .topbar");
+    // A phone review replaces the toolbar with a page bar containing Back.
+    const pageBar = element
+      .closest(".dock-panel")
+      ?.querySelector(".panel-page-bar");
+    const header = pageBar ?? document.querySelector(".app-shell .topbar");
     return {
       top: box.top,
       bottom: box.bottom,
-      ceiling: header?.getBoundingClientRect().bottom ?? 0,
+      ceiling:
+        header && getComputedStyle(header).visibility !== "hidden"
+          ? header.getBoundingClientRect()[
+              header.contains(element) ? "top" : "bottom"
+            ]
+          : 0,
       floor: Math.min(
         nav && getComputedStyle(nav).display !== "none"
           ? nav.getBoundingClientRect().top
@@ -485,8 +494,8 @@ const started = (page: Page) =>
     dock(page).getByRole("region", { name: "Transaction progress" }),
   ).toBeVisible();
 
-async function connectOnShield(page: Page) {
-  await navigateMobile(page, "Shield");
+export async function connectOnShield(page: Page) {
+  await openPage(page, "Shield");
   // On a phone the connection button is on the Shield card itself.
   const header = page
     .getByRole("banner")
@@ -620,8 +629,8 @@ const actions: Record<
   },
   withdrawal: {
     async open(page) {
-      await openAssetAction(page, "USDC", "Withdraw");
-      const panel = reviewPanel(page, "Withdraw");
+      await openAssetAction(page, "USDC", "Unshield");
+      const panel = reviewPanel(page, "Unshield");
       await panel.getByLabel("Amount to receive").fill("10");
       await panel.getByText("Choose a wallet").click();
       await panel.getByRole("button", { name: "Another address" }).click();
@@ -629,17 +638,17 @@ const actions: Record<
         .getByLabel("Wallet address", { exact: true })
         .fill("0x000000000000000000000000000000000000dEaD");
       await panel.getByRole("button", { name: "Use", exact: true }).click();
-      await panel.getByRole("button", { name: "Review withdrawal" }).click();
-      return reviewPanel(page, "Review withdrawal");
+      await panel.getByRole("button", { name: "Review unshielding" }).click();
+      return reviewPanel(page, "Review unshielding");
     },
-    primary: "Confirm withdrawal",
+    primary: "Confirm unshielding",
     async kept(page) {
       // Back to the Withdraw panel, where the review was.
-      const panel = reviewPanel(page, "Withdraw");
+      const panel = reviewPanel(page, "Unshield");
       await expect(panel.getByLabel("Amount to receive")).toHaveValue("10");
       await expect(panel).toContainText(/dEaD/i);
-      await panel.getByRole("button", { name: "Review withdrawal" }).click();
-      return reviewPanel(page, "Review withdrawal");
+      await panel.getByRole("button", { name: "Review unshielding" }).click();
+      return reviewPanel(page, "Review unshielding");
     },
   },
   "idle to Aave conversion": {
@@ -664,25 +673,25 @@ const actions: Record<
 async function reviewDeposit(page: Page) {
   const panel = dock(page).getByRole("dialog");
   await expect(
-    panel.getByRole("heading", { name: "Deposit", exact: true }),
+    panel.getByRole("heading", { name: "Shield", exact: true }),
   ).toBeVisible();
   // A USDC deposit starts on the ZK Intent Service when it is reachable: this one is the wallet's.
   await panel.getByRole("radio", { name: /^Wallet/ }).check();
-  await panel.getByRole("textbox", { name: "Deposit amount" }).fill("10");
+  await panel.getByRole("textbox", { name: "Amount to shield" }).fill("10");
   const connect = panel.getByRole("button", { name: "Connect wallet" });
   if (await connect.isVisible()) await connect.click();
-  await panel.getByRole("button", { name: "Review deposit" }).click();
-  return reviewPanel(page, "Review deposit");
+  await panel.getByRole("button", { name: "Review shielding" }).click();
+  return reviewPanel(page, "Review shielding");
 }
 
 /** Back on the Deposit panel, its 10 USDC still there: its review again. */
 async function keptDeposit(page: Page) {
-  const panel = reviewPanel(page, "Deposit");
+  const panel = reviewPanel(page, "Shield");
   await expect(
-    panel.getByRole("textbox", { name: "Deposit amount" }),
+    panel.getByRole("textbox", { name: "Amount to shield" }),
   ).toHaveValue("10");
-  await panel.getByRole("button", { name: "Review deposit" }).click();
-  return reviewPanel(page, "Review deposit");
+  await panel.getByRole("button", { name: "Review shielding" }).click();
+  return reviewPanel(page, "Review shielding");
 }
 
 const deposits: typeof actions = {
@@ -690,13 +699,13 @@ const deposits: typeof actions = {
     async open(page) {
       // A funded phone's overview tile opens Shield. The position row
       // opens the detailed panel, with Withdraw selected initially.
-      await openAssetAction(page, "USDC", "Withdraw");
-      await reviewPanel(page, "Withdraw")
-        .getByRole("tab", { name: "Deposit", exact: true })
+      await openAssetAction(page, "USDC", "Unshield");
+      await reviewPanel(page, "Unshield")
+        .getByRole("tab", { name: "Shield", exact: true })
         .click();
       return reviewDeposit(page);
     },
-    primary: "Confirm deposit",
+    primary: "Confirm shielding",
     kept: keptDeposit,
   },
   "deposit (the Shield page)": {
@@ -705,10 +714,10 @@ const deposits: typeof actions = {
       const card = page.locator("main form");
       await card.getByLabel("Amount", { exact: true }).fill("10");
       // The card opens the review itself.
-      await card.getByRole("button", { name: "Deposit", exact: true }).click();
-      return reviewPanel(page, "Review deposit");
+      await card.getByRole("button", { name: "Shield", exact: true }).click();
+      return reviewPanel(page, "Review shielding");
     },
-    primary: "Confirm deposit",
+    primary: "Confirm shielding",
     // The Deposit panel, in the review's place.
     kept: keptDeposit,
   },

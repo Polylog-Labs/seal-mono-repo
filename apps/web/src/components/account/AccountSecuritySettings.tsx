@@ -143,9 +143,7 @@ export function AccountSecuritySettings({
           )}
           <div className="setting-row">
             <div>
-              <strong>
-                {appShell ? t("Recovery words") : t("Recovery file")}
-              </strong>
+              <strong>{t("Recovery words")}</strong>
               <p className={kept ? undefined : "backup-outdated"}>
                 {privateSession.vault.recoveryVerifiedAt
                   ? t(
@@ -167,10 +165,10 @@ export function AccountSecuritySettings({
                       )
                     : appShell
                       ? t(
-                          "Save them as a PDF or copy them. They restore this account on any device.",
+                          "Your 24 words restore this account on a new device. Choose one backup method before receiving money.",
                         )
                       : t(
-                          "Save and check your recovery file before your first deposit.",
+                          "Check your recovery words on paper or in a PDF before you shield funds.",
                         )}
               </p>
             </div>
@@ -181,13 +179,11 @@ export function AccountSecuritySettings({
                 disabled={busy}
                 onClick={() => openPanel("recovery-file")}
               >
-                <Download size={15} />{" "}
-                {appShell
-                  ? kept
-                    ? t("Show or save again")
-                    : t("Back up")
-                  : kept
-                    ? t("Save or check again")
+                <KeyRound size={15} />{" "}
+                {kept
+                  ? t("Show or save again")
+                  : appShell
+                    ? t("Back up")
                     : t("Save and check")}
               </button>
             </div>
@@ -195,13 +191,18 @@ export function AccountSecuritySettings({
           {!appShell && persistent === false && (
             <p className="account-note" role="note">
               {t(
-                "This browser may clear SEAL’s data when it runs low on space. Your recovery file and encrypted backup still restore everything; installing SEAL as an app usually keeps the data.",
+                "This browser may clear SEAL’s data when space is low. Keep your 24 words and an encrypted backup to restore your account.",
               )}
             </p>
           )}
           <div className="setting-row">
             <div>
               <strong>{t("Account file")}</strong>
+              <p>
+                {t(
+                  "This encrypted copy saves payment records your 24 words alone can’t restore.",
+                )}
+              </p>
               <p
                 className={
                   state.kind === "outdated" ? "backup-outdated" : undefined

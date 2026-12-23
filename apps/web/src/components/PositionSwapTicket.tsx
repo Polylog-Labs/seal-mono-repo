@@ -14,6 +14,8 @@ import { PrivateQuotesTab, SwapTicket } from "./SwapTicket";
 import {
   useEffect,
   useLayoutEffect,
+  useImperativeHandle,
+  type Ref,
   useMemo,
   useRef,
   useState,
@@ -44,15 +46,11 @@ import {
   parseSlippageBps,
   SWAP_QUOTE_DEBOUNCE_MS,
 } from "../slippage";
-import { Info, LoaderCircle, SlidersHorizontal } from "lucide-react";
+import { LoaderCircle, SlidersHorizontal } from "lucide-react";
+import { InfoTooltip } from "./InfoTooltip";
 import { TWO_PROOFS_TIP } from "../order-preparation";
 import { SwapSettingsPopover } from "./SwapSettingsPopover";
-import {
-  DarkPoolIntro,
-  DarkPoolQuotes,
-  darkPoolCheck,
-  type DarkPoolView,
-} from "./RfqRoute";
+import { DarkPoolQuotes, darkPoolCheck, type DarkPoolView } from "./RfqRoute";
 import {
   ASK_AGAIN,
   RFQ_RENEWALS,
@@ -91,7 +89,18 @@ export interface SwapRelayFee {
   amount: bigint;
 }
 
+/** Editable values only. A return from Shield must request fresh quotes. */
+export interface SwapInputs {
+  picked?: string;
+  limit: string;
+  limitPrice: string;
+  priceEdited: boolean;
+  ownSlippage?: string;
+}
+
 interface Props {
+  draft?: Ref<SwapInputs>;
+  initialInputs?: SwapInputs;
   config: Config;
   sell: PoolPosition;
   buy: PoolPosition;
@@ -111,7 +120,7 @@ interface Props {
   /** Spendable assets of every position, by position id. Unset until they are known. */
   balances?: Record<string, bigint>;
   busy: boolean;
-  /** The published swap visible beside the ticket, until its panel closes. */
+  /** The published swap shown in place of the ticket, until its panel closes. */
   followedSwap?: MarketSwap;
   opened: boolean;
   open: () => void;
@@ -142,8 +151,8 @@ interface Props {
   openActivity?: () => void;
   /** Sends a payment waiting for its batch now (its in-flight record's id), from its review. */
   sendNow?: (id: string) => void;
-  /** A review is open beside the ticket: the main button submits it. */
-  reviewing?: { label: string; submit: () => void; disabled?: boolean };
+  /** Keep quote renewal and stale-term checks running while the review replaces the ticket. */
+  reviewing?: boolean;
   /** Called when the ticket changes while a review is open: the review's terms are stale. */
   onEdit?: () => void;
   /** The Private quotes tab, when the deployment has an RFQ adapter. */
@@ -176,6 +185,8 @@ interface Props {
 }
 
 export function PositionSwapTicket({
+  draft,
+  initialInputs,
   config,
   sell,
   buy,
@@ -238,7 +249,7 @@ export function PositionSwapTicket({
     };
   };
   /** The position picked by hand, kept until the token changes. */
-  const [picked, setPicked] = useState<string>();
+  const [picked, setPicked] = useState(initialInputs?.picked);
   /** The position chosen for a token once its balances were known: it stays after. */
   const started = useRef<{ symbol: string; id: string }>(undefined);
   /** `preferred` while it holds anything, else the position with the most free. */
@@ -270,13 +281,13 @@ export function PositionSwapTicket({
   const settingsTrigger = useRef<HTMLButtonElement>(null);
   const [settings, setSettings] = useState(false);
   // The pair's default until the person sets their own, which then holds for every pair.
-  const [ownSlippage, setSlippage] = useState<string>();
+  const [ownSlippage, setSlippage] = useState(initialInputs?.ownSlippage);
   const slippage =
     ownSlippage ??
     defaultSlippage(sell.symbol, buy.symbol, mode === "rfq" ? "rfq" : "market");
   const slippageBps = parseSlippageBps(slippage);
-  const [limit, setLimit] = useState("");
-  const [limitPrice, setLimitPrice] = useState("");
+  const [limit, setLimit] = useState(initialInputs?.limit ?? "");
+  const [limitPrice, setLimitPrice] = useState(initialInputs?.limitPrice ?? "");
   const rfq = mode === "rfq" && darkPool ? darkPool : undefined;
   // A maker's quote is exact: the buy field shows it, with no slippage minimum.
   const offer = rfq?.selected;
@@ -292,7 +303,14 @@ export function PositionSwapTicket({
     }
     if (reviewedTerms.current !== edited) onEdit?.();
   }, [edited, reviewing, onEdit]);
-  const [priceEdited, setPriceEdited] = useState(false);
+  const [priceEdited, setPriceEdited] = useState(
+    initialInputs?.priceEdited ?? false,
+  );
+  useImperativeHandle(
+    draft,
+    () => ({ picked, limit, limitPrice, priceEdited, ownSlippage }),
+    [picked, limit, limitPrice, priceEdited, ownSlippage],
+  );
   const [revision, setRevision] = useState(0);
   const [quote, setQuote] = useState<{
     key: string;
@@ -520,14 +538,20 @@ export function PositionSwapTicket({
   // the new best quote within the same slippage opens for review by itself.
   useEffect(() => {
     if (!expiredInReview || !rfq?.askAgain || rfq.asking) return;
-    if (renewals >= RFQ_RENEWALS) return;
+    // After the last renewal, return to the ticket for a fresh request.
+    if (renewals >= RFQ_RENEWALS) {
+      onEdit?.();
+      return;
+    }
     setRenewals((n) => n + 1);
     rfq.askAgain(true);
   }, [expiredInReview]);
   // New quotes, asked by a press or a renewal: the best within max slippage is reviewed at once,
   // so nobody has to pick and click before it runs out. Quotes already shown when the ticket
   // opened are not.
-  const result = rfq?.result;
+  // Remember results even on the other tabs so changing tabs never accepts
+  // a previous response as a new request.
+  const result = darkPool?.result;
   const seenResult = useRef(result);
   useEffect(() => {
     if (!result || result === seenResult.current) return;
@@ -541,8 +565,6 @@ export function PositionSwapTicket({
     if (offer) rfq?.pick(offer.maker);
     review("");
   };
-  // Run out under review with no renewal left: the review can't be confirmed, so the button asks.
-  const activeReview = expiredInReview ? undefined : reviewing;
   const offerInto = offer
     ? positions.find(
         (p) => p.id.toLowerCase() === offer.buyPosition.toLowerCase(),
@@ -719,6 +741,7 @@ export function PositionSwapTicket({
   };
   return (
     <SwapTicket
+      kind={mode}
       orders={orders}
       ordersCount={ordersCount}
       mode={
@@ -803,7 +826,6 @@ export function PositionSwapTicket({
           : undefined
       }
     >
-      {rfq && <DarkPoolIntro />}
       {mode === "limit" && (
         <LimitPricePanel
           source={sell.symbol as TokenSymbol}
@@ -918,16 +940,9 @@ export function PositionSwapTicket({
           ) : (
             proofs && (
               <p className="swap-proofs">
-                {t("2 private proofs")}
-                <span
-                  className="review-note-tip"
-                  role="img"
-                  tabIndex={0}
-                  title={say(TWO_PROOFS_TIP)}
-                  aria-label={say(TWO_PROOFS_TIP)}
-                >
-                  <Info size={13} aria-hidden="true" />
-                </span>
+                <InfoTooltip label={t("2 private proofs")} showLabel>
+                  {say(TWO_PROOFS_TIP)}
+                </InfoTooltip>
                 {proofs.use !== undefined && (
                   <>
                     {" · "}
@@ -964,13 +979,11 @@ export function PositionSwapTicket({
       {mode === "limit" && (
         <div className="limit-order-fields">
           <ExpiryChips value={expiry} onChange={setExpiry} disabled={busy} />
-          <p className="fine-print">
-            {relayAvailable
-              ? t(
-                  "Fills in full at your limit price or better. Funds remain available until execution.",
-                )
-              : t("Limit order placement is unavailable on this deployment.")}
-          </p>
+          {!relayAvailable && (
+            <p className="fine-print">
+              {t("Limit order placement is unavailable on this deployment.")}
+            </p>
+          )}
         </div>
       )}
       {quoting && current && !current.amount && (
@@ -1095,60 +1108,55 @@ export function PositionSwapTicket({
         className="button primary swap-page-review"
         disabled={
           busy ||
-          Boolean(activeReview?.disabled) ||
           (opened &&
             (sell.id === buy.id ||
               sellAmount <= 0n ||
               insufficient ||
               (rfq
-                ? !activeReview && !takeable && !canAsk
+                ? !takeable && !canAsk
                 : minimumUnits <= 0n ||
                   Boolean(tooSmall) ||
                   (mode === "limit" && !expiryValid))))
         }
         onClick={() =>
-          activeReview
-            ? activeReview.submit()
-            : opened && rfq
-              ? takeable
-                ? reviewQuote()
-                : askMakers?.()
-              : opened
-                ? review(
-                    minimum,
-                    quoting && current?.amount
-                      ? formatUnits(current.amount, buy.decimals)
-                      : undefined,
-                    quoting && current?.amount && solverGas !== undefined
-                      ? formatUnits(solverGas, buy.decimals)
-                      : undefined,
-                    belowMarket,
-                  )
-                : open()
+          opened && rfq
+            ? takeable
+              ? reviewQuote()
+              : askMakers?.()
+            : opened
+              ? review(
+                  minimum,
+                  quoting && current?.amount
+                    ? formatUnits(current.amount, buy.decimals)
+                    : undefined,
+                  quoting && current?.amount && solverGas !== undefined
+                    ? formatUnits(solverGas, buy.decimals)
+                    : undefined,
+                  belowMarket,
+                )
+              : open()
         }
       >
-        {activeReview
-          ? say(activeReview.label)
-          : !opened
-            ? t("Open account")
-            : watchingOwnHold && insufficient
-              ? t("Swap in progress")
-              : insufficient
-                ? shortfall?.over || sellFunds.length < 2
-                  ? t("Insufficient {symbol} balance", { symbol: sell.symbol })
-                  : t("Insufficient {symbol} · {position} balance", {
-                      symbol: sell.symbol,
-                      position: say(fundsName(shortfall!.chosen.mode)),
-                    })
-                : mode === "limit"
-                  ? t("Review limit order")
-                  : rfq
-                    ? rfq.asking
-                      ? t("Getting best quote…")
-                      : takeable
-                        ? t("Review trade")
-                        : t("Get best quote")
-                    : t("Review swap")}
+        {!opened
+          ? t("Open account")
+          : watchingOwnHold && insufficient
+            ? t("Swap in progress")
+            : insufficient
+              ? shortfall?.over || sellFunds.length < 2
+                ? t("Insufficient {symbol} balance", { symbol: sell.symbol })
+                : t("Insufficient {symbol} · {position} balance", {
+                    symbol: sell.symbol,
+                    position: say(fundsName(shortfall!.chosen.mode)),
+                  })
+              : mode === "limit"
+                ? t("Review limit order")
+                : rfq
+                  ? rfq.asking
+                    ? t("Getting best quote…")
+                    : takeable
+                      ? t("Review trade")
+                      : t("Get best quote")
+                  : t("Review swap")}
       </button>
       {busy && waiting && (
         <p className="swap-waiting" role="status">

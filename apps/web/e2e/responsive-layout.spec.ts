@@ -234,12 +234,12 @@ for (const width of WIDTHS) {
     // The deposit panel docks beside the page, which narrows it.
     await openSandboxDeposit(page);
     await expect(
-      page.getByRole("dialog", { name: "Deposit", exact: true }),
+      page.getByRole("dialog", { name: "Shield", exact: true }),
     ).toBeVisible();
     await expectNoOverflow(page, "Overview with the deposit panel");
     await page.screenshot({ path: info.outputPath(`deposit-${width}.png`) });
     await page
-      .getByRole("dialog", { name: "Deposit", exact: true })
+      .getByRole("dialog", { name: "Shield", exact: true })
       .getByRole("button", {
         name: width <= 760 ? "Back" : "Close dialog",
         exact: true,
@@ -300,10 +300,15 @@ test("an order larger than its note is one action: one fee, one progress, a quie
   await expect(term("Network gas")).toContainText(
     "Paid by the relayer and the solver",
   );
-  await expect(review).toContainText("This needs 2 private proofs");
-  await expect(
-    review.getByRole("img", { name: /^The order spends whole notes/ }),
-  ).toBeVisible();
+  const proofs = review.getByRole("button", {
+    name: "This needs 2 private proofs",
+  });
+  await proofs.click();
+  await expect(page.getByRole("tooltip")).toHaveText(
+    /^The order spends whole notes/,
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("tooltip")).toBeHidden();
   // Both proofs as one progress: half done while the balance is prepared, then past it.
   const progress = page.getByRole("region", { name: "Order progress" });
   await expect(progress).toContainText("Private proof 1 of 2 ready");
@@ -390,6 +395,47 @@ const dark = async (page: Page) => {
   await page.reload();
 };
 
+test.describe("order privacy on a phone", () => {
+  test.use({ hasTouch: true, viewport: { width: 320, height: 568 } });
+  test("each order type has a tap target, a readable disclosure and tap dismissal", async ({
+    page,
+  }) => {
+    await page.goto(swapFixture("?mode=market"));
+    const tabs = page.getByRole("group", { name: "Order type" });
+    const button = page.locator(".trade-visibility button");
+    const tooltip = page.getByRole("tooltip");
+    for (const [tab, label, detail] of [
+      [
+        "Swap",
+        "Market price · Public liquidity",
+        "without revealing who placed it",
+      ],
+      ["Limit", "Your price · Public liquidity", "at your price or better"],
+      [
+        "Private quotes",
+        "Maker price · Private settlement",
+        "Assets and amounts stay hidden onchain",
+      ],
+    ]) {
+      await tabs.getByRole("button", { name: tab, exact: true }).tap();
+      await expect(button).toHaveAccessibleName(label);
+      await expect(button).toHaveAccessibleDescription(new RegExp(detail));
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await expect(tooltip).toBeHidden();
+      await button.tap();
+      await expect(tooltip).toContainText(detail);
+      await expect(tooltip).toBeInViewport({ ratio: 1 });
+      await expect(button).toHaveAttribute("aria-expanded", "true");
+      await button.tap();
+      await expect(tooltip).toBeHidden();
+      await button.tap();
+      await expect(tooltip).toBeVisible();
+      await tabs.getByRole("button", { name: tab, exact: true }).tap();
+      await expect(tooltip).toBeHidden();
+    }
+  });
+});
+
 test("the Swap page has three tabs, and Swap is a market order with no route", async ({
   page,
 }, info) => {
@@ -397,7 +443,29 @@ test("the Swap page has three tabs, and Swap is a market order with no route", a
   await page.goto(swapFixture("?mode=market"));
   const ticket = page.getByRole("region", { name: "Swap assets" });
   const tabs = ticket.getByRole("group", { name: "Order type" });
-  // The small-screen RFQ abbreviation is hidden at this width.
+  const visibility = ticket.locator(".trade-visibility");
+  await expect(visibility).toContainText("Market price · Public liquidity");
+  const tooltip = page.getByRole("tooltip");
+  await expect(tooltip).toBeHidden();
+  const explanation = visibility.getByRole("button");
+  await explanation.hover();
+  await expect(tooltip).toContainText(
+    "Your order fills without revealing who placed it.",
+  );
+  const detail = (await tooltip.boundingBox())!;
+  await page.mouse.move(detail.x + 24, detail.y + 16, { steps: 24 });
+  await expect(tooltip).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(tooltip).toBeHidden();
+  await page.mouse.move(0, 0);
+  await explanation.focus();
+  await expect(tooltip).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(tooltip).toBeHidden();
+  await explanation.hover();
+  await expect(tooltip).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(tooltip).toBeHidden();
   await expect(tabs.getByRole("button")).toHaveText(
     ["Swap", "Limit", "Private quotes"],
     { useInnerText: true },
@@ -424,6 +492,13 @@ test("the Swap page has three tabs, and Swap is a market order with no route", a
     .catch(() => {});
   await shot(page, info.outputPath("tab-swap-light.png"));
   await tabs.getByRole("button", { name: "Limit" }).click();
+  await expect(visibility).toContainText("Your price · Public liquidity");
+  await visibility.getByRole("button").focus();
+  await expect(tooltip).toContainText(
+    "The order book and onchain fill show the pair, amounts and price.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(tooltip).toBeHidden();
   await expect(
     ticket.getByRole("button", { name: "Review limit order" }),
   ).toBeVisible();
@@ -476,9 +551,13 @@ test("Private quotes lists makers' quotes and reviews the picked one with its ex
   await expect(
     ticket.getByRole("button", { name: "Private quotes" }),
   ).toHaveAttribute("aria-pressed", "true");
-  await expect(ticket.locator(".dark-pool-intro")).toHaveText(
-    "Maximum privacy: a maker pays you in one private transaction; assets and amounts never show onchain.",
+  await ticket
+    .getByRole("button", { name: "Maker price · Private settlement" })
+    .click();
+  await expect(page.getByRole("tooltip")).toContainText(
+    "Makers see the pair and rounded amount. The trade skips the public order book. Assets and amounts stay hidden onchain.",
   );
+  await page.keyboard.press("Escape");
   // Each verified quote: what you receive, the maker, a countdown and the fee.
   const quotes = ticket.getByRole("group", { name: "2 quotes Ask again" });
   const rows = quotes.getByRole("listitem");
@@ -520,7 +599,7 @@ test("Private quotes lists makers' quotes and reviews the picked one with its ex
   await expect(makers).toContainText("0x0b0B…0b0B1 – 150 USDC");
   await shot(page, info.outputPath("private-quotes-quotes-light.png"));
 
-  // Review opens beside the ticket with the maker's exact terms.
+  // Review replaces the ticket with the maker's exact terms.
   await ticket.getByRole("button", { name: "Review trade" }).click();
   const review = page.getByRole("dialog", { name: "Review trade" });
   await expect(review).toContainText("You receive exactly");
@@ -532,15 +611,14 @@ test("Private quotes lists makers' quotes and reviews the picked one with its ex
   ).toContainText("0.42 USDC");
   await expect(review).toContainText("nothing is traded");
   await expect(review).not.toContainText("Auction");
-  const ticketBox = (await ticket.locator(".swap-page-ticket").boundingBox())!;
-  const reviewBox = (await review.boundingBox())!;
-  expect(reviewBox.x).toBeGreaterThanOrEqual(ticketBox.x + ticketBox.width - 1);
+  await expect(ticket.locator(".swap-page-ticket")).toBeHidden();
   await expect(
     ticket.getByRole("button", { name: "Accept quote" }),
   ).toBeEnabled();
   await shot(page, info.outputPath("private-quotes-review-light.png"));
 
-  // Picking another quote changes the terms, so the review closes.
+  // Go back to choose a different quote. The old terms cannot be confirmed.
+  await review.getByRole("button", { name: "Close dialog" }).click();
   await ticket
     .getByRole("radio", { name: "0.0248 WETH from 0x0b0B…0b0B" })
     .check();
@@ -588,10 +666,15 @@ test("Private quotes asks nobody until Get best quote, then asks for the rounded
   const ticket = page.getByRole("region", { name: "Swap assets" });
   const status = ticket.locator(".dark-pool-status");
   // Before the request: the size makers will be asked for, rounded down, and who.
-  await expect(status).toHaveText(
+  await expect(status).toContainText("1,200 USDC");
+  await status.getByRole("button", { name: "Quote request" }).click();
+  await expect(page.getByRole("tooltip")).toHaveText(
     "Get best quote asks up to 3 makers, picked at random, for 1,200 USDC, and takes the best quote within your max slippage. Sizes are rounded down to two significant figures, so your exact amount isn’t shared. Nothing is sent before you ask.",
   );
-  await expect(ticket.locator(".dark-pool-slippage")).toContainText(
+  await ticket
+    .getByRole("button", { name: "Max slippage", exact: true })
+    .click();
+  await expect(page.getByRole("tooltip")).toContainText(
     "Measured against the market quote on Swap for the same size, or the best maker quote if the market has none.",
   );
   await expect(ticket.getByRole("group", { name: /quotes/ })).toHaveCount(0);
@@ -599,7 +682,7 @@ test("Private quotes asks nobody until Get best quote, then asks for the rounded
   const amount = ticket.getByRole("textbox", { name: "Swap amount" });
   // Typing alone sends nothing.
   await amount.fill("1234.5");
-  await expect(status).toContainText("for 1,200 USDC");
+  await expect(status).toContainText("1,200 USDC");
   await expect(
     page.evaluate(() => (window as unknown as { rfqAsks: string[] }).rfqAsks),
   ).resolves.toEqual([]);
@@ -612,7 +695,9 @@ test("Private quotes asks nobody until Get best quote, then asks for the rounded
   ).toBeDisabled();
   // A size already in its bucket is asked as it is.
   await page.goto(swapFixture("?state=idle&amount=100"));
-  await expect(status).toHaveText(
+  await expect(status).toContainText("100 USDC");
+  await status.getByRole("button", { name: "Quote request" }).click();
+  await expect(page.getByRole("tooltip")).toHaveText(
     "Get best quote asks up to 3 makers, picked at random, for 100 USDC, and takes the best quote within your max slippage. Nothing is sent before you ask.",
   );
   await expect(
@@ -635,9 +720,10 @@ test("Get best quote takes the best quote within max slippage and opens its revi
   const review = page.getByRole("dialog", { name: "Review trade" });
   await expect(review).toContainText("0.025 WETH");
   await expect(review).toContainText("0xc6f4…0c51");
-  await expect(
-    ticket.getByRole("radio", { name: "0.025 WETH from 0xc6f4…0c51" }),
-  ).toBeChecked();
+  await expect(ticket.locator(".swap-page-ticket")).toBeHidden();
+  await expect(ticket.locator(".dark-pool-quotes li.is-picked")).toContainText(
+    "0.025 WETH",
+  );
   await expect(
     ticket.getByRole("button", { name: "Accept quote" }),
   ).toBeEnabled();
@@ -854,7 +940,7 @@ test("a failed proof leaves the notes free and Swap one click away", async ({
   ).toHaveValue("100");
 });
 
-test("editing the ticket after review closes the review, so old terms cannot be confirmed", async ({
+test("return to the ticket to edit without confirming old terms", async ({
   page,
 }) => {
   await page.goto(swapFixture());
@@ -863,6 +949,11 @@ test("editing the ticket after review closes the review, so old terms cannot be 
   await expect(
     ticket.getByRole("button", { name: "Accept quote" }),
   ).toBeVisible();
+  await expect(ticket.locator(".swap-page-ticket")).toBeHidden();
+  await page
+    .getByRole("dialog", { name: "Review trade" })
+    .getByRole("button", { name: "Close dialog" })
+    .click();
   await ticket.getByRole("textbox").first().fill("250");
   await expect(
     ticket.getByRole("button", { name: "Accept quote" }),

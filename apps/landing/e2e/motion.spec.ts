@@ -256,6 +256,9 @@ test("card edge follows the pointer without disturbing input and respects reduce
   await page.goto("/");
   const card = page.getByRole("region", { name: "Private account actions" });
   const amount = card.getByRole("textbox", { name: "Amount", exact: true });
+  // Measure the interactive card once its labels have their final metrics.
+  await expect(page.locator("[data-initial-action-card]")).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
   await amount.fill("25.5");
   const bounds = (await card.boundingBox())!;
   const background = () =>
@@ -305,8 +308,8 @@ for (const width of [390, 1440]) {
     const card = page.getByRole("region", { name: "Private account actions" });
     await expect(card).toBeVisible();
     await expect(card.getByRole("tab")).toHaveText([
-      "Deposit",
-      "Withdraw",
+      "Shield",
+      "Unshield",
       "Send",
       "Swap",
     ]);

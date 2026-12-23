@@ -99,9 +99,9 @@ test("review and pay for a margin trade and a SEAL loop in wallet USDC", async (
       await button("Move to SEAL").click();
       await confirmAndFinish(
         page,
-        "Review deposit",
-        "Confirm deposit",
-        "Deposit complete",
+        "Review shielding",
+        "Confirm shielding",
+        "Shielding complete",
         180_000,
       );
       await closeReceipt(page);

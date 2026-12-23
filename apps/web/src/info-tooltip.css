@@ -37,6 +37,36 @@
   text-align: left;
   white-space: normal;
 }
+.info-tooltip-labelled button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  height: auto;
+  min-height: 28px;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  border-radius: 6px;
+}
+.info-tooltip-labelled svg {
+  flex: none;
+}
+.info-tooltip-panel.info-tooltip-detail {
+  font-size: 13px;
+}
+/* Let the pointer cross the gap from a label to its explanation. */
+.info-tooltip-detail::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: 7px;
+}
+.info-tooltip-detail[data-above]::before {
+  bottom: auto;
+  top: 100%;
+}
 .info-tooltip-panel strong {
   font-size: 11px;
 }

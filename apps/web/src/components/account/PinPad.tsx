@@ -14,6 +14,7 @@ export function PinPad({
   disabled,
   onComplete,
   alternate,
+  choice,
   error,
 }: {
   title: string;
@@ -21,6 +22,7 @@ export function PinPad({
   disabled: boolean;
   onComplete: (pin: string) => void;
   alternate?: ReactNode;
+  choice?: ReactNode;
   error?: string;
 }) {
   const [value, setValue] = useState("");
@@ -56,6 +58,7 @@ export function PinPad({
       }}
     >
       <h3 aria-live="polite">{title}</h3>
+      {choice !== undefined && <div className="pin-choice">{choice}</div>}
       <div
         className="pin-dots"
         role="status"

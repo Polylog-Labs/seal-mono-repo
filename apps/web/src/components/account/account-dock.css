@@ -34,15 +34,12 @@
   color: var(--text);
   font-weight: 600;
 }
-.recovery-step .account-warning,
-.recovery-notice[role="alert"] {
+.recovery-step .account-warning {
   background: var(--account-warn-soft);
   border-color: var(--account-warn-edge);
 }
 .recovery-step .account-warning,
-.account-flow .recovery-step .account-warning strong,
-.recovery-notice[role="alert"] > svg,
-.recovery-notice[role="alert"] strong {
+.account-flow .recovery-step .account-warning strong {
   color: var(--account-warn);
 }
 .account-flow .account-lede {
@@ -675,67 +672,104 @@
 
 .recovery-notice {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  color: var(--text);
-  background: var(--blue-soft);
-  font-size: 13px;
-  line-height: 1.45;
-}
-main > .recovery-notice {
-  margin-bottom: 14px;
+  justify-content: center;
+  gap: 12px;
+  padding: 6px 16px;
+  border-block: 1px solid var(--account-warn-edge);
+  color: var(--account-warn);
+  background: var(--account-warn-soft);
+  font-size: 14px;
+  line-height: 1.4;
 }
 .recovery-notice > svg {
-  align-self: flex-start;
-  color: var(--blue);
+  flex: none;
 }
-.recovery-notice > div {
-  flex: 1 1 190px;
-  min-width: 0;
+.recovery-notice strong {
+  margin-inline-end: 8px;
 }
 .recovery-notice p {
-  margin: 2px 0 0;
-  font-size: 12px;
+  display: inline;
+  margin: 0;
+  color: inherit;
 }
 .recovery-notice .button {
-  flex: 1 0 auto;
-  max-width: 100%;
+  flex: none;
   white-space: normal;
+  max-width: 40%;
+  border-color: var(--account-warn-edge);
+  color: var(--account-warn);
+  background: var(--surface);
 }
-@container (min-width: 650px) {
-  main > .recovery-notice .button {
-    flex-grow: 0;
-  }
+.recovery-notice[role="alert"] {
+  border-color: var(--account-warn);
+}
+.recovery-notice[role="alert"] .button {
+  background: var(--account-warn);
+  color: var(--account-warn-soft);
+  border-color: var(--account-warn);
+}
+.recovery-notice[role="alert"] .button:hover:enabled {
+  background: color-mix(in srgb, var(--account-warn) 92%, var(--text));
+}
+.recovery-notice .button:hover:enabled {
+  border-color: currentColor;
+  background: var(--surface-soft);
+}
+.panel-notice:empty {
+  display: none;
+}
+.panel-notice .recovery-notice {
+  margin-bottom: 12px;
+  border: 1px solid var(--account-warn-edge);
+  border-radius: 14px;
+}
+.side-dock:has(> .dock-panel[data-page]:not([hidden]))
+  .panel-notice:not(:empty) {
+  padding-top: calc(8px + var(--safe-top));
 }
 
 .account-passkey-signup {
   gap: 12px;
 }
-.account-passkey-signup .account-step-icon {
-  height: 54px;
-  width: 54px;
+:is(.account-passkey-signup, .recovery-step) .account-choice {
+  align-items: center;
+  min-height: 76px;
+  padding: 16px 14px;
   border-radius: 16px;
-  margin-top: 8px;
 }
-.account-passkey-signup .account-lede {
-  font-size: 15px;
-  line-height: 1.45;
-  margin-bottom: 8px;
+:is(.account-passkey-signup, .recovery-step) .account-choice span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.account-passkey-signup .button {
-  min-height: 48px;
-  border-radius: 15px;
+:is(.account-passkey-signup, .recovery-step) .account-choice strong {
   font-size: 16px;
 }
-
+:is(.account-passkey-signup, .recovery-step) .account-choice small,
+.recovery-step > p:not(.account-warning),
+.account-passkey-signup .account-lede {
+  font-size: 14px;
+  line-height: 1.45;
+}
+:is(.account-passkey-signup, .recovery-step) .account-choice:hover:enabled {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
 @media (min-width: 761px) {
   .account-dock .recovery-step {
     margin-top: 14px;
   }
+}
+.account-step.recovery-step h3,
+.account-step.account-passkey-signup h3 {
+  font-size: 18px;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+.recovery-paper-check .field input {
+  min-height: 44px;
+  font-size: 16px;
 }
 .recovery-step h3 {
   display: flex;
@@ -851,15 +885,6 @@ main > .recovery-notice {
 .recovery-actions .text-button {
   justify-self: center;
 }
-.account-flow .recovery-pdf-note {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--green);
-}
-.account-flow .recovery-pdf-note span {
-  overflow-wrap: anywhere;
-}
 @container (max-width: 380px) {
   .recovery-words {
     gap: 5px;
@@ -884,21 +909,26 @@ main > .recovery-notice {
 
 @media (max-width: 760px) {
   .recovery-notice {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: start;
-    padding: 14px;
-    border-radius: 16px;
-    font-size: 14px;
-  }
-  .recovery-notice p {
+    gap: 8px;
+    padding: 8px max(12px, var(--safe-right)) 8px max(12px, var(--safe-left));
     font-size: 13px;
   }
   .recovery-notice .button {
-    grid-column: 1 / -1;
     min-height: 44px;
-    font-size: 14px;
-    border-radius: 12px;
+    max-width: 34%;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+  .recovery-notice strong {
+    display: block;
+    margin: 0;
+  }
+  .recovery-notice p {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
   }
   .account-dock .account-flow .account-lede {
     font-size: 15px;
