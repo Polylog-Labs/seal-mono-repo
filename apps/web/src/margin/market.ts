@@ -190,8 +190,24 @@ async function directPools(
     );
 }
 
-/** The pool's observation buffer can be shorter than the selected range.
- * Show the actual available intervals, without padding with synthetic bars. */
+/** observe(0) can extrapolate from an old tick even on an inactive pool.
+ * End at the last recorded observation, and only show recent, complete intervals.
+ * The 168-interval bound keeps observe within public RPC execution budgets. */
+export function observationOffsets(
+  now: number,
+  oldest: number,
+  newest: number,
+  seconds: number,
+) {
+  const age = now - newest;
+  if (age < 0 || age > 3 * seconds || seconds <= 0) return [];
+  const start = Math.max(now - 7 * 86400, oldest);
+  const count = Math.min(168, Math.floor((newest - start) / seconds));
+  return count < 2
+    ? []
+    : Array.from({ length: count + 1 }, (_, i) => age + (count - i) * seconds);
+}
+
 async function poolHistory(
   rpc: Provider,
   blockTag: number,
@@ -204,23 +220,25 @@ async function poolHistory(
   const contract = new Contract(pool.address, v3Abi, rpc);
   const at = { blockTag };
   const [, , index, size] = await contract.slot0(at);
-  if (!size) return [];
-  let oldest = await contract.observations((index + 1n) % size, at);
-  if (!oldest[3]) oldest = await contract.observations(0, at);
-  const count = Math.min(
-    168,
-    Math.floor(604800 / seconds),
-    Math.floor((now - Number(oldest[0])) / seconds),
+  if (size < 2n) return [];
+  const [latest, next] = await Promise.all([
+    contract.observations(index, at),
+    contract.observations((index + 1n) % size, at),
+  ]);
+  const oldest = next[3] ? next : await contract.observations(0, at);
+  if (!oldest[3] || !latest[3]) return [];
+  const offsets = observationOffsets(
+    now,
+    Number(oldest[0]),
+    Number(latest[0]),
+    seconds,
   );
-  if (count < 2) return [];
-  const [ticks]: [bigint[]] = await contract.observe(
-    Array.from({ length: count + 1 }, (_, i) => (count - i) * seconds),
-    at,
-  );
+  if (!offsets.length) return [];
+  const [ticks]: [bigint[]] = await contract.observe(offsets, at);
   const sign = BigInt(base.address) < BigInt(quote.address) ? 1 : -1;
   const scale = 10 ** (base.decimals - quote.decimals);
-  return Array.from({ length: count }, (_, i) => ({
-    time: now - (count - 1 - i) * seconds,
+  return offsets.slice(1).map((offset, i) => ({
+    time: now - offset,
     close:
       scale * 1.0001 ** ((sign * Number(ticks[i + 1] - ticks[i])) / seconds),
   }));

@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { testMarket } from "../../e2e/fixtures/margin-market";
 import { parseCandles, priceHistory } from "./candles";
+import { observationOffsets } from "./market";
 
 const { WETH, USDC } = testMarket().network;
 const now = Math.floor(Date.now() / 900000) * 900;
@@ -10,6 +11,22 @@ const payload = (rows: unknown[]) => ({
   data: { attributes: { ohlcv_list: rows } },
 });
 afterEach(() => vi.unstubAllGlobals());
+
+it("ends a TWAP at the last observation and skips inactive or undersized pools", () => {
+  const recent = now - 20;
+  expect(observationOffsets(now, recent - 2200, recent, 900)).toEqual([
+    1820, 920, 20,
+  ]);
+  expect(observationOffsets(now, recent - 900, recent, 900)).toEqual([]);
+  expect(observationOffsets(now, recent, recent, 900)).toEqual([]);
+  expect(observationOffsets(now, now - 10000, now - 4000, 900)).toEqual([]);
+  expect(observationOffsets(now, now - 10000, now + 1, 900)).toEqual([]);
+  const week = 7 * 86400;
+  expect(observationOffsets(now, now - 2 * week, now, 14400)).toHaveLength(43);
+  expect(
+    observationOffsets(now, now - 2 * week, recent, 14400)[0],
+  ).toBeLessThanOrEqual(week);
+});
 
 it("uses real pool orientation and rejects invalid, stale, unrelated or duplicate bars", () => {
   const body = payload([
