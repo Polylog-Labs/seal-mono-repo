@@ -6,6 +6,7 @@ import {
   accountDock,
   createAccount,
   lockedAccount,
+  openPage,
   privateAddress,
 } from "./fixtures/account-setup";
 
@@ -15,7 +16,7 @@ import {
  */
 
 const otherTab = (page: Page) =>
-  page.locator(".locked-account-card, .account-handoff").filter({
+  lockedAccount(page).filter({
     has: page.getByRole("button", { name: "Open in this tab" }),
   });
 
@@ -25,7 +26,9 @@ async function addressOf(page: Page) {
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("button", { name: "Overview", exact: true })
     .click();
-  return privateAddress(page);
+  const address = await privateAddress(page);
+  await openPage(page, "Overview");
+  return address;
 }
 
 /** A new tab finds the account open in another: it moves here without the password. */
@@ -52,6 +55,7 @@ test("Open in this tab moves the account back and forth between two tabs", async
   const next = await context.newPage();
   await installPool(next, mock);
   await openHere(next);
+  await openPage(page, "Overview");
   await expect(otherTab(page)).toBeVisible();
   for (const [here, there] of [
     [page, next],
@@ -79,7 +83,10 @@ test("Open in this tab asks for the password once the delay has passed with nobo
   const next = await context.newPage();
   await installPool(next, mock);
   await openHere(next);
-  await expect(otherTab(page)).toBeVisible();
+  const unlock = page
+    .getByRole("banner")
+    .getByRole("button", { name: "Unlock", exact: true });
+  await expect(unlock).toBeVisible();
   // The account has synced in the second tab: nothing in progress there to defer the lock.
   await expect(
     next.getByRole("button", { name: "Refresh balances", exact: true }),
@@ -89,9 +96,7 @@ test("Open in this tab asks for the password once the delay has passed with nobo
   // over too.
   for (let step = 0; step < 5; step++) await page.clock.fastForward("05:00");
   await expect(lockedAccount(next)).toBeVisible({ timeout: 45_000 });
-  await otherTab(page)
-    .getByRole("button", { name: "Open in this tab" })
-    .click();
+  await unlock.click();
   await expect(otherTab(page)).toHaveCount(0);
   // This tab is on Transfers, where the form opens beside the page.
   const dock = accountDock(page);
@@ -124,6 +129,7 @@ test("a tab that can't answer (frozen in the background) can't keep the account"
   await installPool(next, mock);
   await openHere(next);
   expect(await addressOf(next)).toBe(address);
+  await openPage(page, "Overview");
   // The first tab knows it no longer holds the account, and stops saving.
   await expect(otherTab(page)).toBeVisible();
   // And taking it back works the same way, though the other tab is never asked.
@@ -132,5 +138,46 @@ test("a tab that can't answer (frozen in the background) can't keep the account"
     .click();
   await expect(otherTab(page)).toHaveCount(0);
   await expect(otherTab(next)).toBeVisible();
+  expect(await addressOf(page)).toBe(address);
+});
+
+test("a handoff never inserts a notice above Shield or blocks browsing", async ({
+  page,
+  context,
+}) => {
+  await accountWallet(context);
+  await installPool(page, mock);
+  await createAccount(page);
+  const address = await privateAddress(page);
+  await openPage(page, "Shield");
+  const next = await context.newPage();
+  await installPool(next, mock);
+  await openHere(next);
+  await expect(
+    page
+      .getByRole("banner")
+      .getByRole("button", { name: "Unlock", exact: true }),
+  ).toBeVisible();
+  for (const tab of [page, next]) {
+    await openPage(tab, "Shield");
+    await expect(
+      tab.getByRole("heading", { name: "Withdrawal privacy" }),
+    ).toBeVisible();
+    await expect(
+      tab.getByText(
+        /account open in another tab|you can continue here|this account is now open in another tab/i,
+      ),
+    ).toHaveCount(0);
+    await expect(
+      tab.getByRole("button", { name: "Open in this tab" }),
+    ).toHaveCount(0);
+  }
+  await openPage(page, "Swap");
+  await expect(page.locator(".swap-page-ticket")).toBeVisible();
+  await expect(
+    page.getByText(/account open in another tab|you can continue here/i),
+  ).toHaveCount(0);
+  await openPage(page, "Overview");
+  await openHere(page);
   expect(await addressOf(page)).toBe(address);
 });

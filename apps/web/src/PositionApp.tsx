@@ -9184,15 +9184,13 @@ export function PositionApp({
   const feedbackError =
     error ||
     (!busy && access.error !== dismissedAccessError ? access.error : "");
+  // Another tab holding the lock is a normal signed-out state. Keep the
+  // handoff on the locked Overview. Everywhere else Unlock already calls
+  // openHere, and only a refused request needs feedback.
   const otherTab =
-    !!feedbackError &&
-    (access.state === "in-use-elsewhere" ||
-      feedbackError === "This account is open in another tab.");
-  const handoffMessage = otherTab
-    ? feedbackError.includes("saving")
-      ? say(feedbackError)
-      : t("You can continue here. The account will close in the other tab.")
-    : undefined;
+    feedbackError === "This account is open in another tab." ||
+    feedbackError === "This account is now open in another tab." ||
+    (unlockOnPage && !error && access.state === "in-use-elsewhere");
   const canDiscard =
     submission?.phase === "proving" || submission?.phase === "ready";
   const cancelProof = () => proofControl.current?.control.cancel();
@@ -9961,23 +9959,6 @@ export function PositionApp({
             dismiss={() => setCollectNotice(undefined)}
           />
         )}
-        {handoffMessage &&
-          !unlockOnPage &&
-          !accountPanel &&
-          !access.session && (
-            <aside className="panel account-handoff" role="status">
-              <h2>{t("Account open in another tab")}</h2>
-              <p>{handoffMessage}</p>
-              <button
-                type="button"
-                className="button primary"
-                disabled={accountBusy}
-                onClick={retrySavedAccess}
-              >
-                {t("Open in this tab")}
-              </button>
-            </aside>
-          )}
         {session && <HistoryNotice openSettings={() => navigate("settings")} />}
         {connection && config.sealPool && (
           <DeferredEth
@@ -10059,7 +10040,9 @@ export function PositionApp({
         )}
         {!signup && unlockOnPage && (
           <LockedAccount
-            handoffMessage={handoffMessage}
+            handoffMessage={
+              otherTab && feedbackError ? say(feedbackError) : undefined
+            }
             config={config}
             access={access}
             disabled={accountBusy}

@@ -441,7 +441,9 @@ test("an account unlocked with a passkey moves to another tab without the passwo
     .click();
   await expect(lockedAccount(page)).toHaveCount(0, { timeout: 30_000 });
   const otherTab = (tab: Page) =>
-    tab.getByRole("dialog", { name: "Account open in another tab" });
+    lockedAccount(tab).filter({
+      has: tab.getByRole("button", { name: "Open in this tab" }),
+    });
   const next = await context.newPage();
   await installPool(next, mock);
   await otherTab(next)

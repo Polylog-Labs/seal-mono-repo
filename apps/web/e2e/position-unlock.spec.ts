@@ -366,6 +366,7 @@ test("a second tab takes the account over and keeps the funding wallet usable wh
     resume();
   }
   // The first tab let go instead of both writing the same account.
+  await openPage(page, "Overview");
   await expect(
     page.getByRole("button", { name: "Open in this tab" }),
   ).toBeVisible();
