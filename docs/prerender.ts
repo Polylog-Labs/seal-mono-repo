@@ -114,6 +114,8 @@ export async function renderMarkdown(page) {
       link({ href, title, tokens }) {
         const text = this.parser.parseInline(tokens);
         const target = resolveLink(page, href);
+        if (page.id === "AGENT_CLI" && target.href === "/agents.json")
+          return `<span class="agent-guide"><a href="${target.href}">${text}</a><button type="button" class="copy-agent-link" data-link="${origin}${target.href}" aria-live="polite" hidden>Copy agent link</button></span>`;
         if (target.repositoryPath)
           // Source files are not docs pages: show their repository path instead of a link.
           return `<span class="repository-reference">${text} <code>${escape(target.repositoryPath)}</code></span>`;
@@ -296,6 +298,8 @@ function llmsText() {
     "# SEAL documentation",
     "",
     "> SEAL is a private onchain account on Ethereum: a shielded pool for holding, earning, sending and trading assets without publishing your balance or history. Each page is also available as Markdown at its path followed by index.md.",
+    "",
+    `- [SEAL CLI guide for agents (JSON)](${origin}/agents.json)`,
   ];
   for (const tab of tabs) {
     lines.push("", `## ${tab.title}`, "");

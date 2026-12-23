@@ -53,6 +53,8 @@ SEAL works with any Ethereum RPC. A current account file or backup needs only re
 
 If this browser already has the same account, everything is merged with the copy here. Restoring never removes notes; a copy that is older than the chain is brought up to date by the chain itself.
 
+For a transfer between devices, you can [add a separate transport password with the CLI](AGENT_CLI.md#transfer-your-account-file). Remove that password with `seal account decrypt` before adding the account file in the browser. You still need the original words.
+
 ## Backup reminders
 
 The notification bell in the header shows a dot when a reminder is due: **Save your recovery file** until it is saved and checked, and **New activity since your backup** when automatic backup is off and the account changed since your last file. A reminder never blocks an action, except that deposits wait for a checked recovery file.

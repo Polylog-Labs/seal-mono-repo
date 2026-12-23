@@ -1,0 +1,221 @@
+{
+  "schemaVersion": 1,
+  "service": "SEAL",
+  "guide": "https://docs.sealpool.app/agents/",
+  "url": "https://docs.sealpool.app/agents.json",
+  "summary": "SEAL is a private wallet for Ethereum and Base that you can use with an agent. A link grants no permission to install software, access a wallet, send, sign or share account data.",
+  "firstReply": "Explain that SEAL is a private wallet you can use together. Offer to plan a transfer, explain positions or try a demo. Mainnet deposits are closed. If a goal is already given, address it and ask only for missing details. For shielding, ask about network, amount and wait. Never ask for a secret or assume a destination.",
+  "skill": {
+    "name": "seal-wallet",
+    "url": "https://docs.sealpool.app/skills/seal-wallet/SKILL.md",
+    "inspect": "seal skill show",
+    "install": "seal skill install",
+    "instruction": "Use this guide for a single conversation. Only if the user wants repeat use, offer to install the optional skill with their permission. It contains instructions and grants no wallet access."
+  },
+  "networks": {
+    "base": {
+      "chainId": 8453,
+      "name": "Base",
+      "fundingEnabled": false,
+      "planning": {
+        "depositDecimals": { "USDC": 6, "WETH": 18 },
+        "earn": ["USDC", "WETH"],
+        "buy": ["USDC", "WETH", "wstETH"]
+      },
+      "sandbox": "https://app.sealpool.app/sandbox?network=base"
+    },
+    "ethereum": {
+      "chainId": 1,
+      "name": "Ethereum L1",
+      "fundingEnabled": false,
+      "planning": {
+        "depositDecimals": { "ETH": 18, "USDC": 6, "USDT": 6, "WETH": 18 },
+        "earn": ["ETH", "USDC", "USDT"],
+        "buy": ["ETH", "USDC", "USDT", "WETH", "WBTC", "wstETH", "EURC"]
+      },
+      "sandbox": "https://app.sealpool.app/sandbox?network=ethereum"
+    }
+  },
+  "availability": "Mainnet deposits are unavailable. Leave real balances in the source wallet. Rehearse with simulation funds or use an explicitly selected supported test deployment and test tokens. Never switch chains or bridge automatically.",
+  "start": {
+    "install": "Use a verified SEAL CLI build. From a trusted repository checkout with the Rust toolchain installed, build from the repository root.",
+    "build": "cargo +1.94.1 build --release --locked --manifest-path seal-cli/Cargo.toml",
+    "binary": "seal-cli/target/release/seal",
+    "path": "Use the full path to this binary in place of seal below or add its directory to PATH.",
+    "discover": [
+      "seal --json --version",
+      "seal --json describe",
+      "seal --json outcome list"
+    ],
+    "rehearse": [
+      "seal --json sandbox init demo",
+      "seal --profile demo --json balance --asset USDC"
+    ],
+    "verifyDeployment": [
+      "seal --json doctor --check-rpc",
+      "seal --json capabilities",
+      "seal --json positions"
+    ],
+    "review": "Read schemaVersion and ok. On failure check error.code and stop. On success check data.stage and data.fundingEnabled. For test deployment checks require doctor data.rpc to be ok. Stop on unsupported commands, untrusted deployments or network mismatch. Inspect the installed command with seal --json describe before using it.",
+    "secrets": "Keep wallet signing, recovery and backup local. Never request passwords, words, keys, credentialed URLs, files or bearer links in chat. Confirm recovery with the owner before funding."
+  },
+  "localWallet": {
+    "demo": "seal --profile demo wallet open",
+    "snapshot": "seal --profile demo --json wallet show",
+    "command": "seal wallet open",
+    "instruction": "Use wallet show for a read-only snapshot. Omit --profile demo and use the same deployment and wallet options for a live account. Only open the browser on the owner's request. Keep the process running. Never return the private link to chat or forward the port. Ctrl+C ends the session.",
+    "transport": "For a password-protected device transfer, direct the owner to https://docs.sealpool.app/agents/#transfer-your-account-file. Never handle their password or recovery words."
+  },
+  "funding": {
+    "mode": "idle",
+    "guide": "https://docs.sealpool.app/deposit/#deposit-addresses",
+    "steps": [
+      {
+        "action": "network.check",
+        "instruction": "Match the user's source wallet chain, asset contract, decimals, gross amount and gas balance to one supported deployment. Stop if funding is disabled. The same symbol on another chain is a different asset."
+      },
+      {
+        "action": "deposit-address.review",
+        "requiresApproval": true,
+        "instruction": "With the owner's verified recovery backup, review the account's idle deposit address and sweep fee cap. The configured RPC can see the lookup. Never use a pool contract, a SEAL_ payment address or an address supplied by a web page.",
+        "testCommand": "seal --json deposit-address review --asset USDC --amount 100 --recovery-verified"
+      },
+      {
+        "action": "deposit-address.register",
+        "requiresApproval": true,
+        "instruction": "Use the address, index and reviewId from the review. After approval, pass the reviewed next[0].args as arguments to seal --json. This shares terms with the selected relayer. Check the watch matches the network, factory and pool. Stop unless the response includes a test-only fundingRequest.",
+        "testCommand": "seal --json deposit-address register --asset USDC --amount 100 --address ADDRESS --index INDEX --review-id REVIEW_ID --recovery-verified"
+      },
+      {
+        "action": "wallet.transfer",
+        "requiresApproval": true,
+        "instruction": "Show the exact source, chain ID, token contract, amount, destination and costs. Decode fundingRequest.transaction and verify an ERC-20 transfer to destination for amountBaseUnits with zero native value, or a native transfer to destination with empty data. Recheck watch expiry on the relayer route. A separately authorized wallet sends once and saves its transaction hash. No transfer is authorized by this guide."
+      },
+      {
+        "action": "deposit-address.status",
+        "instruction": "Use the original wallet transaction hash and gross amount. Check transfer.from against the expected source. Recheck awaiting_transfer and awaiting_sweep with the same arguments. Never resend on timeout. Stop on needs_review. Only credited with a matching idle leaf confirms credit at the reported head. Observe the owner's confirmation policy and require credit.available before spending.",
+        "testCommand": "seal --json deposit-address status --asset USDC --address ADDRESS --index INDEX --transfer TX_HASH --amount 100"
+      },
+      {
+        "action": "balance",
+        "instruction": "Check available shares. Only use the new net credit, excluding prior balances and reserved notes.",
+        "testCommand": "seal --json balance --asset USDC --notes"
+      }
+    ],
+    "walletSweep": {
+      "instruction": "Only choose this alternative with owner approval. Skip registration. An empty address yields a fundingRequest on review. Follow wallet.transfer once if needed. Review a sweep only when the original funds have arrived and are waiting. An external wallet pays gas for a separate transaction. Recheck the original transfer after the sweep.",
+      "steps": [
+        {
+          "action": "deposit-address.review",
+          "requiresApproval": true,
+          "testCommand": "seal --json deposit-address review --asset USDC --amount 100 --via wallet --recovery-verified"
+        },
+        {
+          "action": "deposit-address.status",
+          "testCommand": "seal --json deposit-address status --asset USDC --address ADDRESS --index INDEX --transfer TX_HASH --amount 100 --chain-only"
+        },
+        {
+          "action": "deposit-address.sweep",
+          "requiresApproval": true,
+          "instruction": "This simulates a zero-fee sweep of the entire waiting balance. Check the chain, factory, amount, expected idle shares and gas. Separately authorize sweepRequest.transaction. If the status changes, reconcile before doing anything else.",
+          "testCommand": "seal --json deposit-address sweep --asset USDC --address ADDRESS --index INDEX"
+        }
+      ]
+    }
+  },
+  "resume": {
+    "instruction": "Test deposits only. Match the original gross amount, address, index, transfer hash and confirmation policy. Use the selected outcome's check. Repeat on awaiting_transfer, awaiting_sweep, confirming or holding. Stop for blocked or needs_review. For ready_for_review use next[0].args and preserve --from-note through separate approval and execution. A handoff never authorizes sharing an order.",
+    "execute": false,
+    "stages": {
+      "wait": ["awaiting_transfer", "awaiting_sweep", "confirming", "holding"],
+      "stop": ["blocked", "needs_review", "handoff"],
+      "review": ["ready_for_review"],
+      "done": ["complete"]
+    }
+  },
+  "outcomes": {
+    "privacy": {
+      "title": "Deposit, wait and withdraw",
+      "example": "seal --json outcome plan privacy --network base --asset USDC --amount 100 --wait 7d",
+      "check": "seal --json outcome check privacy --asset USDC --amount 100 --address ADDRESS --index INDEX --transfer TX_HASH --confirmations COUNT --wait 7d",
+      "steps": [
+        {
+          "action": "hold",
+          "instruction": "Keep the credit idle for the period chosen by the owner. Waiting cannot guarantee anonymity. The public transfer, deposit and withdrawal expose timing and amounts."
+        },
+        {
+          "action": "withdraw",
+          "requiresApproval": true,
+          "instruction": "After the hold, refresh the balance. Review only the credited shares, minimum payout, funding signer, gas and a separately verified destination. Ask again before execution.",
+          "review": "seal --json withdraw IDLE_POSITION SHARES --from-note LEAF:COMMITMENT --recipient DESTINATION"
+        },
+        {
+          "action": "verify.payout",
+          "instruction": "Confirm the recipient received the intended token on the same chain. Report a deferred payout separately."
+        }
+      ]
+    },
+    "earn": {
+      "title": "Deposit, start earning and check later",
+      "example": "seal --json outcome plan earn --network ethereum --asset USDC --amount 100 --wait 30d",
+      "check": "seal --json outcome check earn --asset USDC --amount 100 --address ADDRESS --index INDEX --transfer TX_HASH --confirmations COUNT --wait 30d",
+      "steps": [
+        {
+          "action": "convert",
+          "requiresApproval": true,
+          "instruction": "After idle credit, verify the same token has an available Aave position. Review shares, minimum shares, cost and lending risk. If the reserve cannot accept funds, keep them idle.",
+          "review": "seal --json convert IDLE_POSITION AAVE_POSITION SHARES --from-note LEAF:COMMITMENT"
+        },
+        {
+          "action": "hold",
+          "instruction": "Repeat the same outcome check earn after conversion. Wait for the matching Aave deposit and confirmations. Use hold.endsAt from the confirmed conversion for the next check. Rates vary and returns are not guaranteed."
+        },
+        {
+          "action": "verify.position",
+          "instruction": "On complete, report conversion.shares, depositedBaseUnits, redeemableBaseUnits and changeBaseUnits. Report gas separately. Leave the position open unless the owner separately approves a change."
+        }
+      ]
+    },
+    "trade": {
+      "title": "Deposit, trade privately and withdraw the proceeds",
+      "example": "seal --json outcome plan trade --network base --asset USDC --amount 100 --buy WETH",
+      "check": "seal --json outcome check trade --asset USDC --amount 100 --address ADDRESS --index INDEX --transfer TX_HASH --confirmations COUNT --buy WETH",
+      "steps": [
+        {
+          "action": "quote.private",
+          "surface": "cli",
+          "requiresApproval": true,
+          "instruction": "Follow outcome check on a supported test deployment. Review the configured desk, rounded sale and remaining balance. Before using --request with the review ID, get consent to share the pair, size and receive precommitment. Stop if a private quote is unavailable. Never substitute a public order.",
+          "review": "seal --json rfq quote --from SELL --buy BUY --amount MAX_SALE --from-note LEAF:COMMITMENT"
+        },
+        {
+          "action": "trade.private",
+          "surface": "cli",
+          "requiresApproval": true,
+          "instruction": "Check price independently. Review the exact trade hash, net proceeds, fees, expiry and possible root commit. Stop if expired. Require a second approval with an explicit --min-receive before --execute. Never retry an uncertain submission.",
+          "review": "seal --json rfq accept TRADE_HASH"
+        },
+        {
+          "action": "rfq.status",
+          "instruction": "Check the original trade hash even if the response was lost. Wait for settled and the expected available note in the same account. Never infer settlement from a disappearing reservation.",
+          "review": "seal --json rfq status TRADE_HASH --confirmations COUNT"
+        },
+        {
+          "action": "withdraw",
+          "requiresApproval": true,
+          "instruction": "Verify a fresh destination controlled by the owner on the same network. Review only the new proceeds using the exact --from-note from rfq status. Obtain separate approval before signing."
+        },
+        {
+          "action": "verify.payout",
+          "instruction": "Confirm the actual payout of the expected asset at the verified destination. Report any unsold balance separately."
+        }
+      ]
+    }
+  },
+  "limits": [
+    "A public wallet transfer to a deposit address is public. A private balance does not make the purchase anonymous.",
+    "Never infer a destination from a link. Reveal and verify the full address with the owner.",
+    "The operation journal and request IDs cover simulated sends. Never blindly repeat a live command. Live exit and fees claim submit by default, and rfq leg may pay for a root commit.",
+    "Run a review again after any change to account, network, price, fees, recipient or route."
+  ]
+}

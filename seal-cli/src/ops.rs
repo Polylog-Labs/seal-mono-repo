@@ -4,6 +4,7 @@ use std::{fs, path::Path};
 
 use alloy::{
     primitives::{Address, B256, U256},
+    signers::local::Secp256k1Signer,
     sol_types::{SolCall, SolValue},
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -24,11 +25,13 @@ use crate::{
     store::{IntentRecord, LegRecord, NoteRecord, Request, SentPayment},
     util::{random_bytes, rng, write_new_private},
     wallet::{
-        Kind, Owned, Wallet, b256, canonical, dec, digest, elements, input_nf, opening, output_cm,
-        parse_digest, pending_record, position_word, pv_words, round,
+        Kind, NoteRef, Owned, Wallet, b256, canonical, dec, digest, elements, input_nf, opening,
+        output_cm, parse_digest, pending_record, position_word, pv_words, round,
     },
     xwing::PublicKey,
 };
+
+mod balance;
 
 const LATEST: &str = "latest";
 const REFUND_DELAY: u64 = 7 * 24 * 3600;
@@ -90,41 +93,6 @@ impl Wallet {
                 LATEST,
             )
             .await
-    }
-
-    pub async fn balances(&mut self) -> Result<Value> {
-        let view = self.sync().await?;
-        let notes = self.notes(&view)?;
-        let reserved = self.reserved(&view);
-        let mut rows = Vec::new();
-        for listed in &view.positions {
-            let mine: Vec<&Owned> = notes
-                .iter()
-                .filter(|n| n.id == listed.id && n.kind == Kind::Note && !n.spent && n.shares > 0)
-                .collect();
-            let shares: u128 = mine.iter().map(|n| n.shares).sum();
-            let assets = if shares == 0 {
-                U256::ZERO
-            } else {
-                self.preview_redeem(listed.id, U256::from(shares)).await?
-            };
-            rows.push(json!({"position": listed.json(&self.chain.config),
-                "shares": shares.to_string(), "assets": assets.to_string()}));
-        }
-        let held: Vec<Value> = notes
-            .iter()
-            .filter(|n| n.kind == Kind::Note && !n.spent && n.shares > 0)
-            .map(|n| n.json(reserved.contains(&n.nf)))
-            .collect();
-        let payments: Vec<Value> = notes
-            .iter()
-            .filter(|n| n.kind != Kind::Note && !n.spent)
-            .map(payment_json)
-            .collect();
-        Ok(
-            json!({"block": view.head.number.to_string(), "blockHash": view.head.hash,
-            "balances": rows, "notes": held, "payments": payments}),
-        )
     }
 
     pub async fn deposit(
@@ -261,6 +229,7 @@ impl Wallet {
         id: U256,
         shares: u128,
         recipient: Option<Address>,
+        from_note: Option<NoteRef>,
         min_assets: Option<U256>,
         execute: bool,
     ) -> Result<Value> {
@@ -270,16 +239,20 @@ impl Wallet {
         let listed = view.listed(id)?;
         let quote = self.preview_redeem(id, U256::from(shares)).await?;
         let min = minimum(quote, min_assets, execute)?;
+        let picked = self.pick_for_action(&view, id, shares, from_note)?;
         if !execute {
-            self.pick(&view, id, shares)?;
             return Ok(review(
                 "withdraw",
                 json!({"position": listed.json(&self.chain.config), "shares": shares.to_string(),
+                    "fromNote":from_note.map(|n|n.to_string()),
                     "assets": quote.to_string(), "minAssets": min.to_string(), "recipient": recipient}),
             ));
         }
         let mut steps = Vec::new();
-        let (view, inputs) = self.inputs_for(view, id, shares, &mut steps).await?;
+        let (view, inputs) = match picked {
+            Some(inputs) => (view, inputs),
+            None => self.inputs_for(view, id, shares, &mut steps).await?,
+        };
         let quote = self.preview_redeem(id, U256::from(shares)).await?;
         ensure!(
             quote >= min,
@@ -406,9 +379,11 @@ impl Wallet {
         from: U256,
         to: U256,
         shares: u128,
+        from_note: Option<NoteRef>,
         min_shares: Option<U256>,
         execute: bool,
     ) -> Result<Value> {
+        ensure!(shares > 0, "convert a positive number of shares");
         let adapter = self
             .chain
             .config
@@ -437,10 +412,12 @@ impl Wallet {
             )
             .await?;
         let min = minimum(quote, min_shares, execute)?;
+        let picked = self.pick_for_action(&view, from, shares, from_note)?;
         if !execute {
             return Ok(review(
                 "convert",
                 json!({"source": source.json(&self.chain.config),
+                    "fromNote":from_note.map(|n|n.to_string()),
                     "destination": destination.json(&self.chain.config),
                     "shares": shares.to_string(), "assets": amount.to_string(),
                     "destinationShares": quote.to_string(), "minShares": min.to_string()}),
@@ -448,7 +425,10 @@ impl Wallet {
         }
         let account = *self.keys.words_account()?;
         let mut steps = Vec::new();
-        let (view, inputs) = self.inputs_for(view, from, shares, &mut steps).await?;
+        let (view, inputs) = match picked {
+            Some(inputs) => (view, inputs),
+            None => self.inputs_for(view, from, shares, &mut steps).await?,
+        };
         let max = inputs.iter().map(|n| n.index).max().expect("inputs");
         let (view, leaves) = self.committed(view, max + 1).await?;
         let nf0 = inputs[0].nf;
@@ -1049,6 +1029,10 @@ impl Wallet {
         let view = self.sync().await?;
         let note = self.held(&view, &cm)?;
         ensure!(!note.spent, "the payment is spent");
+        ensure!(
+            !self.reserved(&view).contains(&note.nf),
+            "an action in progress holds this payment. Check its status before trying again"
+        );
         let want = if refund {
             Kind::Refundable
         } else {
@@ -1208,9 +1192,12 @@ impl Wallet {
 
     pub async fn intent_list(&mut self) -> Result<Value> {
         let view = self.sync().await?;
+        Ok(Value::Array(self.intent_rows(&view)))
+    }
+
+    pub fn intent_rows(&self, view: &View) -> Vec<Value> {
         let now = view.head_time();
-        let rows: Vec<Value> = self
-            .state
+        self.state
             .intents
             .iter()
             .map(|i| {
@@ -1220,6 +1207,7 @@ impl Wallet {
                     .and_then(|n| digest(*n).ok())
                     .is_some_and(|n| view.spent.contains(&n));
                 let status = match (i.cancelled, spent, i.expires_at < now) {
+                    (Some(B256::ZERO), false, _) => "cancelling",
                     (Some(_), _, _) => "cancelled",
                     (None, true, _) => "filled",
                     (None, false, true) => "expired",
@@ -1228,8 +1216,7 @@ impl Wallet {
                 json!({"id": i.id, "status": status, "expiresAt": i.expires_at,
                     "terms": i.intent["terms"]})
             })
-            .collect();
-        Ok(json!(rows))
+            .collect()
     }
 
     pub fn intent_export(&self, id: B256, output: &Path) -> Result<Value> {
@@ -1308,6 +1295,7 @@ impl Wallet {
         adapter: Address,
         deadline: u64,
         notes: Option<&str>,
+        reviewed: Option<&[NoteRef]>,
         counterparty_root: Option<B256>,
         receive: Option<RfqPayment>,
     ) -> Result<Value> {
@@ -1324,8 +1312,10 @@ impl Wallet {
             })
             .transpose()?;
         ensure!(deadline > view.head_time(), "the deadline has passed");
-        let inputs = match notes {
-            Some(list) => {
+        let inputs = match (notes, reviewed) {
+            (None, Some(selected)) => self.quote_inputs(&view, id, shares, selected)?,
+            (Some(_), Some(_)) => bail!("choose one source of RFQ inputs"),
+            (Some(list), None) => {
                 let cms: Vec<_> = list
                     .split(',')
                     .filter(|s| !s.trim().is_empty())
@@ -1337,7 +1327,7 @@ impl Wallet {
                 );
                 self.named(&view, id, &cms)?
             }
-            None => self
+            (None, None) => self
                 .pick(&view, id, shares)?
                 .context("no two notes hold the leg's shares: consolidate first")?,
         };
@@ -1489,10 +1479,11 @@ impl Wallet {
 
     pub async fn exit(&mut self, to: Address, dry_run: bool) -> Result<Value> {
         let view = self.sync().await?;
+        let reserved = self.reserved(&view);
         let claimable: Vec<Owned> = self
             .notes(&view)?
             .into_iter()
-            .filter(|n| n.kind == Kind::Claimable && !n.spent)
+            .filter(|n| n.kind == Kind::Claimable && !n.spent && !reserved.contains(&n.nf))
             .collect();
         let mut claimed = Vec::new();
         if !dry_run {
@@ -1510,7 +1501,9 @@ impl Wallet {
         let left: Vec<Value> = self
             .notes(&view)?
             .iter()
-            .filter(|n| !n.spent && n.shares > 0 && n.kind != Kind::Claimable)
+            .filter(|n| {
+                !n.spent && n.shares > 0 && (n.kind != Kind::Claimable || reserved.contains(&n.nf))
+            })
             .map(|n| {
                 json!({"position": position_hex(n.id), "commitment": dec(&n.cm),
                 "shares": n.shares.to_string(), "kind": format!("{:?}", n.kind)})
@@ -1624,10 +1617,9 @@ fn intent_from_json(v: &Value) -> Result<Intent> {
     })
 }
 
-/// A solver: fills intents from its signer's public balances; it needs no account.
+/// A public quote needs only the chain. Executing a fill also needs a signer.
 pub struct Solver<'a> {
     pub chain: &'a crate::chain::Chain,
-    pub signer: &'a alloy::signers::local::Secp256k1Signer,
 }
 
 impl Solver<'_> {
@@ -1639,11 +1631,17 @@ impl Solver<'_> {
             .context("the deployment names no intentAdapter")
     }
 
-    async fn send(&self, to: Address, data: Vec<u8>, value: U256) -> Result<B256> {
+    async fn send(
+        &self,
+        signer: &Secp256k1Signer,
+        to: Address,
+        data: Vec<u8>,
+        value: U256,
+    ) -> Result<B256> {
         self.chain
             .rpc
             .send_data(
-                self.signer,
+                signer,
                 self.chain.chain_id(),
                 alloy::primitives::TxKind::Call(to),
                 data.into(),
@@ -1689,7 +1687,11 @@ impl Solver<'_> {
         Ok(json!(out))
     }
 
-    pub async fn fill(&self, files: &[std::path::PathBuf], execute: bool) -> Result<Value> {
+    pub async fn fill(
+        &self,
+        files: &[std::path::PathBuf],
+        signer: Option<&Secp256k1Signer>,
+    ) -> Result<Value> {
         let adapter = self.intent_adapter()?;
         let intents = self.read_intents(files).await?;
         let mut owed: Vec<(Address, U256)> = Vec::new();
@@ -1716,9 +1718,9 @@ impl Solver<'_> {
             .iter()
             .map(|(t, a)| json!({"token": t, "amount": a.to_string()}))
             .collect();
-        if !execute {
+        let Some(signer) = signer else {
             return Ok(review("intent_fill", json!({"owed": owed_json})));
-        }
+        };
         let mut value = U256::ZERO;
         for (token, amount) in &owed {
             if *token == Address::ZERO {
@@ -1729,13 +1731,14 @@ impl Solver<'_> {
                 spender: adapter,
                 amount: *amount,
             };
-            self.send(*token, approve.abi_encode(), U256::ZERO).await?;
+            self.send(signer, *token, approve.abi_encode(), U256::ZERO)
+                .await?;
         }
         let call = IntentAdapter::fillCall {
             intents,
             data: Default::default(),
         };
-        let tx = self.send(adapter, call.abi_encode(), value).await?;
+        let tx = self.send(signer, adapter, call.abi_encode(), value).await?;
         Ok(json!({"txHash": tx, "paid": owed_json}))
     }
 }

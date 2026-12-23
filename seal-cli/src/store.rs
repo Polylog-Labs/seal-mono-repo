@@ -17,7 +17,7 @@
 //! hold others.
 
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     path::{Path, PathBuf},
 };
 
@@ -28,14 +28,13 @@ use aes_gcm::{
 use alloy::primitives::{Address, B256, U256};
 use anyhow::{Context, Result, anyhow, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use fs2::FileExt;
 use hkdf::Hkdf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
-use crate::util::{random_bytes, write_private};
+use crate::util::{random_bytes, write_private, writer_lock};
 
 pub const FORMAT: &str = "seal-cli-wallet";
 /// The account file, shared with the web app.
@@ -43,7 +42,7 @@ pub const ACCOUNT_FORMAT: &str = "seal-account";
 pub const STACK: &str = "hash-based";
 const ACCOUNT_AAD: &str = "seal-account|hash-based";
 /// The account a wallet holds.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum Secret {
     /// The 24 recovery words: every key and note secret derives from them.
@@ -222,6 +221,10 @@ pub struct State {
     pub intents: Vec<IntentRecord>,
     #[serde(default)]
     pub legs: Vec<LegRecord>,
+    /// Short-lived private offers only. A proved leg and its incoming note
+    /// are backed up separately in the standard account document.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub open_quotes: Vec<Value>,
     /// Actions in flight and announced payments, as the web app records them: kept and passed on
     /// whole, so an export of this wallet loses none of them.
     #[serde(default)]
@@ -347,7 +350,7 @@ impl State {
 /// An open wallet: its file, held locked for the command, and its key.
 pub struct Store {
     path: PathBuf,
-    _lock: File,
+    writer: Option<File>,
     key: Zeroizing<[u8; 32]>,
     aad: String,
     chain_id: u64,
@@ -404,23 +407,25 @@ impl Store {
     /// `signing_key`. The file stays locked until the store is dropped.
     pub fn open(path: &Path, signing_key: &[u8; 32], chain_id: u64, pool: Address) -> Result<Self> {
         let lock_path = PathBuf::from(format!("{}.lock", path.display()));
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&lock_path)
+        let lock = writer_lock(&lock_path, std::time::Duration::from_secs(5))
             .with_context(|| format!("cannot lock {}", lock_path.display()))?;
-        lock.lock_exclusive()
-            .with_context(|| format!("cannot lock {}", lock_path.display()))?;
+        let mut store = Self::reader(path, signing_key, chain_id, pool);
+        store.writer = Some(lock);
+        Ok(store)
+    }
+
+    /// File replacements are atomic. The local viewer may read a complete
+    /// snapshot without taking a writer lock or saving its own sync cursor.
+    pub fn reader(path: &Path, signing_key: &[u8; 32], chain_id: u64, pool: Address) -> Self {
         let place = format!("{chain_id}|{}", pool.to_string().to_lowercase());
-        Ok(Self {
+        Self {
             path: path.to_owned(),
-            _lock: lock,
+            writer: None,
             key: hkdf32(signing_key, "seal.cli.wallet", &format!("wallet|{place}")),
             aad: format!("{FORMAT}|{STACK}|{place}"),
             chain_id,
             pool,
-        })
+        }
     }
 
     /// The saved state, or an empty one when the file does not exist yet.
@@ -456,6 +461,7 @@ impl Store {
     }
 
     pub fn save(&self, state: &State) -> Result<()> {
+        ensure!(self.writer.is_some(), "the wallet snapshot is read-only");
         let plain = Zeroizing::new(serde_json::to_vec(state)?);
         let header = json!({"format":FORMAT,"stack":STACK,"chainId":self.chain_id,
             "pool":self.pool.to_string().to_lowercase()});

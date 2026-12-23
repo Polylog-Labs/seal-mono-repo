@@ -336,7 +336,10 @@ test("documented just commands name available recipes", async () => {
       .trim()
       .split(/\s+/),
   );
-  for (const file of [...pages.map((page) => page.source), ...standaloneGuides]) {
+  for (const file of [
+    ...pages.map((page) => page.source),
+    ...standaloneGuides,
+  ]) {
     const markdown = await readFile(new URL(file, import.meta.url), "utf8");
     marked.walkTokens(marked.lexer(markdown), (token) => {
       if (token.type !== "code" && token.type !== "codespan") return;
@@ -426,6 +429,53 @@ test("local server resolves page queries, serves every page and answers 404 othe
     const llms = await (await fetch(new URL("/llms.txt", origin))).text();
     for (const page of pages)
       assert.ok(llms.includes(`${page.path}index.md)`), page.id);
+    const link = "https://docs.sealpool.app/agents.json";
+    const html = rendered.get("AGENT_CLI");
+    assert.ok(html.includes(`data-link="${link}"`));
+    assert.ok(html.includes('href="/agents.json"'));
+    assert.ok(llms.includes(link));
+    const tutorial = await (
+      await fetch(new URL("/agents/index.md", origin))
+    ).text();
+    assert.ok(tutorial.includes(link));
+    const guide = await fetch(new URL("/agents.json", origin));
+    assert.match(guide.headers.get("content-type"), /application\/json/);
+    const {
+      schemaVersion,
+      url,
+      networks,
+      funding,
+      outcomes,
+      localWallet,
+      skill,
+    } = await guide.json();
+    assert.equal(schemaVersion, 1);
+    assert.equal(url, link);
+    assert.equal(funding.mode, "idle");
+    for (const { fundingEnabled } of Object.values(networks))
+      assert.equal(fundingEnabled, false);
+    const commands = tutorial.replace(/\\\n\s*/g, "");
+    assert.ok(commands.includes(localWallet.demo));
+    assert.ok(commands.includes(localWallet.snapshot));
+    assert.ok(commands.includes(skill.inspect));
+    assert.ok(commands.includes(skill.install));
+    const path = `/skills/${skill.name}/SKILL.md`;
+    assert.equal(skill.url, `https://docs.sealpool.app${path}`);
+    assert.ok(html.includes(`href="${skill.url}"`));
+    const skillFile = await fetch(new URL(path, origin));
+    assert.equal(skillFile.status, 200);
+    assert.ok(
+      (await skillFile.text()).startsWith(`---\nname: ${skill.name}\n`),
+    );
+    for (const { example, check, steps } of Object.values(outcomes)) {
+      assert.ok(commands.includes(example), example);
+      assert.ok(commands.includes(check), check);
+      for (const step of steps)
+        if (step.review) assert.ok(commands.includes(step.review), step.review);
+    }
+    for (const step of [...funding.steps, ...funding.walletSweep.steps])
+      if (step.testCommand)
+        assert.ok(commands.includes(step.testCommand), step.testCommand);
   } finally {
     await server.close();
   }

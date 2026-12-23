@@ -320,6 +320,12 @@ review-v1-root *counts:
 test-seal-fork *args: build-sdk build-contracts
     {{node}} scripts/tests/integration/seal-pool-fork.ts "$@"
 
+# Reconcile a wallet push and a one-signature USDC checkout using the CLI and real relayer.
+[group('fork')]
+test-seal-payments-fork *args: build-sdk build-contracts
+    cargo +1.94.1 build --release --locked --manifest-path seal-cli/Cargo.toml
+    {{node}} scripts/tests/integration/seal-payments-fork.ts "$@"
+
 # Run both production profiles with fresh proofs and the actual Safe, Aave and Uniswap contracts.
 [group('fork')]
 test-aave-forks network="both" *args: build-contracts build-stark-cli

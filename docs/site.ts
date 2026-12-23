@@ -143,6 +143,8 @@ async function renderDiagrams() {
 
 // Copy buttons on code blocks, and "Copy page", which copies the page's Markdown.
 async function copy(button: HTMLButtonElement, text: Promise<string>) {
+  if (button.disabled) return;
+  button.disabled = true;
   const label = button.textContent;
   try {
     await navigator.clipboard.writeText(await text);
@@ -150,9 +152,14 @@ async function copy(button: HTMLButtonElement, text: Promise<string>) {
   } catch {
     button.textContent = "Copy failed";
   }
-  setTimeout(() => (button.textContent = label), 1600);
+  setTimeout(() => {
+    button.textContent = label;
+    button.disabled = false;
+  }, 1600);
 }
 function addCopyButtons() {
+  const agent = content.querySelector<HTMLButtonElement>(".copy-agent-link");
+  if (agent && navigator.clipboard) agent.hidden = false;
   for (const pre of content.querySelectorAll<HTMLElement>(".prose pre")) {
     if (pre.querySelector(".copy-code")) continue;
     const button = document.createElement("button");
@@ -164,6 +171,9 @@ function addCopyButtons() {
 }
 content.addEventListener("click", (event) => {
   const target = event.target as Element;
+  const agent = target.closest<HTMLButtonElement>(".copy-agent-link");
+  if (agent?.dataset.link)
+    void copy(agent, Promise.resolve(agent.dataset.link));
   const code = target.closest<HTMLButtonElement>(".copy-code");
   if (code)
     void copy(

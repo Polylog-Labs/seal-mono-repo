@@ -19,6 +19,9 @@ Section 9 describes the hosted frontend at the time of submission. For the curre
 > blockchain transactions: it uses demonstration balances and real local privacy proofs. Testnet
 > accounts use test tokens and separate contracts, not real mainnet assets.
 
+Using a wallet agent? [SEAL for agents](guides/AGENT_CLI.md) has a link to copy,
+CLI examples and the checks to make before approving a transfer.
+
 ## Private by default
 
 Inside the pool, everything is private by default. Entering and leaving are public, because they

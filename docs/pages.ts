@@ -63,6 +63,12 @@ export const tabs = [
             "/getting-started/",
           ),
           page(
+            "AGENT_CLI",
+            "SEAL for agents",
+            "guides/AGENT_CLI.md",
+            "/agents/",
+          ),
+          page(
             "APP_TOUR",
             "Tour of the App",
             "guides/APP_TOUR.md",

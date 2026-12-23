@@ -1,6 +1,7 @@
 //! `seal`: the command line, its JSON envelope, and opening the account.
 
 use std::{
+    io::IsTerminal,
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -10,7 +11,7 @@ use alloy::{
     signers::local::Secp256k1Signer,
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, parser::ValueSource};
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
@@ -21,33 +22,76 @@ use crate::{
     rpc,
     store::{self, Secret, State, Store},
     util::write_new_private,
-    wallet::{Keys, Wallet, canonical, parse_position},
+    wallet::{Keys, NoteRef, Wallet, canonical, parse_position},
     words,
 };
 
+mod asset;
+mod browser;
+mod deposit_address;
+mod diagnostics;
+mod discovery;
+mod human;
+mod outcome;
+mod output;
+mod relay;
+mod rfq;
+mod sandbox;
+mod skill;
+mod transport;
+mod units;
+
+use output::Problem;
+
 #[derive(Parser)]
-#[command(name = "seal", version, about = "Manage a private SEAL account")]
+#[command(name = "seal", version, about = "Manage a private SEAL account", after_help = discovery::quick_start())]
 struct Cli {
-    /// SEAL deployment JSON, with a sealPool section
-    #[arg(long, env = "SEAL_CONFIG", global = true)]
+    /// Local sandbox name. No live wallet or network access
+    #[arg(long, global = true)]
+    profile: Option<String>,
+    /// Deployment JSON with a sealPool section
+    #[arg(
+        long,
+        env = "SEAL_CONFIG",
+        hide_env_values = true,
+        global = true,
+        help_heading = "Live wallet"
+    )]
     config: Option<PathBuf>,
     /// RPC override
     // An RPC URL can carry a provider key, so help never prints the environment's value.
-    #[arg(long, env = "SEAL_RPC_URL", hide_env_values = true, global = true)]
+    #[arg(
+        long,
+        env = "SEAL_RPC_URL",
+        hide_env_values = true,
+        global = true,
+        help_heading = "Live wallet"
+    )]
     rpc_url: Option<String>,
-    /// Path to a hex Ethereum signing key. It signs and pays for transactions and encrypts the
-    /// wallet file; the account's keys come from its 24 words, never from this key
-    #[arg(long, env = "SEAL_KEY_FILE", global = true)]
+    /// Ethereum key file for wallet encryption and gas
+    #[arg(
+        long,
+        env = "SEAL_KEY_FILE",
+        hide_env_values = true,
+        global = true,
+        help_heading = "Live wallet"
+    )]
     key_file: Option<PathBuf>,
-    /// The account's 24 recovery words: the app's recovery PDF, or a text file holding just the
-    /// words. Defaults to the words saved in the wallet file by `account new` or `account import
-    /// --words`
-    #[arg(long, env = "SEAL_WORDS_FILE", global = true)]
+    /// Recovery PDF or text file with 24 words
+    #[arg(
+        long,
+        env = "SEAL_WORDS_FILE",
+        hide_env_values = true,
+        global = true,
+        help_heading = "Live wallet"
+    )]
     words_file: Option<PathBuf>,
     /// The wallet file: encrypted, one account on one pool
     #[arg(
         long,
         env = "SEAL_DB",
+        help_heading = "Live wallet",
+        hide_env_values = true,
         default_value = "seal-wallet.json",
         global = true
     )]
@@ -58,10 +102,8 @@ struct Cli {
     /// Versioned machine-readable output
     #[arg(long, global = true)]
     json: bool,
-    /// Open the raw-key account in SEAL_FEE_SPEND_KEY (8 canonical KoalaBear elements, such as
-    /// a relayer's fee account) instead of an account with words. Transactions are sent and
-    /// paid by --key-file, or by SEAL_SENDER_PRIVATE_KEY
-    #[arg(long, global = true)]
+    /// Use SEAL_FEE_SPEND_KEY for a relayer fee account
+    #[arg(long, global = true, help_heading = "Operators")]
     raw_keys: bool,
     #[command(subcommand)]
     command: Command,
@@ -69,10 +111,55 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Discover commands, effects and examples offline. Try `describe payment send`
+    Describe {
+        /// Command path, separated by spaces
+        command: Vec<String>,
+    },
+    /// Inspect or install the SEAL wallet skill for an agent
+    Skill {
+        #[command(subcommand)]
+        action: skill::Action,
+    },
+    /// Inspect positions, orders and activity here or in the local browser
+    Wallet {
+        #[command(subcommand)]
+        action: browser::Action,
+    },
+    /// Plan offline or check a test deposit. No signatures or transfers
+    Outcome {
+        #[command(subcommand)]
+        action: outcome::OutcomeCommand,
+    },
+    /// Report supported assets, positions and routes without opening a wallet
+    Capabilities,
+    /// Diagnose setup without unlocking the wallet
+    Doctor {
+        /// Also ask the configured RPC for its chain ID
+        #[arg(long)]
+        check_rpc: bool,
+    },
+    /// Rehearse with simulated funds and contacts, entirely offline
+    Sandbox {
+        #[command(subcommand)]
+        action: sandbox::SandboxCommand,
+    },
+    /// Inspect, execute or cancel a saved sandbox review
+    Operation {
+        #[command(subcommand)]
+        action: sandbox::OperationCommand,
+    },
     /// List the pool's registered idle and Aave positions
     Positions,
-    /// Show spendable shares and estimated underlying assets
-    Balance,
+    /// Show balances, reservations and how much fits in a single spend
+    Balance {
+        /// Filter by asset symbol. Live balances also accept a token address
+        #[arg(long)]
+        asset: Option<String>,
+        /// Include individual notes (already included for unfiltered live balances)
+        #[arg(long)]
+        notes: bool,
+    },
     /// Read the pool's new logs and show the balances
     Sync,
     /// Create, import, export or show the account
@@ -80,10 +167,23 @@ enum Command {
         #[command(subcommand)]
         action: AccountCommand,
     },
+    /// Receive test tokens from another wallet into idle custody
+    DepositAddress {
+        #[command(subcommand)]
+        action: deposit_address::Action,
+    },
+    /// Check a public test payment without a merchant wallet or keys
+    Invoice {
+        #[command(subcommand)]
+        action: deposit_address::invoice::Action,
+    },
     /// Deposit underlying token units into a private position
     Deposit {
+        /// Position ID, token address or eth, with optional :idle or :aave
         position: String,
+        /// Gross deposit in integer token base units
         assets: U256,
+        /// Minimum shares from the review. Required with --execute
         #[arg(long)]
         min_shares: Option<U256>,
         #[command(flatten)]
@@ -92,9 +192,14 @@ enum Command {
     /// Withdraw private shares to an Ethereum address
     Withdraw {
         position: String,
+        /// Integer shares to redeem
         shares: u128,
         #[arg(long)]
         recipient: Option<Address>,
+        /// Spend only this exact note in full. Never substitute a different credit
+        #[arg(long, value_name = "LEAF:COMMITMENT")]
+        from_note: Option<NoteRef>,
+        /// Minimum token base units from the review. Required with --execute
         #[arg(long)]
         min_assets: Option<U256>,
         #[command(flatten)]
@@ -104,7 +209,12 @@ enum Command {
     Convert {
         source: String,
         destination: String,
+        /// Integer shares of the source position
         shares: u128,
+        /// Spend only this exact note in full. Never substitute a different credit
+        #[arg(long, value_name = "LEAF:COMMITMENT")]
+        from_note: Option<NoteRef>,
+        /// Minimum destination shares from the review. Required with --execute
         #[arg(long)]
         min_shares: Option<U256>,
         #[command(flatten)]
@@ -131,12 +241,12 @@ enum Command {
         #[command(subcommand)]
         action: FeesCommand,
     },
-    /// Prove and receive private RFQ legs, which the RfqAdapter settles in pairs
+    /// Review private maker quotes, submit an approved trade and check settlement
     Rfq {
         #[command(subcommand)]
         action: RfqCommand,
     },
-    /// Claim received payments and withdraw every position to one address
+    /// Claim and withdraw everything immediately. Use --dry-run for review
     Exit {
         #[arg(long)]
         to: Address,
@@ -159,7 +269,7 @@ enum AccountCommand {
     Address,
     /// Create an account: new 24 recovery words, saved in the wallet file
     New {
-        /// Write the words to this new file instead of printing them
+        /// New private file for recovery words. Required with --json or redirected output
         #[arg(long)]
         words_out: Option<PathBuf>,
     },
@@ -169,34 +279,31 @@ enum AccountCommand {
         /// An account file the same words wrote: `account export`, or the web app's
         #[arg(conflicts_with = "words", required_unless_present = "words")]
         input: Option<PathBuf>,
-        /// Take the 24 words from --words-file, or from standard input
-        #[arg(long)]
+        /// Read --words-file (use - for explicit stdin). Required input in JSON mode
+        #[arg(long, conflicts_with_all=["password","password_file"])]
         words: bool,
+        #[command(flatten)]
+        protection: transport::Password,
     },
-    /// Write what the words cannot rebuild (received notes, handed-out precommitments, sent
-    /// payments, intents) to an account file only the words open; the web app opens it too
-    Export { output: PathBuf },
+    /// Save the app-compatible account file. Add --password for an age transport layer
+    Export {
+        /// New private file. Use .age for password-protected transport
+        output: PathBuf,
+        #[command(flatten)]
+        protection: transport::Password,
+    },
+    /// Protect an existing SEAL account file with an age passphrase, offline
+    Encrypt(transport::FileAction),
+    /// Remove the transport password offline. The account still requires its recovery words
+    Decrypt(transport::FileAction),
 }
 
 #[derive(Subcommand)]
 enum PaymentCommand {
-    /// Pay a SEAL address: reclaimable by default (the receiver claims it; you can take it back
-    /// seven days after its root if unclaimed), or final with --direct
-    Send {
-        position: String,
-        shares: u128,
-        /// The receiver's SEAL address (`account address`), `SEAL_` and 1,753 letters
-        recipient: String,
-        /// Where the payment file for the receiver is written
-        #[arg(long)]
-        output: PathBuf,
-        /// A final ordinary note to the address's key with a fresh blind (sent in the memo and the
-        /// file): it lands in the receiver's balance with no claim and cannot be reclaimed
-        #[arg(long)]
-        direct: bool,
-        #[command(flatten)]
-        execution: Execution,
-    },
+    /// Review a reclaimable payment or use --direct for final delivery
+    #[command(after_help = discovery::send_help(),
+        override_usage = "seal --profile NAME payment send --from POS (--amount TOKENS | --max) --to @CONTACT\n       seal --profile NAME payment send --input FILE\n       seal payment send POSITION SHARES RECIPIENT --output FILE [--execute]")]
+    Send(Box<Send>),
     /// Fund a payment link: a file whose holder can claim the note
     Link {
         position: String,
@@ -213,10 +320,8 @@ enum PaymentCommand {
         role: Role,
     },
     /// Write a sent payment's file again
-    Export {
-        commitment: String,
-        output: PathBuf,
-    },
+    Export { commitment: String, output: PathBuf },
+    /// List payments and their claim status
     List,
     /// Spend a received payment into an ordinary note
     Claim {
@@ -232,6 +337,52 @@ enum PaymentCommand {
     },
 }
 
+#[derive(Args)]
+#[command(group(clap::ArgGroup::new("demo_send")
+    .multiple(true)
+    .args(["from", "amount", "max", "to", "via", "request_id", "input"])
+    .conflicts_with_all(["position", "shares", "recipient", "output", "execute"])))]
+struct Send {
+    /// Live position ID or token address
+    #[arg(required_unless_present = "demo_send")]
+    position: Option<String>,
+    /// Live integer shares
+    #[arg(required_unless_present = "demo_send")]
+    shares: Option<u128>,
+    /// Live recipient's full SEAL address
+    #[arg(required_unless_present = "demo_send")]
+    recipient: Option<String>,
+    /// Live payment file for the receiver
+    #[arg(long, required_unless_present = "demo_send")]
+    output: Option<PathBuf>,
+    /// Final delivery without a claim. Cannot be reclaimed
+    #[arg(long)]
+    direct: bool,
+    #[command(flatten)]
+    execution: Execution,
+    /// Sandbox position, e.g. USDC:aave
+    #[arg(long)]
+    from: Option<String>,
+    /// Sandbox recipient target in decimal tokens, e.g. 10.50
+    #[arg(long, conflicts_with = "max", allow_negative_numbers = true)]
+    amount: Option<String>,
+    /// Spend the available sandbox balance including fees
+    #[arg(long)]
+    max: bool,
+    /// Sandbox contact handle, e.g. @alex
+    #[arg(long)]
+    to: Option<String>,
+    /// Sandbox route (default relayer)
+    #[arg(long, value_parser = ["relayer"])]
+    via: Option<String>,
+    /// Reuse the same sandbox review after an interruption
+    #[arg(long)]
+    request_id: Option<String>,
+    /// Sandbox JSON request from a file or - for stdin
+    #[arg(long, conflicts_with_all = ["from", "amount", "max", "to", "via", "request_id", "direct"])]
+    input: Option<PathBuf>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 enum Role {
     /// A payment file for this account (pending, link or direct)
@@ -244,7 +395,7 @@ enum Role {
 
 #[derive(Subcommand)]
 enum IntentCommand {
-    /// Prove an intent and save it locally. Nothing is sent onchain
+    /// Review an intent. Execution may pay to commit a root before proving
     Create(CreateIntent),
     /// Show this account's intents and their status
     List,
@@ -295,7 +446,7 @@ struct CreateIntent {
 
 #[derive(Subcommand)]
 enum FeesCommand {
-    /// Merge each position's fee notes and withdraw them to the recipient
+    /// Merge and withdraw fee notes immediately. Use --dry-run for review
     Claim {
         #[arg(long)]
         recipient: Address,
@@ -309,13 +460,25 @@ enum FeesCommand {
 
 #[derive(Subcommand)]
 enum RfqCommand {
+    /// Check the configured private maker and advertised markets, without a wallet
+    Makers,
+    /// Review a sale locally. Add --request and the review ID to ask a private maker
+    Quote(rfq::Ask),
+    /// Review an exact private quote or submit its proof with explicit approval
+    Accept(rfq::Accept),
+    /// Check the adapter settlement and wallet credit on chain without querying a maker
+    Status {
+        trade_hash: B256,
+        /// Confirmations required before preparing a proceeds withdrawal
+        #[arg(long,value_parser=clap::value_parser!(u32).range(1..))]
+        confirmations: u32,
+    },
     /// Create a precommitment an RFQ counterparty pays its note to
     Precommitment {
         #[arg(long)]
         position: String,
     },
-    /// Prove a leg bound to a trade hash, with the adapter as executor. Nothing is sent onchain;
-    /// its notes stay reserved until its deadline
+    /// Prove a leg, reserving notes until its deadline. May pay to commit a root
     Leg {
         #[arg(long)]
         position: String,
@@ -374,7 +537,13 @@ fn signer(cli: &Cli) -> Result<Secp256k1Signer> {
         .parse()
         .map_err(|_| anyhow!("invalid SEAL_SENDER_PRIVATE_KEY"));
     }
-    bail!("--key-file is required")
+    Err(Problem::new(
+        "signer_required",
+        "This live action requires --key-file or SEAL_KEY_FILE.",
+    )
+    .field("keyFile")
+    .next(json!({"action":"doctor"}))
+    .into())
 }
 
 /// `SEAL_FEE_SPEND_KEY`: eight canonical KoalaBear elements, comma-separated or a JSON array.
@@ -402,11 +571,11 @@ fn words_from_file(path: &Path) -> Result<Zeroizing<String>> {
 }
 
 /// The words on standard input: a terminal is asked for them, and a pipe is read to its end.
-fn words_from_stdin() -> Result<Zeroizing<String>> {
-    use std::io::{BufRead, IsTerminal, Read};
+fn words_from_stdin(interactive: bool) -> Result<Zeroizing<String>> {
+    use std::io::{BufRead, Read};
     let stdin = std::io::stdin();
     let mut text = Zeroizing::new(String::new());
-    if stdin.is_terminal() {
+    if interactive && stdin.is_terminal() {
         eprintln!("Enter your 24 recovery words, on one line or several:");
         let mut lines = stdin.lock();
         let count = |text: &str| {
@@ -426,7 +595,7 @@ fn words_from_stdin() -> Result<Zeroizing<String>> {
     words::read_recovery_text(&text)
 }
 
-/// The chain, the wallet file (locked) and its state, and the signer.
+/// The chain, the wallet file (locked for writers) and its state, and the signer.
 struct Opened {
     chain: Chain,
     store: Store,
@@ -434,10 +603,25 @@ struct Opened {
     signer: Secp256k1Signer,
 }
 
-fn open(cli: &Cli, config: Config) -> Result<Opened> {
-    let chain = Chain::new(config, cli.rpc_url.clone())?;
+fn open(cli: &Cli, chain: Chain) -> Result<Opened> {
     let signer = signer(cli)?;
-    let store = Store::open(&cli.db, &signer.to_bytes().0, chain.chain_id(), chain.pool)?;
+    let key = Zeroizing::new(signer.to_bytes().0);
+    let store = if matches!(cli.command, Command::Wallet { .. }) {
+        Store::reader(&cli.db, &key, chain.chain_id(), chain.pool)
+    } else {
+        Store::open(&cli.db,&key,chain.chain_id(),chain.pool)
+        .map_err(|e| {
+            if e.downcast_ref::<std::io::Error>().is_some_and(|io|io.kind() == std::io::ErrorKind::WouldBlock) {
+                // A different live process might be making the very payment
+                // the caller is asking for. Do not invite a blind replay.
+                let mut problem = Problem::new("wallet_busy",
+                    "Another process is using this wallet. Check its result before retrying a live action.")
+                    .next(json!({"action":"balance"}));
+                problem.retryable = matches!(cli.command, Command::Balance {..} | Command::Sync);
+                problem.into()
+            } else { e }
+        })?
+    };
     let state = store.load()?;
     Ok(Opened {
         chain,
@@ -479,18 +663,186 @@ fn keys(cli: &Cli, o: &mut Opened) -> Result<Keys> {
             );
             words
         }
-        None => saved.context(
-            "this wallet has no account: run `seal account new`, or `seal account import --words`",
-        )?,
+        None => saved.ok_or_else(|| Problem::new("account_required",
+            "This wallet has no account. Use `seal account new --words-out FILE` or `seal --words-file FILE account import --words`.")
+            .next(json!({"action":"account.new","requiresApproval":true}))
+            .next(json!({"action":"account.import","requiresApproval":true})))?,
     };
     Keys::from_words(&words, o.chain.chain_id(), o.chain.pool)
 }
 
-async fn execute(cli: &Cli) -> Result<Value> {
-    let config = Config::read(cli.config.as_deref().context("--config is required")?)?;
+/// Strict, bounded JSON input from an explicit file or standard input. Do not
+/// echo any untrusted field or path (including Serde's unknown-field errors).
+fn read_input<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    invalid: impl Fn() -> Problem,
+) -> Result<T> {
+    use std::io::Read;
+    const LIMIT: usize = 16 * 1024;
+    let text = if path == Path::new("-") {
+        let mut text = String::new();
+        std::io::stdin()
+            .lock()
+            .take(LIMIT as u64 + 1)
+            .read_to_string(&mut text)
+            .map_err(|_| invalid())?;
+        if text.len() > LIMIT {
+            return Err(invalid().into());
+        }
+        text
+    } else {
+        crate::ops::read_limited(path, LIMIT).map_err(|_| invalid())?
+    };
+    if !text.trim_start().starts_with('{') {
+        return Err(invalid().into());
+    }
+    serde_json::from_str(&text).map_err(|_| invalid().into())
+}
+
+fn check_profile(matches: &clap::ArgMatches) -> Result<()> {
+    if [
+        "config",
+        "rpc_url",
+        "key_file",
+        "words_file",
+        "db",
+        "raw_keys",
+        "profiles",
+    ]
+    .into_iter()
+    .any(|id| matches.value_source(id) == Some(ValueSource::CommandLine))
+    {
+        return Err(Problem::new(
+            "profile_conflict",
+            "Remove live deployment and wallet options when using a sandbox.",
+        )
+        .field("profile")
+        .usage()
+        .into());
+    }
+    Ok(())
+}
+
+async fn execute(cli: &Cli, matches: &clap::ArgMatches) -> Result<Value> {
+    let check = match &cli.command {
+        Command::Outcome { action } => match action {
+            outcome::OutcomeCommand::List => return outcome::plan(None),
+            outcome::OutcomeCommand::Plan(plan) => return outcome::plan(Some(plan)),
+            outcome::OutcomeCommand::Check(request) => Some(request),
+        },
+        _ => None,
+    };
+    let explicit = |id| matches.value_source(id) == Some(ValueSource::CommandLine);
+    if cli.profile.is_some()
+        || matches!(
+            cli.command,
+            Command::Sandbox { .. } | Command::Operation { .. }
+        )
+    {
+        check_profile(matches)?;
+        return sandbox::execute(cli);
+    }
+    if let Command::Skill { action } = &cli.command {
+        return skill::run(action);
+    }
+    if let Command::Payment {
+        action: PaymentCommand::Send(send),
+    } = &cli.command
+        && send.position.is_none()
+    {
+        return Err(Problem::sandbox_required().into());
+    }
+    if let Command::Doctor { check_rpc } = &cli.command {
+        return diagnostics::doctor(cli, *check_rpc).await;
+    }
+    let mut export_password = None;
+    let mut import_file = None;
+    if let Command::Account { action } = &cli.command {
+        match action {
+            AccountCommand::Encrypt(file) => return file.run(true, cli.json),
+            AccountCommand::Decrypt(file) => return file.run(false, cli.json),
+            AccountCommand::Export { protection, .. } if protection.requested() => {
+                export_password = Some(protection.read(true, cli.json)?);
+            }
+            AccountCommand::Import {
+                input: Some(path),
+                protection,
+                ..
+            } => {
+                // Authenticate the entire transfer before taking the wallet lock or contacting an RPC.
+                let password = protection
+                    .requested()
+                    .then(|| protection.read(false, cli.json))
+                    .transpose()?;
+                import_file = Some(transport::account_file(path, password)?);
+            }
+            AccountCommand::New { words_out: None }
+                if cli.json || !std::io::stdout().is_terminal() =>
+            {
+                return Err(Problem::new(
+                    "private_output_required",
+                    "Choose a new private file with --words-out FILE before creating an account.",
+                )
+                .field("wordsOut")
+                .usage()
+                .into());
+            }
+            AccountCommand::Import { words: true, .. }
+                if cli.json
+                    && (cli.words_file.is_none()
+                        || (cli.words_file.as_deref() == Some(Path::new("-"))
+                            && !explicit("words_file"))) =>
+            {
+                return Err(Problem::new(
+                    "private_input_required",
+                    "Pass --words-file FILE or --words-file - to read standard input explicitly.",
+                )
+                .field("wordsFile")
+                .usage()
+                .into());
+            }
+            _ => {}
+        }
+    }
+    let config = diagnostics::deployment(cli)?;
+    let status = check.map(outcome::Check::status);
+    let deposit = match &cli.command {
+        Command::DepositAddress { action } => Some(action),
+        _ => status.as_ref(),
+    };
+    if let Some(action) = deposit {
+        deposit_address::preflight(&config, action, cli.raw_keys)?;
+    }
+    let chain = Chain::new(config, cli.rpc_url.clone()).map_err(|_| {
+        Problem::new(
+            "rpc_required",
+            "Provide an HTTP or HTTPS RPC in the deployment or SEAL_RPC_URL.",
+        )
+        .field("rpcUrl")
+    })?;
+    if let Command::Capabilities = &cli.command {
+        return diagnostics::capabilities(&chain).await;
+    }
+    if let Command::Invoice { action } = &cli.command {
+        return deposit_address::invoice::verify(&chain, action).await;
+    }
+    if let Command::Rfq { action } = &cli.command {
+        match action {
+            RfqCommand::Makers => return rfq::makers(&chain).await,
+            RfqCommand::Quote(_) | RfqCommand::Accept(_) | RfqCommand::Status { .. }
+                if !deposit_address::supported(chain.chain_id()) =>
+            {
+                return Err(Problem::new(
+                    "unsupported_network",
+                    "Hosted quotes require a supported local fork or Sepolia.",
+                )
+                .into());
+            }
+            _ => {}
+        }
+    }
     if let Command::Positions = &cli.command {
-        let chain = Chain::new(config, cli.rpc_url.clone())?;
-        chain.check_chain().await?;
+        diagnostics::check_chain(&chain).await?;
         let mut positions = Vec::new();
         for listed in chain::registered(&chain).await? {
             let total = chain
@@ -509,19 +861,37 @@ async fn execute(cli: &Cli) -> Result<Value> {
             json!({"chainId": chain.chain_id(), "pool": chain.pool, "positions": positions}),
         );
     }
-    let mut o = open(cli, config)?;
-    o.chain.check_chain().await?;
-    let solver = ops::Solver {
-        chain: &o.chain,
-        signer: &o.signer,
+    if let Command::Intent { action } = &cli.command {
+        let solver = ops::Solver { chain: &chain };
+        match action {
+            IntentCommand::Quote { files } => {
+                diagnostics::check_chain(&chain).await?;
+                return solver.quote(files).await;
+            }
+            IntentCommand::Fill { files, execution } if !execution.execute => {
+                diagnostics::check_chain(&chain).await?;
+                return solver.fill(files, None).await;
+            }
+            _ => {}
+        }
+    }
+    // Verify the network before touching deposit address recovery material.
+    let mut o = if deposit.is_some() {
+        diagnostics::check_chain(&chain).await?;
+        open(cli, chain)?
+    } else {
+        let wallet = open(cli, chain)?;
+        diagnostics::check_chain(&wallet.chain).await?;
+        wallet
     };
     match &cli.command {
         Command::Intent {
-            action: IntentCommand::Quote { files },
-        } => return solver.quote(files).await,
-        Command::Intent {
-            action: IntentCommand::Fill { files, execution },
-        } => return solver.fill(files, execution.execute).await,
+            action: IntentCommand::Fill { files, .. },
+        } => {
+            return ops::Solver { chain: &o.chain }
+                .fill(files, Some(&o.signer))
+                .await;
+        }
         Command::Account {
             action: AccountCommand::New { words_out },
         } => {
@@ -550,8 +920,9 @@ async fn execute(cli: &Cli) -> Result<Value> {
         } => {
             ensure!(!cli.raw_keys, "a raw-key account has no words");
             let phrase = match &cli.words_file {
+                Some(path) if path == Path::new("-") => words_from_stdin(!cli.json)?,
                 Some(path) => words_from_file(path)?,
-                None => words_from_stdin()?,
+                None => words_from_stdin(true)?,
             };
             match &o.state.secret {
                 Some(Secret::Words(w)) => ensure!(
@@ -571,11 +942,30 @@ async fn execute(cli: &Cli) -> Result<Value> {
     }
     let keys = keys(cli, &mut o)?;
     let mut w = Wallet::new(o.chain, o.store, o.state, o.signer, keys);
+    if let Some(action) = deposit {
+        return deposit_address::execute(&mut w, action, check).await;
+    }
     match &cli.command {
-        Command::Positions => unreachable!(),
-        Command::Balance | Command::Sync => w.balances().await,
+        Command::Positions
+        | Command::Doctor { .. }
+        | Command::Invoice { .. }
+        | Command::Wallet { .. }
+        | Command::Capabilities
+        | Command::Describe { .. }
+        | Command::Skill { .. }
+        | Command::Outcome { .. }
+        | Command::DepositAddress { .. }
+        | Command::Operation { .. }
+        | Command::Sandbox { .. } => unreachable!(),
+        Command::Balance {
+            asset: Some(asset),
+            notes,
+        } => diagnostics::filter_balance(w.balances().await?, asset, *notes),
+        Command::Balance { asset: None, .. } | Command::Sync => w.balances().await,
+
         Command::Account { action } => match action {
             AccountCommand::Address => address_json(&w),
+            AccountCommand::Encrypt(_) | AccountCommand::Decrypt(_) => unreachable!(),
             AccountCommand::New { .. } | AccountCommand::Import { input: None, .. } => {
                 unreachable!()
             }
@@ -583,9 +973,8 @@ async fn execute(cli: &Cli) -> Result<Value> {
                 input: Some(path), ..
             } => {
                 let vault = vault(&w)?;
-                let bytes = std::fs::read(path)
-                    .with_context(|| format!("cannot read {}", path.display()))?;
-                let other = store::import(path, &bytes, &vault, w.chain.chain_id(), w.chain.pool)?;
+                let bytes = import_file.as_deref().expect("validated import file");
+                let other = store::import(path, bytes, &vault, w.chain.chain_id(), w.chain.pool)?;
                 let found = other.is_some();
                 if let Some(other) = other {
                     w.state.merge(other);
@@ -596,14 +985,13 @@ async fn execute(cli: &Cli) -> Result<Value> {
                 out["imported"] = json!(found);
                 Ok(out)
             }
-            AccountCommand::Export { output } => {
+            AccountCommand::Export { output, .. } => {
                 let vault = vault(&w)?;
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)?
                     .as_millis() as u64;
                 let bytes = store::export(&vault, w.chain.chain_id(), w.chain.pool, &w.state, now)?;
-                write_new_private(output, &bytes)?;
-                Ok(json!({"file": output}))
+                transport::write_export(output, bytes, export_password)
             }
         },
         Command::Deposit {
@@ -624,6 +1012,7 @@ async fn execute(cli: &Cli) -> Result<Value> {
             position,
             shares,
             recipient,
+            from_note,
             min_assets,
             execution,
         } => {
@@ -631,6 +1020,7 @@ async fn execute(cli: &Cli) -> Result<Value> {
                 parse_position(position)?,
                 *shares,
                 *recipient,
+                *from_note,
                 *min_assets,
                 execution.execute,
             )
@@ -640,6 +1030,7 @@ async fn execute(cli: &Cli) -> Result<Value> {
             source,
             destination,
             shares,
+            from_note,
             min_shares,
             execution,
         } => {
@@ -647,6 +1038,7 @@ async fn execute(cli: &Cli) -> Result<Value> {
                 parse_position(source)?,
                 parse_position(destination)?,
                 *shares,
+                *from_note,
                 *min_shares,
                 execution.execute,
             )
@@ -660,21 +1052,14 @@ async fn execute(cli: &Cli) -> Result<Value> {
                 .await
         }
         Command::Payment { action } => match action {
-            PaymentCommand::Send {
-                position,
-                shares,
-                recipient,
-                output,
-                direct,
-                execution,
-            } => {
+            PaymentCommand::Send(send) => {
                 w.payment_send(
-                    parse_position(position)?,
-                    *shares,
-                    recipient,
-                    output,
-                    *direct,
-                    execution.execute,
+                    parse_position(send.position.as_deref().context("missing position")?)?,
+                    send.shares.context("missing shares")?,
+                    send.recipient.as_deref().context("missing recipient")?,
+                    send.output.as_deref().context("missing --output")?,
+                    send.direct,
+                    send.execution.execute,
                 )
                 .await
             }
@@ -747,6 +1132,13 @@ async fn execute(cli: &Cli) -> Result<Value> {
             w.fees_claim(*recipient, &ids, *dry_run).await
         }
         Command::Rfq { action } => match action {
+            RfqCommand::Makers => unreachable!(),
+            RfqCommand::Quote(ask) => rfq::quote(&mut w, ask).await,
+            RfqCommand::Accept(accept) => rfq::accept(&mut w, accept).await,
+            RfqCommand::Status {
+                trade_hash,
+                confirmations,
+            } => rfq::status(&mut w, *trade_hash, *confirmations).await,
             RfqCommand::Precommitment { position } => {
                 let id = parse_position(position)?;
                 w.precommitment("rfq", Some(id))
@@ -780,6 +1172,7 @@ async fn execute(cli: &Cli) -> Result<Value> {
                     *adapter,
                     *deadline,
                     notes.as_deref(),
+                    None,
                     *counterparty_root,
                     payment,
                 )
@@ -819,42 +1212,50 @@ fn address_json(w: &Wallet) -> Result<Value> {
 }
 
 pub async fn run() -> ExitCode {
-    let cli = match Cli::try_parse() {
-        Ok(cli) => cli,
-        Err(error) if error.use_stderr() && std::env::args_os().any(|arg| arg == "--json") => {
-            println!(
-                "{}",
-                json!({"schemaVersion":1,"ok":false,"error":{"code":"invalid_arguments","message":error.to_string()}})
-            );
-            return ExitCode::from(2);
-        }
-        Err(error) => error.exit(),
-    };
-    match execute(&cli).await {
-        Ok(data) => {
-            if cli.json {
-                println!("{}", json!({"schemaVersion":1,"ok":true,"data":data}));
-            } else {
-                println!(
-                    "{}",
-                    serde_json::to_string_pretty(&data).expect("JSON output")
-                );
-            }
-            ExitCode::SUCCESS
-        }
-        Err(error) => {
-            let message = format!("{error:#}");
-            if cli.json {
-                println!(
-                    "{}",
-                    json!({"schemaVersion":1,"ok":false,"error":{"code":"command_failed","message":message}})
-                );
-            } else {
-                eprintln!("seal: {message}");
-            }
-            ExitCode::FAILURE
-        }
+    let args: Vec<_> = std::env::args_os().collect();
+    if args.len() == 1 {
+        println!(
+            "SEAL {} · Private accounts\n\n{}\nUse `seal --help` for all commands.",
+            env!("CARGO_PKG_VERSION"),
+            discovery::quick_start()
+        );
+        return ExitCode::SUCCESS;
     }
+    if args.len() == 2 && args[1] == "--json" {
+        return discovery::show(&[], true);
+    }
+    let matches = match Cli::command().try_get_matches_from(&args) {
+        Ok(matches) => matches,
+        Err(error) => return discovery::parse_error(&args, error),
+    };
+    let cli = match Cli::from_arg_matches(&matches) {
+        Ok(cli) => cli,
+        Err(error) => return discovery::parse_error(&args, error),
+    };
+    if let Command::Describe { command } = &cli.command {
+        return discovery::show(command, cli.json);
+    }
+    if let Command::Wallet { action } = &cli.command {
+        if cli.profile.is_some()
+            && let Err(err) = check_profile(&matches)
+        {
+            return output::finish(cli.json, Err(err));
+        }
+        return match action {
+            browser::Action::Show {
+                limit,
+                include_closed,
+            } => output::finish(
+                cli.json,
+                browser::snapshot(&cli, *limit, *include_closed).await,
+            ),
+            browser::Action::Open(args) => match browser::serve(&cli, args).await {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => output::finish(cli.json, Err(err)),
+            },
+        };
+    }
+    output::finish(cli.json, execute(&cli, &matches).await)
 }
 
 #[cfg(test)]
