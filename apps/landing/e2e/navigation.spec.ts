@@ -17,6 +17,7 @@ test("a phone can reach the same sections and docs from the sticky header", asyn
     await expect(nav.getByRole("link")).toHaveText([
       "About",
       "Trade",
+      "Agents",
       "Build",
       "How it works",
       "Principles",
@@ -68,8 +69,10 @@ for (const [path, width] of [
     await expect(nav).toBeHidden();
     await expect(toggle).toBeFocused();
     await toggle.click();
-    await expect(nav.getByRole("link")).toHaveCount(6);
-    await expect(nav.getByRole("link").last()).toBeInViewport();
+    await expect(nav.getByRole("link")).toHaveCount(7);
+    const docs = nav.getByRole("link").last();
+    await docs.scrollIntoViewIfNeeded();
+    await expect(docs).toBeInViewport();
     await page.setViewportSize({ width: width + 1, height: 720 });
     await expect(toggle).toBeHidden();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");

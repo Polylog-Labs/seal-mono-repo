@@ -931,7 +931,7 @@ details[id],
     gap: 2px;
   }
   .landing-nav a {
-    padding-inline: 10px;
+    padding-inline: 6px;
   }
 }
 /* Keep the main action within reach on shorter laptop displays. */
@@ -1523,7 +1523,7 @@ details[id],
 }
 
 /* The narrower layout's columns begin sooner, so the menu clears the buttons beside the icon. */
-@media (max-width: 1200px) {
+@media (max-width: 1320px) {
   .nav-wrap {
     grid-template-columns: auto minmax(0, 1fr) auto;
     gap: 16px;
@@ -1542,12 +1542,20 @@ details[id],
 :root:not([lang="en"]) .landing-nav a {
   padding-inline: 10px;
 }
-@media (max-width: 1240px) {
+@media (max-width: 1280px) {
   :root:not([lang="en"]) .nav-wrap .landing-nav {
     gap: 0;
   }
   :root:not([lang="en"]) .landing-nav a {
     padding-inline: 6px;
+  }
+}
+@media (1100px < width <= 1180px) {
+  :root:not([lang="en"]) .nav-wrap .landing-nav {
+    font-size: 13px;
+  }
+  :root:not([lang="en"]) .landing-nav a {
+    padding-inline: 4px;
   }
 }
 @media (max-width: 1100px) {

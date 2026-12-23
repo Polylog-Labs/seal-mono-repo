@@ -19,6 +19,35 @@ import.meta.hot?.dispose(disposeMenus);
 
 await loadLanguage();
 
+const guide = document.querySelector<HTMLAnchorElement>(".agents-link");
+const copyGuide =
+  document.querySelector<HTMLButtonElement>("[data-copy-guide]");
+const guideStatus = document.querySelector<HTMLElement>(".agents-status");
+if (guide && copyGuide && guideStatus) {
+  let reset: number | undefined;
+  // Use the displayed public URL, never a preview URL or a wallet fragment.
+  const url = guide.textContent.trim();
+  copyGuide.hidden = false;
+  copyGuide.addEventListener("click", async () => {
+    window.clearTimeout(reset);
+    copyGuide.classList.remove("copied");
+    guideStatus.textContent = "";
+    try {
+      await navigator.clipboard.writeText(url);
+      copyGuide.classList.add("copied");
+      guideStatus.textContent = t("Copied");
+      reset = window.setTimeout(() => {
+        copyGuide.classList.remove("copied");
+        guideStatus.textContent = "";
+      }, 2000);
+    } catch {
+      guide.focus({ preventScroll: true });
+      window.getSelection()?.selectAllChildren(guide);
+      guideStatus.textContent = t("Copy the selected link manually.");
+    }
+  });
+}
+
 const disposeHero = mountHeroBackground(document.querySelector(".hero-flow"));
 import.meta.hot?.dispose(disposeHero);
 const disposeCipher = mountHeroCipher(document.querySelector("#hero-title"));

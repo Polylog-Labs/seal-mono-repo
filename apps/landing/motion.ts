@@ -58,9 +58,10 @@ export function mountLandingMotion() {
     ["why-seal", 0],
     ["possibilities", 0],
     ["trading", 1],
-    ["build", 2],
-    ["how-it-works", 3],
-    ["principles", 4],
+    ["agents", 2],
+    ["build", 3],
+    ["how-it-works", 4],
+    ["principles", 5],
   ] as const;
   const targets = sections.map(([id, index]) => ({
     element: document.getElementById(id)!,

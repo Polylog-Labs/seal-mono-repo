@@ -65,6 +65,7 @@ test("comparison rows reveal once, stay visible on return, and navigation follow
     await page.setViewportSize({ width, height: 900 });
     for (const [name, id] of [
       ["Trade", "trading"],
+      ["Agents", "agents"],
       ["Build", "build"],
       ["How it works", "how-it-works"],
       ["About", "why-seal"],
