@@ -637,7 +637,11 @@ fn fresh_ethereum_uses_the_selected_wallet_pins_and_preserves_its_chain() {
     assert_eq!(config["mode"], "simulate");
     assert_eq!(config["positions"], wallet["sealPool"]["positions"]);
     assert_eq!(config["assets"][usdc]["usd"][0]["decimals"], 8);
-    assert_eq!(saved["SEAL_DEPLOYMENT_RUN"], directory.to_str().unwrap());
+    // Setup saves the resolved run directory. macOS reaches its temporary directory through a link.
+    assert_eq!(
+        Path::new(&saved["SEAL_DEPLOYMENT_RUN"]),
+        directory.canonicalize().unwrap()
+    );
     fs::remove_dir_all(root).unwrap();
 }
 
