@@ -25,7 +25,7 @@ import { formatSwapAmount } from "../swap-amount";
 import { decimalUnits } from "../number-format";
 import { demoAmount, demoSwapInput } from "../preview/demo";
 import { demoSwapPair } from "../preview/markets";
-import { PrivateQuotesTab, SwapTicket } from "./SwapTicket";
+import { PrivateQuotesTab, SwapTicket, TradeVisibility } from "./SwapTicket";
 import { canEarn } from "../swap-asset";
 import { useEarnOnSwap } from "../use-earn-preference";
 import { LimitPricePanel } from "./trade/LimitPricePanel";
@@ -394,7 +394,6 @@ export function SwapPage({
       : undefined;
   return (
     <SwapTicket
-      kind={kind}
       orders={orders}
       ordersCount={ordersCount}
       mode={
@@ -500,6 +499,7 @@ export function SwapPage({
         />
       )}
       <SwapAmountCards
+        visibility={<TradeVisibility kind={kind} />}
         network={networkName(config)}
         source={source}
         destination={destination}

@@ -10,13 +10,11 @@ test("Private quotes separate the ticket, makers and action on phones and deskto
     await expect(summary).toBeVisible();
     await page.evaluate(() => document.fonts.ready);
     const cards = await page
-      .locator(
-        ".trade-visibility, .swap-amount-cards, .dark-pool-makers, .swap-page-review",
-      )
+      .locator(".swap-amount-cards, .dark-pool-makers, .swap-page-review")
       .evaluateAll((nodes) =>
         nodes.map((el) => el.getBoundingClientRect().toJSON()),
       );
-    expect(cards).toHaveLength(4);
+    expect(cards).toHaveLength(3);
     const gaps = cards.slice(1).map((card, i) => card.top - cards[i].bottom);
     expect(Math.min(...gaps)).toBeGreaterThanOrEqual(10);
     expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(1);

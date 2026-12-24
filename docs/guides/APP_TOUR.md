@@ -22,7 +22,7 @@ With an account open, Overview shows the account's picture and name above your b
 
 ## Swap
 
-**Swap** trades at the market price and **Limit** sets your price. Both use public liquidity. The order book and onchain fill show the pair, amounts and price without identifying who placed the order. **Private quotes** asks makers for a price and settles without publishing the pair or amounts. Select the info label below the tabs to see who learns what. See [Swap](SWAP.md).
+**Swap** trades at the market price and **Limit** sets your price. Both use public liquidity. The order book and onchain fill show the pair, amounts and price without identifying who placed the order. **Private quotes** asks makers for a price and settles without publishing the pair or amounts. Select the info label in the Sell panel to see who learns what. See [Swap](SWAP.md).
 
 ## Transfers
 

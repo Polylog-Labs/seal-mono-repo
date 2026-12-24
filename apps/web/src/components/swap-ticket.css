@@ -9,31 +9,35 @@
 .swap-ticket-controls .swap-settings-toggle {
   justify-content: center;
 }
-/* Center the disclosure between the order type and the first field. */
-.swap-page-ticket .swap-ticket-header {
-  flex-wrap: wrap;
-  row-gap: 12px;
-  padding-bottom: 12px;
-}
+/* How the order is priced and filled, at the end of the Sell label's row, set as the balance
+   below it. One line in every language: a label too long for a narrow phone is cut, and the
+   button's name and explanation stay whole. */
 .trade-visibility {
   display: flex;
-  justify-content: center;
-  flex: 1 0 100%;
+  justify-content: flex-end;
+  min-width: 0;
   color: var(--muted);
-  font-size: 13px;
-  font-weight: 550;
-  line-height: 1.4;
+  font-size: 12px;
 }
-/* Keep the icon with the last line when a translated label wraps. */
-.swap-ticket-header .trade-visibility button {
-  display: block;
-  text-align: center;
-  text-wrap: balance;
+.trade-visibility .info-tooltip-trigger {
+  min-width: 0;
+}
+/* The target reaches into the space around the text without making the row taller. */
+.trade-visibility .info-tooltip-trigger button {
+  gap: 5px;
+  min-width: 0;
+  min-height: 0;
+  margin-block: -6px;
+  padding-block: 6px;
+}
+.trade-visibility button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .trade-visibility svg {
-  display: inline-block;
-  margin-inline-start: 6px;
-  vertical-align: -0.2em;
+  width: 14px;
+  height: 14px;
   color: var(--blue);
 }
 /* A swap's arithmetic under the amounts, top to bottom: the quote, each fee, the expected. */
@@ -48,7 +52,7 @@
 .swap-breakdown + .swap-receive-least {
   margin-top: 8px;
 }
-/* Keep the controls next to the tabs so the disclosure has a full row. */
+/* Keep the controls beside the tabs. */
 .swap-ticket-header .swap-order-tabs {
   flex: 1;
 }
@@ -62,10 +66,11 @@
   text-wrap: balance;
 }
 @media (max-width: 760px) {
-  /* Extend the tap target into the gaps without making the header taller. */
-  .swap-ticket-header .trade-visibility button {
+  /* A 44px target, mostly above the text: the amount and token picker keep their own taps. */
+  .trade-visibility .info-tooltip-trigger button {
     min-height: 44px;
-    margin-block: -8px;
+    margin-block: -22px -6px;
+    padding-block: 22px 6px;
   }
 }
 @media (max-width: 480px) {

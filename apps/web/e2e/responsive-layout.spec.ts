@@ -410,10 +410,10 @@ test.describe("order privacy on a phone", () => {
         "Market price · Public liquidity",
         "without revealing who placed it",
       ],
-      ["Limit", "Your price · Public liquidity", "at your price or better"],
+      ["Limit", "Limit price · Public liquidity", "at your price or better"],
       [
         "Private quotes",
-        "Maker price · Private settlement",
+        "RFQ · Private liquidity",
         "Assets and amounts stay hidden onchain",
       ],
     ]) {
@@ -436,27 +436,25 @@ test.describe("order privacy on a phone", () => {
   });
 });
 
-test("the order privacy label and open tooltip stay centered when the sidebar appears", async ({
+test("the order privacy label and open tooltip stay at the Sell card's end when the sidebar appears", async ({
   page,
 }) => {
   await serveRates(page);
   await page.setViewportSize({ width: 980, height: 900 });
   await page.goto("/sandbox#swap");
   const card = page.locator(".swap-page-ticket");
+  const row = card.locator(".swap-card-foot").first();
   const trigger = card.locator(".trade-visibility button");
   const tooltip = page.getByRole("tooltip");
-  const center = (item: Locator) =>
-    item.evaluate((el) => {
-      const { left, width } = el.getBoundingClientRect();
-      return left + width / 2;
-    });
+  const end = (item: Locator) =>
+    item.evaluate((el) => el.getBoundingClientRect().right);
   await trigger.focus();
   await expect(tooltip).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(page.locator(".mac-sidebar")).toBeVisible();
   for (const item of [trigger, tooltip]) {
     await expect
-      .poll(async () => Math.abs((await center(item)) - (await center(card))))
+      .poll(async () => Math.abs((await end(item)) - (await end(row))))
       .toBeLessThan(1);
   }
 });
@@ -517,7 +515,7 @@ test("the Swap page has three tabs, and Swap is a market order with no route", a
     .catch(() => {});
   await shot(page, info.outputPath("tab-swap-light.png"));
   await tabs.getByRole("button", { name: "Limit" }).click();
-  await expect(visibility).toContainText("Your price · Public liquidity");
+  await expect(visibility).toContainText("Limit price · Public liquidity");
   await visibility.getByRole("button").focus();
   await expect(tooltip).toContainText(
     "The order book and onchain fill show the pair, amounts and price.",
@@ -576,11 +574,9 @@ test("Private quotes lists makers' quotes and reviews the picked one with its ex
   await expect(
     ticket.getByRole("button", { name: "Private quotes" }),
   ).toHaveAttribute("aria-pressed", "true");
-  await ticket
-    .getByRole("button", { name: "Maker price · Private settlement" })
-    .click();
+  await ticket.getByRole("button", { name: "RFQ · Private liquidity" }).click();
   await expect(page.getByRole("tooltip")).toContainText(
-    "Makers see the pair and rounded amount. The trade skips the public order book. Assets and amounts stay hidden onchain.",
+    "Makers see the pair and rounded amount. Your order is never listed publicly. Assets and amounts stay hidden onchain.",
   );
   await page.keyboard.press("Escape");
   // Each verified quote: what you receive, the maker, a countdown and the fee.

@@ -107,12 +107,12 @@ async function swaps(target: Page, desktop: boolean) {
     .getByRole("button", { name: "Private quotes", exact: true })
     .click();
   const visibility = ticket.getByRole("button", {
-    name: "Maker price · Private settlement",
+    name: "RFQ · Private liquidity",
   });
   const tip = target.getByRole("tooltip");
   if (desktop) await visibility.focus();
   else await visibility.tap();
-  await expect(tip).toContainText("The trade skips the public order book.");
+  await expect(tip).toContainText("Your order is never listed publicly.");
   if (desktop) await target.keyboard.press("Escape");
   else await visibility.tap();
   await expect(tip).toBeHidden();

@@ -654,7 +654,7 @@ describe("the swap ticket", () => {
       "rfq",
       view({ result: quoted([offer()]), selected: offer() }),
     );
-    expect(html).toContain('aria-label="Maker price · Private settlement"');
+    expect(html).toContain('aria-label="RFQ · Private liquidity"');
     expect(html).toContain("Exact, after fees · maker quote");
     expect(html).toMatch(
       /aria-label="Estimated swap output"[^>]*>[\s\S]*?0\.025</,

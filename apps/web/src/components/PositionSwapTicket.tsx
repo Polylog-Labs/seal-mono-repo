@@ -10,7 +10,7 @@ import { useIntentFeeBps } from "../fee-policy";
 import { marketReceive, quoteNet } from "../trade-receive";
 import { feeTerms, reviewAmount } from "../order-terms";
 import { SwapDetail } from "./SwapDetail";
-import { PrivateQuotesTab, SwapTicket } from "./SwapTicket";
+import { PrivateQuotesTab, SwapTicket, TradeVisibility } from "./SwapTicket";
 import {
   useEffect,
   useLayoutEffect,
@@ -741,7 +741,6 @@ export function PositionSwapTicket({
   };
   return (
     <SwapTicket
-      kind={mode}
       orders={orders}
       ordersCount={ordersCount}
       mode={
@@ -837,6 +836,7 @@ export function PositionSwapTicket({
         />
       )}
       <SwapAmountCards
+        visibility={<TradeVisibility kind={mode} />}
         network={networkName(config)}
         source={sell.symbol as TokenSymbol}
         destination={buy.symbol as TokenSymbol}
