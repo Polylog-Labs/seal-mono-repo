@@ -767,17 +767,10 @@ test.describe("mobile swap controls", () => {
           expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1);
           const controls = header.locator(".swap-ticket-controls button");
           await expect(controls).toHaveCount(mode === 2 ? 1 : 2);
-          const visibility = header.locator(".trade-visibility button");
-          const row = (await visibility.boundingBox())!;
-          const frame = (await header.boundingBox())!;
           const lastTab = (await tabs.last().boundingBox())!;
-          expect(
-            Math.abs(row.x + row.width / 2 - frame.x - frame.width / 2),
-          ).toBeLessThan(1);
           for (const control of await controls.all()) {
             const box = (await control.boundingBox())!;
             expect(box.x).toBeGreaterThanOrEqual(lastTab.x + lastTab.width);
-            expect(row.y).toBeGreaterThanOrEqual(box.y + box.height);
             expect(Math.abs(box.y + box.height / 2 - centers[0])).toBeLessThan(
               1,
             );
@@ -785,6 +778,37 @@ test.describe("mobile swap controls", () => {
           expect(
             await header.evaluate((el) => el.scrollWidth - el.clientWidth),
           ).toBe(0);
+          // The pricing label ends the Sell label's row, on one line, set as the balance.
+          const sell = page.locator(".swap-amount-card").first();
+          const parts = await sell.evaluate((el) => {
+            const read = (selector: string) => {
+              const node = el.querySelector(selector)!;
+              const { left, right, top, bottom } = node.getBoundingClientRect();
+              const { fontSize, fontWeight, color } = getComputedStyle(node);
+              const style = { fontSize, fontWeight, color };
+              return { left, right, middle: (top + bottom) / 2, style };
+            };
+            return {
+              title: read(".swap-card-label"),
+              label: read(".trade-visibility button > span"),
+              icon: read(".trade-visibility svg"),
+              foot: read(".swap-card-foot"),
+              balance: read(".swap-balance"),
+              lines: el
+                .querySelector(".trade-visibility button > span")!
+                .getClientRects().length,
+            };
+          });
+          expect(parts.lines).toBe(1);
+          expect(parts.label.style).toEqual(parts.balance.style);
+          expect(parts.label.left).toBeGreaterThan(parts.title.right);
+          expect(
+            Math.abs(parts.label.middle - parts.title.middle),
+          ).toBeLessThanOrEqual(1);
+          expect(parts.icon.left).toBeGreaterThanOrEqual(parts.label.right);
+          expect(
+            Math.abs(parts.icon.right - parts.foot.right),
+          ).toBeLessThanOrEqual(1);
         }
       }
       await tabs.nth(1).tap();

@@ -21,7 +21,7 @@ export function InfoTooltip({
   children: ReactNode;
   icon?: ReactNode;
   showLabel?: boolean;
-  align?: "start" | "center";
+  align?: "start" | "end";
 }) {
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
@@ -38,10 +38,7 @@ export function InfoTooltip({
       const detail = panel.current?.getBoundingClientRect();
       if (!detail) return;
       const { width, height } = detail;
-      const left =
-        align === "center"
-          ? bounds.left + (bounds.width - width) / 2
-          : bounds.left;
+      const left = align === "end" ? bounds.right - width : bounds.left;
       // When review details sit above a sticky confirmation button, use
       // the space above the label so the explanation leaves the action clear.
       const above =

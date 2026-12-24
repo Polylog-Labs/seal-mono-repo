@@ -32,19 +32,20 @@ export function PrivateQuotesTab({
 
 type TradeMode = "market" | "limit" | "rfq";
 
-function TradeVisibility({ kind }: { kind: TradeMode }) {
+/** How the order is priced and filled, shown at the end of the Sell card's first row. */
+export function TradeVisibility({ kind }: { kind: TradeMode }) {
   const label =
     kind === "rfq"
-      ? t("Maker price · Private settlement")
+      ? t("RFQ · Private liquidity")
       : kind === "limit"
-        ? t("Your price · Public liquidity")
+        ? t("Limit price · Public liquidity")
         : t("Market price · Public liquidity");
   return (
     <div className="trade-visibility">
-      <InfoTooltip key={kind} label={label} showLabel align="center">
+      <InfoTooltip key={kind} label={label} showLabel align="end">
         {kind === "rfq"
           ? t(
-              "Makers see the pair and rounded amount. The trade skips the public order book. Assets and amounts stay hidden onchain.",
+              "Makers see the pair and rounded amount. Your order is never listed publicly. Assets and amounts stay hidden onchain.",
             )
           : kind === "limit"
             ? t(
@@ -59,7 +60,6 @@ function TradeVisibility({ kind }: { kind: TradeMode }) {
 }
 
 export function SwapTicket({
-  kind,
   mode,
   controls,
   children,
@@ -67,7 +67,6 @@ export function SwapTicket({
   orders,
   ordersCount = 0,
 }: {
-  kind: TradeMode;
   mode?: ReactNode;
   controls?: ReactNode;
   children: ReactNode;
@@ -113,7 +112,6 @@ export function SwapTicket({
               )}
             </div>
           )}
-          <TradeVisibility kind={kind} />
         </div>
         {children}
       </div>

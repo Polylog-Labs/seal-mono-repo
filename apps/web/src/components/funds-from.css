@@ -46,14 +46,20 @@
   cursor: default;
 }
 
-/* The Sell label with the switch beside it, in the label's own height. */
+/* The Sell label with the order's pricing at the end of its row, and the switch under both. */
 .swap-amount-cards .swap-card-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  gap: 6px 8px;
   min-width: 0;
-  margin: -3px 0 3px;
+  margin-bottom: 6px;
+}
+.swap-amount-cards .swap-card-head .funds-from {
+  justify-self: end;
+}
+.swap-amount-cards .trade-visibility + .funds-from {
+  grid-column: 1 / -1;
 }
 .swap-amount-cards .swap-card-head .swap-card-label {
   margin-bottom: 0;

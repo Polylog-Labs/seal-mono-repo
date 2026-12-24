@@ -49,6 +49,7 @@ export function SwapAmountCards<T extends string = TokenSymbol>({
   onMax,
   balance,
   balanceFrom,
+  visibility,
   from,
   held,
   balanceLoading = false,
@@ -80,7 +81,9 @@ export function SwapAmountCards<T extends string = TokenSymbol>({
   balance?: string;
   /** The position the balance is in ("Aave", "Idle"), named beside it. */
   balanceFrom?: string;
-  /** Beside the Sell label: which of the token's positions the sale spends. */
+  /** At the end of the Sell label's row: how the order is priced and filled. */
+  visibility?: ReactNode;
+  /** Under the Sell label: which of the token's positions the sale spends. */
   from?: ReactNode;
   /** Part of the source balance held by open orders, shown beside it. */
   held?: string;
@@ -121,7 +124,7 @@ export function SwapAmountCards<T extends string = TokenSymbol>({
   return (
     <div className="swap-amount-cards">
       <div className="swap-amount-card">
-        {from ? (
+        {visibility || from ? (
           <div className="swap-card-head">
             <span
               className="swap-card-label"
@@ -129,6 +132,7 @@ export function SwapAmountCards<T extends string = TokenSymbol>({
             >
               {t("Sell")}
             </span>
+            {visibility}
             {from}
           </div>
         ) : (
