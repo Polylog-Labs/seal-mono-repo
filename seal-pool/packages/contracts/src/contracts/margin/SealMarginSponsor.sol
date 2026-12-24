@@ -39,6 +39,8 @@ contract SealMarginSponsor is ReentrancyGuard {
 
     event Sponsored(address indexed account, address indexed payer, address indexed executor, uint256 fee);
 
+    // Each dependency must have code, which excludes the zero address.
+    // forge-lint: disable-next-line
     constructor(address usdc, address walletAdapter, address poolAdapter) {
         if (
             usdc.code.length == 0 || walletAdapter.code.length == 0 || poolAdapter.code.length == 0
@@ -75,9 +77,13 @@ contract SealMarginSponsor is ReentrancyGuard {
             revert InvalidOpening();
         }
         bytes32 nonce = keccak256(abi.encode(msg.sender, keccak256(opening)));
+        // The entry lock is set before this call and held until the executor is paid.
+        // forge-lint: disable-next-line
         USDC.receiveWithAuthorization(payer, address(this), fee, 0, a.deadline, nonce, v, r, s);
         Address.functionCall(adapter, opening);
         IERC20(address(USDC)).safeTransfer(msg.sender, fee);
+        // Report the payment after the opening and the transfer succeed, under the same lock.
+        // forge-lint: disable-next-line
         emit Sponsored(a.account, payer, msg.sender, fee);
     }
 }
