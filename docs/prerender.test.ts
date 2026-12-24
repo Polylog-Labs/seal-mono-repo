@@ -481,7 +481,7 @@ test("local server resolves page queries, serves every page and answers 404 othe
   }
 });
 
-test("the docs carry no dates apart from the whitepaper's Markdown copy", async () => {
+test("dates appear only in the whitepaper and launch gate records", async () => {
   const month =
     "(January|February|March|April|May|June|July|August|September|October|November|December)";
   const date = new RegExp(
@@ -498,9 +498,15 @@ test("the docs carry no dates apart from the whitepaper's Markdown copy", async 
   assert.ok(files.length > 10);
   for (const name of files) {
     // Link targets may contain dates (a blog post's URL); the text may not.
-    const text = (await readFile(root + name, "utf8"))
+    let text = (await readFile(root + name, "utf8"))
       .replace(/\]\([^)]*\)/g, "]")
       .replace(/https?:\/\/\S+/g, "");
+    // The launch guide requires a full commit and date in each passed gate's final cell.
+    if (name === "operations/MAINNET_RELEASE.md")
+      text = text.replace(
+        /^(\| (?:Build|Tests|Fork rehearsal|Sepolia|Deployment check) \| [^|\n]+ \| `[0-9a-f]{40}`), 20\d{2}-\d{2}-\d{2} \|$/gm,
+        "$1 |",
+      );
     const match = text.match(date);
     assert.equal(match, null, `${name} mentions a date: ${match?.[0]}`);
   }
