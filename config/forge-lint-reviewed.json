@@ -20,8 +20,8 @@
     "sha256": "1c250ed98cdacf21ca54eadb63e0ffafc15252199af59695a0c77cbae10bb5e0"
   },
   "missing-zero-check": {
-    "count": 11,
-    "sha256": "749ddb71a26522fe140fcbf02f225196c93c41787c1ce2723069c02e8960885e"
+    "count": 13,
+    "sha256": "472f6837dbfa268ae644287c88a5520113ac429bdbb800c28c88c661716dde83"
   },
   "reentrancy-balance": {
     "count": 6,
@@ -32,12 +32,12 @@
     "sha256": "9ae086abf11369e16d2ad2e6771603ba9c68ce98d9253d92fce4da4ec2304f2e"
   },
   "reentrancy-events": {
-    "count": 29,
-    "sha256": "fbae0a340e4bb83adc3d4e0d464341b81f3114200bedb3a4fb3343132822648d"
+    "count": 30,
+    "sha256": "f5c1152208d4c0470aa6a985974f2270bc265d606032463ee4aba820ab0a99fe"
   },
   "reentrancy-no-eth": {
-    "count": 23,
-    "sha256": "df6401dbe1ea7b2b9669b6040aa22caf360003ee88f93e695c0c85bff126adeb"
+    "count": 24,
+    "sha256": "aa7155b724c2b44b9978b7beee8d411c11d72ad00a2d5df0202ab308c28dfae3"
   },
   "require-revert-in-loop": {
     "count": 72,
