@@ -30,17 +30,22 @@ The default prover in `0.4.0-default` uses 16 slots, 22 root queries and 24 bits
 
 Run `just check-ethereum-build` on the candidate. It regenerates the verifier from the committed key, checks the prover, proof prefix and gas catalog, and checks all creation hashes and size limits against the Ethereum profile. Save the report with the full commit ID. This local check needs no RPC or signer.
 
-Run `just check-launch-freeze`. The `0.5.0-rc-0` baseline is `1216705291e76f9ad895169474de90919898f280`. It covers the contracts, prover, verifier key and selected SDK sources. The comparison runs locally without an RPC or Safe address.
+Run `just check-launch-freeze`. The `0.5.0-rc-0` baseline is `bbf9782ca53f4150998d764d823cd93c331f8b88`. It covers the contracts, prover, verifier key and selected SDK sources. The comparison runs locally without an RPC or Safe address.
 
 The first comparison covers settlement order in the pool, adapters, deposit addresses and margin contracts.
 The second covers public payment of a payee’s deferred ETH, deposit address recovery and the order of
 rescue checks, nonce updates and payouts. It also includes the tree and membership path changes in the
-prover, new browser builds, and the wallet’s note recovery and sync changes. The Solidity verifier
-sources and the sixteen-slot verifier key are unchanged across these comparisons.
+prover, new browser builds, and the wallet’s note recovery and sync changes. The third covers the
+optional margin extension alone: Aave eMode on a first opening, the initial closing fee, the USDC
+sponsor, the rule that a named relayer must submit, and the SDK’s margin signing and sponsored
+openings. The pool, its adapters, deposit addresses, prover and vendored crates are unchanged in
+the third. The Solidity verifier sources and the sixteen-slot verifier key are unchanged across
+these comparisons.
 
 ```sh
 just compare-release-sources b6aec9711fde5018591da07ab9a03bfc5bb0cc78 1f3eb41488a1ffb8da2b2886ee162d8fb7fe7c1a
 just compare-release-sources 1f3eb41488a1ffb8da2b2886ee162d8fb7fe7c1a 1216705291e76f9ad895169474de90919898f280
+just compare-release-sources 1216705291e76f9ad895169474de90919898f280 bbf9782ca53f4150998d764d823cd93c331f8b88
 ```
 
 If the check reports changes, compare the pinned commit with the proposed release using `just compare-release-sources "$reviewed" "$candidate"`. Review the changes before updating the pin. A matching source tree leaves the gate records above unchanged. Use the matching binaries and key on [Sepolia](SEPOLIA_SANDBOX.md).
