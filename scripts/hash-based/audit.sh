@@ -84,6 +84,17 @@ allowed_demo_batch='wallet_rng'
 test_only_source() {
   [[ "$1" =~ ^crates/[^/]+/tests/ ]] || [[ "$(head -n 1 "$1")" == '#![cfg(test)]' ]]
 }
+# A line inside the `#[cfg(test)] mod tests { ... }` that closes a file. rustc compiles every item
+# of that module for tests only. After its opening line, the closing brace on the last line must be
+# the only code at column zero, so no other item can follow or interrupt the module.
+test_only_line() { # file line
+  local start last
+  start=$(grep -nxF 'mod tests {' "$1" | tail -1 | cut -d: -f1)
+  [ -n "$start" ] && [ "$2" -gt "$start" ] || return 1
+  [ "$(sed -n "$((start - 1))p" "$1")" = '#[cfg(test)]' ] || return 1
+  last=$(awk 'END { print NR }' "$1")
+  [ "$(awk -v s="$start" 'NR > s && /^[^ \t]/ { print NR ":" $0 }' "$1")" = "$last:}" ]
+}
 bad=""
 while IFS= read -r line; do
   [ -z "$line" ] && continue
@@ -106,6 +117,9 @@ while IFS= read -r line; do
   if [ "$file" = "crates/seal-stark-cli/src/demo_batch.rs" ] && printf '%s' "$fn" | grep -qxE "$allowed_demo_batch"; then continue; fi
   case "$file:$fn" in
     crates/seal-agg/src/cfg.rs:for_verifier) continue ;;
+    # Helpers of the browser prover's unit tests: they compare seeded proofs bit for bit.
+    crates/seal-wasm/src/lib.rs:seeded_proof_here|crates/seal-wasm/src/lib.rs:path_witness)
+      if test_only_line "$file" "$n"; then continue; fi ;;
   esac
   bad="$bad$line (in fn $fn)"$'\n'
 done < <(grep -rnE 'seed_from_u64|from_seed|StdRng::seed' crates --include='*.rs' --exclude-dir=target || true)
@@ -144,6 +158,8 @@ while IFS= read -r line; do
       crates/seal-wasm/src/lib.rs:prove_batch_with_memory:*'InnerCfg::with_memory(P100_BATCH.inner, rand::make_rng(), rand::make_rng(), memory);') continue ;;
     esac
   elif allowed_rng_ctor "$file" "$fn"; then
+    continue
+  elif [ "$file:$fn" = "crates/seal-wasm/src/lib.rs:seeded_proof_here" ] && test_only_line "$file" "$n"; then
     continue
   fi
   bad_ctor="$bad_ctor$line (in fn $fn)"$'\n'

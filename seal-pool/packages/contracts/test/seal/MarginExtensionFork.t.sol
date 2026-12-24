@@ -14,6 +14,13 @@ interface IForkWETH is IMarginWETH {
     function deposit() external payable;
 }
 
+interface IForkAaveModes {
+    function getReservesList() external view returns (address[] memory);
+    function getEModeCategoryCollateralBitmap(uint8 id) external view returns (uint128);
+    function getEModeCategoryBorrowableBitmap(uint8 id) external view returns (uint128);
+    function getUserEMode(address user) external view returns (uint256);
+}
+
 contract MarginExtensionForkTest is Test {
     address private constant WETH = 0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2;
     address private constant WSTETH = 0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0;
@@ -104,6 +111,46 @@ contract MarginExtensionForkTest is Test {
         assertGe(IERC20(WSTETH).balanceOf(controller), loop.minAssetsOut);
     }
 
+    function test_first_open_selects_emode_and_a_later_open_cannot() public {
+        uint8 category = _correlatedMode();
+        deal(WSTETH, controller, 2 ether);
+        vm.prank(controller);
+        IERC20(WSTETH).approve(address(adapter), type(uint256).max);
+
+        MarginTypes.Action memory trade = _position(WSTETH, WETH, 100, MarginTypes.Operation.OPEN);
+        trade.margin = 1 ether;
+        trade.flashAmount = 0.1 ether;
+        trade.maxDebt = 0.15 ether;
+        trade.maxSwapInput = trade.maxDebt;
+        trade.maxFlashFee = 0.001 ether;
+        trade.minHealthFactor = 1.5 ether;
+        trade.eModeCategory = category;
+
+        vm.prank(controller);
+        adapter.execute(trade, "", "");
+        SealMarginAccount account = SealMarginAccount(trade.account);
+        IForkAaveModes modes = IForkAaveModes(address(AAVE));
+        assertEq(modes.getUserEMode(trade.account), category);
+        assertGt(account.debtBalance(), 0);
+        assertGt(account.healthFactor(), trade.minHealthFactor);
+
+        // The category is account-wide. Only the first action may select it.
+        trade.nonce = 1;
+        vm.prank(controller);
+        vm.expectRevert(SealMarginAccount.UnusedEModeCategory.selector);
+        adapter.execute(trade, "", "");
+        assertEq(account.nonce(), 1);
+
+        // Zero keeps the selected category for a later opening.
+        uint256 debt = account.debtBalance();
+        trade.eModeCategory = 0;
+        vm.prank(controller);
+        adapter.execute(trade, "", "");
+        assertEq(modes.getUserEMode(trade.account), category);
+        assertGt(account.debtBalance(), debt);
+        assertGt(account.healthFactor(), trade.minHealthFactor);
+    }
+
     function test_precreated_account_can_exit_through_another_fee_tier() public {
         MarginTypes.Action memory action = _position(WETH, USDC, 500, MarginTypes.Operation.ADD_COLLATERAL);
         vm.expectEmit(address(adapter));
@@ -192,6 +239,25 @@ contract MarginExtensionForkTest is Test {
         assertEq(order.account.code.length, 0);
         assertEq(IERC20(WETH).balanceOf(controller), before);
         assertEq(IERC20(WETH).balanceOf(address(adapter)), 0);
+    }
+
+    /// @dev Read the live categories. Aave governance can renumber or retire them.
+    function _correlatedMode() private view returns (uint8 category) {
+        IForkAaveModes modes = IForkAaveModes(address(AAVE));
+        address[] memory reserves = modes.getReservesList();
+        uint256 collateralBit;
+        uint256 debtBit;
+        for (uint256 i; i < reserves.length; ++i) {
+            if (reserves[i] == WSTETH) collateralBit = 2 ** i;
+            if (reserves[i] == WETH) debtBit = 2 ** i;
+        }
+        for (uint8 id = 1; id < 64; ++id) {
+            if (
+                modes.getEModeCategoryCollateralBitmap(id) & collateralBit != 0
+                    && modes.getEModeCategoryBorrowableBitmap(id) & debtBit != 0
+            ) return id;
+        }
+        revert("No Aave eMode lists wstETH collateral with WETH debt");
     }
 
     function _position(address collateral, address debt, uint24 fee, MarginTypes.Operation operation)
