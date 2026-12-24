@@ -87,8 +87,9 @@ async function publicActivity(page: Page) {
     // The visible placeholder has no text. Number("") would report zero
     // while the indexer is still reading the new fill.
     await expect(count).toHaveText(/^\d[\d,]*$/);
+    // The asset rows alone. The protocol fee table further down fills in later, from its own read.
     const flows = await page
-      .locator("tbody tr")
+      .locator(".stats-assets tbody tr")
       .evaluateAll((rows) =>
         rows.map((row) =>
           Array.from(
