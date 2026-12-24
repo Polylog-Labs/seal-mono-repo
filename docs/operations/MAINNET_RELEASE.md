@@ -10,9 +10,9 @@ These five gates are the complete list for opening deposits. Each one passes or 
 
 | Gate | How to pass it | Passed on |
 | --- | --- | --- |
-| Build | `just check-ethereum-build` on the release commit. The regenerated verifiers, prover, proof prefix, gas catalog, creation hashes and size limits match the Ethereum profile. | Open |
-| Tests | `just test` on the same commit. | Open |
-| Fork rehearsal | On a chain-1 fork, deploy and activate, exit every listed position and make one holder exit with the relayer offline. Follow the [rehearsals](MAINNET_REHEARSALS.md). | Open |
+| Build | `just check-ethereum-build` on the release commit. The regenerated verifiers, prover, proof prefix, gas catalog, creation hashes and size limits match the Ethereum profile. | `65bb9592445b51fb677e1095e8a8356fc81988a5`, 2026-12-25 |
+| Tests | `just test` on the same commit. | `65bb9592445b51fb677e1095e8a8356fc81988a5`, 2026-12-25 |
+| Fork rehearsal | On a chain-1 fork, deploy and activate, exit every listed position and make one holder exit with the relayer offline. Follow the [rehearsals](MAINNET_REHEARSALS.md). | `65bb9592445b51fb677e1095e8a8356fc81988a5`, 2026-12-25 |
 | Sepolia | A funded run through the wallet on [Sepolia](SEPOLIA_SANDBOX.md) with the same binaries and key ([#54](https://github.com/Polylog-Labs/seal-mono-repo/issues/54)). | Open |
 | Deployment check | `just check-ethereum-candidate` against two independent RPCs [before the Safe signs](#independently-check-the-deployment-before-opening-deposits), and again after activation. | Open |
 
