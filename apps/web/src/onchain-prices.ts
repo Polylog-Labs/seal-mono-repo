@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Contract, ZeroAddress, isError, type Provider } from "ethers";
 import { assets, nativeUsd } from "../../../config/relay-oracles.ethereum.json";
+import base from "../../../config/relay-oracles.base.json";
 import sepolia from "../../../seal-pool/packages/contracts/deployments/profiles/position-sepolia.json";
 import { swapEstimateRpc } from "./rpc";
 import type { Config, TokenSymbol } from "./types";
@@ -34,23 +35,35 @@ const XAU_USD: Feed = {
   maxAgeSeconds: 4 * 86400,
 };
 
-/** Ethereum feeds by token address (the relayer's own oracle list), each a
- * product of one or more feeds: WBTC is WBTC/BTC × BTC/USD. */
-export function ethereumFeeds(): Record<string, Feed[]> {
+/** Feeds by token address from one of the relayer's oracle lists. */
+function listedFeeds(
+  native: Feed,
+  listed: Record<string, { usd?: Feed | Feed[]; nativeWrapped?: boolean }>,
+): Record<string, Feed[]> {
   const feeds: Record<string, Feed[]> = {};
-  for (const [address, asset] of Object.entries(assets) as [
-    string,
-    { usd?: Feed | Feed[]; nativeWrapped?: boolean },
-  ][]) {
+  for (const [address, asset] of Object.entries(listed)) {
     const list = asset.nativeWrapped
-      ? [nativeUsd]
+      ? [native]
       : asset.usd
         ? [asset.usd].flat()
         : [];
     if (list.length) feeds[address.toLowerCase()] = list;
   }
+  return feeds;
+}
+
+/** Ethereum feeds by token address (the relayer's own oracle list), each a
+ * product of one or more feeds: WBTC is WBTC/BTC × BTC/USD. */
+export function ethereumFeeds(): Record<string, Feed[]> {
+  const feeds = listedFeeds(nativeUsd, assets);
   feeds["0x68749665ff8d2d112fa859aa293f07a622782f38"] = [XAU_USD];
   return feeds;
+}
+
+/** Base feeds by token address (the relayer's Base oracle list): wstETH is
+ * wstETH/ETH × ETH/USD. */
+export function baseFeeds(): Record<string, Feed[]> {
+  return listedFeeds(base.nativeUsd, base.assets);
 }
 
 async function readFeed(provider: Provider, feed: Feed, now: number) {

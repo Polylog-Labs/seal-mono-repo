@@ -78,10 +78,10 @@ A quote has no separate price lifetime: its deadline is the intent's execution d
 
 A direct quote lasts at most **600 seconds**, the default. `POST /relay/quote` accepts an optional `timeoutSeconds` from 24 to 600. The relayer requires two full slots before signing or resending a direct action. Signed transactions remain monitored for receipts as their deadlines approach. The deadline is covered by the quote's EIP-712 signature and bound into the execution action, and `/relay/info` reports `defaultTimeoutSeconds` and `maxTimeoutSeconds`. A quote is priced at the current gas, read once a block in the background for every quote of that block, so a longer one could be spent when gas is dearer. Contracts reject deadline zero, so it must never be sent as an execution deadline. A small execution fee to cover gas applies. Review the current quote before authorizing the intent.
 
-### Wallet fee limits on Ethereum
+### Wallet fee limits on Ethereum and Base
 
-The wallet checks the offered charge against its own gas and price reads. On Ethereum and
-Ethereum forks this applies to direct and batch quotes, automatic collection, replacement
+The wallet checks the offered charge against its own gas and price reads. On Ethereum, Base
+and their forks this applies to direct and batch quotes, automatic collection, replacement
 quotes that include a new root, sponsored deposits and the maker's disclosed RFQ network
 charge. A wallet limit is separate from the relayer's own signing and profit checks.
 
@@ -98,12 +98,39 @@ defaults to 11,200,000 gas and a 10% markup when gas pricing is enabled. An oper
 can override either value. A quote with a missing or excessive network charge stays
 out of the review screen. Other makers’ valid quotes remain eligible.
 
-For token fees the wallet reads the relevant Ethereum price feeds at one block and
-requires fresh rounds. Withdrawals, conversions and sponsored deposits pay in underlying
-units. Transfers, consolidations and the RFQ network charge use position shares.
+For token fees the wallet reads the chain's price feeds, the relayer's own lists for
+[Ethereum](../../config/relay-oracles.ethereum.json) and [Base](../../config/relay-oracles.base.json),
+at one block and requires fresh rounds. Withdrawals, conversions and sponsored deposits
+pay in underlying units. Transfers, consolidations and the RFQ network charge use
+position shares.
 For an Aave fee in shares the wallet applies the pool's `previewDeposit` at that block.
 A batch slot pays a share of its tier's measured route and one common root allowance,
 plus its own fee-note or payout work. The same limit applies to every wait for a tier.
+
+On Base the limit also allows what each transaction a charge pays for costs beyond its gas:
+its L1 data fee and operator fee, read from Base's gas price oracle (`getL1FeeUpperBound`,
+`getOperatorFee`) at the same block. A relayed transaction is allowed 131,072 unsigned bytes,
+the documented maximum of `unsignedBytes` ([SIMPLE_RELAYER.md](SIMPLE_RELAYER.md)), and twice
+that for a consolidation, which is two transactions, or an RFQ settlement, which carries two
+proofs. An inline root commit is allowed 200 bytes, as the relayer prices it, and a batch
+slot its share of the tier's measured settlement calldata with the planning headroom. A fee
+note's claim share includes its claim's L1 and operator fees. These fees take the same 30%
+markup, and a sponsored deposit's signed maximum does not double them. Base's suggested
+priority fee is a floor below what blocks pay, so the wallet uses the tip the relayer charges:
+the median of the last ten blocks' median rewards (the upper one of an even count, empty blocks
+left out), or the node's suggestion when no block paid one. At the prices of 25 December 2026
+(a 0.005 gwei base fee, a 0.00246 gwei tip and about 5.7 million wei of L1 fee per byte), a
+relayer on the default settings quotes direct transfers, withdrawals and consolidations 24–27%
+below the limit, and stays within it while the tip it read is up to nearly twice the wallet's.
+A relayer with `unsignedBytes` above 131,072 or a markup above 30% can be refused.
+
+The fee the person reviewed is the most a relayed action pays, on every chain. When the notes
+an action spends are newer than every committed root, the review asks for the quote with the
+inline commit priced in, so the proof needs no other. If the wallet must still ask again after
+the review, the SDK refuses a quote that charges more (`RelayFeeRoseError`) before anything is
+proved, and the wallet asks the person to review again. Collecting payments and combining
+notes show each step's fee from a quote at review, quote each step again as it runs, and stop
+before a step whose fee more than doubled, its replacement quote included.
 
 ### Batch settlement
 

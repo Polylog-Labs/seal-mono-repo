@@ -13,6 +13,7 @@ import {
   COMMIT_WAIT_SECONDS,
   PositionWallet,
   RefundNotReadyError,
+  RelayFeeRoseError,
   emptyPositionWalletState,
   staleRoot,
   type HeldNote,
@@ -210,7 +211,8 @@ describe("the root a proof names", () => {
     expect(w.inFlight()).toHaveLength(2);
   });
 
-  it("asks the relayer again with the inline commit priced in when the notes are new", async () => {
+  /** A split of 50 over a note no committed root holds, its quote asked again at `again` shares. */
+  const requoted = (again: bigint) => {
     const view = pool(64, 59);
     const prove = vi.fn(async () => ({
       result: {
@@ -230,20 +232,45 @@ describe("the root a proof names", () => {
       executor: "0x00000000000000000000000000000000000000b2",
       deadline: 2000n,
       feePosition: USDC.id,
-      fee: { precommitment: hex(9), shares: 8n },
+      fee: { precommitment: hex(9), shares: again },
       newRoot: true,
       submit,
     };
     const requote = vi.fn(async () => priced);
-    await w.split(undefined, USDC.id, 50n, {
+    const reviewed: PositionActionRelay = {
       ...priced,
       fee: { precommitment: hex(9), shares: 3n },
       newRoot: false,
       requote,
-    });
+    };
+    return { w, prove, submit, requote, reviewed };
+  };
+
+  it("asks the relayer again with the inline commit priced in when the notes are new", async () => {
+    const { w, prove, requote, reviewed } = requoted(8n);
+    // The caller allowed up to 8 shares for this action.
+    await w.split(undefined, USDC.id, 50n, { ...reviewed, maxFee: 8n });
     expect(requote).toHaveBeenCalledWith(true);
     expect((prove.mock.calls as unknown[][])[0][1]).toMatchObject({
       feeShares: "8",
+    });
+  });
+
+  it("never proves with a fee above the reviewed one when it asks again", async () => {
+    const { w, prove, submit, requote, reviewed } = requoted(8n);
+    const refused = w.split(undefined, USDC.id, 50n, reviewed);
+    await expect(refused).rejects.toBeInstanceOf(RelayFeeRoseError);
+    await expect(refused).rejects.toMatchObject({ allowed: 3n, quoted: 8n });
+    expect(requote).toHaveBeenCalledWith(true);
+    expect(prove).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+  });
+
+  it("proves with a quote asked again that charges no more than the reviewed one", async () => {
+    const { w, prove, reviewed } = requoted(3n);
+    await w.split(undefined, USDC.id, 50n, reviewed);
+    expect((prove.mock.calls as unknown[][])[0][1]).toMatchObject({
+      feeShares: "3",
     });
   });
 

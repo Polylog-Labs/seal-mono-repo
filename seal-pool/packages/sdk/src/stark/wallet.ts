@@ -486,6 +486,25 @@ export class NeedsConsolidationError extends Error {
     super("No two notes hold this amount: consolidate the position first.");
   }
 }
+/**
+ * The relayer quoted again, with the inline commit priced in, for more than the action may pay
+ * (`PositionActionRelay.maxFee`, else the reviewed quote's own fee). Nothing was proved or sent:
+ * the action is reviewed again, with the new fee.
+ */
+export class RelayFeeRoseError extends Error {
+  override name = "RelayFeeRoseError";
+  constructor(
+    readonly allowed: bigint,
+    readonly quoted: bigint,
+  ) {
+    super(
+      `The relayer now asks ${quoted} for this action, more than the ${allowed} reviewed: nothing was sent. Review it again.`,
+    );
+  }
+}
+/** What a relay charges, in its fee's units: a fee note's shares, else a public fee. */
+const relayCharge = (relay: PositionActionRelay) =>
+  relay.fee?.shares ?? relay.publicFee ?? 0n;
 
 /**
  * Times an action proved against the pool's current root is proved again when a leaf landed
@@ -1502,7 +1521,9 @@ export class PositionWallet {
   /**
    * `relay`, quoted again with the inline commit priced in when a proof over `inputs` names the
    * pool's current root and its quote did not price one (`newRoot`). Unchanged otherwise: a quote
-   * that priced a commit the proof turns out not to need is paid as quoted.
+   * that priced a commit the proof turns out not to need is paid as quoted. The new quote may
+   * charge no more than `relay.maxFee`, else `relay`'s own fee: the fee the person reviewed is
+   * the most the action pays (`RelayFeeRoseError`).
    */
   private async relayFor(
     view: PoolView,
@@ -1516,7 +1537,11 @@ export class PositionWallet {
       throw new Error(
         "The relayer's fee doesn't cover these notes yet: ask it for a new quote.",
       );
-    return relay.requote(true);
+    const next = await relay.requote(true);
+    const allowed = relay.maxFee ?? relayCharge(relay);
+    if (relayCharge(next) > allowed)
+      throw new RelayFeeRoseError(allowed, relayCharge(next));
+    return next;
   }
 
   /**
