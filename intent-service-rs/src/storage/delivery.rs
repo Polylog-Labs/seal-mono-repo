@@ -204,7 +204,9 @@ impl Store {
             }
             (Some(row), Source::Relayed) if row.get::<_, Option<i64>>(0).is_some() => {
                 // An upload may have waited almost an hour before the transaction was mined.
-                // Give its receipt a full finalization window. Replaying a receipt cannot extend it.
+                // Give its receipt a full finalization window. A receipt replayed within the
+                // hour extends nothing; storing the same memo again after its hour starts a new
+                // hour (above).
                 let receipt_expiry = now_db + PROVISIONAL_SECONDS as i64;
                 let updated = tx.query_opt(
                     "UPDATE seal_delivery.memos SET relayed=true, expires_at=GREATEST(expires_at, $2)

@@ -302,6 +302,38 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "Starts a disposable loopback PostgreSQL; set SEAL_TEST_PG_BIN"]
+    async fn a_restart_keeps_a_bound_memo_past_its_hour() {
+        let database = Database::start();
+        let (rpc, chain, server) = support::mock().await;
+        let (api, store) = service(&database, &rpc).await;
+        // A relayed payment's memo stored two hours ago, and the finalized Transact that binds it.
+        let (hash, bytes) = memo(11);
+        let receipt = now() - 2 * PROVISIONAL_SECONDS;
+        store
+            .put(hash, &bytes, Source::Relayed, receipt)
+            .await
+            .unwrap();
+        chain
+            .payment_logs
+            .lock()
+            .unwrap()
+            .push(binding(api.config.pool, 5, hash));
+        // One read, as the first after a restart, indexes the event and passes the memo's hour.
+        chain.head_at(3 * rpc::MAX_LOG_SPAN, now());
+        api.history.refresh(&rpc).await.unwrap();
+        assert!(api.history.indexed_time().unwrap() >= receipt + PROVISIONAL_SECONDS);
+        // The expiry pass backs the memo before it deletes anything against that time.
+        keep(&api, &store, true).await;
+        let feed = store.feed(0, 10).await.unwrap();
+        assert!(
+            feed.entries.iter().any(|entry| entry.memo_hash == hash),
+            "deleted instead of backed"
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    #[ignore = "Starts a disposable loopback PostgreSQL; set SEAL_TEST_PG_BIN"]
     async fn memos_bound_past_the_history_pages_are_still_backed() {
         let database = Database::start();
         let pool = database.pool();
