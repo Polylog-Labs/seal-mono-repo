@@ -126,7 +126,7 @@ Restoring takes the words (typed, or from the recovery file) and a device passwo
 
 1. The words give the keys, the account ID and the vault key.
 2. Every relayer backup copy the words find, and the account file the person adds, are opened and their documents merged. A backup copy is left out, and reported, when it doesn't open, when it holds a record its reader refuses, or when its entry for this pool belongs to another deployment. The chosen file must open and merge.
-3. This deployment's entry merges into the vault (or a new one); the other entries go to the registry. The memo position of every entry is reset to 0, so every memo since the account's `creationBlock` is read again, or since the pool's deployment when it has none.
+3. This deployment's entry merges into the vault (or a new one); the other entries go to the registry. The memo position of every entry is reset to 0, so every memo since the account's `creationBlock` is read again, or since the pool's deployment when it has none. Only this network's relayers were asked for backup copies: each other network asks its own the first time the account opens on it here after the restore, and merges what they hold (`apps/web/src/restore-checks.ts`).
 4. The wallet syncs: the words and the pool's logs give back every note the account made itself, the memos give back payments others announced, and the merged records add what neither can.
 
 An account already on this browser is merged, never replaced. With no file and no backup, the words alone still bring back the account's own notes; payments others sent come back from their memos or payment files.
