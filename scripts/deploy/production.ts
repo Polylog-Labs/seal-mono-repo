@@ -26,6 +26,7 @@ import {
 } from "../lib/production-profile.ts";
 import {
   anchor,
+  commonBlock,
   inspectCandidate,
   type Candidate,
 } from "../release/ethereum-candidate.ts";
@@ -85,6 +86,7 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
       "plan-sha256": { type: "string" },
       site: { type: "string" },
       nonce: { type: "string" },
+      block: { type: "string" },
       help: { type: "boolean" },
     },
   });
@@ -101,7 +103,7 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
         "  --fork --budget ETH [--max-gwei GWEI]                  Local Anvil only",
         "  --broadcast --plan-sha256 DIGEST --budget ETH [--max-gwei GWEI]",
         "  --verify                                                Before activation",
-        "  --finalize --site PATH [--nonce SAFE_NONCE]             After activation",
+        "  --finalize --site PATH [--nonce SAFE_NONCE] [--block N] After activation",
       ].join("\n"),
     );
     return;
@@ -119,6 +121,18 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
   assert.ok(
     values.nonce === undefined || (values.finalize && !values.margin),
     "Use --nonce only with --finalize",
+  );
+  assert.ok(
+    values.block === undefined || (values.finalize && !values.margin),
+    "Use --block only with --finalize",
+  );
+  // Finalize at an earlier finalized block after activation, before a pinned
+  // external contract changed, as the candidate check can.
+  assert.ok(
+    values.block === undefined ||
+      (/^[1-9][0-9]*$/.test(values.block) &&
+        Number.isSafeInteger(Number(values.block))),
+    "Supply --block as a decimal block number",
   );
   if (values.margin !== undefined)
     assert.ok(
@@ -206,10 +220,14 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
     }
     assert.ok(creationArtifacts);
     const readCandidate = values.verify || values.finalize;
-    const selected = await anchor(
+    const head = await anchor(
       rpc,
       readCandidate && live ? "finalized" : "latest",
     );
+    const selected =
+      values.block === undefined
+        ? head
+        : await anchor(rpc, commonBlock([head], Number(values.block)));
     const preflight = {
       commit,
       planSha256,

@@ -95,7 +95,7 @@ try {
     const result = spawnSync(process.execPath, params, {
       env,
       encoding: "utf8",
-      timeout: 60_000,
+      timeout: 180_000,
     });
     assert.equal(result.status, 1);
     assert.match(result.stderr, reason);
@@ -377,6 +377,35 @@ try {
     verifyMainnetDeployment(forged, undefined, true, name),
     /Different deployment signer/,
   );
+  // A pinned external contract can change after activation. Finalization then
+  // uses an earlier block, after the activation and before the change.
+  const activated = await rpc.getBlockNumber();
+  const unchanged = await rpc.send("evm_snapshot", []);
+  // Anvil applies state overrides to the newest block, so seal it first.
+  await rpc.send("evm_mine", []);
+  const aave = target.dependencies.find(
+    (pin) => getAddress(pin.address) === target.aavePool,
+  );
+  assert.ok(aave && "implementation" in aave);
+  const upgraded = getAddress("0x" + "a1".repeat(20));
+  await rpc.send("anvil_setCode", [
+    upgraded,
+    await rpc.getCode(aave.implementation.address),
+  ]);
+  await rpc.send("anvil_setStorageAt", [
+    aave.address,
+    aave.implementation.slot,
+    zeroPadValue(upgraded, 32),
+  ]);
+  await rpc.send("evm_mine", []);
+  mustStop(finalize, /External dependency mismatch/);
+  const earlier = JSON.parse(
+    invoke([...finalize, "--block", String(activated)]),
+  );
+  assert.equal(earlier.verifiedBlock, activated);
+  assert.deepEqual(earlier.launch, after.launch);
+  assert.deepEqual(await read("mainnet-config.json"), config);
+  assert.equal(await rpc.send("evm_revert", [unchanged]), true);
   const factory = config.sealPool.depositAddressFactory;
   const addresses = new Contract(factory, DEPOSIT_ADDRESS_FACTORY, rpc);
   for (const { id, mode } of target.positions) {

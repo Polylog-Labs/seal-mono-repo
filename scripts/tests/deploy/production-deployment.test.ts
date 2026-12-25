@@ -493,6 +493,31 @@ test("CLI refuses conflicting modes and manager overrides before any RPC call", 
     ["ethereum", ["--finalize"], /--site/],
     ["ethereum", ["--site", "private-location"], /--site/],
     ["base", ["--nonce", "1"], /--nonce/],
+    ["ethereum", ["--block", "123"], /--block only with --finalize/],
+    ["base", ["--verify", "--block", "123"], /--block only with --finalize/],
+    [
+      "base",
+      [
+        "--margin",
+        "private-location",
+        "--directory",
+        "run",
+        "--finalize",
+        "--block",
+        "5",
+      ],
+      /--block only with --finalize/,
+    ],
+    [
+      "ethereum",
+      ["--finalize", "--site", "private-location", "--block", "0x10"],
+      /decimal block number/,
+    ],
+    [
+      "base",
+      ["--finalize", "--site", "private-location", "--block", "0"],
+      /decimal block number/,
+    ],
   ] as const) {
     const secret = "never-print-this-in-an-error";
     const result = spawnSync(

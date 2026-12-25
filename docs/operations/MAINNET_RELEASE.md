@@ -157,6 +157,8 @@ Use `just test-seal-fork` to rehearse activation with simulated owner approvals 
 
 After activation, run `node --experimental-strip-types scripts/deploy/ethereum.ts --finalize --directory <private-run> --site <public-site.json> --nonce "$nonce"`. The reviewed site file names the public `rpcUrl` and `relayerUrl`. Finalization checks each launch position, deployment receipt, current runtime pin, manager and zero initial intent fee. It writes `mainnet-config.json`, `relayer-pins.json`, and `deployment-receipts.json`. A fork catalog is marked as a fork. Review the three public records before promoting them. Keep the private deployment journal in its original directory for receipt reconciliation.
 
+If a pinned external contract changes after activation, for example in an Aave Pool upgrade, finalization stops with "External dependency mismatch". Review the change, then add `--block N` with a finalized block after the activation receipt and before the change. Leave the profile unchanged. The plan digest covers it, so after any edit, finalization, the candidate check and the wallet build refuse this run. If a pin changes during the deployment or before activation, the driver, `--verify` and the candidate check fail at any block after the change, and no block can serve for finalization. Do not activate that deployment. Review the change, update the pin in a reviewed commit, rehearse again and deploy a new run in a new directory.
+
 Wait for the activation receipt to finalize before running `just build-mainnet`.
 The hosted build checks the deployment commit and profile digest, the named
 creation receipts and their inclusion in canonical blocks. Like the candidate
