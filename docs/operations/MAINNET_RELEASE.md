@@ -76,9 +76,11 @@ independence.
 
 ```sh
 just check-ethereum-candidate --candidate "$run/deployment-candidate.json" \
-  --launch "$run/safe-launch.json" > before.json
+  --launch "$run/safe-launch.json" > "$run/before.json"
 ```
 
+Keep the reports in the run directory. A report left in the checkout stops the next
+`--broadcast`, which requires a clean checkout.
 Wait for all creations to finalize first. Compare the result, including the Safe owners and
 threshold, with the approvals before signing. This checks the same finalized block on both
 nodes. It reconstructs each signed deployment transaction and checks its code prefix,
@@ -103,13 +105,13 @@ After the Safe executes and the activation finalizes, use the **same** candidate
 launch files and the nonce from the reviewed report.
 
 ```sh
-nonce=$(jq -er '.launch.nonce' before.json)
+nonce=$(jq -er '.launch.nonce' "$run/before.json")
 just check-ethereum-candidate --candidate "$run/deployment-candidate.json" \
-  --activated --launch "$run/safe-launch.json" --nonce "$nonce" > after.json
+  --activated --launch "$run/safe-launch.json" --nonce "$nonce" > "$run/after.json"
 jq -se '.[0].candidateSha256 == .[1].candidateSha256 and
   .[0].launch.safeTxHash == .[1].launch.safeTxHash and
   .[0].launch.fileSha256 == .[1].launch.fileSha256 and
-  .[1].launch.execution != null' before.json after.json
+  .[1].launch.execution != null' "$run/before.json" "$run/after.json"
 ```
 
 This requires the complete registration set, matching pool events and receipts, and the
@@ -139,8 +141,8 @@ record, set `ETHEREUM_MAINNET_RPC` to the Ethereum read RPC or use the profile's
 endpoint. Compare the files while every position is still inactive.
 
 ```sh
-node --experimental-strip-types scripts/deploy/ethereum-listings.ts --deployment "$reviewed_config" > launch-positions.json
-cmp "$run/safe-launch.json" launch-positions.json
+node --experimental-strip-types scripts/deploy/ethereum-listings.ts --deployment "$reviewed_config" > "$run/launch-positions.json"
+cmp "$run/safe-launch.json" "$run/launch-positions.json"
 ```
 
 After the release owner approves activation, import the verified file into the configured Safe. Compare the chain, pool address and each token and mode against the approved Ethereum profile and asset target. The zero address registers native ETH. Expect its idle and Aave positions and one idle WETH position. The Safe signers authorize the batch, and deposits open when it executes. Record the Safe transaction hash, execution receipt and each `PositionRegistered` event in the release manifest.

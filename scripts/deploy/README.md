@@ -67,20 +67,21 @@ Wait for finality. Unset the deployer key. `--verify` checks the original inacti
 node --experimental-strip-types scripts/deploy/base.ts \
   --directory "$BASE_RUN" --verify
 just check-base-candidate \
-  --candidate "$BASE_RUN/deployment-candidate.json" --launch "$BASE_RUN/safe-launch.json" > before-base.json
+  --candidate "$BASE_RUN/deployment-candidate.json" --launch "$BASE_RUN/safe-launch.json" \
+  > "$BASE_RUN/before-base.json"
 ```
 
-Review the original file and the complete ordered calls with the Safe owners. Compare the nonce and `launch.safeTxHash` on the signing device or Safe interface. Only the release owner can authorize opening deposits. After the Safe executes the full batch and it finalizes, reuse the original records and reviewed nonce.
+Keep the reports in the run directory. A report left in the checkout stops the next `--broadcast`, which requires a clean checkout. Review the original file and the complete ordered calls with the Safe owners. Compare the nonce and `launch.safeTxHash` on the signing device or Safe interface. Only the release owner can authorize opening deposits. After the Safe executes the full batch and it finalizes, reuse the original records and reviewed nonce.
 
 ```sh
-nonce=$(jq -er '.launch.nonce' before-base.json)
+nonce=$(jq -er '.launch.nonce' "$BASE_RUN/before-base.json")
 just check-base-candidate \
   --candidate "$BASE_RUN/deployment-candidate.json" --launch "$BASE_RUN/safe-launch.json" \
-  --activated --nonce "$nonce" > after-base.json
+  --activated --nonce "$nonce" > "$BASE_RUN/after-base.json"
 jq -se '.[0].candidateSha256 == .[1].candidateSha256 and
   .[0].launch.safeTxHash == .[1].launch.safeTxHash and
   .[0].launch.fileSha256 == .[1].launch.fileSha256 and
-  .[1].launch.execution != null' before-base.json after-base.json
+  .[1].launch.execution != null' "$BASE_RUN/before-base.json" "$BASE_RUN/after-base.json"
 node --experimental-strip-types scripts/deploy/base.ts \
   --directory "$BASE_RUN" --finalize --site "$BASE_SITE" --nonce "$nonce"
 ```

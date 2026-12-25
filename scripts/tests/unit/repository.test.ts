@@ -219,6 +219,24 @@ test("the launch freeze covers the lockfile, toolchain and deployment profiles, 
   assert.equal(check(), 0, "Deployment scripts stay outside the freeze");
 });
 
+test("the deployment guides keep reports in the run directory so the checkout stays clean", () => {
+  const stray: string[] = [];
+  for (const guide of [
+    "docs/operations/MAINNET_RELEASE.md",
+    "scripts/deploy/README.md",
+  ]) {
+    const text = readFileSync(resolve(root, guide), "utf8");
+    for (const [, block] of text.matchAll(/```sh\n([\s\S]*?)```/g))
+      for (const [, path] of block.matchAll(/(?:^|[\s>'"=])([\w.-]+\.json)\b/g))
+        stray.push(`${guide}: ${path}`);
+  }
+  assert.deepEqual(
+    stray,
+    [],
+    "Write reports under the run directory. --broadcast requires a clean checkout.",
+  );
+});
+
 test("published SDK vectors match the Rust interoperability fixtures", () => {
   assert.deepEqual(
     readFileSync(resolve(root, "docs/public/spec/seal-vectors.json")),
