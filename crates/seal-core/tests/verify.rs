@@ -1,16 +1,21 @@
 //! The native verifier for a relayer (`seal_core::verify`, docs/SPEC.md §5.7) on the committed
 //! forge fixtures of the direct verifiers: it accepts what `TransactVerifierP100T` and
-//! `ConsolidateVerifierP100T` accept and rejects their rejections. Runs with the verifier alone:
+//! `ConsolidateVerifierP100T` accept and rejects their rejections, non-canonical encodings of
+//! every field word included. Runs with the verifier alone:
 //! `cargo test --release -p seal-core --no-default-features --features verifier --test verify`.
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use seal_core::evm::{Verifier, VerifyError};
+use p3_field::PrimeCharacteristicRing;
+use seal_core::F;
+use seal_core::config::{EXT_DEGREE, SALT};
+use seal_core::evm::shape::FB;
+use seal_core::evm::{Shape, Verifier, VerifyError};
 use seal_core::verify::{PROFILE, WORD, public_values, verify_consolidate, verify_transact};
 use serde_json::Value;
 
-/// KoalaBear's modulus, the bound of a canonical public value.
+/// KoalaBear's modulus, the bound of a canonical public value and of a canonical proof word.
 const P: u32 = 0x7f00_0001;
 /// Verifications per fixture in `verify_time_per_proof`.
 const TIMED_RUNS: u32 = 20;
@@ -108,6 +113,140 @@ fn transact_fixtures() {
 #[test]
 fn consolidate_fixtures() {
     check(verify_consolidate, &consolidates(), &transacts()[0], 93);
+}
+
+/// Field words of a proof, each replaced by its alias `v + p`: the same residue in other bytes.
+struct Alias {
+    what: String,
+    words: Vec<usize>,
+    /// The deployed verifier's verdict (SPEC §0.9): `NonCanonical` is `VerifyFailed(2)`,
+    /// `Merkle` is 8 and `Duplicate` is 9.
+    verdict: VerifyError,
+}
+
+/// Aliases in every region of a direct proof of `shape` whose queries open `indices`.
+///
+/// The transcript observes the opened values, the final polynomial and the PoW witness, and
+/// requires them canonical. A Merkle commitment binds the bytes of every other word: the input
+/// leaves and, per FRI round, the siblings and the salt, hashed with the verifier's own folded
+/// value in its canonical form (SPEC §0.8, §0.9). An alias there changes the leaf: its tree's
+/// root no longer matches, or, first, the digest of another query that opens the same leaf.
+/// Every FRI word is aliased alone, and every query's siblings together; of each input row, the
+/// first and last value and salt words.
+fn aliases(shape: &Shape, indices: &[usize]) -> Vec<Alias> {
+    let head = shape.head();
+    let observed = [
+        ("opened value", head.opened, shape.num_opened() * EXT_DEGREE),
+        (
+            "final polynomial",
+            head.final_poly,
+            shape.final_poly_len() * EXT_DEGREE,
+        ),
+        ("PoW witness", head.pow, 1),
+    ];
+    let mut out: Vec<Alias> = observed
+        .into_iter()
+        .flat_map(|(what, start, words)| {
+            (0..words).map(move |k| Alias {
+                what: format!("{what} word {k}"),
+                words: vec![start + FB * k],
+                verdict: VerifyError::NonCanonical,
+            })
+        })
+        .collect();
+    // A changed leaf of query `q` in a tree whose leaves are keyed by `index >> shift`.
+    let changed_leaf = |q: usize, shift: usize| {
+        let key = indices[q] >> shift;
+        let shared = (0..indices.len()).any(|o| o != q && indices[o] >> shift == key);
+        if shared {
+            VerifyError::Duplicate
+        } else {
+            VerifyError::Merkle
+        }
+    };
+    for q in 0..indices.len() {
+        let mut at = head.queries + q * head.per_query;
+        for (b, widths) in shape.batch_widths.iter().enumerate() {
+            for (m, &w) in widths.iter().enumerate() {
+                for k in [0, w - 1, w, w + SALT - 1] {
+                    out.push(Alias {
+                        what: format!("query {q} batch {b} row {m} word {k}"),
+                        words: vec![at + FB * k],
+                        verdict: changed_leaf(q, 0),
+                    });
+                }
+                at += (w + SALT) * FB;
+            }
+        }
+        let mut siblings = Vec::new();
+        let mut shift = 0;
+        for (r, &la) in shape.log_arities.iter().enumerate() {
+            shift += la;
+            let values = ((1 << la) - 1) * EXT_DEGREE;
+            siblings.extend((0..values).map(|k| at + FB * k));
+            for k in 0..values + SALT {
+                out.push(Alias {
+                    what: format!("query {q} FRI round {r} word {k}"),
+                    words: vec![at + FB * k],
+                    verdict: changed_leaf(q, shift),
+                });
+            }
+            at += shape.fri_query_bytes(r);
+        }
+        // The first FRI tree checked is round 0's.
+        out.push(Alias {
+            what: format!("query {q} every FRI sibling word"),
+            words: siblings,
+            verdict: changed_leaf(q, shape.log_arities[0]),
+        });
+    }
+    out
+}
+
+/// Each alias of `f`'s proof gets the deployed verifier's verdict from `verify`.
+fn check_aliases(verify: Verify, verifier: &Verifier, f: &Fixture) {
+    let pv: Vec<F> = f.pv.iter().map(|&x| F::from_u32(x)).collect();
+    let indices = verifier
+        .verify(&f.proof, &pv)
+        .expect("fixture verifies")
+        .indices;
+    let mut proof = f.proof.clone();
+    for alias in aliases(&verifier.shape, &indices) {
+        for &at in &alias.words {
+            let word = u32::from_le_bytes(f.proof[at..at + FB].try_into().unwrap());
+            assert!(word < P, "{}: {} is not canonical", f.name, alias.what);
+            proof[at..at + FB].copy_from_slice(&(word + P).to_le_bytes());
+        }
+        assert_eq!(
+            verify(&proof, &f.pv),
+            Err(alias.verdict),
+            "{}: {}",
+            f.name,
+            alias.what
+        );
+        for &at in &alias.words {
+            proof[at..at + FB].copy_from_slice(&f.proof[at..at + FB]);
+        }
+    }
+}
+
+/// `TransactVerifierP100T`'s verdict on a non-canonical word anywhere in a transact proof.
+#[test]
+fn transact_aliases_get_the_on_chain_verdict() {
+    let verifier = Verifier::transact(&PROFILE);
+    for f in &transacts() {
+        check_aliases(verify_transact, &verifier, f);
+    }
+}
+
+/// `ConsolidateVerifierP100T`'s verdict on a non-canonical word anywhere in a consolidation
+/// proof.
+#[test]
+fn consolidate_aliases_get_the_on_chain_verdict() {
+    let verifier = Verifier::consolidate(&PROFILE);
+    for f in &consolidates() {
+        check_aliases(verify_consolidate, &verifier, f);
+    }
 }
 
 /// `public_values` reads `abi.encode(uint256[N])` words: big-endian, at most 32 bits each.

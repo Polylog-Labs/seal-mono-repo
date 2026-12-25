@@ -320,6 +320,9 @@ design. Each returns true, or reverts with `VerifyFailed(code)`:
    * Each fold of arity 2^k runs as k radix-2 steps, in the Montgomery domain, because
      folding is linear.
    * The inverse points come from the root-of-unity tables.
+   * A query's leaf in a round is its sibling values and salt as sent, with the verifier's own
+     folded value written canonically at its position. Folding reads the siblings modulo p;
+     the commitment binds their bytes.
    * The fold must reach the final constant.
 6. Merkle:
    * Sort the queries once.
@@ -2198,6 +2201,13 @@ The 486 constraints at ζ are evaluated as follows:
   * rejection of: each of the 76 public values changed, swapped statements, `pv ≥ p`, a
     fuzzed byte change anywhere in the proof (256 runs), length changes, non-canonical opened
     values, a wrong data contract, and a bad stage input.
+* **Aliases.** `transact_aliases_get_the_on_chain_verdict` (`crates/seal-core/tests/verify.rs`)
+  replaces words of both fixtures by their alias `v + p`, one region at a time: each opened
+  value, final polynomial and PoW witness word, which must be canonical (failure 2); the first
+  and last value and salt words of each input row, and each FRI sibling and salt word, alone
+  and all of a query's siblings together, which change a leaf (failure 8, or 9 where another
+  query opens the same leaf). `verify_transact` must return the failure of
+  `TransactVerifierP100T`.
 * **Fresh proofs.** `just demo-transact` (`scripts/hash-based/demo-transact.sh`):
   * proves a transfer and a relayed withdraw with OS randomness;
   * checks them with Plonky3 and the mirror;
@@ -2620,6 +2630,8 @@ One generator serves both AIRs, parameterised by the AIR and its shape:
   * rejected: each of the 93 public values changed, swapped statements, `pv ≥ p`, a fuzzed
     byte change (256 runs), tampering at fixed positions, length changes, a non-canonical
     opened value, a wrong data contract, and a bad stage input.
+* **Aliases** (`consolidate_aliases_get_the_on_chain_verdict`): the cases of §5.2 on both
+  fixtures. `verify_consolidate` must return the failure of `ConsolidateVerifierP100T`.
 
 **Gas.** The measurements use P100T and the procedure in §5.3.
 
