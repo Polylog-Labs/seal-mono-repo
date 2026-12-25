@@ -13,7 +13,9 @@
  * IndexedDB), never in the account document: it is public and shared by every account of the pool.
  * Logs deeper than `KEPT_DEPTH` blocks are kept; a sync re-reads only the blocks after them, and a
  * kept block whose hash changed (a reorganisation, or another chain at the same RPC) drops the
- * cache.
+ * cache. An RPC that has no kept block (a node behind it) is asked again, and a sync it can't serve
+ * fails with the cache kept. A cache whose leaves give another root than the pool's is dropped by
+ * the wallet that finds it out (`PositionWallet`), so the next sync reads every log again.
  *
  * The kept logs are read from the store once per page and stay in memory, indexed once
  * (`PoolLedger`): a sync reads only the new blocks, appends the ones that are now deep enough to the
@@ -24,9 +26,13 @@ import { type Log, type Provider } from "ethers";
 import { SEAL_POOL } from "./abi.js";
 import { logRanges } from "./logPages.js";
 import type { RebuildLogs } from "./types.js";
+import { pause } from "./wait.js";
 
 /** Logs at least this deep are kept between syncs. */
 export const KEPT_DEPTH = 64;
+/** Reads of the kept block a sync makes while the RPC answers with no block, a pause apart. */
+const KEPT_BLOCK_READS = 3;
+const KEPT_BLOCK_PAUSE_MS = 400;
 /** Block timestamps a history remembers (`blockTime`). */
 const KEPT_TIMES = 4096;
 export { LOG_SPAN } from "./logPages.js";
@@ -686,6 +692,22 @@ export class PoolHistory {
     }
   }
 
+  /**
+   * The kept block as the RPC gives it now. A node behind it answers with no block, which says
+   * nothing about the kept logs: it is asked again, then the sync fails and the kept logs stay.
+   */
+  private async keptBlock(number: number) {
+    for (let read = 1; ; read++) {
+      const block = await this.options.provider.getBlock(number);
+      if (block) return block;
+      if (read >= KEPT_BLOCK_READS)
+        throw new Error(
+          `The RPC has no block ${number} yet: it is behind the chain. Try again, or use another RPC.`,
+        );
+      await pause(KEPT_BLOCK_PAUSE_MS * read);
+    }
+  }
+
   /** The newest finalized block, if the RPC names one (an RPC without the tag names none). */
   private async finalizedBlock() {
     try {
@@ -730,8 +752,8 @@ export class PoolHistory {
       this.loaded = true;
     }
     if (this.kept) {
-      const block = await provider.getBlock(this.kept.through);
-      if (!block || block.hash !== this.kept.hash) await this.drop();
+      const block = await this.keptBlock(this.kept.through);
+      if (block.hash !== this.kept.hash) await this.drop();
     }
     const [latest, finalized] = await Promise.all([
       provider.getBlock("latest"),

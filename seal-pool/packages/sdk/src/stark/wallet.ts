@@ -1605,15 +1605,26 @@ export class PositionWallet {
    * between proofs (#370): checked against `root`, so a view whose leaves the root does not
    * hold is refused before proving.
    */
-  private membership(view: PoolView, root: ProofRoot, indices: number[]) {
-    return poolMembership(
-      this.options.helpers,
-      `${this.chainId}:${lower(this.poolAddress)}`,
-      view.leaves,
-      root,
-      indices,
-      this.options.signal?.(),
-    );
+  private async membership(view: PoolView, root: ProofRoot, indices: number[]) {
+    try {
+      return await poolMembership(
+        this.options.helpers,
+        `${this.chainId}:${lower(this.poolAddress)}`,
+        view.leaves,
+        root,
+        indices,
+        this.options.signal?.(),
+      );
+    } catch (error) {
+      // The leaves give another root than the pool's: the kept history is wrong (an RPC dropped or
+      // altered a log). Drop it, so the next sync reads every log again from the RPC in use.
+      if (
+        error instanceof Error &&
+        error.message.startsWith("The pool's root does not match its logs")
+      )
+        await this.history.reset();
+      throw error;
+    }
   }
 
   private expiry(view: PoolView, relay?: PositionActionRelay) {
