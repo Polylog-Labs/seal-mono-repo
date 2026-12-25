@@ -433,7 +433,7 @@ test-relayer *args: build-sdk
 # Run the relayer's PostgreSQL delivery tests (ignored by default).
 [group('relayer')]
 test-relayer-delivery *args:
-    cargo +1.94.1 test --locked --manifest-path intent-service-rs/Cargo.toml delivery_postgres -- --ignored "$@"
+    cargo +1.94.1 test --locked --manifest-path intent-service-rs/Cargo.toml -- --ignored storage::delivery runtime::archive "$@"
 
 # Run the relayer's direct-mode tests.
 [group('relayer')]
