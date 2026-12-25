@@ -245,6 +245,44 @@ try {
   await assert.rejects(deposit(0), {
     data: pool.interface.encodeErrorResult("PositionNotRegistered", []),
   });
+  const nonce = ["--nonce", review.launch.nonce];
+  const site = join(run, "site.json");
+  await writeFile(
+    site,
+    JSON.stringify({ relayerUrl: "http://127.0.0.1:8787" }),
+  );
+  // An owner's contract wallet or a relay can execute the batch through
+  // another contract. Check and finalize that activation in a snapshot.
+  const unlisted = await rpc.send("evm_snapshot", []);
+  const relayed = await activateOnFork(
+    anvil.url,
+    rpc,
+    signer,
+    pool,
+    batch,
+    true,
+  );
+  const viaRelay = JSON.parse(invoke([...compare, "--activated", ...nonce]));
+  assert.equal(viaRelay.launch.execution, relayed.activation.hash);
+  assert.equal(viaRelay.launch.safeTxHash, review.launch.safeTxHash);
+  const relayRun = join(run, "relayed");
+  await mkdir(relayRun, { mode: 0o700 });
+  for (const file of ["deployment-candidate.json", "safe-launch.json"])
+    await copyFile(join(run, file), join(relayRun, file));
+  assert.deepEqual(
+    JSON.parse(
+      invoke([
+        ...cli.slice(0, -1),
+        relayRun,
+        "--finalize",
+        "--site",
+        site,
+        ...nonce,
+      ]),
+    ).launch,
+    viaRelay.launch,
+  );
+  assert.equal(await rpc.send("evm_revert", [unlisted]), true);
   const { activation, safeTxHash } = await activateOnFork(
     anvil.url,
     rpc,
@@ -253,16 +291,10 @@ try {
     batch,
   );
   assert.equal(safeTxHash, review.launch.safeTxHash);
-  const nonce = ["--nonce", review.launch.nonce];
   const after = JSON.parse(invoke([...compare, "--activated", ...nonce]));
   assert.equal(after.launch.execution, activation.hash);
   assert.equal(after.launch.safeTxHash, safeTxHash);
   assert.equal(after.candidateSha256, review.candidateSha256);
-  const site = join(run, "site.json");
-  await writeFile(
-    site,
-    JSON.stringify({ relayerUrl: "http://127.0.0.1:8787" }),
-  );
   const finalize = [...cli, "--finalize", "--site", site, ...nonce];
   assert.deepEqual(JSON.parse(invoke(finalize)).launch, after.launch);
   const config = await read("mainnet-config.json");

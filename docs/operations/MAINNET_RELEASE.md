@@ -116,9 +116,11 @@ jq -se '.[0].candidateSha256 == .[1].candidateSha256 and
 
 This requires the complete registration set, matching pool events and receipts, and the
 cached aToken addresses in the selected profile. A partial activation passes neither
-phase. With the launch file, the registrations must occur in order in one signed
-transaction to the Safe. The check compares its exact calls and payment fields
-and requires the Safe's success event for the reviewed hash. Record the outer
+phase. With the launch file, the registrations must occur in order in one
+transaction whose receipt has the Safe's success event for the reviewed hash. That
+hash fixes the calls, nonce and payment fields. The transaction can reach the Safe
+directly or through another contract, such as an owner's contract wallet or a relay,
+so the check does not compare its target, value or calldata. Record the outer
 transaction hash (`launch.execution`) separately from the Safe hash. The Safe
 checks signatures. This report does not establish who operated a signing device.
 
@@ -146,6 +148,8 @@ cmp "$run/safe-launch.json" "$run/launch-positions.json"
 ```
 
 After the release owner approves activation, import the verified file into the configured Safe. Compare the chain, pool address and each token and mode against the approved Ethereum profile and asset target. The zero address registers native ETH. Expect its idle and Aave positions and one idle WETH position. The Safe signers authorize the batch, and deposits open when it executes. Record the Safe transaction hash, execution receipt and each `PositionRegistered` event in the release manifest.
+
+The owner who executes the batch should not sign it beforehand. Their execution then supplies the last approval, so nobody else can submit the batch with the collected signatures. Send the execution through a private RPC, so that it does not wait in the public mempool.
 
 Use `just test-seal-fork` to rehearse activation with simulated owner approvals on a local chain-1 fork. Keep the resulting `.local/seal-pool-fork/deployment.json` with the fork evidence.
 

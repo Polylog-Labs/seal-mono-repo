@@ -71,7 +71,7 @@ just check-base-candidate \
   > "$BASE_RUN/before-base.json"
 ```
 
-Keep the reports in the run directory. A report left in the checkout stops the next `--broadcast`, which requires a clean checkout. Review the original file and the complete ordered calls with the Safe owners. Compare the nonce and `launch.safeTxHash` on the signing device or Safe interface. Only the release owner can authorize opening deposits. After the Safe executes the full batch and it finalizes, reuse the original records and reviewed nonce.
+Keep the reports in the run directory. A report left in the checkout stops the next `--broadcast`, which requires a clean checkout. Review the original file and the complete ordered calls with the Safe owners. Compare the nonce and `launch.safeTxHash` on the signing device or Safe interface. Only the release owner can authorize opening deposits. The owner who executes the batch should not sign it beforehand, so that nobody else can submit it with the collected signatures. After the Safe executes the full batch and it finalizes, reuse the original records and reviewed nonce.
 
 ```sh
 nonce=$(jq -er '.launch.nonce' "$BASE_RUN/before-base.json")

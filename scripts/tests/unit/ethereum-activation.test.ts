@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   Interface,
   Transaction,
+  TypedDataEncoder,
   Wallet,
   ZeroAddress,
   ZeroHash,
@@ -115,6 +116,31 @@ const success = (hash: string, payment = 0n) => ({
   address: manager,
   ...safe.encodeEventLog(safe.getEvent("ExecutionSuccess")!, [hash, payment]),
 });
+const fields = [
+  ["to", "address"],
+  ["value", "uint256"],
+  ["data", "bytes"],
+  ["operation", "uint8"],
+  ["safeTxGas", "uint256"],
+  ["baseGas", "uint256"],
+  ["gasPrice", "uint256"],
+  ["gasToken", "address"],
+  ["refundReceiver", "address"],
+];
+const safeTxHash = (values: unknown[]) =>
+  TypedDataEncoder.hash(
+    { chainId: 1, verifyingContract: manager },
+    {
+      SafeTx: [...fields, ["nonce", "uint256"]].map(([name, type]) => ({
+        name,
+        type,
+      })),
+    },
+    {
+      ...Object.fromEntries(fields.map(([name], i) => [name, values[i]])),
+      nonce,
+    },
+  );
 
 test("pack only the ordered zero-value registration calls and bind every Safe field", async () => {
   // Independently reconstruct the import using the SDK ABI and the Builder's
@@ -197,6 +223,9 @@ test("pack only the ordered zero-value registration calls and bind every Safe fi
     [...listings, { ...success(plan.hash), address: pool }],
   ])
     assert.throws(() => checkExecution(plan, signed, signed.hash!, events));
+  // The Safe logs the hash of every reviewed field and the nonce on success.
+  assert.deepEqual([...plan.args], args.slice(0, 9));
+  assert.equal(safeTxHash(args), plan.hash);
   for (const [index, field] of [
     pool,
     1n,
@@ -208,19 +237,67 @@ test("pack only the ordered zero-value registration calls and bind every Safe fi
     pool,
     pool,
   ].entries()) {
-    const changed = await sign({
-      ...base,
-      data: execution(args.with(index, field)),
-    });
-    assert.throws(() => checkExecution(plan, changed, changed.hash!, logs));
+    const changed = safeTxHash(args.with(index, field));
+    assert.notEqual(changed, plan.hash);
+    assert.throws(() =>
+      checkExecution(plan, signed, signed.hash!, [
+        ...listings,
+        success(changed),
+      ]),
+    );
   }
-  for (const change of [
-    { chainId: 2 },
-    { to: pool },
-    { value: 1n },
-    { data: base.data + "00" },
+  const otherChain = await sign({ ...base, chainId: 2 });
+  assert.throws(
+    () => checkExecution(plan, otherChain, otherChain.hash!, logs),
+    /Different signed activation/,
+  );
+});
+
+test("an activation that reaches the Safe through another contract is accepted on the Safe's log", async () => {
+  // An owner's contract wallet, a relay or an outsider's forwarder can call
+  // execTransaction. The outer transaction's target, value and calldata are
+  // then not the Safe's. The receipt still carries the Safe's success log for
+  // the reviewed hash and the ordered listings.
+  const seal = new Interface([
+    "event PositionRegistered(uint256 indexed positionId,address indexed token,uint256 mode)",
+  ]);
+  const logs = [
+    ...positions.map(({ id, token, mode }) => ({
+      address: pool,
+      ...seal.encodeEventLog(seal.getEvent("PositionRegistered")!, [
+        id,
+        token,
+        mode === "idle" ? 0 : 1,
+      ]),
+    })),
+    success(plan.hash),
+  ];
+  const execute = safe.encodeFunctionData("execTransaction", [
+    ...plan.args,
+    hexlify(new Uint8Array(65)),
+  ]);
+  const forwarder = getAddress("0x2222222222222222222222222222222222222222");
+  const signer = Wallet.createRandom();
+  for (const outer of [
+    { to: forwarder, data: execute },
+    { to: forwarder, data: concat(["0xdeadbeef", execute]) },
+    { to: manager, data: execute, value: 1n },
+    { to: manager, data: execute + "00" },
   ]) {
-    const changed = await sign({ ...base, ...change });
-    assert.throws(() => checkExecution(plan, changed, changed.hash!, logs));
+    const relayed = Transaction.from(
+      await signer.signTransaction({
+        type: 2,
+        chainId: 1,
+        value: 0n,
+        gasLimit: 900000n,
+        maxFeePerGas: 50n,
+        maxPriorityFeePerGas: 3n,
+        ...outer,
+      }),
+    );
+    checkExecution(plan, relayed, relayed.hash!, logs);
+    assert.throws(() =>
+      checkExecution(plan, relayed, relayed.hash!, logs.slice(0, -1)),
+    );
   }
 });

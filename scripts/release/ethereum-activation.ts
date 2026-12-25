@@ -40,7 +40,6 @@ const callOnly = new Interface(["function multiSend(bytes)"]);
 const safe = new Interface([
   "function nonce() view returns (uint256)",
   "function getTransactionHash(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,uint256) view returns (bytes32)",
-  "function execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes) payable returns (bool)",
   "event ExecutionSuccess(bytes32 indexed txHash,uint256 payment)",
 ]);
 
@@ -143,8 +142,11 @@ export function launchAction(
 
 type Request = ReturnType<typeof launchAction>;
 
-/** Only the signatures may differ from the reviewed transaction. The Safe
- * validates those. Require its success log for the exact nonce and hash. */
+/** The outer transaction may call the Safe directly or through another
+ * contract, such as an owner's contract wallet or a relay, so its target,
+ * value and calldata are not compared. The Safe validates the signatures, and
+ * its success log for the reviewed hash fixes the calls, nonce and payment
+ * fields. Require that log once, with every listing in order, in this receipt. */
 export function checkExecution(
   plan: Request,
   signed: Transaction,
@@ -156,16 +158,8 @@ export function checkExecution(
     signed.hash === transaction &&
       signed.isSigned() &&
       signed.from &&
-      signed.chainId === BigInt(chainId) &&
-      signed.to === manager &&
-      signed.value === 0n,
+      signed.chainId === BigInt(chainId),
     "Different signed activation",
-  );
-  const args = safe.decodeFunctionData("execTransaction", signed.data);
-  assert.equal(
-    signed.data,
-    safe.encodeFunctionData("execTransaction", [...plan.args, args[9]]),
-    "Safe execution differs from the reviewed calls",
   );
   // The candidate explorer returns a set sorted by ID. Check execution
   // order against the signed transaction's receipt, not the RPC log query.
@@ -263,7 +257,7 @@ export async function checkLaunch(
         receipt.blockHash === blockHash &&
         tx.index === receipt.index &&
         receipt.status === 1 &&
-        receipt.to === manager &&
+        receipt.to === tx.to &&
         receipt.from === tx.from &&
         receipt.gasUsed <= tx.gasLimit,
       "Missing Safe transaction or receipt",
