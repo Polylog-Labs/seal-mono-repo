@@ -159,7 +159,11 @@ After activation, run `node --experimental-strip-types scripts/deploy/ethereum.t
 
 Wait for the activation receipt to finalize before running `just build-mainnet`.
 The hosted build checks the deployment commit and profile digest, the named
-creation receipts and their inclusion in canonical blocks. The wallet checkpoint
+creation receipts and their inclusion in canonical blocks. Like the candidate
+check, it verifies each of the 18 signed core creations: the deployer's signature
+and nonce, the pinned initcode, the constructor inputs and the receipt. Records
+that name a contract from another signer or other initcode fail, even when the
+chain agrees with them. The wallet checkpoint
 and scan start must match the pool creation. Runtime pins, verifier wiring,
 listings, manager, reserve addresses and fee must match at both the finalized
 block and the latest head. Keep both block numbers and hashes from the build

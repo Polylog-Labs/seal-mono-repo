@@ -17,6 +17,8 @@ import { DEPOSIT_ADDRESS_FACTORY, depositAddressOf } from "@seal-pool/sdk";
 import {
   Contract,
   ZeroAddress,
+  getAddress,
+  keccak256,
   toQuantity,
   Transaction,
   parseUnits,
@@ -311,6 +313,70 @@ try {
   );
   assert.equal(await rpc.getBlockNumber(), head);
   assert.deepEqual(await read("mainnet-config.json"), config);
+  // Records may name only contracts that the release deployer created from
+  // the pinned initcode, even when every record agrees with the chain.
+  const stranger = await rpc.getSigner(5);
+  const foreign = (await (
+    await stranger.sendTransaction({ data: "0x6002600c60003960026000f333ff" })
+  ).wait())!;
+  const forgedAddress = getAddress(foreign.contractAddress!);
+  const foreignCode = await rpc.getCode(forgedAddress);
+  const forgedHash = keccak256(foreignCode);
+  const [forgedConfig, forgedPins, forgedReceipts] = await Promise.all(
+    [
+      "mainnet-config.json",
+      "relayer-pins.json",
+      "deployment-receipts.json",
+    ].map(read),
+  );
+  const genuine = getAddress(forgedConfig.sealPool.depositAdapter);
+  forgedConfig.sealPool.depositAdapter = forgedAddress;
+  for (const table of [
+    forgedConfig.codeHashes,
+    forgedConfig.sealPool.codeHashes,
+    forgedPins.codeHashes,
+  ]) {
+    delete table[genuine];
+    table[forgedAddress] = forgedHash;
+  }
+  const creation = {
+    address: forgedAddress,
+    hash: foreign.hash,
+    block: foreign.blockNumber,
+  };
+  Object.assign(
+    forgedReceipts.contracts.find(
+      (row: { name: string }) => row.name === "DepositAdapter",
+    ),
+    {
+      ...creation,
+      gas: foreign.gasUsed.toString(),
+      codeHash: forgedHash,
+      runtimeBytes: (foreignCode.length - 2) / 2,
+    },
+  );
+  Object.assign(
+    forgedReceipts.transactions.find(
+      (row: { step: string }) => row.step === "DepositAdapter",
+    ),
+    {
+      ...creation,
+      blockHash: foreign.blockHash,
+      gasUsed: foreign.gasUsed.toString(),
+    },
+  );
+  const forged = join(run, "forged");
+  await mkdir(forged, { mode: 0o700 });
+  for (const [file, value] of Object.entries({
+    "mainnet-config.json": forgedConfig,
+    "relayer-pins.json": forgedPins,
+    "deployment-receipts.json": forgedReceipts,
+  }))
+    await writeFile(join(forged, file), JSON.stringify(value));
+  await assert.rejects(
+    verifyMainnetDeployment(forged, undefined, true, name),
+    /Different deployment signer/,
+  );
   const factory = config.sealPool.depositAddressFactory;
   const addresses = new Contract(factory, DEPOSIT_ADDRESS_FACTORY, rpc);
   for (const { id, mode } of target.positions) {
