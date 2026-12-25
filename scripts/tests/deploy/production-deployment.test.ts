@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
   Interface,
+  JsonRpcProvider,
   Transaction,
   ZeroAddress,
   ZeroHash,
@@ -12,14 +16,14 @@ import {
   keccak256,
   parseUnits,
   zeroPadValue,
-  type JsonRpcProvider,
   type Signer,
   type TransactionReceipt,
   type TransactionResponse,
 } from "ethers";
-import type { JournalStep } from "../../lib/deploy-journal.ts";
+import { JOURNAL_FILE, type JournalStep } from "../../lib/deploy-journal.ts";
 import { listingFile } from "../../lib/ethereum-listings.ts";
 import {
+  assertRunCanStart,
   broadcastCreation,
   checkJournalOrder,
   deployProductionContracts,
@@ -482,6 +486,49 @@ test("each creation checks its canonical block, receipt, deployed code and const
   block.transactions = [hash];
   block.hash = hash;
   await assert.rejects(verify(), /block changed/);
+});
+
+test("a new run refuses a chain that already runs Amsterdam, while a started run may resume", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "seal-amsterdam-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let reads = 0;
+  const chain = (fields: Record<string, string>) => {
+    const rpc = new JsonRpcProvider();
+    rpc.send = async (method) => {
+      if (method === "eth_config") throw new Error("Method unavailable");
+      assert.equal(method, "eth_getBlockByNumber");
+      reads++;
+      return {
+        number: "0x7b",
+        hash: "0x" + "ab".repeat(32),
+        gasLimit: "0x3938700",
+        baseFeePerGas: "0x1",
+        ...fields,
+      };
+    };
+    t.after(() => rpc.destroy());
+    return rpc;
+  };
+  const osaka = chain({});
+  const amsterdam = chain({
+    blockAccessListHash: "0x" + "cd".repeat(32),
+    slotNumber: "0x1",
+  });
+  await assertRunCanStart(osaka);
+  await assertRunCanStart(osaka, directory);
+  await assert.rejects(assertRunCanStart(amsterdam), /Amsterdam/);
+  await assert.rejects(assertRunCanStart(amsterdam, directory), /Amsterdam/);
+  const journal = join(directory, JOURNAL_FILE);
+  await writeFile(journal, JSON.stringify({ steps: [] }));
+  await assert.rejects(assertRunCanStart(amsterdam, directory), /Amsterdam/);
+  await writeFile(
+    journal,
+    JSON.stringify({ steps: [{ step: "Poseidon1KB16" }] }),
+  );
+  reads = 0;
+  await assertRunCanStart(amsterdam, directory);
+  assert.equal(reads, 0);
+  await assert.rejects(assertRunCanStart(amsterdam), /Amsterdam/);
 });
 
 test("CLI refuses conflicting modes and manager overrides before any RPC call", () => {

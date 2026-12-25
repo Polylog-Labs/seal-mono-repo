@@ -1,6 +1,8 @@
 /** Exercise the actual CLI on an isolated Ethereum or Base fork. Every transaction stays on Anvil. */
 import assert from "node:assert/strict";
 import { spawn, execFileSync, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import {
   copyFile,
   mkdir,
@@ -36,6 +38,36 @@ import poolAbi from "../../../seal-pool/packages/sdk/src/abi/SealPool.json" with
 import { activateOnFork } from "../support/fork-activation.ts";
 import { JOURNAL_FILE } from "../../lib/deploy-journal.ts";
 
+/** Serve the fork with the header fields that Amsterdam (Glamsterdam) adds. */
+async function amsterdamHeaders(upstream: string) {
+  const server = createServer(async (request, response) => {
+    try {
+      let body = "";
+      for await (const chunk of request) body += chunk;
+      const reply = await (
+        await fetch(upstream, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+        })
+      ).json();
+      for (const item of [reply].flat())
+        if (item?.result?.parentHash)
+          Object.assign(item.result, {
+            blockAccessListHash: ZeroHash,
+            slotNumber: "0x1",
+          });
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify(reply));
+    } catch {
+      response.writeHead(502).end();
+    }
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address() as AddressInfo;
+  return { url: "http://127.0.0.1:" + port, close: () => server.close() };
+}
+
 const {
   positionals: [name],
   values,
@@ -62,6 +94,7 @@ const anvil = await startAnvil({
   extraArgs: ["--silent", "--mnemonic-random", "12"],
 });
 const rpc = connect(anvil.url, profile.chainId);
+const amsterdam = await amsterdamHeaders(anvil.url);
 try {
   const signer = await rpc.getSigner(0);
   const account = await signer.getAddress();
@@ -100,6 +133,22 @@ try {
     assert.equal(result.status, 1);
     assert.match(result.stderr, reason);
   }
+  // The Amsterdam proxy serves from this process, so wait for the CLI
+  // without blocking the event loop.
+  const viaAmsterdam = (params: string[]) =>
+    new Promise<{ status: number | null; stderr: string }>((done, fail) => {
+      const child = spawn(process.execPath, params, {
+        env: { ...env, [rpcVar]: amsterdam.url },
+        stdio: ["ignore", "ignore", "pipe"],
+        timeout: 180_000,
+      });
+      let stderr = "";
+      child.stderr.on("data", (data) => {
+        stderr += data;
+      });
+      child.on("error", fail);
+      child.on("close", (status) => done({ status, stderr }));
+    });
   const mineAt = async (fee: bigint) => {
     await rpc.send("anvil_setNextBlockBaseFeePerGas", [toQuantity(fee)]);
     await rpc.send("evm_mine", []);
@@ -121,6 +170,19 @@ try {
     /cumulative deployment budget/,
   );
   assert.deepEqual((await read(JOURNAL_FILE)).steps, []);
+  // After Glamsterdam the largest creations no longer fit. Preflight and a
+  // run without recorded steps refuse to start.
+  const unsent = await rpc.getTransactionCount(target.deployer, "pending");
+  for (const params of [cli, args]) {
+    const refused = await viaAmsterdam(params);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /Amsterdam/);
+  }
+  assert.deepEqual((await read(JOURNAL_FILE)).steps, []);
+  assert.equal(
+    await rpc.getTransactionCount(target.deployer, "pending"),
+    unsent,
+  );
 
   // Hold the price at the ceiling, then lower it and pause mining after submission.
   await mineAt(limit);
@@ -193,6 +255,9 @@ try {
     await rename(journalFile + ".backup", journalFile);
   }
   invoke(args);
+  assert.equal(await rpc.getBlockNumber(), height);
+  // A run that has recorded its steps can still resume after Glamsterdam.
+  assert.equal((await viaAmsterdam(args)).status, 0);
   assert.equal(await rpc.getBlockNumber(), height);
   assert.deepEqual(await read("deployment-candidate.json"), candidate);
   assert.deepEqual(await read("safe-launch.json"), batch);
@@ -513,6 +578,7 @@ try {
       " positions activated through the Safe, idle and Aave deposits, two independent margin generations",
   );
 } finally {
+  amsterdam.close();
   rpc.destroy();
   await anvil.stop();
   await rm(run, { recursive: true, force: true });

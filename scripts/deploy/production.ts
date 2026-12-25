@@ -18,7 +18,10 @@ import { lockDeploymentRun, writeAtomic } from "../lib/deploy-journal.ts";
 import { readEthereumCreations } from "../lib/ethereum-creations.ts";
 import { listingFile } from "../lib/ethereum-listings.ts";
 import { prepareMarginRelease, runMarginRelease } from "./margin.ts";
-import { deployProductionContracts } from "../lib/production-deployment.ts";
+import {
+  assertRunCanStart,
+  deployProductionContracts,
+} from "../lib/production-deployment.ts";
 import {
   productionProfile,
   verifyProductionNetwork,
@@ -184,6 +187,13 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
         values["plan-sha256"],
         planSha256,
         "Approve the preflight source and build digest",
+      );
+    }
+    if (!values.verify && !values.finalize) {
+      checking("checking that a new run can finish under the chain's rules");
+      await assertRunCanStart(
+        rpc,
+        values.fork || values.broadcast ? directory : undefined,
       );
     }
     const identity =

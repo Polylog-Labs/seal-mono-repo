@@ -1,6 +1,7 @@
 /** The only production write path. Every step must be an independently pinned CREATE. */
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   Transaction,
@@ -13,7 +14,7 @@ import {
 } from "ethers";
 import ethereum from "../../seal-pool/packages/contracts/deployments/profiles/ethereum.json" with { type: "json" };
 import { checkInitcode } from "../release/ethereum-creations.ts";
-import { isTransient, retry, sleep } from "./deploy-chain.ts";
+import { isTransient, readChainRules, retry, sleep } from "./deploy-chain.ts";
 import { rpcErrorMessage } from "./deploy-gas.ts";
 import {
   DeploymentJournal,
@@ -37,6 +38,32 @@ import type { SealArtifact } from "./seal-artifacts.ts";
 import { deploySealPool } from "./seal-deployment.ts";
 
 const poolPins = ethereum.deployment.creationCodeHashes;
+
+/**
+ * A run must finish before the chain adopts Amsterdam (Glamsterdam). Under
+ * EIP-8037 state pricing the largest creations exceed the block and
+ * transaction gas limits, so a run started afterwards cannot finish. A run
+ * whose journal in `directory` already records a step may resume.
+ */
+export async function assertRunCanStart(
+  rpc: JsonRpcProvider,
+  directory?: string,
+) {
+  if (directory) {
+    const journal = await readFile(join(directory, JOURNAL_FILE), "utf8").catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      },
+    );
+    if (journal && JSON.parse(journal).steps?.length) return;
+  }
+  const { amsterdamHeader } = await readChainRules(rpc);
+  assert.ok(
+    !amsterdamHeader,
+    "The chain's headers carry Amsterdam (Glamsterdam) fields. Under EIP-8037 the largest creations exceed the gas limits, so a new run cannot finish.",
+  );
+}
 
 export function checkJournalOrder(
   steps: JournalStep[],
