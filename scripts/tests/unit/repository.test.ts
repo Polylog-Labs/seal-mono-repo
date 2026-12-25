@@ -149,6 +149,76 @@ test("public docs navigation contains only maintained reader pages", () => {
   }
 });
 
+test("the launch freeze covers the lockfile, toolchain and deployment profiles, not the scripts", async (t) => {
+  const lines = readFileSync(
+    resolve(root, "scripts/just/operations.just"),
+    "utf8",
+  ).split("\n");
+  const start = lines.indexOf("check-launch-freeze:") + 1;
+  assert.ok(start > 0, "Missing check-launch-freeze recipe");
+  const end = lines.findIndex(
+    (line, i) => i >= start && !line.startsWith("    "),
+  );
+  const body = lines.slice(start, end).map((line) => line.slice(4));
+  const checkout = await mkdtemp(resolve(tmpdir(), "seal-launch-freeze-"));
+  t.after(() => rm(checkout, { recursive: true, force: true }));
+  const repository = resolve(checkout, "repository");
+  const git = (...args: string[]) =>
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.name=Freeze Test",
+        "-c",
+        "user.email=test@localhost",
+        "-c",
+        "commit.gpgSign=false",
+        ...args,
+      ],
+      { cwd: repository, encoding: "utf8", stdio: "pipe" },
+    ).trim();
+  const contracts = "seal-pool/packages/contracts";
+  const frozen = [
+    "config/npm/package-lock.json",
+    "config/production-toolchain.json",
+    `${contracts}/deployments/profiles/ethereum.json`,
+    `${contracts}/deployments/profiles/base.json`,
+    `${contracts}/src/SealPool.sol`,
+  ];
+  const open = [
+    "scripts/deploy/production.ts",
+    "scripts/release/ethereum-candidate.ts",
+  ];
+  for (const path of [...frozen, ...open]) {
+    await mkdir(dirname(resolve(repository, path)), { recursive: true });
+    await writeFile(resolve(repository, path), "reviewed\n");
+  }
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-qm", "reviewed launch inputs");
+  const script = resolve(checkout, "check-launch-freeze.sh");
+  await writeFile(
+    script,
+    body
+      .join("\n")
+      .replace(
+        /^source_commit=.*$/m,
+        `source_commit=${git("rev-parse", "HEAD")}`,
+      ),
+  );
+  const check = () =>
+    spawnSync("sh", [script], { cwd: repository, encoding: "utf8" }).status;
+  assert.equal(check(), 0);
+  for (const path of frozen) {
+    await writeFile(resolve(repository, path), "changed\n");
+    assert.notEqual(check(), 0, `${path} is frozen`);
+    git("checkout", "--", path);
+  }
+  for (const path of open)
+    await writeFile(resolve(repository, path), "changed\n");
+  assert.equal(check(), 0, "Deployment scripts stay outside the freeze");
+});
+
 test("published SDK vectors match the Rust interoperability fixtures", () => {
   assert.deepEqual(
     readFileSync(resolve(root, "docs/public/spec/seal-vectors.json")),

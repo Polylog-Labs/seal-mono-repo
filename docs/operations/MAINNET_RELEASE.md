@@ -45,6 +45,8 @@ just compare-release-sources 1f3eb41488a1ffb8da2b2886ee162d8fb7fe7c1a 1216705291
 
 If the check reports changes, compare the pinned commit with the proposed release using `just compare-release-sources "$reviewed" "$candidate"`. Review the changes before updating the pin. A matching source tree leaves the gate records above unchanged. Use the matching binaries and key on [Sepolia](SEPOLIA_SANDBOX.md).
 
+The freeze also covers both deployment profiles, `config/npm/package-lock.json` and `config/production-toolchain.json`. The profiles hold the creation pins, accounts and constructor inputs. The lockfile selects the OpenZeppelin sources that the build copies, and the toolchain file pins the compiler and its settings. The deployment and release scripts stay outside the freeze.
+
 ## V1 asset target
 
 The [Ethereum profile](../../seal-pool/packages/contracts/deployments/profiles/ethereum.json) and [listing generator](../../scripts/lib/ethereum-listings.ts) produce twelve positions. ETH, USDC, USDT, wstETH and EURC each have idle and Aave positions. WETH and WBTC have idle positions. The ETH lending position uses the WETH reserve. A second Aave registration for WETH would share the same reserve. The pool excludes it.
