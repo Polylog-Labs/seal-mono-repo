@@ -6,6 +6,8 @@ import { join } from "node:path";
 import {
   type TransactionRequest,
   Interface,
+  Transaction,
+  Wallet,
   getAddress,
   keccak256,
 } from "ethers";
@@ -14,8 +16,11 @@ import {
   ethereumLaunchPositions,
   ethereumWeth,
 } from "../../lib/ethereum-listings.ts";
-import { rehearsalFork, rehearsalPool } from "../../lib/rehearsal-fork.ts";
-import { verifyMainnetDeployment } from "../../build/mainnet-deployment.ts";
+import {
+  rehearsalFork as verifyForkRecords,
+  rehearsalPool,
+} from "../../lib/rehearsal-fork.ts";
+import { verifyMainnetDeployment as verifyRecords } from "../../build/mainnet-deployment.ts";
 import {
   ethereumPlanSha256,
   readEthereumCreations,
@@ -33,6 +38,17 @@ import {
 } from "../../release/manifest.ts";
 import { sha256Hex } from "../../lib/deploy-plan.ts";
 import { starkProverVersion } from "../../build/stark-prover-version.ts";
+
+// The synthetic records below carry no signed creations, so most tests skip
+// that check. "the wallet build rejects a core creation that the release
+// deployer did not sign" and the candidate tests cover it.
+const creations = async () => [];
+const verifyMainnetDeployment = (
+  ...[directory, provider, rehearsal, network]: Parameters<typeof verifyRecords>
+) => verifyRecords(directory, provider, rehearsal, network, creations);
+const rehearsalFork = (
+  ...[run, provider]: Parameters<typeof verifyForkRecords>
+) => verifyForkRecords(run, provider, creations);
 
 // Use real constructor/child relationships and named addresses from the recorded Sepolia
 // rehearsal. The provider and runtime bytes here are synthetic and report chain ID 1.
@@ -251,6 +267,78 @@ test("verifies receipt inclusion and the finalized and current Ethereum state", 
     })),
     /checkpoint mismatch/,
   );
+});
+
+test("the wallet build rejects a core creation that the release deployer did not sign", async () => {
+  // Records that swap in a stranger's creation keep every receipt, address and
+  // runtime consistent. Only the signed transaction shows who created it.
+  const first = transactions[0];
+  const stranger = Wallet.createRandom();
+  const signed = Transaction.from(
+    await stranger.signTransaction({
+      type: 2,
+      chainId: 1,
+      nonce: 0,
+      to: null,
+      value: 0n,
+      data: "0x600a600c600039600a6000f3602a60005260206000f3",
+      gasLimit: 100000n,
+      maxFeePerGas: 1n,
+      maxPriorityFeePerGas: 1n,
+    }),
+  );
+  const swap = (hash: string) => (hash === first.hash ? signed.hash! : hash);
+  const forged = await mkdtemp(join(tmpdir(), "seal-foreign-creation-"));
+  try {
+    await cp(directory, forged, { recursive: true });
+    const path = join(forged, "deployment-receipts.json");
+    const receipts = JSON.parse(await readFile(path, "utf8"));
+    for (const row of [...receipts.transactions, ...receipts.contracts])
+      row.hash = swap(row.hash);
+    await writeFile(path, JSON.stringify(receipts));
+    const index = (await rpc.getBlock(first.block)).transactions.indexOf(
+      first.hash,
+    );
+    await assert.rejects(
+      verifyRecords(forged, () => ({
+        ...rpc,
+        getBlock: async (tag) => {
+          const block = await rpc.getBlock(tag);
+          return { ...block, transactions: block.transactions.map(swap) };
+        },
+        getTransactionReceipt: async (hash) => {
+          const receipt = await rpc.getTransactionReceipt(
+            hash === signed.hash ? first.hash : hash,
+          );
+          return receipt && { ...receipt, hash };
+        },
+        getTransaction: async (hash) =>
+          hash === signed.hash
+            ? {
+                type: 2,
+                chainId: 1n,
+                nonce: 0,
+                to: null,
+                value: 0n,
+                data: signed.data,
+                gasLimit: signed.gasLimit,
+                maxFeePerGas: signed.maxFeePerGas,
+                maxPriorityFeePerGas: signed.maxPriorityFeePerGas,
+                accessList: [],
+                signature: signed.signature,
+                hash: signed.hash!,
+                from: signed.from!,
+                blockHash: first.blockHash,
+                blockNumber: first.block,
+                index,
+              }
+            : null,
+      })),
+      /Different deployment signer/,
+    );
+  } finally {
+    await rm(forged, { recursive: true, force: true });
+  }
 });
 
 test("a live wallet cannot use an unavailable or incomplete finalized state", async () => {

@@ -94,6 +94,9 @@
   "Unsupported batch fee tier.": "Faixa de taxa do lote não compatível.",
   "Invalid fee position.": "Posição inválida para a taxa.",
   "The wallet could not verify the Ethereum gas price.": "A carteira não conseguiu verificar o preço do gás no Ethereum.",
+  "The wallet could not verify the Base gas price.": "A carteira não conseguiu verificar o preço do gás na Base.",
+  "The relay fee rose after you reviewed it, so this step was not sent. Review again to see the new fee.": "A taxa de relay subiu depois que você a revisou, então esta etapa não foi enviada. Revise de novo para ver a nova taxa.",
+  "The intent service didn’t quote a fee for this. Try again in a moment.": "O serviço de intents não cotou uma taxa para isto. Tente de novo em instantes.",
   "The wallet has no fee price feed for this token.": "A carteira não tem uma fonte de preços para calcular a taxa neste token.",
   "The wallet could not verify a fresh fee token price.": "A carteira não conseguiu verificar um preço recente do token da taxa.",
   "This relayer fee exceeds the wallet’s independently calculated limit.": "A taxa do relayer excede o limite calculado de forma independente pela carteira.",
@@ -6000,5 +6003,16 @@
   "The app uses separate storage. Restore your account there once with your 24 words or recovery PDF.": "O app usa um armazenamento separado. Restaure sua conta nele uma vez com as 24 palavras ou o PDF de recuperação.",
   "This browser couldn’t check the password ({0}). Nothing was changed. Reload SEAL and try again. If this continues, restore with your 24 words or recovery PDF.": "O navegador não conseguiu verificar a senha ({0}). Nada foi alterado. Recarregue o SEAL e tente novamente. Se o problema persistir, restaure com as 24 palavras ou o PDF de recuperação.",
   "This encrypted copy saves payment records your 24 words alone can’t restore.": "Esta cópia criptografada guarda registros de pagamentos que as 24 palavras sozinhas não conseguem recuperar.",
-  "Recover a stuck deposit": "Recuperar um depósito travado"
+  "Recover a stuck deposit": "Recuperar um depósito travado",
+  "Sweep confirmed. Open your account on that network to see it. Transaction {0}": "Recolhimento confirmado. Abra sua conta nessa rede para vê-lo. Transação {0}",
+  "On another network, recovery needs the deposit-address contract at the same address there. The asset the address was issued for goes into your private balance on that network when its pool takes that asset, and needs no destination. Other tokens can be recovered only from addresses of the newer contract. The app checks before you confirm.": "Em outra rede, a recuperação precisa do contrato de endereço de depósito no mesmo endereço lá. O ativo para o qual o endereço foi emitido vai para o seu saldo privado nessa rede quando o pool dela aceita esse ativo, e não precisa de destino. Outros tokens só podem ser recuperados de endereços do contrato mais novo. O app verifica antes de você confirmar.",
+  "Sweep the full balance of {amount} base units of {token} into your private balance on {network}. No fee; your wallet pays gas. Open your account on that network to see it.": "Recolha o saldo total de {amount} unidades base de {token} para o seu saldo privado na {network}. Sem taxa; sua carteira paga o gás. Abra sua conta nessa rede para vê-lo.",
+  "Missing payments": "Pagamentos que faltam",
+  "Done. A payment that still hasn’t shown up needs its payment file from the sender.": "Pronto. Um pagamento que ainda não apareceu precisa do arquivo de pagamento do remetente.",
+  "If a payment sent to you hasn’t shown up, read the pool and its payment messages again from the start.": "Se um pagamento enviado para você não apareceu, leia de novo o pool e as mensagens de pagamento dele desde o início.",
+  "Looking…": "Procurando…",
+  "Look for missing payments": "Procurar pagamentos que faltam",
+  "The pool on chain {0} doesn’t take the asset this address was issued for, so it can’t be recovered there now.": "O pool da rede {0} não aceita o ativo para o qual este endereço foi emitido, então não é possível recuperá-lo lá agora.",
+  "Could not read which pool the deposit-address contract on chain {0} sweeps into.": "Não foi possível ler para qual pool o contrato de endereço de depósito da rede {0} recolhe.",
+  "The deposit-address contract on chain {0} sweeps into a pool this app doesn’t list, so the app can’t sweep there.": "O contrato de endereço de depósito da rede {0} recolhe para um pool que este app não lista, então o app não pode recolher lá."
 }

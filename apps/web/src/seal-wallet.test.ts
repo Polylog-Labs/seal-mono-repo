@@ -2,9 +2,22 @@ import { afterEach, expect, it, vi } from "vitest";
 import deployment from "../test-support/fork-deployment";
 import relayInfo from "../../../scripts/tests/fixtures/relayer-wire/hash-based/info.json";
 import transferQuote from "../../../scripts/tests/fixtures/relayer-wire/hash-based/quote-transfer.json";
-import { RateLimitedError } from "@seal-pool/sdk/stark";
+import { IDBFactory } from "fake-indexeddb";
+import {
+  RateLimitedError,
+  emptyPositionWalletState,
+  type PositionWalletState,
+} from "@seal-pool/sdk/stark";
 import { RelayerDownError } from "./errors";
-import { fundsRelay, memoStoreFor, walletMemoStore } from "./seal-wallet";
+import { initializeAccountStorage } from "./account-storage";
+import {
+  depositDomainsOf,
+  fundsRelay,
+  memoStoreFor,
+  readMemosAgainOnNewRelayer,
+  walletMemoStore,
+} from "./seal-wallet";
+import type { Config } from "./types";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -156,4 +169,64 @@ it("shares only in-flight relay info and validates a fresh fee after a timeout",
   quote.deadline = String(time);
   await expect(read()).rejects.toThrow(/invalid or expired fee/);
   expect(request).toHaveBeenCalledTimes(5);
+});
+
+it("another relayer reads every memo again: the last one may never have had some", async () => {
+  vi.stubGlobal("indexedDB", new IDBFactory());
+  await initializeAccountStorage();
+  const session = {
+    storageKey: `seal:account:v1:${deployment.chainId}:fork:0x${"ab".repeat(20)}`,
+  };
+  const saved: number[] = [];
+  const open = async (relayerUrl: string, memosScanned: number) => {
+    const storage = {
+      state: {
+        ...emptyPositionWalletState(
+          BigInt(deployment.chainId),
+          deployment.sealPool.pool,
+        ),
+        memosScanned,
+      },
+      save: async (state: PositionWalletState) =>
+        void saved.push(state.memosScanned),
+    };
+    await readMemosAgainOnNewRelayer(
+      { ...deployment, relayerUrl },
+      session,
+      storage,
+    );
+    return storage.state.memosScanned;
+  };
+  // The first relayer this device reads for the account: the position stands.
+  expect(await open("https://one.example.test", 40)).toBe(40);
+  expect(await open("https://one.example.test", 41)).toBe(41);
+  // Another one: every memo again, saved before the wallet reads any.
+  expect(await open("https://two.example.test", 41)).toBe(0);
+  expect(saved).toEqual([0]);
+  expect(await open("https://two.example.test", 7)).toBe(7);
+  // Back to the first: it may have missed what the second one gave.
+  expect(await open("https://one.example.test", 7)).toBe(0);
+  expect(saved).toEqual([0, 0]);
+});
+
+it("reads deposits with every other deployment that issues deposit addresses", () => {
+  const address = (n: number) => "0x" + n.toString(16).padStart(40, "0");
+  const at = (chainId: number, factory?: string) =>
+    ({
+      ...deployment,
+      chainId,
+      deploymentId: `chain-${chainId}`,
+      sealPool: {
+        ...deployment.sealPool,
+        pool: address(0x5ea1),
+        depositAddressFactory: factory,
+      },
+    }) as unknown as Config;
+  const ethereum = at(1, address(0xfac7));
+  const base = at(8453, address(0xfac7));
+  const without = at(10);
+  expect(depositDomainsOf(base, [ethereum, base, without])).toEqual([
+    { chainId: 1n, pool: address(0x5ea1) },
+  ]);
+  expect(depositDomainsOf(ethereum, [ethereum])).toEqual([]);
 });

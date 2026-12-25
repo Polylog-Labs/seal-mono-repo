@@ -25,7 +25,9 @@ check-launch-freeze:
     sdk=seal-pool/packages/sdk/src
     set -- crates vendor releases/prover "$sdk/stark" "$sdk/xwing.ts" "$sdk/mnemonic.ts" \
         "$contracts/src" "$contracts/lib" "$contracts/foundry.toml" "$contracts/remappings.txt" \
-        "$contracts/test/mocks" "$contracts/test/fixtures/seal/batch/root16.key"
+        "$contracts/test/mocks" "$contracts/test/fixtures/seal/batch/root16.key" \
+        "$contracts/deployments/profiles/ethereum.json" "$contracts/deployments/profiles/base.json" \
+        config/npm/package-lock.json config/production-toolchain.json
     git diff --stat --exit-code "$source_commit" -- "$@"
     extra=$(git ls-files --others --exclude-standard -- "$@")
     if [ -n "$extra" ]; then

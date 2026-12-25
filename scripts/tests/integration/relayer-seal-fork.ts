@@ -14,9 +14,10 @@
  *     scan finds it in the relayer's memo store, and he claims it through the relayer.
  *     A root is committed over the payment first, so the claim is measured without the commit.
  *  4. Alice withdraws two notes' worth of ETH to an address through the relayer (public fee).
- *     Then Bob withdraws his fresh note at once: the wallet asks the quote with `newRoot` and
- *     proves against the pool's current root; the relayer commits that root first and sends the
- *     withdrawal once the pool knows it, paying one fee.
+ *     Then Bob withdraws his fresh note at once: as the web app does, his wallet asks the quote
+ *     with `newRoot` up front (the SDK proves only with the fee reviewed) and proves against the
+ *     pool's current root; the relayer commits that root first and sends the withdrawal once the
+ *     pool knows it, paying one fee.
  *  5. Alice merges eight notes through the relayer: the transact that pays its fee note, then the
  *     consolidation, each its own transaction.
  *  5b. Dave converts two idle ETH notes to Aave and two Aave notes back to idle, paying each
@@ -28,12 +29,12 @@
  *  8. Batch slots (route "batch"): the relayer restarts in test-subsidy with an ETH `testFee` that
  *     three slots pay a batch for and two do not. A slot Alice then sends directly is skipped
  *     (spent) and never charged. Carol pays Bob from a note newer than every committed root: her
- *     slot names the pool's current root, and the relayer commits that root at once. Dave's
- *     deposit then lands, and her slot still waits in the queue with Alice's withdrawal through
- *     blocks; Bob's claim makes three, and the relayer aggregates them with `seal-stark aggregate`
- *     and settles them in BatchSettlement's four transactions. Every slot settles, balances and
- *     notes follow, and the relayer's ETH and fee notes cover the gas it spent, the root commit
- *     included.
+ *     slot is quoted with `newRoot` up front, names the pool's current root, and the relayer
+ *     commits that root at once. Dave's deposit then lands, and her slot still waits in the queue
+ *     with Alice's withdrawal through blocks; Bob's claim makes three, and the relayer aggregates
+ *     them with `seal-stark aggregate` and settles them in BatchSettlement's four transactions.
+ *     Every slot settles, balances and notes follow, and the relayer's ETH and fee notes cover the
+ *     gas it spent, the root commit included.
  *
  * With `--write-gas` (`just measure-gas`) it writes the receipts' gas to config/measured-gas.json.
  * The batch aggregates on this machine with the release `seal-stark` (`just measure-gas` builds it).
@@ -512,13 +513,16 @@ async function run() {
   const bobTo = "0x00000000000000000000000000000000000b0b02";
   const bobBefore = await rpc.getBalance(bobTo);
   const freshFrom = await rpc.getBlockNumber();
+  const bobHalf = (await shares(bob, ETH)) / 2n;
+  // As the web app asks it: a note newer than every committed root is quoted with the inline
+  // commit priced in, since the SDK proves only with the fee reviewed (`RelayFeeRoseError`).
   await bob.withdraw(
     undefined,
     ETH,
-    (await shares(bob, ETH)) / 2n,
+    bobHalf,
     bobTo,
     1n,
-    await relay("withdraw", ETH),
+    await relay("withdraw", ETH, { newRoot: bob.commitsRoot(ETH, bobHalf) }),
   );
   const freshQuote = quotes.at(-1)!;
   assert.equal(freshQuote.newRoot, true, "the wallet asked the commit's quote");
@@ -1060,8 +1064,9 @@ async function run() {
       };
     }>,
     operation: RelayOperation,
+    { newRoot = false }: { newRoot?: boolean } = {},
   ) => {
-    const sent = await send(await batchRelay(operation, ETH));
+    const sent = await send(await batchRelay(operation, ETH, { newRoot }));
     assert.ok(sent.batch?.quoteId, `${name} is queued`);
     assert.equal(sent.batch.status?.state, "queued");
     slots.push({
@@ -1079,7 +1084,8 @@ async function run() {
   const withdrawn = parseEther("0.7");
   const batchPay = parseEther("0.8");
   let paidInBatch: Awaited<ReturnType<PositionWallet["transfer"]>> | undefined;
-  // Carol's slot proves against the pool's current root, which no one has committed.
+  // Carol's slot proves against the pool's current root, which no one has committed: as the web
+  // app asks it, her slot is quoted with that root's commit priced in.
   const freshRoot: string = await poolAs.currentRoot();
   assert.equal(await poolAs.knownRoot(freshRoot), false);
   await queue(
@@ -1094,6 +1100,7 @@ async function run() {
         r,
       )),
     "transfer",
+    { newRoot: carol.commitsRoot(ETH, batchPay) },
   );
   assert.ok(
     quotes.at(-1)!.newRoot,

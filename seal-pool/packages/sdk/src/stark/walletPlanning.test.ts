@@ -22,6 +22,7 @@ import {
   type IntentRequest,
   NeedsConsolidationError,
   PositionWallet,
+  RelayFeeRoseError,
   relayOperation,
 } from "./wallet.js";
 
@@ -519,10 +520,33 @@ describe("orders and consolidation", () => {
       newRoot: true,
       fee: { ...first, shares: 31n },
     }));
+    // The caller allowed the larger fee: the notes are picked again for it.
     await expect(
-      wallet.consolidate(undefined, idle, { ...relay, fee: first, requote }),
+      wallet.consolidate(undefined, idle, {
+        ...relay,
+        fee: first,
+        requote,
+        maxFee: 31n,
+      }),
     ).rejects.toThrow("No note of this position pays");
     expect(requote).toHaveBeenCalledExactlyOnceWith(true);
+    unchanged();
+  });
+
+  it("refuses a consolidation quote asked again for more than the reviewed fee", async () => {
+    const { wallet, prove, relay, submit, unchanged } = account([30, 20, 10], 2);
+    const first = { precommitment: toBeHex(5, 32), shares: 1n };
+    const requote = vi.fn(async () => ({
+      ...relay,
+      newRoot: true,
+      fee: { ...first, shares: 2n },
+    }));
+    await expect(
+      wallet.consolidate(undefined, idle, { ...relay, fee: first, requote }),
+    ).rejects.toBeInstanceOf(RelayFeeRoseError);
+    expect(requote).toHaveBeenCalledExactlyOnceWith(true);
+    expect(prove).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
     unchanged();
   });
 

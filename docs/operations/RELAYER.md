@@ -78,10 +78,10 @@ A quote has no separate price lifetime: its deadline is the intent's execution d
 
 A direct quote lasts at most **600 seconds**, the default. `POST /relay/quote` accepts an optional `timeoutSeconds` from 24 to 600. The relayer requires two full slots before signing or resending a direct action. Signed transactions remain monitored for receipts as their deadlines approach. The deadline is covered by the quote's EIP-712 signature and bound into the execution action, and `/relay/info` reports `defaultTimeoutSeconds` and `maxTimeoutSeconds`. A quote is priced at the current gas, read once a block in the background for every quote of that block, so a longer one could be spent when gas is dearer. Contracts reject deadline zero, so it must never be sent as an execution deadline. A small execution fee to cover gas applies. Review the current quote before authorizing the intent.
 
-### Wallet fee limits on Ethereum
+### Wallet fee limits on Ethereum and Base
 
-The wallet checks the offered charge against its own gas and price reads. On Ethereum and
-Ethereum forks this applies to direct and batch quotes, automatic collection, replacement
+The wallet checks the offered charge against its own gas and price reads. On Ethereum, Base
+and their forks this applies to direct and batch quotes, automatic collection, replacement
 quotes that include a new root, sponsored deposits and the maker's disclosed RFQ network
 charge. A wallet limit is separate from the relayer's own signing and profit checks.
 
@@ -98,12 +98,41 @@ defaults to 11,200,000 gas and a 10% markup when gas pricing is enabled. An oper
 can override either value. A quote with a missing or excessive network charge stays
 out of the review screen. Other makers’ valid quotes remain eligible.
 
-For token fees the wallet reads the relevant Ethereum price feeds at one block and
-requires fresh rounds. Withdrawals, conversions and sponsored deposits pay in underlying
-units. Transfers, consolidations and the RFQ network charge use position shares.
+For token fees the wallet reads the chain's price feeds, the relayer's own lists for
+[Ethereum](../../config/relay-oracles.ethereum.json) and [Base](../../config/relay-oracles.base.json),
+at one block and requires fresh rounds. Withdrawals, conversions and sponsored deposits
+pay in underlying units. Transfers, consolidations and the RFQ network charge use
+position shares.
 For an Aave fee in shares the wallet applies the pool's `previewDeposit` at that block.
 A batch slot pays a share of its tier's measured route and one common root allowance,
 plus its own fee-note or payout work. The same limit applies to every wait for a tier.
+
+On Base the limit also allows what each transaction a charge pays for costs beyond its gas:
+its L1 data fee and operator fee, read from Base's gas price oracle (`getL1FeeUpperBound`,
+`getOperatorFee`) at the same block. A relayed transaction is allowed 131,072 unsigned bytes,
+the 128 KiB that Geth and Reth accept into their mempools, and twice
+that for a consolidation, which is two transactions, or an RFQ settlement, which carries two
+proofs. An inline root commit is allowed 200 bytes, as the relayer prices it, and a batch
+slot its share of the tier's measured settlement calldata with the planning headroom. A fee
+note's claim share includes its claim's L1 and operator fees. These fees take the same 30%
+markup, and a sponsored deposit's signed maximum does not double them. Base's suggested
+priority fee is a floor below what blocks pay, so the wallet uses the tip the relayer charges:
+the median of the last ten blocks' median rewards (the upper one of an even count, empty blocks
+left out), or the node's suggestion when no block paid one. At the prices of 25 December 2026
+(a 0.005 gwei base fee, a 0.00246 gwei tip and about 5.7 million wei of L1 fee per byte), a
+relayer on the default settings quotes direct transfers, withdrawals and consolidations 24–27%
+below the limit, and stays within it while the tip it read is up to nearly twice the wallet's.
+The relayer accepts an `unsignedBytes` from 4,096 to 294,912 (default 98,304,
+[SIMPLE_RELAYER.md](SIMPLE_RELAYER.md)). A relayer set above 131,072 or with a markup above 30%
+can be refused.
+
+The fee the person reviewed is the most a relayed action pays, on every chain. When the notes
+an action spends are newer than every committed root, the review asks for the quote with the
+inline commit priced in, so the proof needs no other. If the wallet must still ask again after
+the review, the SDK refuses a quote that charges more (`RelayFeeRoseError`) before anything is
+proved, and the wallet asks the person to review again. Collecting payments and combining
+notes show each step's fee from a quote at review, quote each step again as it runs, and stop
+before a step whose fee more than doubled, its replacement quote included.
 
 ### Batch settlement
 
@@ -126,8 +155,8 @@ What the relayer guarantees, and where it does not:
 
 These bound what one client can make the relayer hold, without stopping anyone else.
 
-- **Pool history.** `/history/logs` keeps at most 250,000 finalized logs. If another block would exceed the cap, the pages stop at the last complete checkpoint (`through`). The wallet reads later blocks from its RPC and `/relay/checks` reports `history.delayed`. The relayer continues indexing memo hashes from finalized `Transact` and `Consolidate` events. The index uses about 100 bytes per memo and rebuilds from the deployment block on restart.
-- **Memo uploads.** One client may have 32 unconfirmed uploads. Onion clients that share one identity have 256 together. Further uploads return `429` until earlier ones are backed or expire. When 1,000 uploads are waiting, a new upload displaces the oldest. Memos from transactions the relayer mined are exempt from these upload limits. They still count towards the storage limit and have an hour from the receipt for finalization. The relayer checks waiting memos against the index every five seconds, including receipts that arrive after their events. [Migration 030](../../intent-service-rs/migrations/030_memo_store.sql) adds the `relayed` column on startup.
+- **Pool history.** `/history/logs` keeps at most 250,000 finalized logs. If another block would exceed the cap, the pages stop at the last complete checkpoint (`through`). The wallet reads later blocks from its RPC and `/relay/checks` reports `history.delayed`. The relayer continues indexing memo hashes from finalized `Transact` and `Consolidate` events. The index uses about 100 bytes per memo and rebuilds from the deployment block on restart. Ethereum and Base refuse to start without the deployment block (`deploymentBlock`).
+- **Memo uploads.** One client may have 32 unconfirmed uploads. Onion clients that share one identity have 256 together. Further uploads return `429` until earlier ones are backed or expire. When 1,000 uploads are waiting, a new upload displaces the oldest. Memos from transactions the relayer mined are exempt from these upload limits. They still count towards the storage limit. A waiting memo has an hour, from its upload or from the receipt, for an event to bind it. The relayer checks waiting memos against the index every five seconds, including receipts that arrive after their events. Every five minutes it deletes those whose hour ended, against the time of the last finalized block the index has read, and only while the index is current: it has read up to the finalized block since the start and its last read succeeded. A restart, a failed read or a first read from the deployment block that takes longer than an hour therefore deletes no memo whose event is still to be indexed. A memo stored again after its hour gets another hour. [Migration 030](../../intent-service-rs/migrations/030_memo_store.sql) adds the `relayed` column on startup.
 - **RFQ quotes.** A quote holds none of the maker's notes, so quotes that are never accepted cannot lock the maker. The maker checks its rails against the trades in flight and takes the notes when a taker accepts, under one lock: the first acceptance wins, and a taker who comes second gets `429 busy` and may accept again before `validUntil` or ask for a new quote. `rails.maxOpenQuotes` counts each client's unaccepted quotes. `rails.maxQuotedShareBps` is deprecated and ignored: a maker configuration that still sets it loads, and the relayer logs `maker setting ignored` once at startup. Remove it when convenient.
 
 ### Submission failures and account recovery

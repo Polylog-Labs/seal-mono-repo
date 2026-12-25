@@ -76,6 +76,24 @@ export async function quoteSplit(
   return relay;
 }
 
+/**
+ * The quote a spend is reviewed and proved with: `relay`, or its quote again with the inline commit
+ * priced in when only notes newer than every committed root hold what the spend takes at its fee
+ * (`spends(fee)`, `commitsRoot`). The proof then pays the fee the review shows: the SDK never
+ * proves with a higher fee asked after the review (`RelayFeeRoseError`).
+ */
+export async function rootPricedRelay(
+  relay: PositionActionRelay | undefined,
+  spends: (fee: bigint) => bigint | undefined,
+  commitsRoot: (shares: bigint) => boolean,
+) {
+  if (!relay || relay.newRoot || !relay.requote) return relay;
+  const shares = spends(relay.fee?.shares ?? 0n);
+  return shares !== undefined && commitsRoot(shares)
+    ? relay.requote(true)
+    : relay;
+}
+
 /** Why a quoted split cannot help this order. A required refresh still needs a fresh note. */
 export function splitFeeHold(
   free: readonly FreeNote[],

@@ -37,7 +37,7 @@ A reclaimable payment's sender keeps its opening, so they can compute its nullif
 
 ### Delivery
 
-Both kinds are delivered automatically through the relayer. Once the payment is mined, the relayer keeps its encrypted envelope, and the recipient's app picks it up within about a minute while SEAL is open, or the next time they open it. The review and the completion panel say so.
+Both kinds are delivered automatically through the relayer. Once the payment is mined, the relayer keeps its encrypted envelope, and the recipient's app picks it up within about a minute while SEAL is open, or the next time they open it. The review and the completion panel say so. When the recipient's app reads another relayer, that relayer copies the envelope once the payment is final on the network, so it can take up to about half an hour. If a payment still hasn't shown up, the recipient can choose **Settings → Account and backup → Look for missing payments**.
 
 The payment file is the fallback, for when the relayer network isn't working. The app downloads it when you send, and **File** on the payment's row in **Your transfers** shares it again. Send it to the recipient by any channel; they open it in **Transfers → Receive → Open a transfer**. If the payment remains unclaimed, you can request a reclaim once the waiting period ends.
 
@@ -111,6 +111,8 @@ A **root** identifies a snapshot of the notes in the pool. The seven-day wait st
 If the payment is still unclaimed, its row then shows **Ready to reclaim**. Choose **Reclaim** to return it to your balance, including the claim fee it carries. The intent service takes its fee from the amount. If you submit the reclaim yourself, your wallet pays gas.
 
 After the wait, the recipient can still claim the payment. Whichever action confirms first wins. Contact the recipient before reclaiming. Direct payments are final.
+
+A reclaimable payment to your own SEAL address is both sent and received: its row in **Your transfers** has **Collect now** at once, and **Reclaim** once the wait ends. Either returns it to your balance.
 
 ### Making sure a payment arrives
 

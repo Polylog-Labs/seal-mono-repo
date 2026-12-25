@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { JsonRpcProvider } from "ethers";
+import { FetchRequest, JsonRpcProvider, isError } from "ethers";
 import {
   assertPreflightBlock,
   chainRuleProblems,
+  isTransient,
   readAtOrAfter,
   readChainRules,
   retry,
@@ -94,21 +97,25 @@ test("the rehearsal is allowed exactly 48 hours before a fork and held one secon
 
 test("header changes remain visible when the endpoint lacks eth_config", async () => {
   const rpc = new JsonRpcProvider();
+  let fields: Record<string, string | null> = { slotNumber: "0x1" };
   rpc.send = async (method) => {
     if (method === "eth_config") throw new Error("Method unavailable");
     assert.equal(method, "eth_getBlockByNumber");
-    return { ...block, gasLimit: "0x3938700", slotNumber: "0x1" };
+    return { ...block, gasLimit: "0x3938700", ...fields };
   };
+  const expected = { hardfork: "osaka", forkId: "0x12345678" };
   const rules = await readChainRules(rpc);
   assert.equal(rules.next, undefined);
   assert.equal(rules.amsterdamHeader, true);
-  const problems = chainRuleProblems(rules, {
-    hardfork: "osaka",
-    forkId: "0x12345678",
-  });
+  const problems = chainRuleProblems(rules, expected);
   assert.equal(problems.length, 2);
   assert.match(problems[0], /does not answer eth_config/);
   assert.match(problems[1], /Amsterdam/);
+  // A client may return the new fields as null before the fork.
+  fields = { blockAccessListHash: null, slotNumber: null };
+  const before = await readChainRules(rpc);
+  assert.equal(before.amsterdamHeader, false);
+  assert.deepEqual(chainRuleProblems(before, expected), problems.slice(0, 1));
 });
 
 test("a temporary rate limit retries the read, while an unsupported method stops immediately", async () => {
@@ -128,6 +135,38 @@ test("a temporary rate limit retries the read, while an unsupported method stops
     /Method unavailable/,
   );
   assert.equal(attempts, 1);
+});
+
+test("an endpoint that keeps answering 429 stays temporary after ethers stops retrying", async (t) => {
+  let requests = 0;
+  const server = createServer((_, response) => {
+    requests++;
+    response.writeHead(429, { "content-type": "text/plain" });
+    response.end("Too Many Requests");
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const request = new FetchRequest(
+    `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+  );
+  request.setThrottleParams({ maxAttempts: 2, slotInterval: 1 });
+  const rpc = new JsonRpcProvider(request, 1, {
+    staticNetwork: true,
+    batchMaxCount: 1,
+    cacheTimeout: -1,
+  });
+  t.after(() => rpc.destroy());
+  const error = await retry(() => rpc.getBlockNumber(), {
+    attempts: 3,
+    delayMs: 0,
+  }).then(
+    () => assert.fail("a throttled endpoint answered"),
+    (error: unknown) => error,
+  );
+  assert.ok(isError(error, "SERVER_ERROR"));
+  assert.match(error.shortMessage, /exceeded maximum retry limit/);
+  assert.equal(isTransient(error), true);
+  assert.equal(requests, 6);
 });
 
 test("a failed canonical block lookup preserves the cause for the operator", async () => {

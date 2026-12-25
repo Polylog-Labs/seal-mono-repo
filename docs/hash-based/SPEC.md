@@ -1710,7 +1710,10 @@ signature. CREATE2 binds every term, so it skips the registry and mode checks of
 factory deployed at the same address on another chain gives the same deposit addresses, and
 there the position may not be registered or its token may have no code. Sweeps and predictions
 still refuse such terms (`PositionNotRegistered`), but the rescuer can move anything else sent
-there. The bound token still stays, and a bound token with no code counts as a zero balance. The
+there. Rescue never moves the bound token there either, and a bound token with no code counts as
+a zero balance. Where that pool registers the position, a sweep moves the bound token into it as
+the owner's note, under the issuing chain's hint and precommitment, which the owner's wallet
+there reads (§4.13); the owner's own wallet can send that sweep with a zero fee. The
 signature's domain uses the chain where the rescue runs. The rescuer key is the one in the terms,
 which the wallet derives with the chain that issued the address (§1.2). Earlier factories run the
 `argsOf` checks in `rescue` too, so they rescue only where the position is registered.
@@ -1932,6 +1935,10 @@ hint = 0x01 ‖ n (16) ‖ HKDF(R, "seal.hint", "seal.hint|deposit|<chainId>|<po
 * A matching tag is a hint, not a proof, since anyone can copy a public hint. The owner keeps a
   deposit only if `out(TAG_PRE ‖ pk ‖ secret(deposit.rho, d:<hex n>, 0, 7))` recomputes its
   commitment with the event's position and shares.
+* A deposit address's hint and `deposit.rho` name the chain and pool that issued it, and the
+  address is the same wherever its factory is (§4.12). A wallet also tests the deposits its own
+  domain leaves with the domain of each other deployment that issues deposit addresses, and keeps
+  the note under the same commitment check. It spends it with its own key and its pool's scope.
 
 **Where the hints travel.** The proof binds the 32-byte action hint immediately before
 `expiry` in `ctx`. The caller supplies the hint and the pool emits it in the corresponding

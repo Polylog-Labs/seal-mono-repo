@@ -91,6 +91,7 @@ import { BackupTooLargeError, MAX_BACKUP_FILE } from "./account-backup-crypto";
 import { compactPoolState } from "./account-compaction";
 import { mergeAccountOrigin, validateAccountOrigin } from "./account-origin";
 import { decode } from "./account-codec";
+import { markRestored } from "./restore-checks";
 import type { AccountVault, Config, Session } from "./types";
 
 /**
@@ -1078,6 +1079,8 @@ interface RestoreOptions {
    * prove nothing about a copy of the words being kept.
    */
   wordsFromDevice?: boolean;
+  /** Copies a network's relayers gave after the restore (`mergeRecoveredBackups`), not a restore. */
+  backfill?: boolean;
 }
 
 /** `restorePrivateAccount`; with no device password, this device's access record is kept as is. */
@@ -1191,8 +1194,15 @@ async function restoreAccount(
         merged++;
       }
       const mine = entryOf(document.pools, session.storageKey, pool);
-      // The other deployments' entries first: if keeping them fails, this vault is as it was.
-      const others = document.pools.filter((entry) => entry !== mine);
+      // The other deployments' entries first: if keeping them fails, this vault is as it was. A
+      // copy is never trusted to be current on any network: each reads every memo again when its
+      // deployment opens and merges its entry (the lower memo position wins).
+      const others = document.pools
+        .filter((entry) => entry !== mine)
+        .map((entry) => ({
+          ...entry,
+          state: { ...entry.state, memosScanned: 0 },
+        }));
       await retainRegistryEntries(id, vaultKey, others, () =>
         assertUnlocked(session),
       );
@@ -1221,6 +1231,9 @@ async function restoreAccount(
       session.vault.access = { kind: "private", id, name };
       session.name = name;
       await saveVault(session);
+      // Only this network's relayers were asked, and only its memos are read again: every other
+      // network does both when it next opens here (restore-checks.ts).
+      if (!options.backfill) await markRestored(session).catch(() => {});
       // A rename since `existing` was read keeps its name: this device's name wins.
       if (usePin)
         await withPinAccess(id, name, raw, devicePassword, (access) =>
@@ -1305,6 +1318,7 @@ export async function mergeRecoveredBackups(
       files,
       beforeMerge: guard,
       wordsFromDevice: true,
+      backfill: true,
     },
   );
   restored.vaultKey.fill(0);

@@ -92,6 +92,9 @@
   "Unsupported batch fee tier.": "このバッチ手数料区分には対応していません。",
   "Invalid fee position.": "手数料の支払いに使うポジションが無効です。",
   "The wallet could not verify the Ethereum gas price.": "ウォレットで Ethereum のガス価格を確認できませんでした。",
+  "The wallet could not verify the Base gas price.": "ウォレットで Base のガス価格を確認できませんでした。",
+  "The relay fee rose after you reviewed it, so this step was not sent. Review again to see the new fee.": "確認した後にリレー手数料が上がったため、このステップは送信されていません。新しい手数料を見るには、もう一度確認してください。",
+  "The intent service didn’t quote a fee for this. Try again in a moment.": "インテントサービスがこの操作の手数料を見積もりませんでした。少し待ってからもう一度お試しください。",
   "The wallet has no fee price feed for this token.": "ウォレットに、このトークンで手数料を計算するための価格フィードがありません。",
   "The wallet could not verify a fresh fee token price.": "ウォレットで手数料の支払いに使うトークンの最新価格を確認できませんでした。",
   "This relayer fee exceeds the wallet’s independently calculated limit.": "リレイヤー手数料がウォレットの独自に計算した上限を超えています。",
@@ -5786,5 +5789,16 @@
   "The app uses separate storage. Restore your account there once with your 24 words or recovery PDF.": "アプリの保存領域は別です。アプリ内で24 語のリカバリーフレーズまたは復元用 PDFを使って一度アカウントを復元してください。",
   "This browser couldn’t check the password ({0}). Nothing was changed. Reload SEAL and try again. If this continues, restore with your 24 words or recovery PDF.": "このブラウザでパスワードを確認できませんでした（{0}）。変更はありません。SEALを再読み込みしてもう一度お試しください。解決しない場合は、24 語のリカバリーフレーズまたは復元用 PDFで復元してください。",
   "This encrypted copy saves payment records your 24 words alone can’t restore.": "この暗号化されたコピーには、24 語のリカバリーフレーズだけでは復元できない支払い記録が保存されます。",
-  "Recover a stuck deposit": "反映されない入金を回収"
+  "Recover a stuck deposit": "反映されない入金を回収",
+  "Sweep confirmed. Open your account on that network to see it. Transaction {0}": "スイープが確定しました。確認するには、そのネットワークでアカウントを開いてください。トランザクション {0}",
+  "On another network, recovery needs the deposit-address contract at the same address there. The asset the address was issued for goes into your private balance on that network when its pool takes that asset, and needs no destination. Other tokens can be recovered only from addresses of the newer contract. The app checks before you confirm.": "別のネットワークで回収するには、そこでも同じアドレスに入金アドレスコントラクトが必要です。アドレスの発行対象の資産は、そのネットワークのプールがその資産を扱っていれば、そのネットワークのプライベート残高に入り、送り先は不要です。その他のトークンは、新しいコントラクトのアドレスからのみ回収できます。確定する前にアプリが確認します。",
+  "Sweep the full balance of {amount} base units of {token} into your private balance on {network}. No fee; your wallet pays gas. Open your account on that network to see it.": "{token}の全残高{amount}（最小単位）を{network}のプライベート残高にスイープします。手数料はなく、ガス代はウォレットが支払います。確認するには、そのネットワークでアカウントを開いてください。",
+  "Missing payments": "見つからない支払い",
+  "Done. A payment that still hasn’t shown up needs its payment file from the sender.": "完了しました。まだ表示されない支払いには、送り主からの支払いファイルが必要です。",
+  "If a payment sent to you hasn’t shown up, read the pool and its payment messages again from the start.": "あなた宛ての支払いが表示されない場合は、プールとその支払いメッセージを最初から読み直してください。",
+  "Looking…": "探しています…",
+  "Look for missing payments": "見つからない支払いを探す",
+  "The pool on chain {0} doesn’t take the asset this address was issued for, so it can’t be recovered there now.": "チェーン{0}のプールは、このアドレスの発行対象の資産を扱っていないため、現在そこでは回収できません。",
+  "Could not read which pool the deposit-address contract on chain {0} sweeps into.": "チェーン{0}の入金アドレスコントラクトがどのプールにスイープするかを読み取れませんでした。",
+  "The deposit-address contract on chain {0} sweeps into a pool this app doesn’t list, so the app can’t sweep there.": "チェーン{0}の入金アドレスコントラクトは、このアプリに掲載されていないプールにスイープするため、アプリはそこでスイープできません。"
 }

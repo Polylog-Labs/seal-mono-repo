@@ -44,9 +44,12 @@ accepted only when it hashes to the bound value.
 | `GET /memos/feed?after=N&limit=M[&wait=S]` | Every backed memo after sequence `N`, with its bytes, as `entries`, `next`, `hasMore` and `head`. A caught-up read may wait up to `S` seconds for the next memo. |
 
 A memo is **backed** once an indexed `Transact` or `Consolidate` of the pool binds its hash: it is
-then kept and joins the feed in the order it was backed. Until then it is **provisional**: it
-expires after an hour. The relayer stores its own actions’ memos for an hour from the mined
-receipt while waiting for finalization. They count toward the storage limit and are exempt
+then kept and joins the feed in the order it was backed. Until then it is **provisional**: an
+event has an hour to bind it, from the upload or, for the relayer's own actions, from the mined
+receipt. `GET` answers `404` once that hour ends, and storing the memo again gives it another
+hour. The relayer deletes a provisional memo only once its history has read the finalized
+blocks of its hour, so a restart or a delayed history never deletes a memo whose event is still
+to be indexed. The relayer's own actions' memos count toward the storage limit and are exempt
 from the upload limits. A new upload displaces the oldest when 1,000 uploads are waiting.
 Each client can have 32 waiting uploads. Onion clients sharing one identity have 256 together.
 Additional uploads from the same client return `429` until earlier ones are backed or expire.

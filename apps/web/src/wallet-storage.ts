@@ -25,10 +25,12 @@ import { rebasePoolState } from "./account-document";
 import {
   AccountNearlyFullError,
   assertUnlocked,
+  keepLeaveOutOrder,
   saveVault,
   setAsideSessionPool,
   vaultWords,
   withinHeadroom,
+  type LeaveOutOrder,
 } from "./storage";
 import type { Session } from "./types";
 
@@ -84,6 +86,11 @@ export interface SealWalletStorage extends WalletStorage<PositionWalletState> {
   words: string;
   /** The state the wallet starts from: the saved one, or an empty one for this pool. */
   state: PositionWalletState;
+  /**
+   * Also keeps the wallet's list of the records of payments others made that a save past its
+   * headroom may leave out (`PositionWallet.leaveOut`, storage.ts `roomyVault`).
+   */
+  save: (state: PositionWalletState, leaveOut?: LeaveOutOrder) => Promise<void>;
 }
 
 /** What may wait for room: payments, splits and conversions. Cancels, withdrawals, claims and
@@ -154,6 +161,10 @@ export async function sealWalletStorage(
   );
   return {
     ...storage,
+    save: (state, leaveOut) => {
+      if (leaveOut) keepLeaveOutOrder(session, leaveOut);
+      return storage.save(state);
+    },
     words: vaultWords(session.vault),
     state:
       storage.state ??

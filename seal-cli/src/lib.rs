@@ -3,6 +3,7 @@
 //! they are sent.
 
 mod abi;
+mod action;
 mod address;
 mod chain;
 mod cli;

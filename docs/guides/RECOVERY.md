@@ -50,7 +50,7 @@ A direct payment someone sent you is final. Your recovery words can't rebuild it
 
 1. On the welcome screen, choose **Restore account**. If an account is already open, choose **Settings → Account and backup → Restore**.
 2. Drop in your recovery file, or choose **Type the words instead** and type the 24 words in order. They are read on this device only.
-3. SEAL looks for your encrypted backup on the relayers: the words name the place it is kept, and only the words open it. Every copy found is merged.
+3. SEAL looks for your encrypted backup on the relayers: the words name the place it is kept, and only the words open it. Every copy found is merged. Each network has its own relayers: the first time you open the account on another network afterwards, SEAL asks that network's relayers too.
 4. If you have an encrypted account file, choose **Add an account file too**. In a browser or on Mac, use the device password or set one and choose **Restore account**. In the iPhone app, set and confirm your PIN.
 5. SEAL then reads the chain from your words and brings back everything it records for you. This can take a minute.
 
@@ -125,12 +125,14 @@ Your words work on any copy of the app: the main site, a Tor or IPFS mirror, or 
 
 ## Without the app
 
-With no copy of the app at all, the `seal` command-line wallet rebuilds your account from your words and the chain and withdraws available funds to an address you choose, paying gas from your own Ethereum key. The exit reports shares that still need liquidity or are worth less than one base unit of the token. The words and the chain alone don't bring back payments others sent you, so import your account file too. See [Leave without the app](CROPS.md#leave-without-the-app).
+With no copy of the app at all, the `seal` command-line wallet rebuilds your account from your words and the chain and withdraws available funds to an address you choose, paying gas from your own Ethereum key. It withdraws each position first, then claims the payments you received, one at a time, and withdraws them too. The exit reports shares that still need liquidity or are worth less than one base unit of the token, and leaves a received payment in ETH that is worth less than the gas to claim it. The words and the chain alone don't bring back payments others sent you, so import your account file too. See [Leave without the app](CROPS.md#leave-without-the-app).
 
-If one position’s quote, consolidation or withdrawal reverts, the exit lists its shares under
-`remaining` and continues with other positions. Retry those shares when the vault or token allows
-the operation. If the RPC loses track of a submitted transaction, the exit stops. Check that
-transaction’s receipt and sync the account before retrying.
+If one position’s quote, consolidation or withdrawal reverts, or one payment’s claim reverts, the
+exit lists its shares under `remaining` with the reason and continues with the others. Retry those
+shares when the vault or token allows the operation. If the RPC loses track of a submitted
+transaction, the exit stops. Check that transaction’s receipt and sync the account before retrying.
+If a command says a leaf is missing from the saved logs, the wallet file was saved from an RPC that
+was behind: `seal sync --rescan` reads every log again.
 
 ## Before you send or withdraw
 

@@ -66,6 +66,8 @@ function account(
     options: { chainId: 11155111n, positions: [{ id: USDC }] },
     sync: async () => view,
     notes: () => held,
+    // As the SDK's for payments made out to this account, as these are.
+    maySettle: (n: { kind: string }) => n.kind === "claimable",
     spendable: () =>
       held.filter(
         (n) =>

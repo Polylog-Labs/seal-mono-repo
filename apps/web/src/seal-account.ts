@@ -326,10 +326,16 @@ export class SealAccountWallet {
       .filter((n) => spendable.has(n.nf))
       .map((n) => toNote(n, 0));
     // A link this account sent and then cancelled is claimed back with the link's own key: it is
-    // still this account's sent payment, never one received.
+    // still this account's sent payment, never one received. A payment to the account's own
+    // address is both: it is collected like one received, or taken back like one sent.
     const sentCms = new Set(this.sdk.state.sent.map((s) => lower(s.cm)));
+    const sentLinks = new Set(
+      this.sdk.state.sent
+        .filter((s) => s.kind === "link")
+        .map((s) => lower(s.cm)),
+    );
     this.claimable = held
-      .filter((n) => n.kind === "claimable" && !n.spent && !sentCms.has(n.cm))
+      .filter((n) => !n.spent && !sentLinks.has(n.cm) && this.sdk.maySettle(n))
       .map((n) => toNote(n, 2));
     const refunds = new Map(
       held
@@ -478,6 +484,17 @@ export class SealAccountWallet {
   claimCommitsRoot(note: AccountNote) {
     return Boolean(this.view && !this.view.committedRoot(note.index + 1));
   }
+  /**
+   * Whether spending the payment whose commitment is `commitment` (a payment link, before it is
+   * imported) commits the pool's current root inline: no committed root holds it, or the last
+   * sync hasn't seen it.
+   */
+  commitmentCommitsRoot(commitment: bigint) {
+    const leaves = this.view?.indicesOf(hex32(commitment)) ?? [];
+    return (
+      !leaves.length || !this.view!.committedRoot(Math.max(...leaves) + 1)
+    );
+  }
   /** Notes an open intent or a live RFQ leg holds, by position. */
   heldShares(position: string) {
     const id = BigInt(position);
@@ -591,12 +608,16 @@ export class SealAccountWallet {
       }),
     );
   }
+  /** Claims a payment received: `nullifier` names its note when several leaves hold its commitment. */
   claim(
     signer: Signer | undefined,
     commitment: bigint,
     relay?: PositionActionRelay,
+    nullifier?: string,
   ) {
-    return this.after(this.sdk.claim(signer, hex32(commitment), relay));
+    return this.after(
+      this.sdk.claim(signer, hex32(commitment), relay, { nullifier }),
+    );
   }
   /** Takes back a link this account sent, before anyone claims it, with the link's own key. */
   async cancelLink(

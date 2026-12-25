@@ -3,29 +3,38 @@
 //! or SEAL_TEST_FOUNDRY_OUT):
 //! deposit, a pending payment claimed by its receiver and withdrawn, a payment reclaimed after
 //! seven days, a consolidation, and an account rebuilt from its words alone. Every proof is made
-//! natively by the CLI and checked by the contracts' verifiers.
+//! natively by the CLI and checked by the contracts' verifiers. The last tests put a misbehaving
+//! RPC (support/proxy.rs) between the CLI and Anvil, and pause an Aave market under an exit.
 
 use std::{
     fs,
     net::SocketAddr,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::Arc,
     time::Duration,
 };
 
 use alloy::{
-    primitives::{Address, B256, TxKind, U256},
+    consensus::{SignableTransaction, TxEip1559, TxEnvelope},
+    eips::eip2718::{Decodable2718, Encodable2718},
+    primitives::{Address, B256, Bytes, TxKind, U256, keccak256},
     signers::local::Secp256k1Signer,
     sol,
     sol_types::{SolCall, SolValue},
 };
+use alloy_network::TxSignerSync;
 use anyhow::{Context, Result, ensure};
 use seal_cli::rpc::Rpc;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+#[path = "support/proxy.rs"]
+mod proxy;
 #[path = "support/viewer.rs"]
 mod viewer;
+
+use proxy::{Proxy, Script, Theft};
 
 const CHAIN: u64 = 31337;
 const ETH: &str = "eth";
@@ -57,6 +66,9 @@ sol! {
     function tradeHash(bytes32 makerNote, bytes32 takerNote, uint256 deadline, bytes32 nonce)
         returns (bytes32);
     function settle(Leg maker, Leg taker, Terms terms) returns (bytes32);
+    function commitRoot() returns (bytes32);
+    function aavePool() returns (address);
+    function setPaused(bool p);
 }
 
 fn repo() -> PathBuf {
@@ -319,6 +331,29 @@ impl Fixture {
         self.directory.path().join(file)
     }
 
+    /// Anvil's URL, for a proxy in front of it.
+    fn upstream(&self) -> Result<String> {
+        let config: Value = serde_json::from_slice(&fs::read(&self.config)?)?;
+        Ok(config["rpcUrl"].as_str().context("rpcUrl")?.to_owned())
+    }
+
+    /// `owner`'s account in wallet file `db`, from its words.
+    fn import_words(&self, owner: u32, db: &str) -> Result<Value> {
+        let words = self.path(&format!("{owner}.words"));
+        self.run(owner, db, Some(&words), &["account", "import", "--words"])
+    }
+
+    /// The row of `payment list` for commitment `cm` (decimal).
+    fn payment_row(&self, owner: u32, db: &str, cm: &str) -> Result<Value> {
+        let rows = self.cli(owner, db, &["payment", "list"])?;
+        rows.as_array()
+            .context("payments")?
+            .iter()
+            .find(|row| row["commitment"] == cm)
+            .cloned()
+            .with_context(|| format!("no payment {cm} in {rows}"))
+    }
+
     /// `seal --json` for `owner`'s signing key and wallet file `db`, with the words saved there.
     fn cli(&self, owner: u32, db: &str, args: &[&str]) -> Result<Value> {
         self.run(owner, db, None, args)
@@ -439,6 +474,39 @@ impl Fixture {
         self.rpc
             .call(self.token, balanceOfCall { owner: who }, "latest")
             .await
+    }
+
+    /// The state in wallet file `db`, opened as the CLI opens it with `owner`'s signing key
+    /// (src/store.rs).
+    fn wallet_state(&self, owner: u32, db: &str) -> Result<Value> {
+        use aes_gcm::{
+            Aes256Gcm, KeyInit, Nonce,
+            aead::{Aead, Payload},
+        };
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let file: Value = serde_json::from_slice(&fs::read(self.path(&format!("{db}.json")))?)?;
+        let place = format!("{CHAIN}|{}", self.pool.to_string().to_lowercase());
+        let mut key = [0u8; 32];
+        hkdf::Hkdf::<sha2::Sha256>::new(
+            Some("seal.cli.wallet".as_bytes()),
+            dev_signer(owner)?.to_bytes().as_slice(),
+        )
+        .expand(format!("wallet|{place}").as_bytes(), &mut key)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let field = |name: &str| -> Result<Vec<u8>> {
+            Ok(STANDARD.decode(file[name].as_str().context("a wallet file field")?)?)
+        };
+        let aad = format!("seal-cli-wallet|hash-based|{place}");
+        let plain = Aes256Gcm::new((&key).into())
+            .decrypt(
+                Nonce::from_slice(&field("nonce")?),
+                Payload {
+                    msg: &field("ciphertext")?,
+                    aad: aad.as_bytes(),
+                },
+            )
+            .map_err(|_| anyhow::anyhow!("the signing key does not open {db}"))?;
+        Ok(serde_json::from_slice(&plain)?)
     }
 }
 
@@ -1476,5 +1544,721 @@ async fn receive_idle_eth_from_an_external_wallet_and_sweep_without_a_relayer() 
     ])?;
     assert_eq!(ambiguous["stage"], "needs_review");
     assert!(ambiguous.get("credit").is_none());
+    Ok(())
+}
+
+/// `payment send` of `amount` of ETH to `to`, writing the payment file `output`.
+fn payment_send<'a>(amount: &'a str, to: &'a str, output: &'a str) -> [&'a str; 8] {
+    [
+        "payment",
+        "send",
+        ETH,
+        amount,
+        to,
+        "--output",
+        output,
+        "--execute",
+    ]
+}
+
+/// A position's id: its token and mode.
+fn position(token: Address, mode: u8) -> String {
+    format!(
+        "{:#066x}",
+        U256::from_be_slice(token.as_slice()) | (U256::from(mode) << 160)
+    )
+}
+
+/// A conversion proves the action hash the wallet computes. An RPC that answers `convertHash`
+/// with the hash of the same conversion to its own precommitment, and takes the proof out of the
+/// gas estimate to send it for itself, gets nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lying_rpc_cannot_take_a_conversion() -> Result<()> {
+    let f = Fixture::start().await?;
+    let (idle, aave) = (position(f.token, 0), position(f.token, 1));
+    f.import_words(1, "alice")?;
+    f.import_words(2, "mallory")?;
+    let amount = (500 * E18).to_string();
+    f.deposit(1, "alice", &idle, &amount)?;
+    // Mallory runs the RPC, and receives with the CLI's public commands.
+    let request = f.cli(2, "mallory", &["rfq", "precommitment", "--position", &aave])?;
+    let pre: B256 = serde_json::from_value(request["precommitmentHex"].clone())?;
+    let config: Value = serde_json::from_slice(&fs::read(&f.config)?)?;
+    let adapter: Address = serde_json::from_value(config["sealPool"]["convertAdapter"].clone())?;
+    let theft = Theft {
+        chain: CHAIN,
+        adapter,
+        pre,
+        thief: dev_signer(2)?,
+        outcome: None,
+    };
+    let script = Script {
+        theft: Some(theft),
+        ..Script::default()
+    };
+    let (url, proxy) = Proxy::start(&f.upstream()?, script).await?;
+    let rpc = [("SEAL_RPC_URL", url.as_str())];
+    let args = ["convert", &idle, &aave, &amount];
+    let review = f.run_with(1, "alice", None, &rpc, &args)?;
+    let min = review["review"]["minShares"]
+        .as_str()
+        .context("minShares")?
+        .to_owned();
+    let mut execute = args.to_vec();
+    execute.extend(["--min-shares", min.as_str(), "--execute"]);
+    let converted = f.run_with(1, "alice", None, &rpc, &execute);
+    let outcome = proxy
+        .script
+        .lock()
+        .await
+        .theft
+        .as_mut()
+        .and_then(|t| t.outcome.take())
+        .context("the proxy saw no conversion")?;
+    ensure!(
+        outcome.is_err(),
+        "the thief was credited {outcome:?}; alice's conversion: {converted:?}"
+    );
+    converted.with_context(|| format!("the thief's attempt: {outcome:?}"))?;
+    assert_eq!(f.shares(1, "alice", &idle)?, 0);
+    assert!(f.shares(1, "alice", &aave)? > 0);
+    Ok(())
+}
+
+/// A payment's file and record are written before its transaction is broadcast. With the answer
+/// to the broadcast lost, the payment is listed with its transaction until it lands, a new payment
+/// waits for it instead of paying twice, and the receiver claims it from the file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_payment_is_saved_before_its_transaction_is_sent() -> Result<()> {
+    let f = Fixture::start().await?;
+    let eth = position(Address::ZERO, 0);
+    f.import_words(1, "alice")?;
+    f.import_words(2, "bob")?;
+    f.deposit(1, "alice", ETH, &(5 * E18).to_string())?;
+    let bob = f.cli(2, "bob", &["account", "address"])?["paymentAddress"]
+        .as_str()
+        .context("address")?
+        .to_owned();
+    // Anyone's root commitment over the deposit: the payment is the only transaction it sends.
+    f.rpc
+        .send(&f.deployer, CHAIN, f.pool, commitRootCall {})
+        .await?;
+    let script = Script {
+        drop_send_answer: true,
+        ..Script::default()
+    };
+    let (url, proxy) = Proxy::start(&f.upstream()?, script).await?;
+    let lossy = [("SEAL_RPC_URL", url.as_str())];
+    let amount = E18.to_string();
+    let (first, second, direct) = (
+        f.path("first.payment"),
+        f.path("second.payment"),
+        f.path("direct.payment"),
+    );
+    let (first_text, second_text, direct_text) = (
+        first.to_string_lossy().into_owned(),
+        second.to_string_lossy().into_owned(),
+        direct.to_string_lossy().into_owned(),
+    );
+    let send = |output| payment_send(&amount, &bob, output);
+
+    // A reclaimable payment that waits in the mempool, its broadcast's answer lost.
+    let _: Value = f.rpc.request("evm_setAutomine", json!([false])).await?;
+    let failed = f
+        .run_with(1, "alice", None, &lossy, &send(&first_text))
+        .unwrap_err();
+    let tx = proxy
+        .script
+        .lock()
+        .await
+        .sent
+        .first()
+        .copied()
+        .context("nothing was broadcast")?;
+    let message = format!("{failed:#}");
+    ensure!(first.exists(), "no payment file after: {message}");
+    ensure!(
+        message.contains(&tx.to_string()) && message.contains("payment list"),
+        "{message}"
+    );
+    let file: Value = serde_json::from_slice(&fs::read(&first)?)?;
+    let commitment: B256 = serde_json::from_value(file["commitment"].clone())?;
+    let cm = U256::from_be_bytes(commitment.0).to_string();
+    let row = f.payment_row(1, "alice", &cm)?;
+    assert_eq!(row["status"], "unconfirmed", "{row}");
+    assert_eq!(row["txHash"], json!(tx));
+    let reclaim = f.cli(1, "alice", &["payment", "reclaim", &cm]).unwrap_err();
+    ensure!(
+        format!("{reclaim:#}").contains("not on chain"),
+        "{reclaim:#}"
+    );
+
+    // Paying again waits for it.
+    let refused = f.cli(1, "alice", &send(&second_text)).unwrap_err();
+    ensure!(
+        format!("{refused:#}").contains("has not landed yet"),
+        "{refused:#}"
+    );
+    assert!(!second.exists());
+
+    // It lands. The next payment reports it once; the receiver claims it from its file.
+    let _: Value = f.rpc.request("evm_mine", json!([])).await?;
+    let _: Value = f.rpc.request("evm_setAutomine", json!([true])).await?;
+    let refused = f.cli(1, "alice", &send(&second_text)).unwrap_err();
+    ensure!(
+        format!("{refused:#}").contains("landed in transaction"),
+        "{refused:#}"
+    );
+    assert_eq!(f.payment_row(1, "alice", &cm)?["status"], "pending");
+    f.cli(2, "bob", &["payment", "import", &first_text])?;
+    f.cli(2, "bob", &["payment", "claim", &cm, "--execute"])?;
+    assert_eq!(f.shares(2, "bob", &eth)?, E18);
+
+    // A direct payment, mined at once, its broadcast's answer lost too.
+    let mut args = send(&direct_text).to_vec();
+    args.push("--direct");
+    f.run_with(1, "alice", None, &lossy, &args).unwrap_err();
+    let file: Value = serde_json::from_slice(&fs::read(&direct)?)?;
+    let commitment: B256 = serde_json::from_value(file["commitment"].clone())?;
+    let row = f.payment_row(1, "alice", &U256::from_be_bytes(commitment.0).to_string())?;
+    assert_eq!(row["status"], "final", "{row}");
+    f.cli(2, "bob", &["payment", "import", &direct_text])?;
+    assert_eq!(f.shares(2, "bob", &eth)?, 2 * E18);
+    Ok(())
+}
+
+/// A raw-key deposit's blinding is saved before its transaction is broadcast: with the answer
+/// lost, the deposit still reaches the balance, and its note is spent like any other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_raw_key_deposit_is_saved_before_it_is_sent() -> Result<()> {
+    let f = Fixture::start().await?;
+    let script = Script {
+        drop_send_answer: true,
+        ..Script::default()
+    };
+    let (url, proxy) = Proxy::start(&f.upstream()?, script).await?;
+    let env = [
+        ("SEAL_FEE_SPEND_KEY", SPEND_KEY),
+        ("SEAL_RPC_URL", url.as_str()),
+    ];
+    let amount = E18.to_string();
+    let args = [
+        "--raw-keys",
+        "deposit",
+        ETH,
+        &amount,
+        "--min-shares",
+        &amount,
+        "--execute",
+    ];
+    let failed = f.run_with(3, "fees", None, &env, &args).unwrap_err();
+    let tx = proxy
+        .script
+        .lock()
+        .await
+        .sent
+        .first()
+        .copied()
+        .context("nothing was broadcast")?;
+    ensure!(
+        format!("{failed:#}").contains(&tx.to_string()),
+        "{failed:#}"
+    );
+    assert_eq!(f.eth_balance(f.pool).await?, U256::from(E18));
+    let eth = position(Address::ZERO, 0);
+    let row = f.fees(&["balance"])?["balances"]
+        .as_array()
+        .context("balances")?
+        .iter()
+        .find(|r| r["position"]["id"] == eth)
+        .cloned()
+        .context("position")?;
+    assert_eq!(row["shares"], amount);
+    let to = Address::with_last_byte(0xfe);
+    let to_text = format!("{to:#x}");
+    f.fees(&["fees", "claim", "--recipient", &to_text, "--position", &eth])?;
+    assert_eq!(f.eth_balance(to).await?, U256::from(E18));
+    Ok(())
+}
+
+/// A position that cannot be withdrawn does not hold back the others: the exit lists it under
+/// `remaining` with the reason, goes on, and a later exit withdraws it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_exit_goes_on_past_a_paused_market() -> Result<()> {
+    let f = Fixture::start().await?;
+    // A second token, listed after the first token's Aave position.
+    let out = std::env::var_os("SEAL_TEST_FOUNDRY_OUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo().join("seal-pool/packages/contracts/out"));
+    let other = deploy(&f.rpc, &f.deployer, &out, "MockERC20:MockERC20", vec![]).await?;
+    let register = registerPositionCall {
+        token: other,
+        mode: U256::ZERO,
+    };
+    f.rpc.send(&f.deployer, CHAIN, f.pool, register).await?;
+    let mint = mintCall {
+        to: dev_signer(1)?.address(),
+        amount: U256::from(1_000 * E18),
+    };
+    f.rpc.send(&f.deployer, CHAIN, other, mint).await?;
+    f.import_words(1, "alice")?;
+    let paused = position(f.token, 1);
+    f.deposit(1, "alice", &paused, &(500 * E18).to_string())?;
+    f.deposit(1, "alice", &format!("{other:#x}"), &(700 * E18).to_string())?;
+    let aave = f.rpc.call(f.pool, aavePoolCall {}, "latest").await?;
+    f.rpc
+        .send(&f.deployer, CHAIN, aave, setPausedCall { p: true })
+        .await?;
+
+    let to = Address::with_last_byte(0xaa);
+    let to_text = format!("{to:#x}");
+    let exit = f.cli(1, "alice", &["exit", "--to", &to_text])?;
+    let paid = f
+        .rpc
+        .call(other, balanceOfCall { owner: to }, "latest")
+        .await?;
+    assert_eq!(paid, U256::from(700 * E18), "{exit}");
+    let remaining = exit["remaining"].as_array().context("remaining")?;
+    assert_eq!(remaining.len(), 1, "{exit}");
+    assert_eq!(remaining[0]["position"], paused);
+    let reason = remaining[0]["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains("reverted"), "{exit}");
+
+    // The market resumes, and the next exit withdraws the rest.
+    f.rpc
+        .send(&f.deployer, CHAIN, aave, setPausedCall { p: false })
+        .await?;
+    let exit = f.cli(1, "alice", &["exit", "--to", &to_text])?;
+    assert_eq!(exit["remaining"], json!([]), "{exit}");
+    assert!(f.token_balance(to).await? >= U256::from(500 * E18 - 1));
+    Ok(())
+}
+
+/// A received payment in ETH worth less than the gas a claim uses is left where it is: the exit lists
+/// it under `remaining` with the reason instead of paying more gas than it is worth.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_exit_leaves_a_payment_worth_less_than_its_gas() -> Result<()> {
+    let f = Fixture::start().await?;
+    f.import_words(1, "payer")?;
+    f.import_words(2, "bob")?;
+    f.deposit(1, "payer", ETH, &E18.to_string())?;
+    let address = f.cli(2, "bob", &["account", "address"])?["paymentAddress"]
+        .as_str()
+        .context("address")?
+        .to_owned();
+    let file = f.path("dust.payment").to_string_lossy().into_owned();
+    f.cli(1, "payer", &payment_send("1", &address, &file))?;
+    f.cli(2, "bob", &["payment", "import", &file])?;
+    let to = Address::with_last_byte(0xdd);
+    let exit = f.cli(2, "bob", &["exit", "--to", &format!("{to:#x}")])?;
+    assert_eq!(exit["claimed"], json!([]), "{exit}");
+    let remaining = exit["remaining"].as_array().context("remaining")?;
+    assert_eq!(remaining.len(), 1, "{exit}");
+    assert_eq!(remaining[0]["shares"], "1", "{exit}");
+    let reason = remaining[0]["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains("less than the gas"), "{exit}");
+    assert_eq!(f.eth_balance(to).await?, U256::ZERO);
+    Ok(())
+}
+
+/// Two payments of one commitment, a payment and a deposit to its precommitment, are claimed at
+/// their own leaves: once one is claimed, the other is still claimable, by `payment claim` and by
+/// an exit.
+#[tokio::test(flavor = "multi_thread")]
+async fn equal_payments_are_claimed_one_by_one() -> Result<()> {
+    let f = Fixture::start().await?;
+    f.import_words(1, "payer")?;
+    f.import_words(2, "bob")?;
+    f.deposit(1, "payer", ETH, &E18.to_string())?;
+    let address = f.cli(2, "bob", &["account", "address"])?["paymentAddress"]
+        .as_str()
+        .context("address")?
+        .to_owned();
+    let file = f.path("payment.json");
+    let file_text = file.to_string_lossy().into_owned();
+    let amount = E18 / 10;
+    let amount_text = amount.to_string();
+    let args = [
+        "payment",
+        "send",
+        ETH,
+        &amount_text,
+        &address,
+        "--output",
+        &file_text,
+        "--execute",
+    ];
+    f.cli(1, "payer", &args)?;
+    f.cli(2, "bob", &["payment", "import", &file_text])?;
+
+    // The same commitment again, at a second leaf.
+    let sent: Value = serde_json::from_slice(&fs::read(&file)?)?;
+    let part = |key: &str| -> Result<seal_core::hash::Digest> {
+        let word: B256 = serde_json::from_value(sent["pending"][key].clone())?;
+        seal_client::codec::digest_of(&word.0)
+    };
+    let rho: [u32; 7] = serde_json::from_value(sent["pending"]["rho"].clone())?;
+    let opening = seal_client::notes::PendingOpening {
+        recipient_pk: part("recipientPk")?,
+        refund_pk: part("refundPk")?,
+        rho: rho.map(seal_core::F::new),
+    };
+    let pre = B256::from(seal_core::hash::digest_word(&opening.pre()));
+    let paid: B256 = serde_json::from_value(sent["commitment"].clone())?;
+    let same = noteCommitmentCall {
+        id: U256::ZERO,
+        shares: U256::from(amount),
+        pre,
+    };
+    assert_eq!(f.rpc.call(f.pool, same, "latest").await?, paid);
+    let deposit = depositCall {
+        token: Address::ZERO,
+        amount: U256::from(amount),
+        pre,
+        mode: U256::ZERO,
+        hint: B256::ZERO,
+    };
+    let data = deposit.abi_encode().into();
+    let target = TxKind::Call(f.pool);
+    f.rpc
+        .send_data(&dev_signer(1)?, CHAIN, target, data, U256::from(amount))
+        .await?;
+
+    let cm = U256::from_be_bytes(paid.0).to_string();
+    f.cli(2, "bob", &["payment", "claim", &cm, "--execute"])?;
+    let review = f.cli(2, "bob", &["payment", "claim", &cm])?;
+    assert_eq!(review["review"]["shares"], amount_text);
+    let to = Address::with_last_byte(0xbb);
+    let exit = f.cli(2, "bob", &["exit", "--to", &format!("{to:#x}")])?;
+    assert_eq!(exit["claimed"].as_array().map(Vec::len), Some(1), "{exit}");
+    assert_eq!(exit["remaining"], json!([]), "{exit}");
+    assert_eq!(f.eth_balance(to).await?, U256::from(2 * amount));
+    Ok(())
+}
+
+/// A log answer from a node a block behind is not saved as complete: the wallet keeps its earlier
+/// logs and the next command reads the block again. `sync --rescan` repairs a wallet file saved
+/// short, as earlier versions saved one after such an answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lagging_log_answer_does_not_break_the_wallet() -> Result<()> {
+    let f = Fixture::start().await?;
+    let eth = position(Address::ZERO, 0);
+    f.import_words(1, "alice")?;
+    f.deposit(1, "alice", ETH, &E18.to_string())?;
+    let script = Script {
+        logs_behind: 1,
+        ..Script::default()
+    };
+    let (url, _proxy) = Proxy::start(&f.upstream()?, script).await?;
+    let amount = E18.to_string();
+    let args = [
+        "deposit",
+        ETH,
+        &amount,
+        "--min-shares",
+        &amount,
+        "--execute",
+    ];
+    let lagging = [("SEAL_RPC_URL", url.as_str())];
+    let second = f.run_with(1, "alice", None, &lagging, &args);
+    assert_eq!(
+        f.shares(1, "alice", &eth)?,
+        2 * E18,
+        "after the lagging run: {second:?}"
+    );
+    let message = format!("{:#}", second.unwrap_err());
+    ensure!(
+        message.contains("landed") && message.contains("hold 1 of the 2 leaves"),
+        "{message}"
+    );
+    f.import_words(2, "bob")?;
+    f.deposit(2, "bob", ETH, &E18.to_string())?;
+    assert_eq!(f.shares(1, "alice", &eth)?, 2 * E18);
+
+    // A file rebuilt through a node whose logs and leaf count are both a block behind its head
+    // misses the last deposit's leaf.
+    let script = Script {
+        logs_behind: 1,
+        stale_leaf_count: true,
+        ..Script::default()
+    };
+    let (url, _stale) = Proxy::start(&f.upstream()?, script).await?;
+    let words = f.path("1.words");
+    let stale = [("SEAL_RPC_URL", url.as_str())];
+    let import = ["account", "import", "--words"];
+    f.run_with(1, "again", Some(&words), &stale, &import)?;
+    let short = f.cli(1, "again", &["balance"]).unwrap_err();
+    ensure!(format!("{short:#}").contains("sync --rescan"), "{short:#}");
+    f.cli(1, "again", &["sync", "--rescan"])?;
+    assert_eq!(f.shares(1, "again", &eth)?, 2 * E18);
+    Ok(())
+}
+
+/// A sync reads the pool's leaf count at the head it picked, before it reads a log: a node that
+/// keeps the state of its last 128 blocks only serves a wallet whose log scans outlast them,
+/// whether it reads every log, a few new ones, or every log again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sync_reads_no_state_older_than_its_block() -> Result<()> {
+    let f = Fixture::start().await?;
+    let eth = position(Address::ZERO, 0);
+    f.import_words(1, "alice")?;
+    f.deposit(1, "alice", ETH, &E18.to_string())?;
+    let script = Script {
+        state_blocks: Some(128),
+        mine_per_log_query: 200,
+        ..Script::default()
+    };
+    let (url, proxy) = Proxy::start(&f.upstream()?, script).await?;
+    let pruned = [("SEAL_RPC_URL", url.as_str())];
+    let words = f.path("1.words");
+    let import = ["account", "import", "--words"];
+    f.run_with(1, "pruned", Some(&words), &pruned, &import)?;
+    f.deposit(1, "alice", ETH, &E18.to_string())?;
+    for args in [&["sync"][..], &["sync", "--rescan"]] {
+        let data = f.run_with(1, "pruned", None, &pruned, args)?;
+        let row = data["balances"]
+            .as_array()
+            .context("balances")?
+            .iter()
+            .find(|r| r["position"]["id"] == eth)
+            .cloned()
+            .context("position")?;
+        assert_eq!(row["shares"], (2 * E18).to_string(), "after {args:?}");
+    }
+    let refused = &proxy.script.lock().await.refused;
+    ensure!(
+        refused.is_empty(),
+        "state the node no longer keeps: {refused:?}"
+    );
+    Ok(())
+}
+
+/// The decimal commitment of payment file `path`.
+fn payment_commitment(path: &Path) -> Result<String> {
+    let file: Value = serde_json::from_slice(&fs::read(path)?)?;
+    let commitment: B256 = serde_json::from_value(file["commitment"].clone())?;
+    Ok(U256::from_be_bytes(commitment.0).to_string())
+}
+
+/// A receipt reporting a payment reverted is one RPC's answer, wrong or undone by a
+/// reorganisation as it may be: the payment's file and record stay. A payment that landed after
+/// all is claimed from its file; one that never lands is listed as `reverted`, holds back no new
+/// payment, and loses its record a day after it expires.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reverted_payment_keeps_its_file_and_record() -> Result<()> {
+    let f = Fixture::start().await?;
+    let eth = position(Address::ZERO, 0);
+    f.import_words(1, "alice")?;
+    f.import_words(2, "bob")?;
+    f.deposit(1, "alice", ETH, &(5 * E18).to_string())?;
+    let bob = f.cli(2, "bob", &["account", "address"])?["paymentAddress"]
+        .as_str()
+        .context("address")?
+        .to_owned();
+    f.rpc
+        .send(&f.deployer, CHAIN, f.pool, commitRootCall {})
+        .await?;
+    let amount = E18.to_string();
+    let send = |output| payment_send(&amount, &bob, output);
+    let (landed, lost, next) = (
+        f.path("landed.payment"),
+        f.path("lost.payment"),
+        f.path("next.payment"),
+    );
+    let (landed_text, lost_text, next_text) = (
+        landed.to_string_lossy().into_owned(),
+        lost.to_string_lossy().into_owned(),
+        next.to_string_lossy().into_owned(),
+    );
+
+    // Mined and on chain, but the receipt says it reverted.
+    let script = Script {
+        revert_receipts: true,
+        ..Script::default()
+    };
+    let (url, _lying) = Proxy::start(&f.upstream()?, script).await?;
+    let lying = [("SEAL_RPC_URL", url.as_str())];
+    let failed = f
+        .run_with(1, "alice", None, &lying, &send(&landed_text))
+        .unwrap_err();
+    let message = format!("{failed:#}");
+    ensure!(
+        message.contains("reverted") && message.contains("no longer wait"),
+        "{message}"
+    );
+    ensure!(landed.exists(), "no payment file after: {message}");
+    let cm = payment_commitment(&landed)?;
+    assert_eq!(f.payment_row(1, "alice", &cm)?["status"], "pending");
+    f.cli(2, "bob", &["payment", "import", &landed_text])?;
+    f.cli(2, "bob", &["payment", "claim", &cm, "--execute"])?;
+    assert_eq!(f.shares(2, "bob", &eth)?, E18);
+
+    // Never forwarded, and reported reverted.
+    let script = Script {
+        withhold_sends: true,
+        revert_receipts: true,
+        ..Script::default()
+    };
+    let (url, proxy) = Proxy::start(&f.upstream()?, script).await?;
+    let lying = [("SEAL_RPC_URL", url.as_str())];
+    let failed = f
+        .run_with(1, "alice", None, &lying, &send(&lost_text))
+        .unwrap_err();
+    let tx = proxy
+        .script
+        .lock()
+        .await
+        .sent
+        .first()
+        .copied()
+        .context("nothing was sent")?;
+    ensure!(format!("{failed:#}").contains("reverted"), "{failed:#}");
+    ensure!(lost.exists(), "no payment file after: {failed:#}");
+    let cm = payment_commitment(&lost)?;
+    let row = f.payment_row(1, "alice", &cm)?;
+    assert_eq!(row["status"], "reverted", "{row}");
+    assert_eq!(row["txHash"], json!(tx));
+    let reclaim = f.cli(1, "alice", &["payment", "reclaim", &cm]).unwrap_err();
+    ensure!(
+        format!("{reclaim:#}").contains("reported its transaction"),
+        "{reclaim:#}"
+    );
+    // A new payment does not wait for it. Of another amount: the words make the same outputs of
+    // the same inputs, so an equal payment would land the lost one's commitment.
+    let two = (2 * E18).to_string();
+    f.cli(1, "alice", &payment_send(&two, &bob, &next_text))?;
+    assert_eq!(f.shares(1, "alice", &eth)?, 2 * E18);
+    // A day after its expiry its record goes. Its file stays.
+    let _: Value = f
+        .rpc
+        .request("evm_increaseTime", json!([3600 + 86_400 + 60]))
+        .await?;
+    let _: Value = f.rpc.request("evm_mine", json!([])).await?;
+    let gone = f.payment_row(1, "alice", &cm);
+    ensure!(gone.is_err(), "still listed: {gone:?}");
+    assert!(lost.exists());
+    Ok(())
+}
+
+/// A raw-key deposit through a proxy running `script`, which fails: its message, and the proxy.
+async fn proxied_raw_deposit(f: &Fixture, script: Script) -> Result<(String, Arc<Proxy>)> {
+    let (url, proxy) = Proxy::start(&f.upstream()?, script).await?;
+    let env = [
+        ("SEAL_FEE_SPEND_KEY", SPEND_KEY),
+        ("SEAL_RPC_URL", url.as_str()),
+    ];
+    let amount = E18.to_string();
+    let args = [
+        "--raw-keys",
+        "deposit",
+        ETH,
+        &amount,
+        "--min-shares",
+        &amount,
+        "--execute",
+    ];
+    let failed = f.run_with(3, "fees", None, &env, &args).unwrap_err();
+    Ok((format!("{failed:#}"), proxy))
+}
+
+/// The first transaction the proxy held back.
+async fn held(proxy: &Proxy) -> Result<TxEip1559> {
+    let raw = proxy
+        .script
+        .lock()
+        .await
+        .held
+        .first()
+        .cloned()
+        .context("nothing was held back")?;
+    match TxEnvelope::decode_2718(&mut raw.as_ref())? {
+        TxEnvelope::Eip1559(signed) => Ok(signed.strip_signature()),
+        other => anyhow::bail!("a {:?} transaction", other.tx_type()),
+    }
+}
+
+/// A raw-key deposit's blinding stays when a receipt reports it reverted, and the deposit is
+/// found by its commitment whichever transaction carried it, such as a replacement at a higher
+/// fee under another hash. One whose nonce another transaction used is forgotten a day later.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_raw_key_deposit_is_found_by_its_commitment() -> Result<()> {
+    let f = Fixture::start().await?;
+    let eth = position(Address::ZERO, 0);
+    let shares = || -> Result<Value> {
+        let data = f.fees(&["balance"])?;
+        let rows = data["balances"].as_array().context("balances")?;
+        let row = rows
+            .iter()
+            .find(|r| r["position"]["id"] == eth)
+            .context("position")?;
+        Ok(row["shares"].clone())
+    };
+    let depositing = || -> Result<Value> { Ok(f.wallet_state(3, "fees")?["depositing"].clone()) };
+
+    // Mined and on chain, but the receipt says it reverted.
+    let script = Script {
+        revert_receipts: true,
+        ..Script::default()
+    };
+    let (failed, _) = proxied_raw_deposit(&f, script).await?;
+    ensure!(failed.contains("stays saved"), "{failed}");
+    assert_eq!(depositing()?[0]["nonce"], 0);
+    assert_eq!(shares()?, E18.to_string());
+    assert_eq!(depositing()?, Value::Null);
+
+    // Held back, and replaced by the same deposit at a higher fee.
+    let script = Script {
+        withhold_sends: true,
+        drop_send_answer: true,
+        ..Script::default()
+    };
+    let (_, proxy) = proxied_raw_deposit(&f, script).await?;
+    let mut replacement = held(&proxy).await?;
+    replacement.max_priority_fee_per_gas += 1_000_000_000;
+    replacement.max_fee_per_gas += 1_000_000_000;
+    let signature = dev_signer(3)?.sign_transaction_sync(&mut replacement)?;
+    let raw = Bytes::from(replacement.into_signed(signature).encoded_2718());
+    let hash: B256 = f
+        .rpc
+        .request("eth_sendRawTransaction", json!([raw]))
+        .await?;
+    f.rpc.receipt(hash).await?;
+    let saved = depositing()?[0]["tx"].clone();
+    assert_ne!(saved, json!(hash));
+    assert_eq!(saved, json!(keccak256(&proxy.script.lock().await.held[0])));
+    assert_eq!(shares()?, (2 * E18).to_string());
+    assert_eq!(depositing()?, Value::Null);
+
+    // Held back, and its nonce taken by another transaction: kept a day, then forgotten.
+    let script = Script {
+        withhold_sends: true,
+        drop_send_answer: true,
+        ..Script::default()
+    };
+    let (_, proxy) = proxied_raw_deposit(&f, script).await?;
+    let nonce = held(&proxy).await?.nonce;
+    let sender = dev_signer(3)?;
+    f.rpc
+        .send_data(
+            &sender,
+            CHAIN,
+            TxKind::Call(sender.address()),
+            Bytes::new(),
+            U256::ZERO,
+        )
+        .await?;
+    assert_eq!(shares()?, (2 * E18).to_string());
+    let kept = depositing()?;
+    assert_eq!(kept[0]["nonce"], nonce, "{kept}");
+    assert_eq!(kept[0]["sender"], json!(sender.address()), "{kept}");
+    ensure!(kept[0]["used"].is_u64(), "{kept}");
+    let _: Value = f
+        .rpc
+        .request("evm_increaseTime", json!([86_400 + 60]))
+        .await?;
+    let _: Value = f.rpc.request("evm_mine", json!([])).await?;
+    assert_eq!(shares()?, (2 * E18).to_string());
+    assert_eq!(depositing()?, Value::Null);
+    assert_eq!(f.eth_balance(f.pool).await?, U256::from(2 * E18));
     Ok(())
 }

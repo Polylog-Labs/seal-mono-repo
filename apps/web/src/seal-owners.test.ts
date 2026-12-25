@@ -57,17 +57,26 @@ describe("recordArrivals", () => {
       timestamp: 1,
       txHash: "0x1",
     });
-    const v = vault([own("claim:1"), own("collect:2"), own("move:3")]);
+    const v = vault([
+      own("claim:1"),
+      own("collect:2"),
+      own("move:3"),
+      own("collect:4@12"),
+    ]);
     expect(
       recordArrivals(
         v,
-        ["1", "2", "3"].map((key) => ({
+        ["1", "2", "3", "4"].map((key) => ({
           key,
           symbol: "USDC" as const,
           amount: "1 USDC",
         })),
       ),
     ).toBe(false);
-    expect(v.activity).toHaveLength(3);
+    expect(v.activity).toHaveLength(4);
+    // Not another commitment that starts the same.
+    expect(
+      recordArrivals(v, [{ key: "41", symbol: "USDC", amount: "1 USDC" }]),
+    ).toBe(true);
   });
 });

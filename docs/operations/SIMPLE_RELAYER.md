@@ -100,16 +100,20 @@ provisionally for a short while before that, a bounded number per client
 `GET /memos/feed?after=N&limit=M` (`entries`, `next`, `hasMore`, `head`). A store can withhold a
 memo but never alter one.
 
-A wallet can see a mined payment before the relayer publishes its memo. The SDK
-retries a missing memo while the log is in the most recent 64 blocks. A failed
-request, including an HTTP 503, stays eligible at any age. Each open wallet retries
-at most 64 earlier gaps per block hash and scans new logs as usual. Overlapping
-refreshes share that budget. If saving fails, the wallet reports the error and
-retries the save on the next refresh even when no new logs arrive. The saved
-scan position stops at the first gap. Reopening the wallet can read later logs
-again. Retries depend only on public events and store replies.
+A wallet can see a mined payment before the relayer publishes its memo, and a
+relayer copies another relayer's memos only once their event is final. The SDK
+reads a missing memo again at the next block, then less often (the wait doubles
+from 12 seconds to 5 minutes of chain time), until its log is final and six hours
+old (`MEMO_WAIT_SECONDS`). A failed request, including an HTTP 503, stays eligible
+at any age. Each open wallet retries at most 64 earlier gaps per block hash and
+scans new logs as usual. Overlapping refreshes share that budget. If saving fails,
+the wallet reports the error and retries the save on the next refresh even when no
+new logs arrive. The saved scan position stops at the first gap, and before the
+first log that isn't final (the RPC's `finalized` block). Reopening the wallet can
+read later logs again. Retries depend only on public events and store replies.
 
 After restoring a store from a prolonged outage, run `PositionWallet.rebuild()`
+(in the web app, **Settings → Account and backup → Look for missing payments**)
 to rescan older absences and any payments a previous wallet version passed over.
 A missing memo can also be recovered from the sender's payment file. Keep the
 file private. Rescanning cannot reconstruct a memo the store never received.
@@ -652,8 +656,12 @@ server-wide limit is 64 KiB, so each route needs its own limit.
 
 Each relayed transaction carries one proof: about 82 KB of calldata for a
 transact and 89 KB for a consolidation, under the 128 KiB that Geth and Reth
-accept into their mempools. `unsignedBytes` (default 98,304, at most 131,072)
-bounds the transaction the relayer prices and signs.
+accept into their mempools. `unsignedBytes` (default 98,304) is the transaction
+size at which the relayer prices Base's L1 data fee; the service accepts 4,096
+to 294,912. On Base the wallet allows that fee for 131,072 bytes per relayed
+transaction (twice that for a consolidation or an RFQ settlement), so it can
+refuse a relayer set above 131,072
+([wallet fee limits](RELAYER.md#wallet-fee-limits-on-ethereum-and-base)).
 
 On every start the service reads its own public origin (`SEAL_RELAYER_ORIGIN`)
 through the proxy, once for each of `/healthz`, `/relay/info`, `/archive/health`
