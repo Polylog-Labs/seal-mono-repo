@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { JsonRpcProvider } from "ethers";
+import { FetchRequest, JsonRpcProvider, isError } from "ethers";
 import {
   assertPreflightBlock,
   chainRuleProblems,
+  isTransient,
   readAtOrAfter,
   readChainRules,
   retry,
@@ -128,6 +131,38 @@ test("a temporary rate limit retries the read, while an unsupported method stops
     /Method unavailable/,
   );
   assert.equal(attempts, 1);
+});
+
+test("an endpoint that keeps answering 429 stays temporary after ethers stops retrying", async (t) => {
+  let requests = 0;
+  const server = createServer((_, response) => {
+    requests++;
+    response.writeHead(429, { "content-type": "text/plain" });
+    response.end("Too Many Requests");
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => server.close());
+  const request = new FetchRequest(
+    `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+  );
+  request.setThrottleParams({ maxAttempts: 2, slotInterval: 1 });
+  const rpc = new JsonRpcProvider(request, 1, {
+    staticNetwork: true,
+    batchMaxCount: 1,
+    cacheTimeout: -1,
+  });
+  t.after(() => rpc.destroy());
+  const error = await retry(() => rpc.getBlockNumber(), {
+    attempts: 3,
+    delayMs: 0,
+  }).then(
+    () => assert.fail("a throttled endpoint answered"),
+    (error: unknown) => error,
+  );
+  assert.ok(isError(error, "SERVER_ERROR"));
+  assert.match(error.shortMessage, /exceeded maximum retry limit/);
+  assert.equal(isTransient(error), true);
+  assert.equal(requests, 6);
 });
 
 test("a failed canonical block lookup preserves the cause for the operator", async () => {

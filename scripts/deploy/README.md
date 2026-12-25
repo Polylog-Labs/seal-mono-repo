@@ -29,7 +29,7 @@ The build check covers both chains' common creation pins. The last two commands 
 
 ## Check a live plan without signing
 
-Set the primary RPC for each chain to a trusted HTTPS endpoint. Preflight can also use the public endpoint in the profile.
+Set the primary RPC for each chain to a trusted HTTPS endpoint. Base preflight can also use the public endpoint in its profile. Ethereum preflight needs a private endpoint, because the public one rate-limits the preflight reads. When an endpoint keeps rate-limiting, the driver stops with "RPC unavailable. Retry with the same deployment directory."
 
 ```sh
 node --experimental-strip-types scripts/deploy/base.ts
