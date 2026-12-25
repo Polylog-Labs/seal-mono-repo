@@ -4150,24 +4150,6 @@ export function PositionApp({
         let relay = await quoteFor(withdrawal?.sharesFor ?? shares);
         const actionSigner = () => (relay ? undefined : signer());
         let feeShares = relay?.fee?.shares ?? 0n;
-        // The batch route beside the direct one (`batchOffer`): offered only when its default slot
-        // costs less, with the inline commit priced in as the direct quote has it.
-        const gate =
-          relay && batchBeside
-            ? await untilAborted(
-                optionalBatchQuote(
-                  batchBeside().then((batch) =>
-                    gateFor(
-                      batch,
-                      batch && withdrawal
-                        ? withdrawal.sharesFor(batch.relay)
-                        : shares,
-                    ),
-                  ),
-                ),
-                reviewSignal,
-              )
-            : undefined;
         /** The way picked in the review: a batch slot (`batchOffer`), or its own transaction. */
         const way: {
           slot?: () => { relay: PositionActionRelay; use: unknown } | undefined;
@@ -4219,23 +4201,45 @@ export function PositionApp({
                 claimFee: claimFee ?? 0n,
               })
             : undefined;
+        /** A payment's debit at a relay fee of `fee`, claim fee in; undefined if it can't fit. */
+        const debitFor = (fee: bigint) => {
+          const plan = planFor(fee);
+          return plan && !("max" in plan) ? plan.debit : undefined;
+        };
         // A payment's notes pay its relay and claim fees too. When only notes newer than every
         // committed root hold all of it, the fee shown prices the inline commit in: the SDK proves
         // with the reviewed quote and refuses a costlier one asked after (`RelayFeeRoseError`).
         if (operation === "send") {
           relay = await untilAborted(
-            rootPricedRelay(
-              relay,
-              (fee) => {
-                const plan = planFor(fee);
-                return plan && !("max" in plan) ? plan.debit : undefined;
-              },
-              (debit) => wallet.commitsRoot(source, debit),
+            rootPricedRelay(relay, debitFor, (debit) =>
+              wallet.commitsRoot(source, debit),
             ),
             reviewSignal,
           );
           feeShares = relay?.fee?.shares ?? 0n;
         }
+        /**
+         * What the spend takes from the notes at `quoted`'s fee: a withdrawal's shares, its fee
+         * out of them, or a payment's debit, its relay and claim fees with it.
+         */
+        const spentWith = (quoted: PositionActionRelay) =>
+          withdrawal
+            ? withdrawal.sharesFor(quoted)
+            : (debitFor(quoted.fee?.shares ?? 0n) ?? shares);
+        // The batch route beside the direct one (`batchOffer`): offered only when its default slot
+        // costs less. Like the direct quote, it has the inline commit priced in when what the spend
+        // takes at the slot's fee (a payment's relay and claim fees too) names the current root.
+        const gate =
+          relay && batchBeside
+            ? await untilAborted(
+                optionalBatchQuote(
+                  batchBeside().then(
+                    (batch) => batch && gateFor(batch, spentWith(batch.relay)),
+                  ),
+                ),
+                reviewSignal,
+              )
+            : undefined;
         const sendPlan = planFor(feeShares);
         if (sendPlan && "max" in sendPlan)
           throw new Error(
@@ -7270,13 +7274,15 @@ export function PositionApp({
         claims.some(
           (n) => positionOf(n.note.asset) === at && wallet.claimCommitsRoot(n),
         );
+      // A refused quote stops the review with its own reason, as `offerBatch`'s does: a fee over
+      // the wallet's limit or a missing price feed is not worth trying again in a moment.
       const quoteNow = (operation: "transfer" | "consolidate", at = feeAt) =>
         relayed && at
           ? spendRelay(
               operation,
               at,
               operation === "transfer" && collect && claimsCommit(at),
-            ).catch(() => undefined)
+            )
           : Promise.resolve(undefined);
       const claimPositions = [
         ...new Set(claims.map((n) => positionOf(n.note.asset))),

@@ -342,7 +342,7 @@ it.each([8453, 1])(
     );
     expect(refused).toBeInstanceOf(RelayFeeRoseError);
     expect(sealErrorText(refused)).toBe(
-      "The relay fee rose after you reviewed it, so nothing was sent. Review again to see the new fee.",
+      "The relay fee rose after you reviewed it, so this step was not sent. Review again to see the new fee.",
     );
     expect(out.fees()).toEqual([]);
   },

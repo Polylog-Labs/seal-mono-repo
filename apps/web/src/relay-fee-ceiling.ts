@@ -88,9 +88,10 @@ export function feeCeilingWei(
 }
 
 /**
- * The most bytes a relayer prices one relayed transaction at (`unsignedBytes`, 131,072 at most:
- * docs/operations/SIMPLE_RELAYER.md). The relayer charges Base's L1 data fee for that many bytes
- * per action, sponsored deposits included (intent-service-rs `Rpc::costs_at`).
+ * The most bytes the wallet lets a relayer price one relayed transaction at on Base: 128 KiB, the
+ * most Geth and Reth accept into their mempools. The relayer charges Base's L1 data fee for its
+ * `unsignedBytes` per action, sponsored deposits included (intent-service-rs `Rpc::costs_at`):
+ * 98,304 by default, and it accepts up to 294,912 (docs/operations/SIMPLE_RELAYER.md).
  */
 const RELAY_BYTES = 131_072n;
 /** The bytes the relayer prices an inline root commit at (domain/quote.rs `ROOT_COMMIT_BYTES`). */

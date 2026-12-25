@@ -110,7 +110,7 @@ plus its own fee-note or payout work. The same limit applies to every wait for a
 On Base the limit also allows what each transaction a charge pays for costs beyond its gas:
 its L1 data fee and operator fee, read from Base's gas price oracle (`getL1FeeUpperBound`,
 `getOperatorFee`) at the same block. A relayed transaction is allowed 131,072 unsigned bytes,
-the documented maximum of `unsignedBytes` ([SIMPLE_RELAYER.md](SIMPLE_RELAYER.md)), and twice
+the 128 KiB that Geth and Reth accept into their mempools, and twice
 that for a consolidation, which is two transactions, or an RFQ settlement, which carries two
 proofs. An inline root commit is allowed 200 bytes, as the relayer prices it, and a batch
 slot its share of the tier's measured settlement calldata with the planning headroom. A fee
@@ -122,7 +122,9 @@ left out), or the node's suggestion when no block paid one. At the prices of 25 
 (a 0.005 gwei base fee, a 0.00246 gwei tip and about 5.7 million wei of L1 fee per byte), a
 relayer on the default settings quotes direct transfers, withdrawals and consolidations 24–27%
 below the limit, and stays within it while the tip it read is up to nearly twice the wallet's.
-A relayer with `unsignedBytes` above 131,072 or a markup above 30% can be refused.
+The relayer accepts an `unsignedBytes` from 4,096 to 294,912 (default 98,304,
+[SIMPLE_RELAYER.md](SIMPLE_RELAYER.md)). A relayer set above 131,072 or with a markup above 30%
+can be refused.
 
 The fee the person reviewed is the most a relayed action pays, on every chain. When the notes
 an action spends are newer than every committed root, the review asks for the quote with the

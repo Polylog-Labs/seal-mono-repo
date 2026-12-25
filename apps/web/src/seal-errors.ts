@@ -48,10 +48,11 @@ export function sealErrorText(error: unknown): string | undefined {
   // Shares mean nothing to a person: never shown as a count.
   if (error instanceof InsufficientSharesError) return INSUFFICIENT_SHARES;
   if (error instanceof NeedsConsolidationError) return NEEDS_CONSOLIDATION;
-  // The SDK never proves with a fee above the one reviewed.
+  // The SDK never proves with a fee above the one reviewed. A collect or combine stops at the
+  // step it refused: the steps before it were sent.
   if (error instanceof RelayFeeRoseError)
     return en(
-      "The relay fee rose after you reviewed it, so nothing was sent. Review again to see the new fee.",
+      "The relay fee rose after you reviewed it, so this step was not sent. Review again to see the new fee.",
     );
   const message = (error as { message?: unknown } | undefined)?.message;
   if (typeof message === "string" && /fewer than two notes/.test(message))
