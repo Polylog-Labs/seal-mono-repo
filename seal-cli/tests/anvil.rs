@@ -1823,3 +1823,78 @@ async fn an_exit_leaves_a_payment_worth_less_than_its_gas() -> Result<()> {
     assert_eq!(f.eth_balance(to).await?, U256::ZERO);
     Ok(())
 }
+
+/// Two payments of one commitment, a payment and a deposit to its precommitment, are claimed at
+/// their own leaves: once one is claimed, the other is still claimable, by `payment claim` and by
+/// an exit.
+#[tokio::test(flavor = "multi_thread")]
+async fn equal_payments_are_claimed_one_by_one() -> Result<()> {
+    let f = Fixture::start().await?;
+    f.import_words(1, "payer")?;
+    f.import_words(2, "bob")?;
+    f.deposit(1, "payer", ETH, &E18.to_string())?;
+    let address = f.cli(2, "bob", &["account", "address"])?["paymentAddress"]
+        .as_str()
+        .context("address")?
+        .to_owned();
+    let file = f.path("payment.json");
+    let file_text = file.to_string_lossy().into_owned();
+    let amount = E18 / 10;
+    let amount_text = amount.to_string();
+    let args = [
+        "payment",
+        "send",
+        ETH,
+        &amount_text,
+        &address,
+        "--output",
+        &file_text,
+        "--execute",
+    ];
+    f.cli(1, "payer", &args)?;
+    f.cli(2, "bob", &["payment", "import", &file_text])?;
+
+    // The same commitment again, at a second leaf.
+    let sent: Value = serde_json::from_slice(&fs::read(&file)?)?;
+    let part = |key: &str| -> Result<seal_core::hash::Digest> {
+        let word: B256 = serde_json::from_value(sent["pending"][key].clone())?;
+        seal_client::codec::digest_of(&word.0)
+    };
+    let rho: [u32; 7] = serde_json::from_value(sent["pending"]["rho"].clone())?;
+    let opening = seal_client::notes::PendingOpening {
+        recipient_pk: part("recipientPk")?,
+        refund_pk: part("refundPk")?,
+        rho: rho.map(seal_core::F::new),
+    };
+    let pre = B256::from(seal_core::hash::digest_word(&opening.pre()));
+    let paid: B256 = serde_json::from_value(sent["commitment"].clone())?;
+    let same = noteCommitmentCall {
+        id: U256::ZERO,
+        shares: U256::from(amount),
+        pre,
+    };
+    assert_eq!(f.rpc.call(f.pool, same, "latest").await?, paid);
+    let deposit = depositCall {
+        token: Address::ZERO,
+        amount: U256::from(amount),
+        pre,
+        mode: U256::ZERO,
+        hint: B256::ZERO,
+    };
+    let data = deposit.abi_encode().into();
+    let target = TxKind::Call(f.pool);
+    f.rpc
+        .send_data(&dev_signer(1)?, CHAIN, target, data, U256::from(amount))
+        .await?;
+
+    let cm = U256::from_be_bytes(paid.0).to_string();
+    f.cli(2, "bob", &["payment", "claim", &cm, "--execute"])?;
+    let review = f.cli(2, "bob", &["payment", "claim", &cm])?;
+    assert_eq!(review["review"]["shares"], amount_text);
+    let to = Address::with_last_byte(0xbb);
+    let exit = f.cli(2, "bob", &["exit", "--to", &format!("{to:#x}")])?;
+    assert_eq!(exit["claimed"].as_array().map(Vec::len), Some(1), "{exit}");
+    assert_eq!(exit["remaining"], json!([]), "{exit}");
+    assert_eq!(f.eth_balance(to).await?, U256::from(2 * amount));
+    Ok(())
+}

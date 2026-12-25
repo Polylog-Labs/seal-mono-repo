@@ -687,11 +687,15 @@ impl Wallet {
             .collect()
     }
 
-    /// The account's own note or claimable/refundable payment of commitment `cm`.
+    /// The account's own note or claimable/refundable payment of commitment `cm`. One commitment
+    /// can sit at several leaves, each its own note: the first unspent and unreserved one, else
+    /// the first unspent, else the first.
     pub fn held(&self, view: &View, cm: &Digest) -> Result<Owned> {
+        let reserved = self.reserved(view);
         self.notes(view)?
             .into_iter()
-            .find(|n| n.cm == *cm)
+            .filter(|n| n.cm == *cm)
+            .min_by_key(|n| (n.spent, reserved.contains(&n.nf)))
             .with_context(|| format!("this account holds no note {}", dec(cm)))
     }
 
