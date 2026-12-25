@@ -1,6 +1,8 @@
 /** Exercise the actual CLI on an isolated Ethereum or Base fork. Every transaction stays on Anvil. */
 import assert from "node:assert/strict";
 import { spawn, execFileSync, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import {
   copyFile,
   mkdir,
@@ -17,6 +19,9 @@ import { DEPOSIT_ADDRESS_FACTORY, depositAddressOf } from "@seal-pool/sdk";
 import {
   Contract,
   ZeroAddress,
+  getAddress,
+  id,
+  keccak256,
   toQuantity,
   Transaction,
   parseUnits,
@@ -33,6 +38,36 @@ import { productionProfile } from "../../lib/production-profile.ts";
 import poolAbi from "../../../seal-pool/packages/sdk/src/abi/SealPool.json" with { type: "json" };
 import { activateOnFork } from "../support/fork-activation.ts";
 import { JOURNAL_FILE } from "../../lib/deploy-journal.ts";
+
+/** Serve the fork with the header fields that Amsterdam (Glamsterdam) adds. */
+async function amsterdamHeaders(upstream: string) {
+  const server = createServer(async (request, response) => {
+    try {
+      let body = "";
+      for await (const chunk of request) body += chunk;
+      const reply = await (
+        await fetch(upstream, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+        })
+      ).json();
+      for (const item of [reply].flat())
+        if (item?.result?.parentHash)
+          Object.assign(item.result, {
+            blockAccessListHash: ZeroHash,
+            slotNumber: "0x1",
+          });
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify(reply));
+    } catch {
+      response.writeHead(502).end();
+    }
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address() as AddressInfo;
+  return { url: "http://127.0.0.1:" + port, close: () => server.close() };
+}
 
 const {
   positionals: [name],
@@ -60,6 +95,7 @@ const anvil = await startAnvil({
   extraArgs: ["--silent", "--mnemonic-random", "12"],
 });
 const rpc = connect(anvil.url, profile.chainId);
+const amsterdam = await amsterdamHeaders(anvil.url);
 try {
   const signer = await rpc.getSigner(0);
   const account = await signer.getAddress();
@@ -93,11 +129,27 @@ try {
     const result = spawnSync(process.execPath, params, {
       env,
       encoding: "utf8",
-      timeout: 60_000,
+      timeout: 180_000,
     });
     assert.equal(result.status, 1);
     assert.match(result.stderr, reason);
   }
+  // The Amsterdam proxy serves from this process, so wait for the CLI
+  // without blocking the event loop.
+  const viaAmsterdam = (params: string[]) =>
+    new Promise<{ status: number | null; stderr: string }>((done, fail) => {
+      const child = spawn(process.execPath, params, {
+        env: { ...env, [rpcVar]: amsterdam.url },
+        stdio: ["ignore", "ignore", "pipe"],
+        timeout: 180_000,
+      });
+      let stderr = "";
+      child.stderr.on("data", (data) => {
+        stderr += data;
+      });
+      child.on("error", fail);
+      child.on("close", (status) => done({ status, stderr }));
+    });
   const mineAt = async (fee: bigint) => {
     await rpc.send("anvil_setNextBlockBaseFeePerGas", [toQuantity(fee)]);
     await rpc.send("evm_mine", []);
@@ -119,6 +171,19 @@ try {
     /cumulative deployment budget/,
   );
   assert.deepEqual((await read(JOURNAL_FILE)).steps, []);
+  // After Glamsterdam the largest creations no longer fit. Preflight and a
+  // run without recorded steps refuse to start.
+  const unsent = await rpc.getTransactionCount(target.deployer, "pending");
+  for (const params of [cli, args]) {
+    const refused = await viaAmsterdam(params);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stderr, /Amsterdam/);
+  }
+  assert.deepEqual((await read(JOURNAL_FILE)).steps, []);
+  assert.equal(
+    await rpc.getTransactionCount(target.deployer, "pending"),
+    unsent,
+  );
 
   // Hold the price at the ceiling, then lower it and pause mining after submission.
   await mineAt(limit);
@@ -192,6 +257,9 @@ try {
   }
   invoke(args);
   assert.equal(await rpc.getBlockNumber(), height);
+  // A run that has recorded its steps can still resume after Glamsterdam.
+  assert.equal((await viaAmsterdam(args)).status, 0);
+  assert.equal(await rpc.getBlockNumber(), height);
   assert.deepEqual(await read("deployment-candidate.json"), candidate);
   assert.deepEqual(await read("safe-launch.json"), batch);
   console.log("Replacing the local branch after the first creation");
@@ -245,6 +313,44 @@ try {
   await assert.rejects(deposit(0), {
     data: pool.interface.encodeErrorResult("PositionNotRegistered", []),
   });
+  const nonce = ["--nonce", review.launch.nonce];
+  const site = join(run, "site.json");
+  await writeFile(
+    site,
+    JSON.stringify({ relayerUrl: "http://127.0.0.1:8787" }),
+  );
+  // An owner's contract wallet or a relay can execute the batch through
+  // another contract. Check and finalize that activation in a snapshot.
+  const unlisted = await rpc.send("evm_snapshot", []);
+  const relayed = await activateOnFork(
+    anvil.url,
+    rpc,
+    signer,
+    pool,
+    batch,
+    true,
+  );
+  const viaRelay = JSON.parse(invoke([...compare, "--activated", ...nonce]));
+  assert.equal(viaRelay.launch.execution, relayed.activation.hash);
+  assert.equal(viaRelay.launch.safeTxHash, review.launch.safeTxHash);
+  const relayRun = join(run, "relayed");
+  await mkdir(relayRun, { mode: 0o700 });
+  for (const file of ["deployment-candidate.json", "safe-launch.json"])
+    await copyFile(join(run, file), join(relayRun, file));
+  assert.deepEqual(
+    JSON.parse(
+      invoke([
+        ...cli.slice(0, -1),
+        relayRun,
+        "--finalize",
+        "--site",
+        site,
+        ...nonce,
+      ]),
+    ).launch,
+    viaRelay.launch,
+  );
+  assert.equal(await rpc.send("evm_revert", [unlisted]), true);
   const { activation, safeTxHash } = await activateOnFork(
     anvil.url,
     rpc,
@@ -253,16 +359,10 @@ try {
     batch,
   );
   assert.equal(safeTxHash, review.launch.safeTxHash);
-  const nonce = ["--nonce", review.launch.nonce];
   const after = JSON.parse(invoke([...compare, "--activated", ...nonce]));
   assert.equal(after.launch.execution, activation.hash);
   assert.equal(after.launch.safeTxHash, safeTxHash);
   assert.equal(after.candidateSha256, review.candidateSha256);
-  const site = join(run, "site.json");
-  await writeFile(
-    site,
-    JSON.stringify({ relayerUrl: "http://127.0.0.1:8787" }),
-  );
   const finalize = [...cli, "--finalize", "--site", site, ...nonce];
   assert.deepEqual(JSON.parse(invoke(finalize)).launch, after.launch);
   const config = await read("mainnet-config.json");
@@ -279,6 +379,112 @@ try {
   );
   assert.equal(await rpc.getBlockNumber(), head);
   assert.deepEqual(await read("mainnet-config.json"), config);
+  // Records may name only contracts that the release deployer created from
+  // the pinned initcode, even when every record agrees with the chain.
+  const stranger = await rpc.getSigner(5);
+  const foreign = (await (
+    await stranger.sendTransaction({ data: "0x6002600c60003960026000f333ff" })
+  ).wait())!;
+  const forgedAddress = getAddress(foreign.contractAddress!);
+  const foreignCode = await rpc.getCode(forgedAddress);
+  const forgedHash = keccak256(foreignCode);
+  const [forgedConfig, forgedPins, forgedReceipts] = await Promise.all(
+    [
+      "mainnet-config.json",
+      "relayer-pins.json",
+      "deployment-receipts.json",
+    ].map(read),
+  );
+  const genuine = getAddress(forgedConfig.sealPool.depositAdapter);
+  forgedConfig.sealPool.depositAdapter = forgedAddress;
+  for (const table of [
+    forgedConfig.codeHashes,
+    forgedConfig.sealPool.codeHashes,
+    forgedPins.codeHashes,
+  ]) {
+    delete table[genuine];
+    table[forgedAddress] = forgedHash;
+  }
+  const creation = {
+    address: forgedAddress,
+    hash: foreign.hash,
+    block: foreign.blockNumber,
+  };
+  Object.assign(
+    forgedReceipts.contracts.find(
+      (row: { name: string }) => row.name === "DepositAdapter",
+    ),
+    {
+      ...creation,
+      gas: foreign.gasUsed.toString(),
+      codeHash: forgedHash,
+      runtimeBytes: (foreignCode.length - 2) / 2,
+    },
+  );
+  Object.assign(
+    forgedReceipts.transactions.find(
+      (row: { step: string }) => row.step === "DepositAdapter",
+    ),
+    {
+      ...creation,
+      blockHash: foreign.blockHash,
+      gasUsed: foreign.gasUsed.toString(),
+    },
+  );
+  const forged = join(run, "forged");
+  await mkdir(forged, { mode: 0o700 });
+  for (const [file, value] of Object.entries({
+    "mainnet-config.json": forgedConfig,
+    "relayer-pins.json": forgedPins,
+    "deployment-receipts.json": forgedReceipts,
+  }))
+    await writeFile(join(forged, file), JSON.stringify(value));
+  await assert.rejects(
+    verifyMainnetDeployment(forged, undefined, true, name),
+    /Different deployment signer/,
+  );
+  // A pinned external contract can change after activation. Finalization then
+  // uses an earlier block, after the activation and before the change.
+  const activated = await rpc.getBlockNumber();
+  const unchanged = await rpc.send("evm_snapshot", []);
+  // Anvil applies state overrides to the newest block, so seal it first.
+  await rpc.send("evm_mine", []);
+  const aave = target.dependencies.find(
+    (pin) => getAddress(pin.address) === target.aavePool,
+  );
+  assert.ok(aave && "implementation" in aave);
+  const upgraded = getAddress("0x" + "a1".repeat(20));
+  await rpc.send("anvil_setCode", [
+    upgraded,
+    await rpc.getCode(aave.implementation.address),
+  ]);
+  await rpc.send("anvil_setStorageAt", [
+    aave.address,
+    aave.implementation.slot,
+    zeroPadValue(upgraded, 32),
+  ]);
+  await rpc.send("evm_mine", []);
+  mustStop(finalize, /External dependency mismatch/);
+  const earlier = JSON.parse(
+    invoke([...finalize, "--block", String(activated)]),
+  );
+  assert.equal(earlier.verifiedBlock, activated);
+  assert.deepEqual(earlier.launch, after.launch);
+  assert.deepEqual(await read("mainnet-config.json"), config);
+  // The earlier block never passes over the manager Safe. A guard added after
+  // the activation stops finalization at the head.
+  await rpc.send("anvil_setStorageAt", [
+    target.poolManager,
+    id("guard_manager.guard.address"),
+    zeroPadValue(upgraded, 32),
+  ]);
+  await rpc.send("evm_mine", []);
+  mustStop(
+    [...finalize, "--block", String(activated)],
+    /Pool manager Safe failed verification/,
+  );
+  assert.deepEqual(await read("mainnet-config.json"), config);
+  assert.equal(await rpc.send("evm_revert", [unchanged]), true);
   const factory = config.sealPool.depositAddressFactory;
   const addresses = new Contract(factory, DEPOSIT_ADDRESS_FACTORY, rpc);
   for (const { id, mode } of target.positions) {
@@ -386,6 +592,7 @@ try {
       " positions activated through the Safe, idle and Aave deposits, two independent margin generations",
   );
 } finally {
+  amsterdam.close();
   rpc.destroy();
   await anvil.stop();
   await rm(run, { recursive: true, force: true });

@@ -56,8 +56,9 @@ export function connect(url: string, chainId?: number, timeoutMs = 120_000) {
   return provider;
 }
 
+// ethers retries HTTP 429 itself and then reports only "exceeded maximum retry limit".
 const TRANSIENT =
-  /timeout|timed out|ECONNRESET|ECONNREFUSED|EADDRNOTAVAIL|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed|429|too many requests|rate limit|50[234]|bad gateway|service unavailable|header not found|unknown block|missing trie node|request failed/i;
+  /timeout|timed out|ECONNRESET|ECONNREFUSED|EADDRNOTAVAIL|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed|429|too many requests|rate limit|exceeded maximum retry limit|50[234]|bad gateway|service unavailable|header not found|unknown block|missing trie node|request failed/i;
 
 export const isTransient = (error: unknown) =>
   TRANSIENT.test(
@@ -271,7 +272,8 @@ export async function readChainRules(
           forkId: config.next.forkId,
         }
       : undefined,
-    amsterdamHeader: AMSTERDAM_HEADER.some((field) => field in block),
+    // A field counts only with a value. An endpoint may return null before the fork.
+    amsterdamHeader: AMSTERDAM_HEADER.some((field) => block[field] != null),
   };
 }
 

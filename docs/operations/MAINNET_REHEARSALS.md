@@ -97,7 +97,7 @@ Keep the environment, block hash and input digest with the comparison.
 From the checkout under review, run `just build-contracts` and `make seal-stark`. Start an independent loopback Anvil on port 18545 to evaluate the data-contract constructors. With the finalized deployment directory in `$run`, record the comparison.
 
 ```sh
-python3 scripts/hash-based/audit-ethereum-verifiers.py --run "$run" > ethereum-verifier-runtimes.json
+python3 scripts/hash-based/audit-ethereum-verifiers.py --run "$run" > "$run/ethereum-verifier-runtimes.json"
 ```
 
 The audit regenerates the direct verifiers, hasher and 16-slot recursive verifier, checks the compiler’s source hashes, and reconstructs the deployed runtimes with their recorded constructor values. It compares all 13 runtime images with both the chain and the receipts at one block. The JSON names the source and deployment commits, generator and root-key digests, block hash and comparison for each contract. A mismatch exits nonzero. For public Ethereum it uses the finalized block by default. A fork run records its origin separately.

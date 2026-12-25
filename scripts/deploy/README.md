@@ -29,7 +29,7 @@ The build check covers both chains' common creation pins. The last two commands 
 
 ## Check a live plan without signing
 
-Set the primary RPC for each chain to a trusted HTTPS endpoint. Preflight can also use the public endpoint in the profile.
+Set the primary RPC for each chain to a trusted HTTPS endpoint. Base preflight can also use the public endpoint in its profile. Ethereum preflight needs a private endpoint, because the public one rate-limits the preflight reads. When an endpoint keeps rate-limiting, the driver stops with "RPC unavailable. Retry with the same deployment directory."
 
 ```sh
 node --experimental-strip-types scripts/deploy/base.ts
@@ -57,6 +57,7 @@ For a manually managed local rehearsal, use a loopback Anvil fork with the match
 - The driver waits until base fee plus priority fee is strictly below the limit. Use `--max-gwei DECIMAL` to override the network default. The signed EIP-1559 maximum is one wei below that limit. Each estimate gets 20% headroom and must fit the transaction cap and half the current block.
 - The ETH budget covers the full run. The driver accounts for confirmed spending and reserves the next transaction at its signed maximum. On Base it also reserves twice the estimated [L1 data and operator charges](https://docs.base.org/specifications/transactions/network-fees) and reconciles them at inclusion. Those extra charges can change after signing and have no hard cap in the signed transaction.
 - Every signature is saved before broadcast. The driver checks the canonical receipt, predicted CREATE address and exact runtime, including immutables and constructor-created children, before proceeding.
+- Preflight refuses to start a run once the chain's headers carry Amsterdam (Glamsterdam) fields, because the largest creations no longer fit under [EIP-8037](https://eips.ethereum.org/EIPS/eip-8037). Finish and finalize the Ethereum run before Glamsterdam activates. Base's block gas limit is 40 million, so a Base upgrade that adopts EIP-8037 would block the same creations. A run whose journal has recorded a step is not refused, but it stops at the first creation that no longer fits. See [Deploy with deposits closed](../../docs/operations/MAINNET_RELEASE.md#deploy-with-deposits-closed).
 - After interruption, run the **same command in the same directory**. A known transaction is awaited. A dropped transaction can be sent again with identical bytes, nonce and hash. A lower price limit cannot reprice a pending signature. If confirmation times out, inspect the saved hash and nonce before resuming. A revert, mismatched code, unrelated pending nonce or changed chain requires investigation. Never clear the journal to get past a failed check.
 
 ## Verify and activate
@@ -67,25 +68,26 @@ Wait for finality. Unset the deployer key. `--verify` checks the original inacti
 node --experimental-strip-types scripts/deploy/base.ts \
   --directory "$BASE_RUN" --verify
 just check-base-candidate \
-  --candidate "$BASE_RUN/deployment-candidate.json" --launch "$BASE_RUN/safe-launch.json" > before-base.json
+  --candidate "$BASE_RUN/deployment-candidate.json" --launch "$BASE_RUN/safe-launch.json" \
+  > "$BASE_RUN/before-base.json"
 ```
 
-Review the original file and the complete ordered calls with the Safe owners. Compare the nonce and `launch.safeTxHash` on the signing device or Safe interface. Only the release owner can authorize opening deposits. After the Safe executes the full batch and it finalizes, reuse the original records and reviewed nonce.
+Keep the reports in the run directory. A report left in the checkout stops the next `--broadcast`, which requires a clean checkout. Review the original file and the complete ordered calls with the Safe owners. Compare the nonce and `launch.safeTxHash` on the signing device or Safe interface. Only the release owner can authorize opening deposits. The owner who executes the batch should not sign it beforehand, so that nobody else can submit it with the collected signatures. After the Safe executes the full batch and it finalizes, reuse the original records and reviewed nonce.
 
 ```sh
-nonce=$(jq -er '.launch.nonce' before-base.json)
+nonce=$(jq -er '.launch.nonce' "$BASE_RUN/before-base.json")
 just check-base-candidate \
   --candidate "$BASE_RUN/deployment-candidate.json" --launch "$BASE_RUN/safe-launch.json" \
-  --activated --nonce "$nonce" > after-base.json
+  --activated --nonce "$nonce" > "$BASE_RUN/after-base.json"
 jq -se '.[0].candidateSha256 == .[1].candidateSha256 and
   .[0].launch.safeTxHash == .[1].launch.safeTxHash and
   .[0].launch.fileSha256 == .[1].launch.fileSha256 and
-  .[1].launch.execution != null' before-base.json after-base.json
+  .[1].launch.execution != null' "$BASE_RUN/before-base.json" "$BASE_RUN/after-base.json"
 node --experimental-strip-types scripts/deploy/base.ts \
   --directory "$BASE_RUN" --finalize --site "$BASE_SITE" --nonce "$nonce"
 ```
 
-Use the [Ethereum procedure](../../docs/operations/MAINNET_RELEASE.md#independently-check-the-deployment-before-opening-deposits) for chain 1. The site JSON supplies public `rpcUrl` and `relayerUrl` values without credentials. Review `mainnet-config.json`, `relayer-pins.json` and `deployment-receipts.json` before any promotion. Keep the original candidate and Safe file for comparison.
+Use the [Ethereum procedure](../../docs/operations/MAINNET_RELEASE.md#independently-check-the-deployment-before-opening-deposits) for chain 1. The site JSON supplies public `rpcUrl` and `relayerUrl` values without credentials. If a pinned external contract changes after activation, add `--block N` to `--finalize` with a finalized block after the activation and before the change, as in [Finalize and publish](../../docs/operations/MAINNET_RELEASE.md#finalize-and-publish). The manager Safe is still checked at the finalized head. Review `mainnet-config.json`, `relayer-pins.json` and `deployment-receipts.json` before any promotion. Keep the original candidate and Safe file for comparison.
 
 ## Optional margin and looped yield
 

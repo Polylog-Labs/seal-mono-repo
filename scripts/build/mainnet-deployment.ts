@@ -24,7 +24,11 @@ import {
 } from "../lib/margin-deployment.ts";
 import type { MarginDeployment } from "../../apps/shared/margin-markets.ts";
 import type { SealJournalEntry, SealPosition } from "../lib/seal-deployment.ts";
-import { checkInitcode } from "../release/ethereum-creations.ts";
+import {
+  checkCreations,
+  checkInitcode,
+  type Receipts,
+} from "../release/ethereum-creations.ts";
 import { verifyEthereumVerifierWiring } from "../lib/ethereum-verifiers.ts";
 import { verifyDeploymentRoles } from "../lib/deployment-roles.ts";
 import { sha256Hex } from "../lib/deploy-plan.ts";
@@ -274,11 +278,29 @@ function checkLaunchPositions(rows: SealPosition[], expected: SealPosition[]) {
   }
 }
 
+/** Reconstructs each signed core creation from public data, as the candidate
+ * check does: signer, nonce, initcode, constructor inputs and receipt. */
+export type CreationCheck = (
+  rpc: DeploymentRpc,
+  receipts: Receipts,
+  byName: Map<string, SealJournalEntry>,
+  height: number,
+  network: ProductionProfile,
+) => Promise<unknown>;
+
+// connect() returns a JsonRpcProvider, which is what checkCreations reads.
+const signedCreations: CreationCheck = (rpc, ...rest) =>
+  checkCreations(
+    rpc as unknown as Parameters<typeof checkCreations>[0],
+    ...rest,
+  );
+
 export async function verifyMainnetDeployment(
   directory: string,
   provider: (url: string) => DeploymentRpc = connect,
   rehearsal = false,
   network: NetworkName = "ethereum",
+  creations: CreationCheck = signedCreations,
 ) {
   const target = productionProfile(network);
   const label = network === "ethereum" ? "Ethereum" : "Base";
@@ -487,6 +509,20 @@ export async function verifyMainnetDeployment(
       cutoff,
       rehearsal,
       Object.keys(target.creationCodeHashes),
+    );
+    // A receipt shows that a contract exists, not who created it or from
+    // which initcode. Records may only name the release's own creations.
+    await creations(
+      rpc,
+      receipts,
+      new Map(
+        (receipts.contracts as SealJournalEntry[]).map((row) => [
+          row.name,
+          row,
+        ]),
+      ),
+      cutoff.number,
+      target,
     );
 
     const margins: MarginDeployment[] = wallet.sealPool.marginAdapters ?? [];

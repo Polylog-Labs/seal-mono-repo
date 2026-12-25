@@ -19,12 +19,18 @@ import {
 import { detectTarget } from "../../lib/deploy-chain.ts";
 import type { BatchFile } from "../../lib/deploy-plan.ts";
 
+// Multicall3 has the same address on Ethereum and Base.
+const multicall3 = "0xcA11bde05977b3631167028862bE2a173976CA11";
+
+/** With `relay`, the batch reaches the Safe through Multicall3, as it would
+ * through an owner's contract wallet, a relay or an outsider's forwarder. */
 export async function activateOnFork(
   url: string,
   rpc: JsonRpcProvider,
   signer: Signer,
   pool: Contract,
   batch: BatchFile,
+  relay = false,
 ) {
   assert.equal(rpc._getConnection().url, url);
   assert.equal(signer.provider, rpc);
@@ -95,9 +101,27 @@ export async function activateOnFork(
   const approvals = concat(
     owners.map((owner) => concat([zeroPadValue(owner, 32), ZeroHash, "0x01"])),
   );
-  const activation = await (
-    await safe.execTransaction(...action, approvals)
-  ).wait();
+  const sent = relay
+    ? await signer.sendTransaction({
+        to: multicall3,
+        data: new Interface([
+          "function aggregate3((address target,bool allowFailure,bytes callData)[] calls) payable returns ((bool success,bytes returnData)[])",
+        ]).encodeFunctionData("aggregate3", [
+          [
+            [
+              manager,
+              false,
+              safe.interface.encodeFunctionData("execTransaction", [
+                ...action,
+                approvals,
+              ]),
+            ],
+          ],
+        ]),
+      })
+    : await safe.execTransaction(...action, approvals);
+  const activation = (await sent.wait())!;
   assert.equal(activation.status, 1);
+  assert.equal(activation.to, relay ? multicall3 : manager);
   return { activation, safeTxHash };
 }

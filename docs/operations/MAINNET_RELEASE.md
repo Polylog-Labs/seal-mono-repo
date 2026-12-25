@@ -45,6 +45,8 @@ just compare-release-sources 1f3eb41488a1ffb8da2b2886ee162d8fb7fe7c1a 1216705291
 
 If the check reports changes, compare the pinned commit with the proposed release using `just compare-release-sources "$reviewed" "$candidate"`. Review the changes before updating the pin. A matching source tree leaves the gate records above unchanged. Use the matching binaries and key on [Sepolia](SEPOLIA_SANDBOX.md).
 
+The freeze also covers both deployment profiles, `config/npm/package-lock.json` and `config/production-toolchain.json`. The profiles hold the creation pins, accounts and constructor inputs. The lockfile selects the OpenZeppelin sources that the build copies, and the toolchain file pins the compiler and its settings. The deployment and release scripts stay outside the freeze.
+
 ## V1 asset target
 
 The [Ethereum profile](../../seal-pool/packages/contracts/deployments/profiles/ethereum.json) and [listing generator](../../scripts/lib/ethereum-listings.ts) produce twelve positions. ETH, USDC, USDT, wstETH and EURC each have idle and Aave positions. WETH and WBTC have idle positions. The ETH lending position uses the WETH reserve. A second Aave registration for WETH would share the same reserve. The pool excludes it.
@@ -53,9 +55,11 @@ Regenerate the launch file and Safe hash for all twelve positions. Discard appro
 
 ## Deploy with deposits closed
 
+Deploy and finalize the Ethereum core before [Glamsterdam](https://ethereum.org/roadmap/glamsterdam/) activates, and the margin extension too if it is wanted on Ethereum. Under [EIP-8037](https://eips.ethereum.org/EIPS/eip-8037) state pricing, `TransactVerifierP100T` needs about 63.8 million gas and `ConsolidateVerifierP100T` about 63.0 million, as the [Sepolia receipts](../../config/sepolia/deployment-receipts.json) show. Both exceed the 60 million Ethereum block gas limit, and EIP-8037 requires a transaction's gas limit to fit within the block gas limit less the state gas already used in the block. The driver's 16,777,216 transaction cap would also refuse ten of the 18 creations. Preflight therefore refuses to start a run once the chain's headers carry Amsterdam fields. A run that is still open at the fork is not refused, but it stops at the first creation that no longer fits, and its journal refuses a changed plan. A creation signed before the fork and included after it can run out of gas and revert. Base's block gas limit is 40 million, so a Base upgrade that adopts EIP-8037 would block the same creations there.
+
 Use the [pinned deployment accounts](MULTISIGS.md) for Ethereum and Base. The live signer must match `authorities.deployer` and the constructor receives `authorities.poolManager`. The shared deployer verifies the Safe before sending the first transaction, reads back `POOL_MANAGER()` after creating the pool and leaves every position unlisted. Record the pool address, deployment block, runtime hash and manager readback in the release manifest.
 
-Build the reviewed checkout with `just build-contracts`. Set `ETHEREUM_MAINNET_RPC` to the endpoint being rehearsed and run `node --experimental-strip-types scripts/deploy/ethereum.ts`. Preflight checks the Keccak-256 hash of each of the 18 selected creation bytecodes against the Ethereum profile before reading the Safe and external dependencies. The SHA-256 plan identifier binds the Git commit and release profile, including those hashes. The driver uses the verified artifacts for deployment. A changed compiler build requires a new rehearsal and reviewed pins. For a loopback Anvil fork, use chain ID 1, add `--fork --budget <total-ETH> --max-gwei <per-gas-cap> --directory <private-run>`, and repeat the same command to resume. The driver uses Python 3 and the operating system’s advisory lock on the private run directory. An interrupted process releases that lock automatically. Every deployment step writes its signed transaction before submission. A resume rechecks receipts, creation addresses, calldata, and remaining gas budget.
+Build the reviewed checkout with `just build-contracts`. Set `ETHEREUM_MAINNET_RPC` to the endpoint being rehearsed and run `node --experimental-strip-types scripts/deploy/ethereum.ts`. A live preflight needs a private endpoint, because the public endpoint in the profile rate-limits its reads. Preflight checks the Keccak-256 hash of each of the 18 selected creation bytecodes against the Ethereum profile before reading the Safe and external dependencies. The SHA-256 plan identifier binds the Git commit and release profile, including those hashes. The driver uses the verified artifacts for deployment. A changed compiler build requires a new rehearsal and reviewed pins. For a loopback Anvil fork, use chain ID 1, add `--fork --budget <total-ETH> --max-gwei <per-gas-cap> --directory <private-run>`, and repeat the same command to resume. The driver uses Python 3 and the operating system’s advisory lock on the private run directory. An interrupted process releases that lock automatically. Every deployment step writes its signed transaction before submission. A resume rechecks receipts, creation addresses, calldata, and remaining gas budget.
 
 For a separately authorized live deployment, the release owner supplies the deployment signer through `SEAL_DEPLOYER_PRIVATE_KEY`, uses `--broadcast` in place of `--fork`, and passes the reviewed `--plan-sha256`. The signed fee cap defaults to strictly below 0.3 gwei including the tip. Use `--max-gwei` for an explicit limit. The Safe remains the pool manager. Keep the full unsigned `safe-launch.json` from the inactive deployment for the owners. Reruns preserve the original batch. A partial activation stops verification.
 
@@ -74,9 +78,11 @@ independence.
 
 ```sh
 just check-ethereum-candidate --candidate "$run/deployment-candidate.json" \
-  --launch "$run/safe-launch.json" > before.json
+  --launch "$run/safe-launch.json" > "$run/before.json"
 ```
 
+Keep the reports in the run directory. A report left in the checkout stops the next
+`--broadcast`, which requires a clean checkout.
 Wait for all creations to finalize first. Compare the result, including the Safe owners and
 threshold, with the approvals before signing. This checks the same finalized block on both
 nodes. It reconstructs each signed deployment transaction and checks its code prefix,
@@ -101,20 +107,25 @@ After the Safe executes and the activation finalizes, use the **same** candidate
 launch files and the nonce from the reviewed report.
 
 ```sh
-nonce=$(jq -er '.launch.nonce' before.json)
+nonce=$(jq -er '.launch.nonce' "$run/before.json")
 just check-ethereum-candidate --candidate "$run/deployment-candidate.json" \
-  --activated --launch "$run/safe-launch.json" --nonce "$nonce" > after.json
+  --activated --launch "$run/safe-launch.json" --nonce "$nonce" > "$run/after.json"
 jq -se '.[0].candidateSha256 == .[1].candidateSha256 and
   .[0].launch.safeTxHash == .[1].launch.safeTxHash and
   .[0].launch.fileSha256 == .[1].launch.fileSha256 and
-  .[1].launch.execution != null' before.json after.json
+  .[1].launch.execution != null' "$run/before.json" "$run/after.json"
 ```
 
 This requires the complete registration set, matching pool events and receipts, and the
 cached aToken addresses in the selected profile. A partial activation passes neither
-phase. With the launch file, the registrations must occur in order in one signed
-transaction to the Safe. The check compares its exact calls and payment fields
-and requires the Safe's success event for the reviewed hash. Record the outer
+phase. With the launch file, the registrations must occur in order in one
+successful transaction in a canonical block, and its receipt must have the Safe's
+success event for the reviewed hash. That hash fixes the chain, calls, nonce and
+payment fields. The transaction can reach the Safe directly or through another
+contract, such as an owner's contract wallet or a relay. It can be of any type,
+including a legacy transaction without a chain ID or, on Base, a deposit from
+Ethereum. The check reads its receipt, block and logs, so it does not compare the
+outer transaction's target, value, calldata, signature or chain ID. Record the outer
 transaction hash (`launch.execution`) separately from the Safe hash. The Safe
 checks signatures. This report does not establish who operated a signing device.
 
@@ -137,11 +148,13 @@ record, set `ETHEREUM_MAINNET_RPC` to the Ethereum read RPC or use the profile's
 endpoint. Compare the files while every position is still inactive.
 
 ```sh
-node --experimental-strip-types scripts/deploy/ethereum-listings.ts --deployment "$reviewed_config" > launch-positions.json
-cmp "$run/safe-launch.json" launch-positions.json
+node --experimental-strip-types scripts/deploy/ethereum-listings.ts --deployment "$reviewed_config" > "$run/launch-positions.json"
+cmp "$run/safe-launch.json" "$run/launch-positions.json"
 ```
 
 After the release owner approves activation, import the verified file into the configured Safe. Compare the chain, pool address and each token and mode against the approved Ethereum profile and asset target. The zero address registers native ETH. Expect its idle and Aave positions and one idle WETH position. The Safe signers authorize the batch, and deposits open when it executes. Record the Safe transaction hash, execution receipt and each `PositionRegistered` event in the release manifest.
+
+The owner who executes the batch should not sign it beforehand. Their execution then supplies the last approval, so nobody else can submit the batch with the collected signatures. Send the execution through a private RPC, so that it does not wait in the public mempool.
 
 Use `just test-seal-fork` to rehearse activation with simulated owner approvals on a local chain-1 fork. Keep the resulting `.local/seal-pool-fork/deployment.json` with the fork evidence.
 
@@ -149,9 +162,15 @@ Use `just test-seal-fork` to rehearse activation with simulated owner approvals 
 
 After activation, run `node --experimental-strip-types scripts/deploy/ethereum.ts --finalize --directory <private-run> --site <public-site.json> --nonce "$nonce"`. The reviewed site file names the public `rpcUrl` and `relayerUrl`. Finalization checks each launch position, deployment receipt, current runtime pin, manager and zero initial intent fee. It writes `mainnet-config.json`, `relayer-pins.json`, and `deployment-receipts.json`. A fork catalog is marked as a fork. Review the three public records before promoting them. Keep the private deployment journal in its original directory for receipt reconciliation.
 
+If a pinned external contract changes after activation, for example in an Aave Pool upgrade, finalization stops with "External dependency mismatch". Review the change, then add `--block N` with a finalized block after the activation receipt and before the change. Finalization still checks the manager Safe at the finalized head: its modules, guards, owners and threshold must meet the policy, or it stops with "Pool manager Safe failed verification". Leave the profile unchanged. The plan digest covers it, so after any edit, finalization, the candidate check and the wallet build refuse this run. If a pin changes during the deployment or before activation, the driver, `--verify` and the candidate check fail at any block after the change, and no block can serve for finalization. Do not activate that deployment. Review the change, update the pin in a reviewed commit, rehearse again and deploy a new run in a new directory.
+
 Wait for the activation receipt to finalize before running `just build-mainnet`.
 The hosted build checks the deployment commit and profile digest, the named
-creation receipts and their inclusion in canonical blocks. The wallet checkpoint
+creation receipts and their inclusion in canonical blocks. Like the candidate
+check, it verifies each of the 18 signed core creations: the deployer's signature
+and nonce, the pinned initcode, the constructor inputs and the receipt. Records
+that name a contract from another signer or other initcode fail, even when the
+chain agrees with them. The wallet checkpoint
 and scan start must match the pool creation. Runtime pins, verifier wiring,
 listings, manager, reserve addresses and fee must match at both the finalized
 block and the latest head. Keep both block numbers and hashes from the build

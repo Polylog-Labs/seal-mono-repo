@@ -18,14 +18,19 @@ import { lockDeploymentRun, writeAtomic } from "../lib/deploy-journal.ts";
 import { readEthereumCreations } from "../lib/ethereum-creations.ts";
 import { listingFile } from "../lib/ethereum-listings.ts";
 import { prepareMarginRelease, runMarginRelease } from "./margin.ts";
-import { deployProductionContracts } from "../lib/production-deployment.ts";
+import {
+  assertRunCanStart,
+  deployProductionContracts,
+} from "../lib/production-deployment.ts";
 import {
   productionProfile,
+  verifyManagerSafe,
   verifyProductionNetwork,
   type NetworkName,
 } from "../lib/production-profile.ts";
 import {
   anchor,
+  commonBlock,
   inspectCandidate,
   type Candidate,
 } from "../release/ethereum-candidate.ts";
@@ -85,6 +90,7 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
       "plan-sha256": { type: "string" },
       site: { type: "string" },
       nonce: { type: "string" },
+      block: { type: "string" },
       help: { type: "boolean" },
     },
   });
@@ -101,7 +107,7 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
         "  --fork --budget ETH [--max-gwei GWEI]                  Local Anvil only",
         "  --broadcast --plan-sha256 DIGEST --budget ETH [--max-gwei GWEI]",
         "  --verify                                                Before activation",
-        "  --finalize --site PATH [--nonce SAFE_NONCE]             After activation",
+        "  --finalize --site PATH [--nonce SAFE_NONCE] [--block N] After activation",
       ].join("\n"),
     );
     return;
@@ -119,6 +125,18 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
   assert.ok(
     values.nonce === undefined || (values.finalize && !values.margin),
     "Use --nonce only with --finalize",
+  );
+  assert.ok(
+    values.block === undefined || (values.finalize && !values.margin),
+    "Use --block only with --finalize",
+  );
+  // Finalize at an earlier finalized block after activation, before a pinned
+  // external contract changed, as the candidate check can.
+  assert.ok(
+    values.block === undefined ||
+      (/^[1-9][0-9]*$/.test(values.block) &&
+        Number.isSafeInteger(Number(values.block))),
+    "Supply --block as a decimal block number",
   );
   if (values.margin !== undefined)
     assert.ok(
@@ -172,6 +190,13 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
         "Approve the preflight source and build digest",
       );
     }
+    if (!values.verify && !values.finalize) {
+      checking("checking that a new run can finish under the chain's rules");
+      await assertRunCanStart(
+        rpc,
+        values.fork || values.broadcast ? directory : undefined,
+      );
+    }
     const identity =
       target.kind === "fork" ? "fork-" + target.forkBlockHash : networkName;
     const openSigner = async () => {
@@ -206,10 +231,14 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
     }
     assert.ok(creationArtifacts);
     const readCandidate = values.verify || values.finalize;
-    const selected = await anchor(
+    const head = await anchor(
       rpc,
       readCandidate && live ? "finalized" : "latest",
     );
+    const selected =
+      values.block === undefined
+        ? head
+        : await anchor(rpc, commonBlock([head], Number(values.block)));
     const preflight = {
       commit,
       planSha256,
@@ -265,6 +294,13 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
         { bytes, nonce },
         network,
       );
+      if (values.block !== undefined) {
+        // An earlier block passes over a changed external pin, never the
+        // manager Safe: its modules, guards, owners and threshold must still
+        // meet the policy at the head.
+        checking("verifying the manager Safe at the head");
+        await verifyManagerSafe(rpc, network, head.number);
+      }
       const first = await retry(() =>
         rpc.getTransaction(receipts.transactions[0].hash),
       );
@@ -320,11 +356,12 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
           "Use reviewed public endpoints",
         );
       }
-      assert.deepEqual(
-        await anchor(rpc, selected.number),
-        selected,
-        "Finalization block changed",
-      );
+      for (const observed of new Set([selected, head]))
+        assert.deepEqual(
+          await anchor(rpc, observed.number),
+          observed,
+          "Finalization block changed",
+        );
       checking("writing the release records");
       await output("deployment-receipts.json", {
         ...receipts,

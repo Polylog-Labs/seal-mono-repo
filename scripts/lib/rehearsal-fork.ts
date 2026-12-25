@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Contract, keccak256 } from "ethers";
-import { verifyMainnetDeployment } from "../build/mainnet-deployment.ts";
+import {
+  verifyMainnetDeployment,
+  type CreationCheck,
+} from "../build/mainnet-deployment.ts";
 import type { ethereumForkManifest } from "../release/ethereum-fork.ts";
 import { connect } from "./deploy-chain.ts";
 import { sha256Hex } from "./deploy-plan.ts";
@@ -20,12 +23,22 @@ type Replica = Pick<
 >;
 
 /** Snapshot the fork at its original verification block, before the hosted run. */
-export async function rehearsalFork(run: string, provider: Provider = connect) {
+export async function rehearsalFork(
+  run: string,
+  provider: Provider = connect,
+  creations?: CreationCheck,
+) {
   const file = await readFile(join(run, "mainnet-config.json"), "utf8");
   const wallet = JSON.parse(file);
   const upstream: string = wallet.rpcUrl;
   assertLocalRpc(upstream);
-  const deployment = await verifyMainnetDeployment(run, provider, true);
+  const deployment = await verifyMainnetDeployment(
+    run,
+    provider,
+    true,
+    "ethereum",
+    creations,
+  );
   assert.equal(
     sha256Hex(file),
     deployment.records["mainnet-config.json"],
