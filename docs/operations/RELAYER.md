@@ -118,8 +118,8 @@ note's claim share includes its claim's L1 and operator fees. These fees take th
 markup, and a sponsored deposit's signed maximum does not double them. Base's suggested
 priority fee is a floor below what blocks pay, so the wallet uses the tip the relayer charges:
 the median of the last ten blocks' median rewards (the upper one of an even count, empty blocks
-left out), or the node's suggestion when no block paid one. At the prices of 25 December 2026
-(a 0.005 gwei base fee, a 0.00246 gwei tip and about 5.7 million wei of L1 fee per byte), a
+left out), or the node's suggestion when no block paid one. At measured Base prices (a 0.005
+gwei base fee, a 0.00246 gwei tip and about 5.7 million wei of L1 fee per byte), a
 relayer on the default settings quotes direct transfers, withdrawals and consolidations 24–27%
 below the limit, and stays within it while the tip it read is up to nearly twice the wallet's.
 The relayer accepts an `unsignedBytes` from 4,096 to 294,912 (default 98,304,
