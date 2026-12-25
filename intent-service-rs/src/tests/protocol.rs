@@ -1,10 +1,12 @@
 use super::support::*;
+use alloy::primitives::Address;
 
 #[test]
 fn mainnet_signing_and_base_oracles_require_explicit_configuration() {
     let mut c = config();
     c.validate().unwrap();
     c.chain_id = 1;
+    c.deployment_block = Some(1);
     c.mode = "test-subsidy".into();
     assert!(c.validate().is_err());
     c.mode = "profitable".into();
@@ -36,6 +38,35 @@ fn mainnet_signing_and_base_oracles_require_explicit_configuration() {
     assert!(c.validate().is_err());
     c.minimum_profit_wei = "0".into();
     assert!(c.validate().is_err());
+}
+
+#[test]
+fn ethereum_and_base_refuse_to_run_without_the_pools_first_block() {
+    let mut c = config();
+    assert_eq!(c.deployment_block, None);
+    c.validate().unwrap();
+    c.gas_price_oracle = Some(Address::with_last_byte(0x51));
+    c.sequencer_uptime_feed = Some(Address::with_last_byte(0x52));
+    for (chain, weth) in [
+        (1, "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"),
+        (8453, "0x4200000000000000000000000000000000000006"),
+    ] {
+        c.chain_id = chain;
+        c.assets.values_mut().next().unwrap().underlying = weth.parse().unwrap();
+        for block in [None, Some(0)] {
+            c.deployment_block = block;
+            let refusal = c.validate().unwrap_err().to_string();
+            assert!(
+                refusal.contains("deploymentBlock"),
+                "{chain} {block:?}: {refusal}"
+            );
+        }
+        c.deployment_block = Some(17);
+        c.validate().unwrap();
+    }
+    c.chain_id = 11155111;
+    c.deployment_block = None;
+    c.validate().unwrap();
 }
 
 #[test]

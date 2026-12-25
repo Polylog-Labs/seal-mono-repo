@@ -54,11 +54,16 @@ pub struct PoolLog {
 #[derive(Default)]
 struct Kept {
     delayed: bool,
+    /// A refresh has read up to the finalized block.
+    caught_up: bool,
     logs: Vec<PoolLog>,
     /// The last finalized block the logs reach, and its hash: where the pages end.
     served: Option<(u64, B256)>,
     /// The last finalized block read, and its hash. Past `served` once the logs are full.
     through: Option<(u64, B256)>,
+    /// When the block `through` was produced. Block times only increase, so every block produced
+    /// by then is read.
+    through_time: Option<u64>,
     /// First finalized block binding each memo, including blocks beyond the page limit.
     memo_blocks: BTreeMap<B256, u64>,
 }
@@ -168,8 +173,20 @@ impl History {
         };
         let _reading = self.reading.lock().await;
         let result = self.read_finalized(rpc, first).await;
-        self.kept.write().expect("pool history").delayed = result.is_err();
+        let mut kept = self.kept.write().expect("pool history");
+        kept.delayed = result.is_err();
+        kept.caught_up |= result.is_ok();
         result
+    }
+
+    /// When the last finalized block read was produced, once a refresh has read up to the
+    /// finalized block and the last one did not fail; `None` before, as after a restart. Every
+    /// event of a block produced by then is read, so a memo still unbacked whose hour ended by then
+    /// was not bound within its hour (`runtime::archive`).
+    pub fn indexed_time(&self) -> Option<u64> {
+        let kept = self.kept.read().expect("pool history");
+        kept.through_time
+            .filter(|_| kept.caught_up && !kept.delayed)
     }
 
     /// Only report the indexer's progress. RPC errors may contain private endpoint details.
@@ -187,7 +204,7 @@ impl History {
     }
 
     async fn read_finalized(&self, rpc: &Rpc, first: u64) -> Result<()> {
-        let (finalized, finalized_hash, _) = block(rpc, json!("finalized")).await?;
+        let (finalized, finalized_hash, finalized_time) = block(rpc, json!("finalized")).await?;
         loop {
             let (next, full) = {
                 let kept = self.kept.read().expect("pool history");
@@ -205,12 +222,12 @@ impl History {
             // promotes from them, and must never stop where the pages do.
             let to = finalized.min(next.saturating_add(rpc::MAX_LOG_SPAN - 1));
             let logs = self.read(rpc, next, to, !full).await?;
-            let hash = if to == finalized {
-                finalized_hash
+            let (hash, time) = if to == finalized {
+                (finalized_hash, finalized_time)
             } else {
-                let (height, hash, _) = block(rpc, json!(format!("{to:#x}"))).await?;
+                let (height, hash, time) = block(rpc, json!(format!("{to:#x}"))).await?;
                 ensure!(height == to, "Unexpected history checkpoint");
-                hash
+                (hash, time)
             };
             let mut kept = self.kept.write().expect("pool history");
             for log in &logs {
@@ -234,6 +251,7 @@ impl History {
                 }
             }
             kept.through = Some((to, hash));
+            kept.through_time = Some(time);
         }
     }
 
@@ -563,6 +581,53 @@ mod tests {
             page.logs.iter().map(|log| log.index).collect::<Vec<_>>(),
             [1, 2, 3]
         );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn the_indexed_time_waits_for_a_complete_read_and_is_lost_while_one_fails() {
+        use std::sync::atomic::Ordering;
+        let pool = support::config().pool;
+        let (rpc, chain, server) = support::mock().await;
+        let span = rpc::MAX_LOG_SPAN;
+        let removed = |block: u64| {
+            let mut entry = log(pool, block, 0, Some(900));
+            entry["removed"] = json!(true);
+            entry
+        };
+        let history = History::new(pool, Some(1));
+        // Nothing is read yet, as after a restart.
+        assert_eq!(history.indexed_time(), None);
+        // A first read that stops part way is not current, though it kept its first range.
+        chain.block_number.store(2 * span, Ordering::SeqCst);
+        chain.payment_logs.lock().unwrap().push(removed(span + 1));
+        assert!(history.refresh(&rpc).await.is_err());
+        assert_eq!(
+            history.status(),
+            Some(json!({"through":span, "delayed":true}))
+        );
+        assert_eq!(history.indexed_time(), None);
+        // Once a read reaches the finalized block: when that block was produced.
+        chain.payment_logs.lock().unwrap().clear();
+        chain.head_at(3 * span, 5_000);
+        history.refresh(&rpc).await.unwrap();
+        assert_eq!(history.indexed_time(), Some(5_000));
+        // A later read that fails leaves it unknown until one succeeds again.
+        chain.head_at(4 * span, 6_000);
+        chain
+            .payment_logs
+            .lock()
+            .unwrap()
+            .push(removed(3 * span + 1));
+        assert!(history.refresh(&rpc).await.is_err());
+        assert_eq!(history.indexed_time(), None);
+        chain.payment_logs.lock().unwrap().clear();
+        history.refresh(&rpc).await.unwrap();
+        assert_eq!(history.indexed_time(), Some(6_000));
+        // Without a first block nothing is ever read.
+        let unknown = History::new(pool, None);
+        unknown.refresh(&rpc).await.unwrap();
+        assert_eq!(unknown.indexed_time(), None);
         server.abort();
     }
 
