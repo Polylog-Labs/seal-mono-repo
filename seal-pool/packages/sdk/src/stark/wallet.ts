@@ -2750,26 +2750,32 @@ export class PositionWallet {
     });
   }
 
-  /** Claims a received pending payment (or a payment link) into an ordinary note of the account. */
+  /**
+   * Claims a received pending payment (or a payment link) into an ordinary note of the account.
+   * Several leaves can hold one commitment (a payer's client chooses `rho`), each its own note:
+   * `nullifier` names the one to claim, else it is the first of them this account may still claim.
+   */
   async claim(
     signer: Signer | undefined,
     commitment: string,
     relay?: PositionActionRelay,
+    { nullifier }: { nullifier?: string } = {},
   ) {
-    return this.settlePending(signer, commitment, false, relay);
+    return this.settlePending(signer, commitment, false, relay, nullifier);
   }
 
   /**
    * Takes back a pending payment the account sent, once a root holding it is seven days old
    * (§1.7). Before then it throws `RefundNotReadyError` with the time it opens, and commits a root
-   * over the payment if none holds it yet.
+   * over the payment if none holds it yet. `nullifier` names the note as for `claim`.
    */
   async reclaim(
     signer: Signer | undefined,
     commitment: string,
     relay?: PositionActionRelay,
+    { nullifier }: { nullifier?: string } = {},
   ) {
-    return this.settlePending(signer, commitment, true, relay);
+    return this.settlePending(signer, commitment, true, relay, nullifier);
   }
 
   private async settlePending(
@@ -2777,18 +2783,29 @@ export class PositionWallet {
     commitment: string,
     refund: boolean,
     relay?: PositionActionRelay,
+    nullifier?: string,
   ): Promise<SpendResult & { commitment: string }> {
     return this.exclusive(async () => {
       const view = await this.sync();
       const cm = lower(commitment);
-      const note = this.notes(view).find((n) => n.cm === cm);
-      if (!note) throw new Error("This account holds no such payment");
-      if (note.spent)
+      const held = this.notes(view).filter(
+        (n) =>
+          n.cm === cm && (nullifier === undefined || n.nf === lower(nullifier)),
+      );
+      if (!held.length) throw new Error("This account holds no such payment");
+      const open = held.filter((n) => !n.spent);
+      if (!open.length)
         throw new Error("This payment is already claimed or reclaimed");
-      if (note.kind !== (refund ? "refundable" : "claimable"))
+      const allowed = open.filter(
+        (n) => n.kind === (refund ? "refundable" : "claimable"),
+      );
+      if (!allowed.length)
         throw new Error(
           `This account may not ${refund ? "reclaim" : "claim"} this payment`,
         );
+      // A note an action in flight already spends is taken only when no other is left.
+      const { inFlight } = this.reserved(view);
+      const note = allowed.find((n) => !inFlight.has(n.nf)) ?? allowed[0];
       // A refund's root is seven days old, so only a claim can need the commit priced in.
       if (!refund) relay = await this.relayFor(view, [note], relay);
       const out = await this.spend({

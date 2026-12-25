@@ -591,12 +591,16 @@ export class SealAccountWallet {
       }),
     );
   }
+  /** Claims a payment received: `nullifier` names its note when several leaves hold its commitment. */
   claim(
     signer: Signer | undefined,
     commitment: bigint,
     relay?: PositionActionRelay,
+    nullifier?: string,
   ) {
-    return this.after(this.sdk.claim(signer, hex32(commitment), relay));
+    return this.after(
+      this.sdk.claim(signer, hex32(commitment), relay, { nullifier }),
+    );
   }
   /** Takes back a link this account sent, before anyone claims it, with the link's own key. */
   async cancelLink(

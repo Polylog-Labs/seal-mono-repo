@@ -5652,7 +5652,13 @@ export function PositionApp({
     signer?: Awaited<ReturnType<typeof spendSigner>>,
   ) => {
     if (!wallet || !session) throw new Error("Not open.");
-    const out = await wallet.claim(signer, payment.proof.leaf, relay);
+    // By its nullifier: another leaf can hold the same commitment.
+    const out = await wallet.claim(
+      signer,
+      payment.proof.leaf,
+      relay,
+      payment.nf,
+    );
     markPaymentsSeen(session.vault, [payment.proof.leaf]);
     if (session.vault.autoCollect?.[payment.nf])
       session.vault.autoCollect = collected(
@@ -5787,7 +5793,8 @@ export function PositionApp({
     ...(wallet?.claimable ?? []).map((n) => {
       const position = positions.find((p) => BigInt(p.id) === n.note.asset)!;
       return {
-        id: n.proof.leaf.toString(),
+        // Its note: two payments can share a commitment.
+        id: n.nf,
         symbol: position.symbol as TokenSymbol,
         amount: say(noteAmount(n.note.asset, n.note.value)),
         direction: "incoming" as const,
