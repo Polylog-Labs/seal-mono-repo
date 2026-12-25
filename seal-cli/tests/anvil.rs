@@ -3,7 +3,8 @@
 //! or SEAL_TEST_FOUNDRY_OUT):
 //! deposit, a pending payment claimed by its receiver and withdrawn, a payment reclaimed after
 //! seven days, a consolidation, and an account rebuilt from its words alone. Every proof is made
-//! natively by the CLI and checked by the contracts' verifiers.
+//! natively by the CLI and checked by the contracts' verifiers. The last tests put a misbehaving
+//! RPC (support/proxy.rs) between the CLI and Anvil.
 
 use std::{
     fs,
@@ -24,8 +25,12 @@ use seal_cli::rpc::Rpc;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+#[path = "support/proxy.rs"]
+mod proxy;
 #[path = "support/viewer.rs"]
 mod viewer;
+
+use proxy::{Proxy, Script, Theft};
 
 const CHAIN: u64 = 31337;
 const ETH: &str = "eth";
@@ -317,6 +322,18 @@ impl Fixture {
 
     fn path(&self, file: &str) -> PathBuf {
         self.directory.path().join(file)
+    }
+
+    /// Anvil's URL, for a proxy in front of it.
+    fn upstream(&self) -> Result<String> {
+        let config: Value = serde_json::from_slice(&fs::read(&self.config)?)?;
+        Ok(config["rpcUrl"].as_str().context("rpcUrl")?.to_owned())
+    }
+
+    /// `owner`'s account in wallet file `db`, from its words.
+    fn import_words(&self, owner: u32, db: &str) -> Result<Value> {
+        let words = self.path(&format!("{owner}.words"));
+        self.run(owner, db, Some(&words), &["account", "import", "--words"])
     }
 
     /// `seal --json` for `owner`'s signing key and wallet file `db`, with the words saved there.
@@ -1476,5 +1493,69 @@ async fn receive_idle_eth_from_an_external_wallet_and_sweep_without_a_relayer() 
     ])?;
     assert_eq!(ambiguous["stage"], "needs_review");
     assert!(ambiguous.get("credit").is_none());
+    Ok(())
+}
+
+/// A position's id: its token and mode.
+fn position(token: Address, mode: u8) -> String {
+    format!(
+        "{:#066x}",
+        U256::from_be_slice(token.as_slice()) | (U256::from(mode) << 160)
+    )
+}
+
+/// A conversion proves the action hash the wallet computes. An RPC that answers `convertHash`
+/// with the hash of the same conversion to its own precommitment, and takes the proof out of the
+/// gas estimate to send it for itself, gets nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lying_rpc_cannot_take_a_conversion() -> Result<()> {
+    let f = Fixture::start().await?;
+    let (idle, aave) = (position(f.token, 0), position(f.token, 1));
+    f.import_words(1, "alice")?;
+    f.import_words(2, "mallory")?;
+    let amount = (500 * E18).to_string();
+    f.deposit(1, "alice", &idle, &amount)?;
+    // Mallory runs the RPC, and receives with the CLI's public commands.
+    let request = f.cli(2, "mallory", &["rfq", "precommitment", "--position", &aave])?;
+    let pre: B256 = serde_json::from_value(request["precommitmentHex"].clone())?;
+    let config: Value = serde_json::from_slice(&fs::read(&f.config)?)?;
+    let adapter: Address = serde_json::from_value(config["sealPool"]["convertAdapter"].clone())?;
+    let theft = Theft {
+        chain: CHAIN,
+        adapter,
+        pre,
+        thief: dev_signer(2)?,
+        outcome: None,
+    };
+    let script = Script {
+        theft: Some(theft),
+        ..Script::default()
+    };
+    let (url, proxy) = Proxy::start(&f.upstream()?, script).await?;
+    let rpc = [("SEAL_RPC_URL", url.as_str())];
+    let args = ["convert", &idle, &aave, &amount];
+    let review = f.run_with(1, "alice", None, &rpc, &args)?;
+    let min = review["review"]["minShares"]
+        .as_str()
+        .context("minShares")?
+        .to_owned();
+    let mut execute = args.to_vec();
+    execute.extend(["--min-shares", min.as_str(), "--execute"]);
+    let converted = f.run_with(1, "alice", None, &rpc, &execute);
+    let outcome = proxy
+        .script
+        .lock()
+        .await
+        .theft
+        .as_mut()
+        .and_then(|t| t.outcome.take())
+        .context("the proxy saw no conversion")?;
+    ensure!(
+        outcome.is_err(),
+        "the thief was credited {outcome:?}; alice's conversion: {converted:?}"
+    );
+    converted.with_context(|| format!("the thief's attempt: {outcome:?}"))?;
+    assert_eq!(f.shares(1, "alice", &idle)?, 0);
+    assert!(f.shares(1, "alice", &aave)? > 0);
     Ok(())
 }

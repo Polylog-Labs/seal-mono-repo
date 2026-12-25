@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 
 use crate::{
     abi::{ConvertAdapter, IERC20, Intent, IntentAdapter, IntentTerms, RfqLeg, SealPool},
+    action,
     address::{self, SealAddress},
     chain::{View, position_hex},
     memo::{self, SealedNote, scope_of},
@@ -433,21 +434,9 @@ impl Wallet {
         let (view, leaves) = self.committed(view, max + 1).await?;
         let nf0 = inputs[0].nf;
         let owner_pre = b256(&account.credit_owner(&nf0)?.pre());
-        let action = self
-            .chain
-            .rpc
-            .call(
-                adapter,
-                ConvertAdapter::convertHashCall {
-                    toPosition: to,
-                    ownerPrecommitment: owner_pre,
-                },
-                LATEST,
-            )
-            .await?;
         let mut ctx = self.ctx(&view);
         ctx.recipient = adapter.0.0;
-        ctx.action_hash = action.0;
+        ctx.action_hash = action::convert_hash(ctx.chain_id, adapter, to, owner_pre).0;
         let req = self.request(
             &view,
             leaves,
@@ -1136,18 +1125,8 @@ impl Wallet {
             receivePrecommitment: receive,
             nonce: B256::from(random_bytes::<32>()),
         };
-        let id = self
-            .chain
-            .rpc
-            .call(
-                adapter,
-                IntentAdapter::intentHashCall {
-                    terms: terms.clone(),
-                },
-                LATEST,
-            )
-            .await?;
         let mut ctx = self.ctx(&view);
+        let id = action::intent_hash(ctx.chain_id, adapter, &terms);
         ctx.recipient = adapter.0.0;
         ctx.action_hash = id.0;
         ctx.expiry = expires;
