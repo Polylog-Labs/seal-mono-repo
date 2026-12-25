@@ -1191,8 +1191,15 @@ async function restoreAccount(
         merged++;
       }
       const mine = entryOf(document.pools, session.storageKey, pool);
-      // The other deployments' entries first: if keeping them fails, this vault is as it was.
-      const others = document.pools.filter((entry) => entry !== mine);
+      // The other deployments' entries first: if keeping them fails, this vault is as it was. A
+      // copy is never trusted to be current on any network: each reads every memo again when its
+      // deployment opens and merges its entry (the lower memo position wins).
+      const others = document.pools
+        .filter((entry) => entry !== mine)
+        .map((entry) => ({
+          ...entry,
+          state: { ...entry.state, memosScanned: 0 },
+        }));
       await retainRegistryEntries(id, vaultKey, others, () =>
         assertUnlocked(session),
       );

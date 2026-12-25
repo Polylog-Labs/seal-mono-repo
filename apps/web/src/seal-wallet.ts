@@ -34,8 +34,9 @@ import {
 import { checkMainnetFee } from "./relay-fee-ceiling";
 import { accountRpc, latestBlock } from "./rpc";
 import type { Provider } from "ethers";
+import { readAccountStorage, writeAccountStorage } from "./account-storage";
 import { assertUnlocked } from "./storage";
-import { sealWalletStorage } from "./wallet-storage";
+import { sealWalletStorage, type SealWalletStorage } from "./wallet-storage";
 import {
   loadHelpers,
   proveBatch,
@@ -719,6 +720,31 @@ export function browserProve(session: Session, hooks: SealWalletHooks): Prove {
   }) as Prove;
 }
 
+/**
+ * A memo position counts the memos one relayer gave. Another relayer (chosen in Settings, or the
+ * deployment's new one) may hold memos the last one never had, so the account reads every memo
+ * again from it. This device keeps, per account and deployment, the relayer it last read.
+ */
+export async function readMemosAgainOnNewRelayer(
+  config: Config,
+  session: Pick<Session, "storageKey">,
+  storage: Pick<SealWalletStorage, "state" | "save">,
+) {
+  const key = `seal:memo-relayer:v1:${session.storageKey}`;
+  const relayer = config.relayerUrl ?? "";
+  try {
+    const last = await readAccountStorage(key);
+    if (last === relayer) return;
+    if (last !== null && storage.state.memosScanned) {
+      storage.state.memosScanned = 0;
+      await storage.save(structuredClone(storage.state));
+    }
+    await writeAccountStorage(key, relayer);
+  } catch {
+    // Compared again when the wallet is next built.
+  }
+}
+
 /** The open account's wallet on the deployment's hash-based pool. */
 export async function createSealWallet(
   config: Config,
@@ -738,6 +764,7 @@ export async function createSealWallet(
     chainId: config.chainId,
     pool: seal.pool,
   });
+  await readMemosAgainOnNewRelayer(config, session, storage);
   return new PositionWallet({
     chainId: BigInt(config.chainId),
     pool: seal.pool,

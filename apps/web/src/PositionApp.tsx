@@ -5470,12 +5470,31 @@ export function PositionApp({
   // Keep the last valuation in the account file before closing the session.
   const lockAccount = () =>
     void valuationMemory.flush().finally(() => access.lock());
+  /** Settings → Look for missing payments: every log from the deployment and every memo again. */
+  const findMissingPayments =
+    wallet && session && !session.locked
+      ? () => {
+          const task = (async () => {
+            const view = await wallet.rebuild();
+            await showBalances(wallet, session, view);
+          })();
+          // Actions and background syncs wait for it, as for any sync.
+          pendingSync.current = task;
+          void task
+            .catch(() => {})
+            .finally(() => {
+              if (pendingSync.current === task) pendingSync.current = undefined;
+            });
+          return task;
+        }
+      : undefined;
   const accountSettings = (
     <AccountSecuritySettings
       session={access.session}
       hasAccounts={access.accounts.length > 0}
       openPanel={setAccountPanel}
       lock={lockAccount}
+      findMissing={findMissingPayments}
       disabled={busy}
     />
   );

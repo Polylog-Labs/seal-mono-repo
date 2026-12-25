@@ -113,6 +113,7 @@ first log that isn't final (the RPC's `finalized` block). Reopening the wallet c
 read later logs again. Retries depend only on public events and store replies.
 
 After restoring a store from a prolonged outage, run `PositionWallet.rebuild()`
+(in the web app, **Settings → Account and backup → Look for missing payments**)
 to rescan older absences and any payments a previous wallet version passed over.
 A missing memo can also be recovered from the sender's payment file. Keep the
 file private. Rescanning cannot reconstruct a memo the store never received.
