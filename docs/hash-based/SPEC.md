@@ -3219,13 +3219,17 @@ then the FRI rounds
   root verifier and data contracts together with an aggregator emitting `SR02`.
 * The preprocessed commitment and the degree bits are constants of the key.
 * Terminals, opened values, the final polynomial and the PoW witness must be canonical
-  (< p). Merkle-opened rows and FRI siblings may be any u32: the commitments bind the bytes,
-  and they are read modulo p.
+  (< p). Merkle-opened rows and FRI siblings may be any u32 and are read modulo p, but the
+  commitments bind the bytes: a leaf digest hashes them as sent (a FRI leaf with the
+  verifier's own folded value written canonically), so an alias `v + p` opens another leaf.
 
 **Executable specification.** `evm::verify::Verifier` (in `crates/seal-agg`) verifies this
 calldata directly (no Plonky3 types). It accepts what `verify_batch` accepts on the fixtures
 and rejects every mutation of the tests (`crates/seal-agg/tests/evm.rs`); its challenges and intermediates are
-the forge tests' reference values.
+the forge tests' reference values. It hashes the bytes the contract hashes:
+`p100_fixture_aliases_get_the_root_verifier_verdict` aliases one word at a time (terminals,
+opened values, final polynomial, PoW witness, input rows, FRI siblings) and expects the
+contract's failure code (§A.9).
 
 ### A.7 Security
 
