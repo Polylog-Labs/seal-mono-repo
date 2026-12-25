@@ -144,8 +144,8 @@ fn range_refusal(message: &str) -> bool {
 /// A transaction signed and not yet sent (`Rpc::sign`): its hash is known before the broadcast.
 pub struct Signed {
     pub hash: B256,
-    from: Address,
-    nonce: u64,
+    pub from: Address,
+    pub nonce: u64,
     raw: Bytes,
 }
 

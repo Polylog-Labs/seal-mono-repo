@@ -18,6 +18,7 @@
 //! hold others.
 
 use std::{
+    collections::BTreeMap,
     fs::{self, File},
     path::{Path, PathBuf},
 };
@@ -35,7 +36,10 @@ use serde_json::{Value, json};
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
-use crate::util::{random_bytes, write_private, writer_lock};
+use crate::{
+    util::{random_bytes, write_private, writer_lock},
+    wallet::SENT_GRACE_SECONDS,
+};
 
 pub const FORMAT: &str = "seal-cli-wallet";
 /// The account file, shared with the web app.
@@ -188,16 +192,56 @@ pub struct Sending {
     pub tx: B256,
     /// The proof's expiry, in chain time: the pool refuses the transaction after it.
     pub expiry: u64,
+    /// A receipt reported the transaction reverted. New payments no longer wait for it, but its
+    /// records stay like any other's: that receipt is one RPC's answer, and a reorganisation can
+    /// still include the transaction.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reverted: bool,
 }
 
 /// A raw-key deposit sent and not yet seen in a `Deposit` log: the note's blinding, which nothing
-/// else holds. Its shares, and so its commitment, are known once it lands (`Wallet::settle`).
+/// else holds. Its shares, and so its commitment, are known once it lands (`Wallet::settle`). It
+/// stays until a `Deposit` log of its position holds that commitment, whichever transaction
+/// carried it, or until it can never land (`Depositing::superseded`). A receipt reporting the
+/// transaction reverted does not remove it: that is one RPC's answer, and a reorganisation can
+/// still include the transaction.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Depositing {
     pub position: B256,
     pub blind: [u32; 7],
     pub tx: B256,
+    /// The account that signed `tx`, and its nonce: once a transaction that landed has used the
+    /// nonce, and the logs to the same block hold no such deposit, it can never land.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sender: Option<Address>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nonce: Option<u64>,
+    /// The chain time a sync first found the nonce used.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub used: Option<u64>,
+}
+
+impl Depositing {
+    /// Whether the deposit, which the logs to the synced block do not show, can never land: a
+    /// transaction of its sender that landed by that block has used its nonce (`nonces`, the
+    /// transaction counts read at it), and has for `SENT_GRACE_SECONDS`, past any
+    /// reorganisation. Notes when the nonce was first found used, and forgets it if a later count
+    /// is lower again. One saved without its nonce, or whose count was not read, stays.
+    pub fn superseded(&mut self, nonces: &BTreeMap<Address, u64>, now: u64) -> bool {
+        let (Some(sender), Some(nonce)) = (self.sender, self.nonce) else {
+            return false;
+        };
+        let Some(&count) = nonces.get(&sender) else {
+            return false;
+        };
+        if count <= nonce {
+            self.used = None;
+            return false;
+        }
+        let used = *self.used.get_or_insert(now);
+        now > used.saturating_add(SENT_GRACE_SECONDS)
+    }
 }
 
 /// An intent this account proved: its terms and proof, and the notes it holds.
@@ -885,6 +929,59 @@ mod tests {
         assert_eq!(once["intents"][0]["cancelled"], "pending");
         assert_eq!(mine.memos_scanned, 0);
         Ok(())
+    }
+
+    /// The state main's CLI saves, with a payment and no `sending` or `depositing`: it loads, and
+    /// with nothing on its way it is saved again as main wrote it, so main reads it too.
+    #[test]
+    fn a_wallet_state_main_wrote_loads() -> Result<()> {
+        let main = json!({
+            "secret": {"words": "x"},
+            "cursor": {"block": 7, "hash": B256::repeat_byte(3)},
+            "logs": [], "notes": [], "requests": [],
+            "sent": [{"kind": "direct", "position": B256::ZERO, "shares": "5",
+                "cm": B256::repeat_byte(1), "tx": B256::repeat_byte(2)}],
+            "intents": [], "legs": [], "inFlight": [], "announced": [], "memosScanned": 3,
+        });
+        let state: State = serde_json::from_value(main.clone())?;
+        assert!(state.sending.is_empty() && state.depositing.is_empty());
+        assert_eq!(serde_json::to_value(&state)?, main);
+        Ok(())
+    }
+
+    #[test]
+    fn a_deposit_goes_a_day_after_another_transaction_used_its_nonce() {
+        let sender = Address::repeat_byte(5);
+        let mut deposit = Depositing {
+            position: B256::ZERO,
+            blind: [1; 7],
+            tx: B256::repeat_byte(9),
+            sender: Some(sender),
+            nonce: Some(4),
+            used: None,
+        };
+        let (free, taken) = (BTreeMap::from([(sender, 4)]), BTreeMap::from([(sender, 5)]));
+        // Its nonce free, or its count unread, it may still land.
+        assert!(!deposit.superseded(&free, 1_000));
+        assert!(!deposit.superseded(&BTreeMap::new(), 1_000));
+        assert_eq!(deposit.used, None);
+        // Used: kept for a day, past any reorganisation, then gone.
+        assert!(!deposit.superseded(&taken, 2_000));
+        assert_eq!(deposit.used, Some(2_000));
+        assert!(!deposit.superseded(&BTreeMap::new(), 2_000 + SENT_GRACE_SECONDS + 1));
+        assert!(!deposit.superseded(&taken, 2_000 + SENT_GRACE_SECONDS));
+        assert!(deposit.superseded(&taken, 2_000 + SENT_GRACE_SECONDS + 1));
+        // A reorganisation that frees the nonce starts the day again.
+        assert!(!deposit.superseded(&free, 3_000));
+        assert_eq!(deposit.used, None);
+        assert!(!deposit.superseded(&taken, 2_000 + SENT_GRACE_SECONDS + 1));
+        // One saved without its nonce, as before this field, waits for its log.
+        let mut unknown = Depositing {
+            nonce: None,
+            used: None,
+            ..deposit
+        };
+        assert!(!unknown.superseded(&taken, u64::MAX));
     }
 
     #[test]

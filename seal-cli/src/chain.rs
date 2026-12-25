@@ -1,7 +1,10 @@
 //! The pool on chain: its logs, saved in the wallet and read again from the last saved block;
 //! the leaves, nullifiers and committed roots they give; and the positions it lists.
 
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    time::Duration,
+};
 
 use alloy::{
     primitives::{Address, B256, U256},
@@ -27,8 +30,9 @@ use crate::{
 
 /// The widest log query; a provider that refuses it is asked for halves.
 const LOG_SPAN: u64 = 50_000;
-/// Reads of a range whose logs miss leaves the pool holds, and the pause before each new read: a
-/// node behind the one that reported the head catches up within seconds.
+/// Reads of the pool's leaf count at a new head, or of a range whose logs miss leaves the pool
+/// held there, and the pause before each new read: a node behind the one that reported the head
+/// catches up within seconds.
 const LAGGING_READS: u32 = 5;
 const LAG_PAUSE: Duration = Duration::from_secs(2);
 
@@ -86,6 +90,10 @@ pub struct View {
     pub positions: Vec<Listed>,
     /// Committed roots in order, with the leaves under them.
     pub roots: Vec<(B256, u32)>,
+    /// The transaction counts at `head` of the accounts with a raw-key deposit on its way
+    /// (`Depositing::superseded`), read when the head was picked. An account whose count could
+    /// not be read is missing.
+    pub nonces: BTreeMap<Address, u64>,
 }
 
 impl View {
@@ -232,7 +240,9 @@ impl Chain {
     }
 
     /// Reads the pool's logs after the saved block into `state`, and returns the pool's view. The
-    /// saved block moves only once the logs hold every leaf the pool held at the new one.
+    /// saved block moves only once the logs hold every leaf the pool held at the new one. Every
+    /// state read is at that block, made as soon as it is picked and before the logs are read: a
+    /// node that keeps the state of recent blocks only answers it however long the logs take.
     pub async fn sync(&self, state: &mut State) -> Result<View> {
         if let Some(cursor) = &state.cursor {
             // An earlier run read the pool to this block, and may have sent a transaction in it.
@@ -255,35 +265,31 @@ impl Chain {
         }
         let head = self.rpc.synced_head().await?;
         let to: u64 = small(head.number, "block")?;
+        let at = format!("{to:#x}");
+        let pool = self.leaf_count_at(to, &at).await?;
+        let nonces = self.nonces_at(state, &at).await;
         let from = state
             .cursor
             .as_ref()
             .map_or(self.config.pool().from_block, |c| c.block + 1);
         // A log answer from a node behind the one that reported `to` misses the newest leaves,
         // and a saved block past them would never be read again: the logs must hold as many
-        // leaves as the pool did at `to`.
-        let at = format!("{to:#x}");
+        // leaves as the pool did at `to`. Only the logs are read again.
         let mut reads = 0;
         let logs = loop {
             let logs = self.logs(from, to).await?;
             let leaves = leaf_count(state.logs.iter().chain(&logs));
-            let problem = match self
-                .rpc
-                .call(self.pool, SealPool::nextIndexCall {}, &at)
-                .await
-            {
-                Ok(pool) if pool == U256::from(leaves) => break logs,
-                Ok(pool) => anyhow!(
+            if pool == U256::from(leaves) {
+                break logs;
+            }
+            reads += 1;
+            if reads == LAGGING_READS {
+                bail!(
                     "the RPC's logs to block {to} hold {leaves} of the {pool} leaves the pool held \
                      then: a node behind the others answered. The wallet kept its earlier logs. \
                      Try again or use another RPC; if every RPC gives this, `seal sync --rescan` \
                      reads every log again"
-                ),
-                Err(e) => e.context(format!("reading the pool's leaf count at block {to}")),
-            };
-            reads += 1;
-            if reads == LAGGING_READS {
-                return Err(problem);
+                );
             }
             tokio::time::sleep(LAG_PAUSE).await;
         };
@@ -292,7 +298,53 @@ impl Chain {
             block: to,
             hash: head.hash,
         });
-        view(head, &state.logs)
+        let mut view = view(head, &state.logs)?;
+        view.nonces = nonces;
+        Ok(view)
+    }
+
+    /// The pool's leaf count at block `to` (`at`, in hex), which the head just named: a node
+    /// behind the one that named it does not know the block yet, and is asked again.
+    async fn leaf_count_at(&self, to: u64, at: &str) -> Result<U256> {
+        let mut reads = 0;
+        loop {
+            match self
+                .rpc
+                .call(self.pool, SealPool::nextIndexCall {}, at)
+                .await
+            {
+                Ok(pool) => return Ok(pool),
+                Err(e) => {
+                    reads += 1;
+                    if reads == LAGGING_READS {
+                        return Err(
+                            e.context(format!("reading the pool's leaf count at block {to}"))
+                        );
+                    }
+                    tokio::time::sleep(LAG_PAUSE).await;
+                }
+            }
+        }
+    }
+
+    /// The transaction counts at block `at` of the accounts that signed a raw-key deposit not yet
+    /// seen landing (`View::nonces`). They only let the wallet forget such a deposit, so a count
+    /// that cannot be read is left out, and the deposit waits for a later sync.
+    async fn nonces_at(&self, state: &State, at: &str) -> BTreeMap<Address, u64> {
+        let mut nonces = BTreeMap::new();
+        for sender in state.depositing.iter().filter_map(|d| d.sender) {
+            if nonces.contains_key(&sender) {
+                continue;
+            }
+            let count: Result<U256> = self
+                .rpc
+                .request("eth_getTransactionCount", json!([sender, at]))
+                .await;
+            if let Ok(count) = count {
+                nonces.insert(sender, u64::try_from(count).unwrap_or(u64::MAX));
+            }
+        }
+        nonces
     }
 
     /// The pool's logs of blocks `from` to `to`.
@@ -403,6 +455,7 @@ pub fn view(head: Block, logs: &[Log]) -> Result<View> {
         spent,
         positions,
         roots,
+        nonces: BTreeMap::new(),
     })
 }
 
@@ -536,6 +589,7 @@ mod tests {
             spent: HashSet::new(),
             positions: vec![],
             roots: vec![],
+            nonces: BTreeMap::new(),
         };
         assert_eq!(view.indices_of(&a).collect::<Vec<_>>(), [0, 2, 3]);
         assert_eq!(view.indices_of(&b).collect::<Vec<_>>(), [1]);
@@ -557,6 +611,7 @@ mod tests {
             spent: HashSet::new(),
             positions: vec![],
             roots: vec![(root(2), 2)],
+            nonces: BTreeMap::new(),
         };
         assert_eq!(view.leaves_under(root(2)).unwrap(), Some(2));
         // The current root, not yet committed: a proof against it commits it inline.

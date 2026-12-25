@@ -47,6 +47,14 @@ const CLAIM_GAS_FLOOR: u64 = 3_000_000;
 pub const PAYMENT_FORMAT: &str = "seal-payment";
 pub const INTENT_FORMAT: &str = "seal-intent";
 
+/// Whether `e` is a receipt reporting the transaction mined and reverted.
+fn mined_revert(e: &anyhow::Error) -> bool {
+    matches!(
+        e.downcast_ref::<TransactionReverted>(),
+        Some(TransactionReverted::Mined(_))
+    )
+}
+
 pub fn review(action: &str, data: Value) -> Value {
     json!({"action": action, "execute": false, "review": data})
 }
@@ -218,6 +226,9 @@ impl Wallet {
                 position: position_word(&listed.position),
                 blind: elements(&file.owner.blind),
                 tx,
+                sender: Some(signed.from),
+                nonce: Some(signed.nonce),
+                used: None,
             });
             self.save()?;
         }
@@ -225,12 +236,17 @@ impl Wallet {
         // recorded before anything else can fail, so a caller never has to send it again.
         let receipt = match self.land(&signed).await {
             Ok(receipt) => receipt,
-            // Mined and reverted: the deposit never happened.
-            Err(e) if e.downcast_ref::<TransactionReverted>().is_some() => {
-                self.state.depositing.retain(|d| d.tx != tx);
-                self.save()?;
-                return Err(e);
+            // A receipt reports it mined and reverted. That is one RPC's answer, and a
+            // reorganisation can still include the deposit: its blinding stays saved until the
+            // logs show the deposit or another transaction has used its nonce (`Wallet::settle`).
+            Err(e) if mined_revert(&e) && raw => {
+                return Err(e.context(format!(
+                    "deposit transaction {tx} reverted: its note stays saved, and the balance \
+                     counts it if the deposit lands after all"
+                )));
             }
+            // The words find a deposit of theirs that lands after all.
+            Err(e) if mined_revert(&e) => return Err(e),
             Err(e) => {
                 let saved = if raw {
                     ": its note is saved, and the balance counts it once it does"
@@ -410,18 +426,29 @@ impl Wallet {
             cm,
             tx,
             expiry: t.ctx.expiry,
+            reverted: false,
         });
         self.after(&t, "change")?;
         self.save()?;
         match self.land(&signed).await {
             Ok(_) => {}
-            // Mined and reverted: the payment never happened, and its file opens nothing.
-            Err(e) if e.downcast_ref::<TransactionReverted>().is_some() => {
-                self.state.sending.retain(|s| s.cm != cm);
-                self.state.sent.retain(|s| s.cm != cm);
+            // A receipt reports it mined and reverted. That is one RPC's answer, and a
+            // reorganisation can still include the payment: its file and records stay, and
+            // expire like any other's (`Wallet::settle`), but new payments no longer wait for it
+            // (`check_sending`).
+            Err(e) if mined_revert(&e) => {
+                if let Some(s) = self.state.sending.iter_mut().find(|s| s.cm == cm) {
+                    s.reverted = true;
+                }
                 self.save()?;
-                let _ = fs::remove_file(output);
-                return Err(e);
+                return Err(e.context(format!(
+                    "payment {} reverted, and new payments no longer wait for it. Its file {} and \
+                     its record stay until a day after it expires at {} (unix time), in case it \
+                     lands after all",
+                    U256::from_be_bytes(cm.0),
+                    output.display(),
+                    t.ctx.expiry
+                )));
             }
             Err(e) => {
                 return Err(e.context(format!(
@@ -450,11 +477,12 @@ impl Wallet {
 
     /// Refuses a new payment while one this wallet sent has an outcome its command never saw: a
     /// rerun after a lost receipt must not prove and pay again blindly. A payment that may still
-    /// land blocks until it lands or expires; one that landed is reported once.
+    /// land blocks until it lands or expires, unless a receipt reported it reverted; one that
+    /// landed is reported once.
     fn check_sending(&mut self, view: &View) -> Result<()> {
         let now = view.head_time();
         for s in &self.state.sending {
-            if self.landed(s.cm).is_none() && now <= s.expiry {
+            if !s.reverted && self.landed(s.cm).is_none() && now <= s.expiry {
                 bail!(
                     "payment {} has not landed yet: its transaction {} can land until {} (unix \
                      time). `seal payment list` shows it. Pay again only once it has landed or \
@@ -1138,7 +1166,8 @@ impl Wallet {
     }
 
     /// Payments received and sent. A sent payment not on chain is `unconfirmed` while it may
-    /// still land, with its transaction where this wallet sent it, and `expired` once it cannot.
+    /// still land, with its transaction where this wallet sent it, `expired` once it cannot, and
+    /// `reverted` once a receipt reported its transaction reverted.
     pub async fn payment_list(&mut self) -> Result<Value> {
         let view = self.sync().await?;
         let notes = self.notes(&view)?;
@@ -1159,8 +1188,11 @@ impl Wallet {
                 "position": s.position, "shares": s.shares, "status": "final"});
             if !landed {
                 let sending = self.state.sending.iter().find(|x| x.cm == s.cm);
-                let expired = sending.is_some_and(|x| now > x.expiry);
-                row["status"] = json!(if expired { "expired" } else { "unconfirmed" });
+                row["status"] = json!(match sending {
+                    Some(x) if x.reverted => "reverted",
+                    Some(x) if now > x.expiry => "expired",
+                    _ => "unconfirmed",
+                });
                 if let Some(x) = sending {
                     row["txHash"] = json!(x.tx);
                     row["expiresAt"] = json!(x.expiry);
@@ -1204,6 +1236,12 @@ impl Wallet {
         if view.index_of(&cm).is_none()
             && let Some(s) = self.state.sending.iter().find(|s| s.cm == b256(&cm))
         {
+            ensure!(
+                !s.reverted,
+                "payment {} is not on chain: a receipt reported its transaction {} reverted",
+                dec(&cm),
+                s.tx
+            );
             bail!(
                 "payment {} is not on chain: its transaction {} can land until {} (unix time)",
                 dec(&cm),

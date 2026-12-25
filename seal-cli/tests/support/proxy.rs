@@ -1,7 +1,8 @@
 //! A JSON-RPC endpoint between the CLI and Anvil that misbehaves as a provider can: it lies
 //! about an adapter's action hash and takes the proof out of a gas estimate, drops the answer to a
-//! transaction it forwarded, or answers log queries (and, to leave a wallet file short, calls)
-//! from a node a block behind.
+//! transaction it forwarded, holds a transaction back, reports a receipt as reverted, answers log
+//! queries (and, to leave a wallet file short, calls) from a node a block behind, or keeps the
+//! state of recent blocks only while blocks pass during a long log scan.
 
 use std::sync::Arc;
 
@@ -49,8 +50,23 @@ pub struct Script {
     pub logs_behind: u64,
     /// Answer `nextIndex` as that node too, so the lagging logs look complete.
     pub stale_leaf_count: bool,
-    /// The hashes of the raw transactions forwarded.
+    /// The hashes of the raw transactions forwarded, or held back.
     pub sent: Vec<B256>,
+    /// Hold each raw transaction back instead of forwarding it, as a node that never passes it
+    /// on, and answer with its hash (or, with `drop_send_answer`, not at all).
+    pub withhold_sends: bool,
+    /// The raw transactions held back.
+    pub held: Vec<Bytes>,
+    /// Answer the receipt of each transaction in `sent` as mined and reverted: the real receipt
+    /// with its status turned, or, for one held back, a receipt in the latest block.
+    pub revert_receipts: bool,
+    /// Refuse state reads at blocks more than this many behind the head, as a node that keeps
+    /// recent state only, recording each refusal.
+    pub state_blocks: Option<u64>,
+    pub refused: Vec<String>,
+    /// Mine this many blocks before answering each log query: a scan that outlasts the state
+    /// such a node keeps of the block it started at.
+    pub mine_per_log_query: u64,
 }
 
 pub struct Proxy {
@@ -142,6 +158,62 @@ impl Proxy {
             }
         }
         let block = |value: &Value| serde_json::from_value::<U256>(value.clone()).ok();
+        if let Some(keep) = script.state_blocks {
+            let at = match method.as_str() {
+                "eth_call"
+                | "eth_getBalance"
+                | "eth_getTransactionCount"
+                | "eth_getCode"
+                | "eth_estimateGas" => block(&request["params"][1]),
+                "eth_getStorageAt" => block(&request["params"][2]),
+                _ => None,
+            };
+            if let Some(at) = at {
+                let head: U256 = self
+                    .rpc
+                    .request("eth_blockNumber", json!([]))
+                    .await
+                    .unwrap_or_default();
+                if at.saturating_add(U256::from(keep)) < head {
+                    script.refused.push(format!("{method} at block {at}"));
+                    return Some(json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32000,
+                        "message": format!("missing trie node {} (path ) state {at} is not available", B256::ZERO)}}));
+                }
+            }
+        }
+        if method == "eth_getLogs" && script.mine_per_log_query > 0 {
+            let blocks = format!("{:#x}", script.mine_per_log_query);
+            let _: Result<Value> = self.rpc.request("anvil_mine", json!([blocks])).await;
+        }
+        if method == "eth_sendRawTransaction" && script.withhold_sends {
+            let raw: Bytes =
+                serde_json::from_value(request["params"][0].clone()).unwrap_or_default();
+            let hash = keccak256(&raw);
+            script.held.push(raw);
+            script.sent.push(hash);
+            return (!script.drop_send_answer).then(|| result(json!(hash)));
+        }
+        if method == "eth_getTransactionReceipt"
+            && script.revert_receipts
+            && let Ok(hash) = serde_json::from_value::<B256>(request["params"][0].clone())
+            && script.sent.contains(&hash)
+        {
+            let mut answer = self.forward(&request).await;
+            if answer["result"].is_object() {
+                answer["result"]["status"] = json!("0x0");
+            } else if script.held.iter().any(|raw| keccak256(raw) == hash) {
+                let latest = self
+                    .forward(
+                        &json!({"jsonrpc": "2.0", "id": 0, "method": "eth_getBlockByNumber",
+                        "params": ["latest", false]}),
+                    )
+                    .await;
+                answer = result(json!({"transactionHash": hash, "transactionIndex": "0x0",
+                    "blockNumber": latest["result"]["number"], "blockHash": latest["result"]["hash"],
+                    "status": "0x0", "gasUsed": "0x5208", "cumulativeGasUsed": "0x5208", "logs": []}));
+            }
+            return Some(answer);
+        }
         if method == "eth_getLogs"
             && script.logs_behind > 0
             && let Some(from) = block(&request["params"][0]["fromBlock"])

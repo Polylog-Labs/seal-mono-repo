@@ -27,7 +27,7 @@ use seal_core::{
     config::P100T,
     hash::{Digest, digest_word},
     keys::{Account, Op, PoolAccount},
-    note::{Owner, Sk, pk},
+    note::{Owner, Sk, commitment, pk},
     recover::{Opening, rebuild},
     statement::{Scope, TransactCtx, scope},
     verify::{verify_consolidate, verify_transact},
@@ -353,7 +353,9 @@ impl Wallet {
 
     /// Records what landed of the payments and raw-key deposits this wallet sent without seeing
     /// them land: a payment's `sent` record gets its transaction, a deposit becomes a note. A
-    /// payment that can no longer land loses its records `SENT_GRACE_SECONDS` after its expiry.
+    /// payment that can no longer land, reverted or not, loses its records `SENT_GRACE_SECONDS`
+    /// after its expiry, and a deposit `SENT_GRACE_SECONDS` after another transaction that landed
+    /// used its nonce (`Depositing::superseded`).
     fn settle(&mut self, view: &View) -> Result<()> {
         let now = view.head_time();
         let mut gone = Vec::new();
@@ -372,23 +374,37 @@ impl Wallet {
             }
         }
         self.state.sent.retain(|r| !gone.contains(&r.cm));
-        for d in std::mem::take(&mut self.state.depositing) {
-            match self.deposited(view, &d)? {
-                Some(note) => self.state.add_note(note),
-                None => self.state.depositing.push(d),
+        for mut d in std::mem::take(&mut self.state.depositing) {
+            if let Some(note) = self.deposited(view, &d)? {
+                self.state.add_note(note);
+            } else if !d.superseded(&view.nonces, now) {
+                self.state.depositing.push(d);
             }
         }
         Ok(())
     }
 
-    /// The note a raw-key deposit made, once its transaction's `Deposit` log holds the
-    /// commitment of its blinding and that log's shares.
+    /// The note a raw-key deposit made, once a `Deposit` log of its position holds the
+    /// commitment of its blinding and that log's shares, whichever transaction carried it: a
+    /// replacement of the one this wallet signed carries it under another hash.
     fn deposited(&self, view: &View, d: &Depositing) -> Result<Option<NoteRecord>> {
         let id = U256::from_be_bytes(d.position.0);
         let Ok(listed) = view.listed(id) else {
             return Ok(None);
         };
-        for log in self.state.logs.iter().filter(|l| l.tx == d.tx) {
+        let mut record = NoteRecord {
+            position: d.position,
+            shares: String::new(),
+            cm: B256::ZERO,
+            blind: Some(d.blind),
+            sk: None,
+            pending: None,
+            source: "deposit".into(),
+        };
+        // The owner's precommitment, and the asset, are the same whatever the shares.
+        let pre = record_file(&self.keys, &record, listed.position, 0)?.pre();
+        let asset = listed.position.asset();
+        for log in &self.state.logs {
             let Event::Deposit {
                 position,
                 cm,
@@ -401,20 +417,9 @@ impl Wallet {
             let Ok(n) = u128::try_from(*shares) else {
                 continue;
             };
-            if *position != id {
-                continue;
-            }
-            let record = NoteRecord {
-                position: d.position,
-                shares: n.to_string(),
-                cm: *cm,
-                blind: Some(d.blind),
-                sk: None,
-                pending: None,
-                source: "deposit".into(),
-            };
-            let file = record_file(&self.keys, &record, listed.position, n)?;
-            if file.cm().map(|c| b256(&c)) == Some(*cm) {
+            if *position == id && b256(&commitment(&pre, &asset, n)) == *cm {
+                record.shares = n.to_string();
+                record.cm = *cm;
                 return Ok(Some(record));
             }
         }

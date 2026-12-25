@@ -11,15 +11,19 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
+    sync::Arc,
     time::Duration,
 };
 
 use alloy::{
-    primitives::{Address, B256, TxKind, U256},
+    consensus::{SignableTransaction, TxEip1559, TxEnvelope},
+    eips::eip2718::{Decodable2718, Encodable2718},
+    primitives::{Address, B256, Bytes, TxKind, U256, keccak256},
     signers::local::Secp256k1Signer,
     sol,
     sol_types::{SolCall, SolValue},
 };
+use alloy_network::TxSignerSync;
 use anyhow::{Context, Result, ensure};
 use seal_cli::rpc::Rpc;
 use serde_json::{Value, json};
@@ -470,6 +474,39 @@ impl Fixture {
         self.rpc
             .call(self.token, balanceOfCall { owner: who }, "latest")
             .await
+    }
+
+    /// The state in wallet file `db`, opened as the CLI opens it with `owner`'s signing key
+    /// (src/store.rs).
+    fn wallet_state(&self, owner: u32, db: &str) -> Result<Value> {
+        use aes_gcm::{
+            Aes256Gcm, KeyInit, Nonce,
+            aead::{Aead, Payload},
+        };
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let file: Value = serde_json::from_slice(&fs::read(self.path(&format!("{db}.json")))?)?;
+        let place = format!("{CHAIN}|{}", self.pool.to_string().to_lowercase());
+        let mut key = [0u8; 32];
+        hkdf::Hkdf::<sha2::Sha256>::new(
+            Some("seal.cli.wallet".as_bytes()),
+            dev_signer(owner)?.to_bytes().as_slice(),
+        )
+        .expand(format!("wallet|{place}").as_bytes(), &mut key)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let field = |name: &str| -> Result<Vec<u8>> {
+            Ok(STANDARD.decode(file[name].as_str().context("a wallet file field")?)?)
+        };
+        let aad = format!("seal-cli-wallet|hash-based|{place}");
+        let plain = Aes256Gcm::new((&key).into())
+            .decrypt(
+                Nonce::from_slice(&field("nonce")?),
+                Payload {
+                    msg: &field("ciphertext")?,
+                    aad: aad.as_bytes(),
+                },
+            )
+            .map_err(|_| anyhow::anyhow!("the signing key does not open {db}"))?;
+        Ok(serde_json::from_slice(&plain)?)
     }
 }
 
@@ -1954,5 +1991,274 @@ async fn a_lagging_log_answer_does_not_break_the_wallet() -> Result<()> {
     ensure!(format!("{short:#}").contains("sync --rescan"), "{short:#}");
     f.cli(1, "again", &["sync", "--rescan"])?;
     assert_eq!(f.shares(1, "again", &eth)?, 2 * E18);
+    Ok(())
+}
+
+/// A sync reads the pool's leaf count at the head it picked, before it reads a log: a node that
+/// keeps the state of its last 128 blocks only serves a wallet whose log scans outlast them,
+/// whether it reads every log, a few new ones, or every log again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sync_reads_no_state_older_than_its_block() -> Result<()> {
+    let f = Fixture::start().await?;
+    let eth = position(Address::ZERO, 0);
+    f.import_words(1, "alice")?;
+    f.deposit(1, "alice", ETH, &E18.to_string())?;
+    let script = Script {
+        state_blocks: Some(128),
+        mine_per_log_query: 200,
+        ..Script::default()
+    };
+    let (url, proxy) = Proxy::start(&f.upstream()?, script).await?;
+    let pruned = [("SEAL_RPC_URL", url.as_str())];
+    let words = f.path("1.words");
+    let import = ["account", "import", "--words"];
+    f.run_with(1, "pruned", Some(&words), &pruned, &import)?;
+    f.deposit(1, "alice", ETH, &E18.to_string())?;
+    for args in [&["sync"][..], &["sync", "--rescan"]] {
+        let data = f.run_with(1, "pruned", None, &pruned, args)?;
+        let row = data["balances"]
+            .as_array()
+            .context("balances")?
+            .iter()
+            .find(|r| r["position"]["id"] == eth)
+            .cloned()
+            .context("position")?;
+        assert_eq!(row["shares"], (2 * E18).to_string(), "after {args:?}");
+    }
+    let refused = &proxy.script.lock().await.refused;
+    ensure!(
+        refused.is_empty(),
+        "state the node no longer keeps: {refused:?}"
+    );
+    Ok(())
+}
+
+/// The decimal commitment of payment file `path`.
+fn payment_commitment(path: &Path) -> Result<String> {
+    let file: Value = serde_json::from_slice(&fs::read(path)?)?;
+    let commitment: B256 = serde_json::from_value(file["commitment"].clone())?;
+    Ok(U256::from_be_bytes(commitment.0).to_string())
+}
+
+/// A receipt reporting a payment reverted is one RPC's answer, wrong or undone by a
+/// reorganisation as it may be: the payment's file and record stay. A payment that landed after
+/// all is claimed from its file; one that never lands is listed as `reverted`, holds back no new
+/// payment, and loses its record a day after it expires.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reverted_payment_keeps_its_file_and_record() -> Result<()> {
+    let f = Fixture::start().await?;
+    let eth = position(Address::ZERO, 0);
+    f.import_words(1, "alice")?;
+    f.import_words(2, "bob")?;
+    f.deposit(1, "alice", ETH, &(5 * E18).to_string())?;
+    let bob = f.cli(2, "bob", &["account", "address"])?["paymentAddress"]
+        .as_str()
+        .context("address")?
+        .to_owned();
+    f.rpc
+        .send(&f.deployer, CHAIN, f.pool, commitRootCall {})
+        .await?;
+    let amount = E18.to_string();
+    let send = |output| payment_send(&amount, &bob, output);
+    let (landed, lost, next) = (
+        f.path("landed.payment"),
+        f.path("lost.payment"),
+        f.path("next.payment"),
+    );
+    let (landed_text, lost_text, next_text) = (
+        landed.to_string_lossy().into_owned(),
+        lost.to_string_lossy().into_owned(),
+        next.to_string_lossy().into_owned(),
+    );
+
+    // Mined and on chain, but the receipt says it reverted.
+    let script = Script {
+        revert_receipts: true,
+        ..Script::default()
+    };
+    let (url, _lying) = Proxy::start(&f.upstream()?, script).await?;
+    let lying = [("SEAL_RPC_URL", url.as_str())];
+    let failed = f
+        .run_with(1, "alice", None, &lying, &send(&landed_text))
+        .unwrap_err();
+    let message = format!("{failed:#}");
+    ensure!(
+        message.contains("reverted") && message.contains("no longer wait"),
+        "{message}"
+    );
+    ensure!(landed.exists(), "no payment file after: {message}");
+    let cm = payment_commitment(&landed)?;
+    assert_eq!(f.payment_row(1, "alice", &cm)?["status"], "pending");
+    f.cli(2, "bob", &["payment", "import", &landed_text])?;
+    f.cli(2, "bob", &["payment", "claim", &cm, "--execute"])?;
+    assert_eq!(f.shares(2, "bob", &eth)?, E18);
+
+    // Never forwarded, and reported reverted.
+    let script = Script {
+        withhold_sends: true,
+        revert_receipts: true,
+        ..Script::default()
+    };
+    let (url, proxy) = Proxy::start(&f.upstream()?, script).await?;
+    let lying = [("SEAL_RPC_URL", url.as_str())];
+    let failed = f
+        .run_with(1, "alice", None, &lying, &send(&lost_text))
+        .unwrap_err();
+    let tx = proxy
+        .script
+        .lock()
+        .await
+        .sent
+        .first()
+        .copied()
+        .context("nothing was sent")?;
+    ensure!(format!("{failed:#}").contains("reverted"), "{failed:#}");
+    ensure!(lost.exists(), "no payment file after: {failed:#}");
+    let cm = payment_commitment(&lost)?;
+    let row = f.payment_row(1, "alice", &cm)?;
+    assert_eq!(row["status"], "reverted", "{row}");
+    assert_eq!(row["txHash"], json!(tx));
+    let reclaim = f.cli(1, "alice", &["payment", "reclaim", &cm]).unwrap_err();
+    ensure!(
+        format!("{reclaim:#}").contains("reported its transaction"),
+        "{reclaim:#}"
+    );
+    // A new payment does not wait for it. Of another amount: the words make the same outputs of
+    // the same inputs, so an equal payment would land the lost one's commitment.
+    let two = (2 * E18).to_string();
+    f.cli(1, "alice", &payment_send(&two, &bob, &next_text))?;
+    assert_eq!(f.shares(1, "alice", &eth)?, 2 * E18);
+    // A day after its expiry its record goes. Its file stays.
+    let _: Value = f
+        .rpc
+        .request("evm_increaseTime", json!([3600 + 86_400 + 60]))
+        .await?;
+    let _: Value = f.rpc.request("evm_mine", json!([])).await?;
+    let gone = f.payment_row(1, "alice", &cm);
+    ensure!(gone.is_err(), "still listed: {gone:?}");
+    assert!(lost.exists());
+    Ok(())
+}
+
+/// A raw-key deposit through a proxy running `script`, which fails: its message, and the proxy.
+async fn proxied_raw_deposit(f: &Fixture, script: Script) -> Result<(String, Arc<Proxy>)> {
+    let (url, proxy) = Proxy::start(&f.upstream()?, script).await?;
+    let env = [
+        ("SEAL_FEE_SPEND_KEY", SPEND_KEY),
+        ("SEAL_RPC_URL", url.as_str()),
+    ];
+    let amount = E18.to_string();
+    let args = [
+        "--raw-keys",
+        "deposit",
+        ETH,
+        &amount,
+        "--min-shares",
+        &amount,
+        "--execute",
+    ];
+    let failed = f.run_with(3, "fees", None, &env, &args).unwrap_err();
+    Ok((format!("{failed:#}"), proxy))
+}
+
+/// The first transaction the proxy held back.
+async fn held(proxy: &Proxy) -> Result<TxEip1559> {
+    let raw = proxy
+        .script
+        .lock()
+        .await
+        .held
+        .first()
+        .cloned()
+        .context("nothing was held back")?;
+    match TxEnvelope::decode_2718(&mut raw.as_ref())? {
+        TxEnvelope::Eip1559(signed) => Ok(signed.strip_signature()),
+        other => anyhow::bail!("a {:?} transaction", other.tx_type()),
+    }
+}
+
+/// A raw-key deposit's blinding stays when a receipt reports it reverted, and the deposit is
+/// found by its commitment whichever transaction carried it, such as a replacement at a higher
+/// fee under another hash. One whose nonce another transaction used is forgotten a day later.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_raw_key_deposit_is_found_by_its_commitment() -> Result<()> {
+    let f = Fixture::start().await?;
+    let eth = position(Address::ZERO, 0);
+    let shares = || -> Result<Value> {
+        let data = f.fees(&["balance"])?;
+        let rows = data["balances"].as_array().context("balances")?;
+        let row = rows
+            .iter()
+            .find(|r| r["position"]["id"] == eth)
+            .context("position")?;
+        Ok(row["shares"].clone())
+    };
+    let depositing = || -> Result<Value> { Ok(f.wallet_state(3, "fees")?["depositing"].clone()) };
+
+    // Mined and on chain, but the receipt says it reverted.
+    let script = Script {
+        revert_receipts: true,
+        ..Script::default()
+    };
+    let (failed, _) = proxied_raw_deposit(&f, script).await?;
+    ensure!(failed.contains("stays saved"), "{failed}");
+    assert_eq!(depositing()?[0]["nonce"], 0);
+    assert_eq!(shares()?, E18.to_string());
+    assert_eq!(depositing()?, Value::Null);
+
+    // Held back, and replaced by the same deposit at a higher fee.
+    let script = Script {
+        withhold_sends: true,
+        drop_send_answer: true,
+        ..Script::default()
+    };
+    let (_, proxy) = proxied_raw_deposit(&f, script).await?;
+    let mut replacement = held(&proxy).await?;
+    replacement.max_priority_fee_per_gas += 1_000_000_000;
+    replacement.max_fee_per_gas += 1_000_000_000;
+    let signature = dev_signer(3)?.sign_transaction_sync(&mut replacement)?;
+    let raw = Bytes::from(replacement.into_signed(signature).encoded_2718());
+    let hash: B256 = f
+        .rpc
+        .request("eth_sendRawTransaction", json!([raw]))
+        .await?;
+    f.rpc.receipt(hash).await?;
+    let saved = depositing()?[0]["tx"].clone();
+    assert_ne!(saved, json!(hash));
+    assert_eq!(saved, json!(keccak256(&proxy.script.lock().await.held[0])));
+    assert_eq!(shares()?, (2 * E18).to_string());
+    assert_eq!(depositing()?, Value::Null);
+
+    // Held back, and its nonce taken by another transaction: kept a day, then forgotten.
+    let script = Script {
+        withhold_sends: true,
+        drop_send_answer: true,
+        ..Script::default()
+    };
+    let (_, proxy) = proxied_raw_deposit(&f, script).await?;
+    let nonce = held(&proxy).await?.nonce;
+    let sender = dev_signer(3)?;
+    f.rpc
+        .send_data(
+            &sender,
+            CHAIN,
+            TxKind::Call(sender.address()),
+            Bytes::new(),
+            U256::ZERO,
+        )
+        .await?;
+    assert_eq!(shares()?, (2 * E18).to_string());
+    let kept = depositing()?;
+    assert_eq!(kept[0]["nonce"], nonce, "{kept}");
+    assert_eq!(kept[0]["sender"], json!(sender.address()), "{kept}");
+    ensure!(kept[0]["used"].is_u64(), "{kept}");
+    let _: Value = f
+        .rpc
+        .request("evm_increaseTime", json!([86_400 + 60]))
+        .await?;
+    let _: Value = f.rpc.request("evm_mine", json!([])).await?;
+    assert_eq!(shares()?, (2 * E18).to_string());
+    assert_eq!(depositing()?, Value::Null);
+    assert_eq!(f.eth_balance(f.pool).await?, U256::from(2 * E18));
     Ok(())
 }
