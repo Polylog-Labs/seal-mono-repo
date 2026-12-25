@@ -97,21 +97,25 @@ test("the rehearsal is allowed exactly 48 hours before a fork and held one secon
 
 test("header changes remain visible when the endpoint lacks eth_config", async () => {
   const rpc = new JsonRpcProvider();
+  let fields: Record<string, string | null> = { slotNumber: "0x1" };
   rpc.send = async (method) => {
     if (method === "eth_config") throw new Error("Method unavailable");
     assert.equal(method, "eth_getBlockByNumber");
-    return { ...block, gasLimit: "0x3938700", slotNumber: "0x1" };
+    return { ...block, gasLimit: "0x3938700", ...fields };
   };
+  const expected = { hardfork: "osaka", forkId: "0x12345678" };
   const rules = await readChainRules(rpc);
   assert.equal(rules.next, undefined);
   assert.equal(rules.amsterdamHeader, true);
-  const problems = chainRuleProblems(rules, {
-    hardfork: "osaka",
-    forkId: "0x12345678",
-  });
+  const problems = chainRuleProblems(rules, expected);
   assert.equal(problems.length, 2);
   assert.match(problems[0], /does not answer eth_config/);
   assert.match(problems[1], /Amsterdam/);
+  // A client may return the new fields as null before the fork.
+  fields = { blockAccessListHash: null, slotNumber: null };
+  const before = await readChainRules(rpc);
+  assert.equal(before.amsterdamHeader, false);
+  assert.deepEqual(chainRuleProblems(before, expected), problems.slice(0, 1));
 });
 
 test("a temporary rate limit retries the read, while an unsupported method stops immediately", async () => {

@@ -87,7 +87,7 @@ node --experimental-strip-types scripts/deploy/base.ts \
   --directory "$BASE_RUN" --finalize --site "$BASE_SITE" --nonce "$nonce"
 ```
 
-Use the [Ethereum procedure](../../docs/operations/MAINNET_RELEASE.md#independently-check-the-deployment-before-opening-deposits) for chain 1. The site JSON supplies public `rpcUrl` and `relayerUrl` values without credentials. If a pinned external contract changes after activation, add `--block N` to `--finalize` with a finalized block after the activation and before the change, as in [Finalize and publish](../../docs/operations/MAINNET_RELEASE.md#finalize-and-publish). Review `mainnet-config.json`, `relayer-pins.json` and `deployment-receipts.json` before any promotion. Keep the original candidate and Safe file for comparison.
+Use the [Ethereum procedure](../../docs/operations/MAINNET_RELEASE.md#independently-check-the-deployment-before-opening-deposits) for chain 1. The site JSON supplies public `rpcUrl` and `relayerUrl` values without credentials. If a pinned external contract changes after activation, add `--block N` to `--finalize` with a finalized block after the activation and before the change, as in [Finalize and publish](../../docs/operations/MAINNET_RELEASE.md#finalize-and-publish). The manager Safe is still checked at the finalized head. Review `mainnet-config.json`, `relayer-pins.json` and `deployment-receipts.json` before any promotion. Keep the original candidate and Safe file for comparison.
 
 ## Optional margin and looped yield
 

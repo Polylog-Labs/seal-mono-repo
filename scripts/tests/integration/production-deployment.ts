@@ -20,6 +20,7 @@ import {
   Contract,
   ZeroAddress,
   getAddress,
+  id,
   keccak256,
   toQuantity,
   Transaction,
@@ -469,6 +470,19 @@ try {
   );
   assert.equal(earlier.verifiedBlock, activated);
   assert.deepEqual(earlier.launch, after.launch);
+  assert.deepEqual(await read("mainnet-config.json"), config);
+  // The earlier block never passes over the manager Safe. A guard added after
+  // the activation stops finalization at the head.
+  await rpc.send("anvil_setStorageAt", [
+    target.poolManager,
+    id("guard_manager.guard.address"),
+    zeroPadValue(upgraded, 32),
+  ]);
+  await rpc.send("evm_mine", []);
+  mustStop(
+    [...finalize, "--block", String(activated)],
+    /Pool manager Safe failed verification/,
+  );
   assert.deepEqual(await read("mainnet-config.json"), config);
   assert.equal(await rpc.send("evm_revert", [unchanged]), true);
   const factory = config.sealPool.depositAddressFactory;

@@ -119,10 +119,13 @@ jq -se '.[0].candidateSha256 == .[1].candidateSha256 and
 This requires the complete registration set, matching pool events and receipts, and the
 cached aToken addresses in the selected profile. A partial activation passes neither
 phase. With the launch file, the registrations must occur in order in one
-transaction whose receipt has the Safe's success event for the reviewed hash. That
-hash fixes the calls, nonce and payment fields. The transaction can reach the Safe
-directly or through another contract, such as an owner's contract wallet or a relay,
-so the check does not compare its target, value or calldata. Record the outer
+successful transaction in a canonical block, and its receipt must have the Safe's
+success event for the reviewed hash. That hash fixes the chain, calls, nonce and
+payment fields. The transaction can reach the Safe directly or through another
+contract, such as an owner's contract wallet or a relay. It can be of any type,
+including a legacy transaction without a chain ID or, on Base, a deposit from
+Ethereum. The check reads its receipt, block and logs, so it does not compare the
+outer transaction's target, value, calldata, signature or chain ID. Record the outer
 transaction hash (`launch.execution`) separately from the Safe hash. The Safe
 checks signatures. This report does not establish who operated a signing device.
 
@@ -159,7 +162,7 @@ Use `just test-seal-fork` to rehearse activation with simulated owner approvals 
 
 After activation, run `node --experimental-strip-types scripts/deploy/ethereum.ts --finalize --directory <private-run> --site <public-site.json> --nonce "$nonce"`. The reviewed site file names the public `rpcUrl` and `relayerUrl`. Finalization checks each launch position, deployment receipt, current runtime pin, manager and zero initial intent fee. It writes `mainnet-config.json`, `relayer-pins.json`, and `deployment-receipts.json`. A fork catalog is marked as a fork. Review the three public records before promoting them. Keep the private deployment journal in its original directory for receipt reconciliation.
 
-If a pinned external contract changes after activation, for example in an Aave Pool upgrade, finalization stops with "External dependency mismatch". Review the change, then add `--block N` with a finalized block after the activation receipt and before the change. Leave the profile unchanged. The plan digest covers it, so after any edit, finalization, the candidate check and the wallet build refuse this run. If a pin changes during the deployment or before activation, the driver, `--verify` and the candidate check fail at any block after the change, and no block can serve for finalization. Do not activate that deployment. Review the change, update the pin in a reviewed commit, rehearse again and deploy a new run in a new directory.
+If a pinned external contract changes after activation, for example in an Aave Pool upgrade, finalization stops with "External dependency mismatch". Review the change, then add `--block N` with a finalized block after the activation receipt and before the change. Finalization still checks the manager Safe at the finalized head: its modules, guards, owners and threshold must meet the policy, or it stops with "Pool manager Safe failed verification". Leave the profile unchanged. The plan digest covers it, so after any edit, finalization, the candidate check and the wallet build refuse this run. If a pin changes during the deployment or before activation, the driver, `--verify` and the candidate check fail at any block after the change, and no block can serve for finalization. Do not activate that deployment. Review the change, update the pin in a reviewed commit, rehearse again and deploy a new run in a new directory.
 
 Wait for the activation receipt to finalize before running `just build-mainnet`.
 The hosted build checks the deployment commit and profile digest, the named

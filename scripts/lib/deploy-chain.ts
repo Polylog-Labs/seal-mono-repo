@@ -272,7 +272,8 @@ export async function readChainRules(
           forkId: config.next.forkId,
         }
       : undefined,
-    amsterdamHeader: AMSTERDAM_HEADER.some((field) => field in block),
+    // A field counts only with a value. An endpoint may return null before the fork.
+    amsterdamHeader: AMSTERDAM_HEADER.some((field) => block[field] != null),
   };
 }
 

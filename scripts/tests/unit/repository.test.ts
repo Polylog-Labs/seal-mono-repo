@@ -223,10 +223,11 @@ test("the deployment guides keep reports in the run directory so the checkout st
   const stray: string[] = [];
   for (const guide of [
     "docs/operations/MAINNET_RELEASE.md",
+    "docs/operations/MAINNET_REHEARSALS.md",
     "scripts/deploy/README.md",
   ]) {
     const text = readFileSync(resolve(root, guide), "utf8");
-    for (const [, block] of text.matchAll(/```sh\n([\s\S]*?)```/g))
+    for (const [, block] of text.matchAll(/```(?:sh|bash)\n([\s\S]*?)```/g))
       for (const [, path] of block.matchAll(/(?:^|[\s>'"=])([\w.-]+\.json)\b/g))
         stray.push(`${guide}: ${path}`);
   }

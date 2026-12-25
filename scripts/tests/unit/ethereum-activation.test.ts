@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   Interface,
+  JsonRpcProvider,
   Transaction,
   TypedDataEncoder,
   Wallet,
@@ -13,6 +14,8 @@ import {
   getAddress,
   hexlify,
   solidityPacked,
+  toQuantity,
+  type TransactionRequest,
 } from "ethers";
 import profile from "../../../seal-pool/packages/contracts/deployments/profiles/ethereum.json" with { type: "json" };
 import {
@@ -23,6 +26,8 @@ import {
   checkExecution,
   launchAction,
   launchNonce,
+  readExecution,
+  type ExecutionReceipt,
 } from "../../release/ethereum-activation.ts";
 
 const positions = ethereumLaunchPositions();
@@ -142,6 +147,66 @@ const safeTxHash = (values: unknown[]) =>
     },
   );
 
+const included = { number: 21_000_000, hash: "0x" + "ab".repeat(32) };
+/** Answers raw JSON-RPC results, as a node returns them. Any other read, such
+ * as the outer transaction itself, fails the test. */
+const replay = (answers: Record<string, unknown>) => {
+  const rpc = new JsonRpcProvider(undefined, 1, { staticNetwork: true });
+  rpc.send = async (method) => {
+    assert.ok(method in answers, "Unexpected read: " + method);
+    return answers[method];
+  };
+  return rpc;
+};
+const rawReceipt = (
+  outer: { type: number; hash: string; from: string; to: string },
+  logs: { address: string; topics: readonly string[]; data: string }[],
+) => ({
+  transactionHash: outer.hash,
+  transactionIndex: "0x1",
+  blockHash: included.hash,
+  blockNumber: toQuantity(included.number),
+  from: outer.from,
+  to: outer.to,
+  cumulativeGasUsed: "0x61a80",
+  gasUsed: "0x30d40",
+  effectiveGasPrice: outer.type === 126 ? "0x0" : "0x32",
+  contractAddress: null,
+  logs: logs.map((log, index) => ({
+    ...log,
+    blockHash: included.hash,
+    blockNumber: toQuantity(included.number),
+    transactionHash: outer.hash,
+    transactionIndex: "0x1",
+    logIndex: toQuantity(index),
+    removed: false,
+  })),
+  logsBloom: "0x" + "00".repeat(256),
+  status: "0x1",
+  type: toQuantity(outer.type),
+  // A deposit receipt also carries its nonce and receipt version.
+  ...(outer.type === 126
+    ? { depositNonce: "0x5", depositReceiptVersion: "0x1" }
+    : {}),
+});
+const rawBlock = (transactions: string[]) => ({
+  hash: included.hash,
+  parentHash: ZeroHash,
+  number: toQuantity(included.number),
+  timestamp: "0x6763a6a0",
+  nonce: "0x0000000000000000",
+  difficulty: "0x0",
+  gasLimit: "0x3938700",
+  gasUsed: "0x61a80",
+  miner: ZeroAddress,
+  extraData: "0x",
+  baseFeePerGas: "0x1",
+  stateRoot: ZeroHash,
+  receiptsRoot: ZeroHash,
+  mixHash: ZeroHash,
+  transactions,
+});
+
 test("pack only the ordered zero-value registration calls and bind every Safe field", async () => {
   // Independently reconstruct the import using the SDK ABI and the Builder's
   // input order. The approval checker uses the profile's numeric position IDs.
@@ -182,22 +247,6 @@ test("pack only the ordered zero-value registration calls and bind every Safe fi
     ZeroAddress,
     hexlify(new Uint8Array(65)),
   ];
-  const execution = (inputs: unknown[]) =>
-    safe.encodeFunctionData("execTransaction", inputs);
-  const base = {
-    type: 2,
-    chainId: 1,
-    to: manager,
-    value: 0n,
-    gasLimit: 900000n,
-    maxFeePerGas: 50n,
-    maxPriorityFeePerGas: 3n,
-    data: execution(args),
-  };
-  const signer = Wallet.createRandom();
-  const sign = async (tx: typeof base) =>
-    Transaction.from(await signer.signTransaction(tx));
-  const signed = await sign(base);
   const listings = positions.map(({ id, token, mode }) => ({
     address: pool,
     ...seal.encodeEventLog(seal.getEvent("PositionRegistered")!, [
@@ -207,8 +256,31 @@ test("pack only the ordered zero-value registration calls and bind every Safe fi
     ]),
   }));
   const logs = [...listings, success(plan.hash)];
-  checkExecution(plan, signed, signed.hash!, logs);
-  assert.throws(() => checkExecution(plan, signed, ZeroHash, logs));
+  const transaction = "0x" + "cd".repeat(32);
+  const receipt = (
+    events: ExecutionReceipt["logs"],
+    change: Partial<ExecutionReceipt> = {},
+  ): ExecutionReceipt => ({
+    hash: transaction,
+    status: 1,
+    blockNumber: included.number,
+    blockHash: included.hash,
+    logs: events,
+    ...change,
+  });
+  checkExecution(plan, transaction, included, receipt(logs));
+  // Only the successful receipt of this transaction in this block counts.
+  for (const change of [
+    { hash: ZeroHash },
+    { status: 0 },
+    { status: null },
+    { blockNumber: included.number + 1 },
+    { blockHash: ZeroHash },
+  ])
+    assert.throws(
+      () => checkExecution(plan, transaction, included, receipt(logs, change)),
+      /Different activation receipt/,
+    );
   for (const events of [
     [],
     listings,
@@ -222,7 +294,9 @@ test("pack only the ordered zero-value registration calls and bind every Safe fi
     [...listings, success(plan.hash, 1n)],
     [...listings, { ...success(plan.hash), address: pool }],
   ])
-    assert.throws(() => checkExecution(plan, signed, signed.hash!, events));
+    assert.throws(() =>
+      checkExecution(plan, transaction, included, receipt(events)),
+    );
   // The Safe logs the hash of every reviewed field and the nonce on success.
   assert.deepEqual([...plan.args], args.slice(0, 9));
   assert.equal(safeTxHash(args), plan.hash);
@@ -240,24 +314,22 @@ test("pack only the ordered zero-value registration calls and bind every Safe fi
     const changed = safeTxHash(args.with(index, field));
     assert.notEqual(changed, plan.hash);
     assert.throws(() =>
-      checkExecution(plan, signed, signed.hash!, [
-        ...listings,
-        success(changed),
-      ]),
+      checkExecution(
+        plan,
+        transaction,
+        included,
+        receipt([...listings, success(changed)]),
+      ),
     );
   }
-  const otherChain = await sign({ ...base, chainId: 2 });
-  assert.throws(
-    () => checkExecution(plan, otherChain, otherChain.hash!, logs),
-    /Different signed activation/,
-  );
 });
 
-test("an activation that reaches the Safe through another contract is accepted on the Safe's log", async () => {
+test("an activation is accepted on its receipt and the Safe's log, whatever the outer transaction", async (t) => {
   // An owner's contract wallet, a relay or an outsider's forwarder can call
-  // execTransaction. The outer transaction's target, value and calldata are
-  // then not the Safe's. The receipt still carries the Safe's success log for
-  // the reviewed hash and the ordered listings.
+  // execTransaction. The outer transaction can also be a legacy one without a
+  // chain ID or, on Base, a deposit from Ethereum (type 0x7e) without a
+  // signature. Its receipt still carries the Safe's success log for the
+  // reviewed hash and the ordered listings, and the block includes it.
   const seal = new Interface([
     "event PositionRegistered(uint256 indexed positionId,address indexed token,uint256 mode)",
   ]);
@@ -278,26 +350,91 @@ test("an activation that reaches the Safe through another contract is accepted o
   ]);
   const forwarder = getAddress("0x2222222222222222222222222222222222222222");
   const signer = Wallet.createRandom();
-  for (const outer of [
-    { to: forwarder, data: execute },
-    { to: forwarder, data: concat(["0xdeadbeef", execute]) },
-    { to: manager, data: execute, value: 1n },
-    { to: manager, data: execute + "00" },
-  ]) {
-    const relayed = Transaction.from(
-      await signer.signTransaction({
-        type: 2,
-        chainId: 1,
-        value: 0n,
-        gasLimit: 900000n,
-        maxFeePerGas: 50n,
-        maxPriorityFeePerGas: 3n,
-        ...outer,
+  const sign = async (tx: TransactionRequest) =>
+    Transaction.from(await signer.signTransaction(tx));
+  const fees = {
+    gasLimit: 900000n,
+    maxFeePerGas: 50n,
+    maxPriorityFeePerGas: 3n,
+  };
+  const relayed = await Promise.all(
+    [
+      { to: forwarder, data: execute },
+      { to: forwarder, data: concat(["0xdeadbeef", execute]) },
+      { to: manager, data: execute, value: 1n },
+      { to: manager, data: execute + "00" },
+    ].map((tx) => sign({ type: 2, chainId: 1, ...fees, ...tx })),
+  );
+  // A transaction parser recovers no chain ID from a legacy signature without
+  // EIP-155, and it rejects a deposit outright.
+  const legacy = await sign({
+    type: 0,
+    to: manager,
+    data: execute,
+    gasLimit: 900000n,
+    gasPrice: 50n,
+  });
+  assert.equal(legacy.chainId, 0n);
+  assert.throws(
+    () => Transaction.from({ type: 126, to: manager, data: execute }),
+    /unsupported transaction type/,
+  );
+  const outers = [
+    ...relayed.map((tx) => ({
+      type: 2,
+      hash: tx.hash!,
+      from: tx.from!,
+      to: tx.to!,
+    })),
+    { type: 0, hash: legacy.hash!, from: legacy.from!, to: manager },
+    {
+      type: 126,
+      hash: "0x" + "7e".repeat(32),
+      from: signer.address,
+      to: manager,
+    },
+  ];
+  const other = "0x" + "11".repeat(32);
+  for (const outer of outers) {
+    const rpc = replay({
+      eth_getTransactionReceipt: rawReceipt(outer, logs),
+      eth_getBlockByNumber: rawBlock([other, outer.hash]),
+    });
+    t.after(() => rpc.destroy());
+    const read = await readExecution(rpc, outer.hash, included);
+    checkExecution(plan, outer.hash, included, read);
+    assert.throws(() =>
+      checkExecution(plan, outer.hash, included, {
+        ...read,
+        logs: read.logs.slice(0, -1),
       }),
     );
-    checkExecution(plan, relayed, relayed.hash!, logs);
-    assert.throws(() =>
-      checkExecution(plan, relayed, relayed.hash!, logs.slice(0, -1)),
+  }
+  // The receipt must exist, and the canonical block must hold the
+  // transaction at the receipt's index.
+  const deposit = outers.at(-1)!;
+  for (const answers of [
+    {
+      eth_getTransactionReceipt: null,
+      eth_getBlockByNumber: rawBlock([other, deposit.hash]),
+    },
+    {
+      eth_getTransactionReceipt: rawReceipt(deposit, logs),
+      eth_getBlockByNumber: rawBlock([deposit.hash, other]),
+    },
+    {
+      eth_getTransactionReceipt: rawReceipt(deposit, logs),
+      eth_getBlockByNumber: {
+        ...rawBlock([other, deposit.hash]),
+        hash: ZeroHash,
+      },
+    },
+  ]) {
+    const rpc = replay(answers);
+    t.after(() => rpc.destroy());
+    await assert.rejects(
+      readExecution(rpc, deposit.hash, included),
+      /Missing Safe transaction or receipt/,
     );
   }
 });

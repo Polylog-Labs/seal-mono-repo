@@ -492,7 +492,7 @@ test("a new run refuses a chain that already runs Amsterdam, while a started run
   const directory = await mkdtemp(join(tmpdir(), "seal-amsterdam-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   let reads = 0;
-  const chain = (fields: Record<string, string>) => {
+  const chain = (fields: Record<string, string | null>) => {
     const rpc = new JsonRpcProvider();
     rpc.send = async (method) => {
       if (method === "eth_config") throw new Error("Method unavailable");
@@ -516,6 +516,10 @@ test("a new run refuses a chain that already runs Amsterdam, while a started run
   });
   await assertRunCanStart(osaka);
   await assertRunCanStart(osaka, directory);
+  // A client may return the new header fields as null before the fork.
+  await assertRunCanStart(
+    chain({ blockAccessListHash: null, slotNumber: null }),
+  );
   await assert.rejects(assertRunCanStart(amsterdam), /Amsterdam/);
   await assert.rejects(assertRunCanStart(amsterdam, directory), /Amsterdam/);
   const journal = join(directory, JOURNAL_FILE);

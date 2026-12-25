@@ -24,6 +24,7 @@ import {
 } from "../lib/production-deployment.ts";
 import {
   productionProfile,
+  verifyManagerSafe,
   verifyProductionNetwork,
   type NetworkName,
 } from "../lib/production-profile.ts";
@@ -293,6 +294,13 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
         { bytes, nonce },
         network,
       );
+      if (values.block !== undefined) {
+        // An earlier block passes over a changed external pin, never the
+        // manager Safe: its modules, guards, owners and threshold must still
+        // meet the policy at the head.
+        checking("verifying the manager Safe at the head");
+        await verifyManagerSafe(rpc, network, head.number);
+      }
       const first = await retry(() =>
         rpc.getTransaction(receipts.transactions[0].hash),
       );
@@ -348,11 +356,12 @@ async function run(networkName: NetworkName, checking: (step: string) => void) {
           "Use reviewed public endpoints",
         );
       }
-      assert.deepEqual(
-        await anchor(rpc, selected.number),
-        selected,
-        "Finalization block changed",
-      );
+      for (const observed of new Set([selected, head]))
+        assert.deepEqual(
+          await anchor(rpc, observed.number),
+          observed,
+          "Finalization block changed",
+        );
       checking("writing the release records");
       await output("deployment-receipts.json", {
         ...receipts,

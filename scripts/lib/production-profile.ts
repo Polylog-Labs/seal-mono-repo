@@ -96,13 +96,43 @@ export function productionProfile(network: NetworkName) {
 }
 export type ProductionProfile = ReturnType<typeof productionProfile>;
 
+/** The manager Safe's policy at one block: the pinned proxy, singleton and
+ * version, no modules or guards, a pinned fallback handler, and enough owners
+ * for a threshold at or above the minimum. On Base the Safe may use the pinned
+ * L2 singleton. */
+export async function verifyManagerSafe(
+  rpc: JsonRpcProvider,
+  target: Pick<ProductionProfile, "profile" | "chainId" | "poolManager">,
+  blockTag: number,
+) {
+  const { profile, chainId, poolManager } = target;
+  let safe = profile.deployment.safe;
+  if (chainId === 8453) {
+    const singleton = getAddress(
+      "0x" +
+        (await retry(() => rpc.getStorage(poolManager, 0, blockTag))).slice(
+          -40,
+        ),
+    );
+    const l2 = base.deployment.safeL2;
+    if (singleton === getAddress(l2.address))
+      safe = { ...safe, singleton, singletonCodeHash: l2.codeHash };
+  }
+  const problems = await safeProblems(rpc, poolManager, safe, blockTag);
+  assert.deepEqual(
+    problems,
+    [],
+    "Pool manager Safe failed verification: " + problems.join(", "),
+  );
+}
+
 /** All reads use one block. Recheck the external dependencies after a long wait. */
 export async function verifyProductionNetwork(
   rpc: JsonRpcProvider,
   target: ProductionProfile,
   blockTag: number,
 ) {
-  const { profile, chainId, poolManager, dependencies, aavePool } = target;
+  const { profile, chainId, dependencies, aavePool } = target;
   assert.equal(
     BigInt(await retry(() => rpc.send("eth_chainId", []))),
     BigInt(chainId),
@@ -124,24 +154,7 @@ export async function verifyProductionNetwork(
     [],
     "External dependency mismatch: " + issues.join(", "),
   );
-  let safe = profile.deployment.safe;
-  if (chainId === 8453) {
-    const singleton = getAddress(
-      "0x" +
-        (await retry(() => rpc.getStorage(poolManager, 0, blockTag))).slice(
-          -40,
-        ),
-    );
-    const l2 = base.deployment.safeL2;
-    if (singleton === getAddress(l2.address))
-      safe = { ...safe, singleton, singletonCodeHash: l2.codeHash };
-  }
-  const problems = await safeProblems(rpc, poolManager, safe, blockTag);
-  assert.deepEqual(
-    problems,
-    [],
-    "Pool manager Safe failed verification: " + problems.join(", "),
-  );
+  await verifyManagerSafe(rpc, target, blockTag);
   const aave = new Contract(
     aavePool,
     [

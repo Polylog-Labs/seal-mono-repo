@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import {
   Contract,
   Interface,
-  Transaction,
   TypedDataEncoder,
   ZeroAddress,
   concat,
@@ -142,27 +141,40 @@ export function launchAction(
 
 type Request = ReturnType<typeof launchAction>;
 
+/** The fields of an activation receipt that the check binds. */
+export type ExecutionReceipt = {
+  hash: string;
+  status: number | null;
+  blockNumber: number;
+  blockHash: string;
+  logs: readonly Pick<Log, "address" | "topics" | "data">[];
+};
+
 /** The outer transaction may call the Safe directly or through another
- * contract, such as an owner's contract wallet or a relay, so its target,
- * value and calldata are not compared. The Safe validates the signatures, and
- * its success log for the reviewed hash fixes the calls, nonce and payment
- * fields. Require that log once, with every listing in order, in this receipt. */
+ * contract, such as an owner's contract wallet or a relay. It may be of any
+ * type, including a legacy transaction without a chain ID or an L2 deposit
+ * without a signature. Its target, value, calldata, signature and chain ID are
+ * not compared. The Safe validates the signatures, and its success log for the
+ * reviewed hash fixes the chain, calls, nonce and payment fields. Require that
+ * log once, with every listing in order, in the successful receipt of this
+ * transaction in this block. */
 export function checkExecution(
   plan: Request,
-  signed: Transaction,
   transaction: string,
-  logs: readonly Pick<Log, "address" | "topics" | "data">[],
+  block: { number: number; hash: string },
+  receipt: ExecutionReceipt,
 ) {
-  const { manager, positions, chainId } = plan;
+  const { manager, positions } = plan;
   assert.ok(
-    signed.hash === transaction &&
-      signed.isSigned() &&
-      signed.from &&
-      signed.chainId === BigInt(chainId),
-    "Different signed activation",
+    receipt.hash === transaction &&
+      receipt.status === 1 &&
+      receipt.blockNumber === block.number &&
+      receipt.blockHash === block.hash,
+    "Different activation receipt",
   );
+  const { logs } = receipt;
   // The candidate explorer returns a set sorted by ID. Check execution
-  // order against the signed transaction's receipt, not the RPC log query.
+  // order against the activation receipt, not the RPC log query.
   const registered = pool.getEvent("PositionRegistered")!;
   const listings = logs.filter(
     (log) =>
@@ -192,6 +204,26 @@ export function checkExecution(
   assert.equal(results.length, 1, "Expected one Safe success");
   assert.deepEqual(results[0].topics, success.topics);
   assert.equal(results[0].data, success.data);
+}
+
+/** Read the activation receipt and its place in the canonical block. Never
+ * read the transaction itself: a legacy transaction may carry no chain ID, and
+ * an L2 deposit (type 0x7e) carries no signature for a parser to recover. */
+export async function readExecution(
+  rpc: Pick<JsonRpcProvider, "getBlock" | "getTransactionReceipt">,
+  transaction: string,
+  block: { number: number; hash: string },
+): Promise<ExecutionReceipt> {
+  const receipt = await retry(() => rpc.getTransactionReceipt(transaction));
+  const canonical = await retry(() => rpc.getBlock(block.number));
+  assert.ok(
+    receipt &&
+      canonical?.number === block.number &&
+      canonical.hash === block.hash &&
+      canonical.transactions[receipt.index] === transaction,
+    "Missing Safe transaction or receipt",
+  );
+  return receipt;
 }
 
 export async function checkLaunch(
@@ -244,27 +276,13 @@ export async function checkLaunch(
       ),
       "Expected one atomic activation",
     );
-    const tx = await retry(() => rpc.getTransaction(transaction));
-    const receipt = await retry(() => rpc.getTransactionReceipt(transaction));
-    assert.ok(
-      tx &&
-        receipt &&
-        tx.hash === transaction &&
-        receipt.hash === transaction &&
-        tx.blockNumber === block &&
-        receipt.blockNumber === block &&
-        tx.blockHash === blockHash &&
-        receipt.blockHash === blockHash &&
-        tx.index === receipt.index &&
-        receipt.status === 1 &&
-        receipt.to === tx.to &&
-        receipt.from === tx.from &&
-        receipt.gasUsed <= tx.gasLimit,
-      "Missing Safe transaction or receipt",
+    const included = { number: block, hash: blockHash };
+    checkExecution(
+      plan,
+      transaction,
+      included,
+      await readExecution(rpc, transaction, included),
     );
-    const signed = Transaction.from(tx);
-    assert.equal(signed.from, receipt.from, "Different activation signer");
-    checkExecution(plan, signed, transaction, receipt.logs);
   }
   return {
     fileSha256: sha256Hex(batch.bytes),
