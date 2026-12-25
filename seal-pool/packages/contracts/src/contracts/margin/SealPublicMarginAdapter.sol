@@ -158,6 +158,7 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
     event MarketAdded(address indexed account, address collateral, address debt, uint24 poolFee);
     /// @dev Proceeds are gross collateral released before fees.
     event MarginExecuted(address indexed account, uint8 operation, uint256 nonce, uint256 proceeds);
+    event CollateralDisabled(address indexed account, address indexed asset);
 
     /// @param pool The SEAL pool identifying this deployment.
     /// @param aave The Aave V3 pool.
@@ -290,6 +291,19 @@ contract SealPublicMarginAdapter is ReentrancyGuard, EIP712 {
             emit MarginExecuted(account, uint8(action.operation), action.nonce, proceeds[i]);
         }
         _advanceController(controller);
+    }
+
+    /// @notice Stop counting `asset`, which somebody else supplied for the account, as its Aave collateral.
+    /// @dev Only the controller, sending the call itself. The account keeps its selected collateral counted.
+    function disableCollateral(address account, address asset) external nonReentrant {
+        if (!isAccount[account]) revert UnknownAccount(account);
+        if (msg.sender != SealMarginAccount(account).controller()) revert Unauthorized();
+        // The adapter lock spans the account call, the event and the revision.
+        // forge-lint: disable-next-line
+        SealMarginAccount(account).disableCollateral(asset);
+        // forge-lint: disable-next-line
+        emit CollateralDisabled(account, asset);
+        _advanceController(msg.sender);
     }
 
     function _advanceController(address controller) private {

@@ -65,6 +65,15 @@ const fields: TypedDataField[] = [
   { name: "settlementPosition", type: "address" },
 ];
 
+/** Mirror SealPoolMarginAdapter.DisableCollateral. */
+const disableCollateralFields: TypedDataField[] = [
+  { name: "account", type: "address" },
+  { name: "controller", type: "address" },
+  { name: "salt", type: "bytes32" },
+  { name: "asset", type: "address" },
+  { name: "deadline", type: "uint256" },
+];
+
 /** Mirror MarginTypes.ACTION_TYPE locally. Never sign an opaque digest from RPC. */
 export function marginSigningData(
   chainId: bigint,
@@ -106,6 +115,10 @@ export function marginAccount(
 /** The adapter encodes this same struct in calldata and in EIP-712. */
 const tuple =
   "(" + fields.map(({ type, name }) => type + " " + name).join(",") + ")";
+const disableCollateralTuple =
+  "(" +
+  disableCollateralFields.map(({ type, name }) => type + " " + name).join(",") +
+  ")";
 const common = [
   "function POOL() view returns (address)",
   "function FEES() view returns (address)",
@@ -118,6 +131,8 @@ export const POOL_MARGIN = new Interface([
   "event PositionOpened(address indexed account,address indexed controller,bytes32 indexed salt)",
   `function fund(${tuple} action,bytes signature,(bytes proof,uint256[76] pv,bytes32 memoHash,bytes32 hint) spend) returns (bytes32)`,
   `function settle(${tuple} action,bytes signature) returns (bytes32)`,
+  `function disableCollateral(${disableCollateralTuple} request,bytes signature)`,
+  "event CollateralDisabled(address indexed account,address indexed asset)",
 ]);
 
 export const PUBLIC_MARGIN = new Interface([
@@ -125,6 +140,8 @@ export const PUBLIC_MARGIN = new Interface([
   "event PositionOpened(address indexed account,address indexed controller,bytes32 salt)",
   `function execute(${tuple} action,bytes signature,bytes permitSignature) returns (uint256)`,
   "event MarginExecuted(address indexed account,uint8 operation,uint256 nonce,uint256 proceeds)",
+  "function disableCollateral(address account,address asset)",
+  "event CollateralDisabled(address indexed account,address indexed asset)",
 ]);
 
 /** One isolated pair per account. All amounts are in the token's smallest unit. */
@@ -253,5 +270,32 @@ export async function signPoolMargin(
     action,
     actionHash: TypedDataEncoder.hash(domain, types, action),
     signature: await controller.signTypedData(domain, types, action),
+  };
+}
+
+/** Stop counting an Aave asset that someone else supplied for a SEAL-funded account.
+ * Anyone may submit the signed request. It moves no funds, and the account keeps its own
+ * collateral counted. A wallet-funded account's controller calls disableCollateral itself. */
+export async function signDisableCollateral(
+  chainId: bigint,
+  adapter: string,
+  controller: Wallet,
+  request: { account: string; salt: string; asset: string; deadline: number },
+) {
+  const { domain } = marginSigningData(chainId, adapter);
+  const types = {
+    DisableCollateral: disableCollateralFields.map((field) => ({ ...field })),
+  };
+  const value = {
+    account: getAddress(request.account),
+    controller: getAddress(controller.address),
+    salt: request.salt,
+    asset: getAddress(request.asset),
+    deadline: request.deadline,
+  };
+  return {
+    request: value,
+    requestHash: TypedDataEncoder.hash(domain, types, value),
+    signature: await controller.signTypedData(domain, types, value),
   };
 }

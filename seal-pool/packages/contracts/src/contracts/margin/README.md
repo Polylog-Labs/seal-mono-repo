@@ -32,6 +32,7 @@ A user opening a position can choose ETH gas or sign an exact USDC payment from 
 | `REDUCE`, `CLOSE`, `UNLOOP` | Controller signature | Net collateral to an idle SEAL note. |
 | `CLOSE` with `pendingShield` | Controller signature | Net collateral stays on the clone until `SHIELD`. |
 | `SHIELD` | Controller signature | Pending collateral to an idle note without a second protocol fee. |
+| `disableCollateral` | Controller's `DisableCollateral` signature | No funds move. See [assets that others supply](#assets-that-others-supply). |
 
 1. Derive a fresh controller locally with [the reference helper](../../../../sdk/src/stark/margin.ts). For the first spend use its first nullifier as `salt`. Keep the same salt for later actions. Derive the account with `accountFor(controller, salt)`. To recover, scan the adapter's `PositionOpened` events, derive each candidate from its salt and compare controller addresses locally. Keep the margin key and recovery words off RPC and relayer connections.
 2. Sign `MarginTypes.Action` as EIP-712 `MarginAction` under `SEAL Pool Margin`, version `1`, the chain ID and the adapter address. Use nonce zero on creation and the clone's next nonce thereafter. Bind the deadline, market, amounts, fee ceilings, swap limits and post-action health floor. OPEN, LOOP, REDUCE and partial UNLOOP require a health floor above 1.0 in 18-decimal units. Choose a buffer for price moves and interest.
@@ -42,10 +43,25 @@ Use a fresh `PositionWallet.prepareDepositNote()` for each possible refund or ex
 
 If deposits are unavailable, sign a separate CLOSE with `pendingShield` and zero deposit fields. This can remove debt while funds remain public on the clone. A later SHIELD needs a working deposit route. There is no wallet payout or administrative recovery path.
 
+## Assets that others supply
+
+Anyone can supply an Aave asset for any address or transfer aTokens to it, including the address of an account that does not exist yet. Aave counts a supply as collateral by itself only when the account held none of that asset, and it never counts a received aToken balance. After each supply of its own collateral (OPEN, LOOP, ADD_COLLATERAL) the account calls `setUserUseReserveAsCollateral(collateral, true)`. If the collateral's LTV for the account is zero, Aave reverts with `UserHasAssetWithZeroLtv` and the action fails.
+
+The account's status reads only Aave's borrowing flags, so CLOSE, REPAY and ADD_COLLATERAL need no prices. Aave still prices every counted collateral for a withdrawal that leaves debt, a new borrow and a signed health floor. A failing price feed for an asset that someone else supplied blocks REDUCE and partial UNLOOP until the controller stops counting that asset.
+
+While a counted asset has LTV zero, which every Aave freeze sets, Aave refuses withdrawals of other collateral that leave debt. That blocks REDUCE, partial UNLOOP and every exit while the account has another debt. While an asset counts that an isolated eMode excludes, Aave refuses that eMode. In both cases the controller can stop counting the asset:
+
+- Wallet-funded accounts: the controller calls `disableCollateral(account, asset)` on `SealPublicMarginAdapter`.
+- Pool-funded accounts: the controller signs EIP-712 `DisableCollateral(address account,address controller,bytes32 salt,address asset,uint256 deadline)` under `SEAL Pool Margin`, version `1`, the chain ID and the adapter address, for example with `signDisableCollateral` from [the reference helper](../../../../sdk/src/stark/margin.ts). Anyone can submit it to `disableCollateral(request, signature)`. The request moves no funds and has no nonce. A pool-funded account supplies only its own collateral, so nothing counts the asset again, and submitting the request again changes nothing.
+
+Neither route can stop counting the collateral of the market the account acted in last, which is the only collateral of a pool-funded account. A wallet-funded account with several markets can switch off another market's collateral. Aave refuses if the health factor would fall below 1.0, or while another counted asset has LTV zero and this one does not, so switch off LTV-zero assets first. The balance stays on the account, and the account's next supply of the same asset counts it again.
+
+The first OPEN selects the account's eMode. If someone supplied an asset for the address beforehand, a wallet-funded user can call `createAccount`, stop counting the asset and then open. A pool-funded account exists only after its first funding, so use another note, which gives another salt and address.
+
 ## Checks
 
 Run `just test-margin-ui-fork ethereum` and `just test-margin-ui-fork base` for funded openings, relayer payments, discovery and exits on local forks. The tests use the actual wallet code, pinned prover and Rust service. Run `just full-e2e-test --margin margin.spec.ts` to drive the Ethereum workflow in Chromium.
 
-Run `just test-contracts` for local tests. Set `ETH_RPC_URL` to an Ethereum mainnet RPC and optionally `FORK_BLOCK` to include the Aave, Uniswap and Lido fork tests. Those tests stub proof verification.
+Run `just test-contracts` for local tests. Set `ETH_RPC_URL` to an Ethereum mainnet RPC and optionally `FORK_BLOCK` to include the Aave, Uniswap and Lido fork tests. Those tests stub proof verification. The suites in `MarginForeignAssetsFork.t.sol` and `MarginDisableCollateral.t.sol` also run on Base when `--fork-url` names a Base RPC.
 
 Run `just test-pool-margin-fork` for the pinned WASM prover and on-chain verifier on local Anvil. Optionally set `ETHEREUM_MAINNET_RPC` and `STARK_SDK_FORK_BLOCK`. It measures a native ETH withdrawal, wrap, approval, wallet-funded open, close, unwrap and redeposit against a two-transaction pool-funded round trip. The wallet gets a simulated gas balance. Deployment and gas provisioning are excluded. The test restores the controller and exit note from the words.
