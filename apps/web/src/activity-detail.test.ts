@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { formatUnits, toBeHex, ZeroAddress, ZeroHash, type Log } from "ethers";
 import {
   activityDetail,
+  collectRowId,
   ownIndex,
   ownership,
   type DetailFormat,
@@ -920,4 +921,24 @@ it("marks only the withdrawal whose recipient refused its ETH", () => {
   expect(
     Object.fromEntries(paid.map((p) => [p.recipient, p.deferred])),
   ).toEqual({ [WALLET]: true, [STRANGER]: undefined });
+});
+
+describe("a collected payment's row", () => {
+  it("is its note's: two payments of one commitment get a row each, and both name the commitment", () => {
+    const first = collectRowId({ proof: { leaf: 77n }, index: 3 });
+    const second = collectRowId({ proof: { leaf: 77n }, index: 9 });
+    expect(first).not.toBe(second);
+    const rows = [first, second].map((id) => item({ id, kind: "receive" }));
+    expect([...ownIndex({ ...empty, activity: rows }).received]).toEqual([
+      "77",
+    ]);
+    expect(detailOf({ activity: rows }, { activity: rows[1] })!.title).toBe(
+      "Payment collected",
+    );
+    // A row saved before names the commitment alone, and still reads.
+    const saved = item({ id: "collect:77", kind: "receive" });
+    expect([...ownIndex({ ...empty, activity: [saved] }).received]).toEqual([
+      "77",
+    ]);
+  });
 });

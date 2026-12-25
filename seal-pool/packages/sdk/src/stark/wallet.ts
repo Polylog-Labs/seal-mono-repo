@@ -206,6 +206,18 @@ export interface StoredNote {
   source: "received" | "direct" | "rfq" | "link";
 }
 /**
+ * A record of a payment others made to the account (a `StoredNote` from a memo or a payment file),
+ * as a saved copy short of room may leave it out (`PositionWallet.leaveOut`).
+ */
+export interface LeaveOutRecord {
+  /** Its commitment, lowercase hex. */
+  cm: string;
+  /** The nullifier of each leaf that holds the commitment. */
+  nullifiers: string[];
+  /** Those of `nullifiers` no confirmed log spent: none once it is collected or taken back. */
+  unspent: string[];
+}
+/**
  * A precommitment the account handed out (seal-cli's `Request`). For an RFQ (`purpose: "rfq"`) it
  * is one of two things. With `until`, or from seal-cli or a build before #369, a precommitment a
  * desk was given, whose note the words can't rebuild. Without `until`, from `rfqReceive`, the
@@ -405,8 +417,14 @@ export interface PositionWalletOptions {
   /** Where a history the wallet makes itself keeps the pool's logs. */
   historyStore?: PoolHistoryStore;
   state?: PositionWalletState;
-  /** Must durably save the whole state before resolving. */
-  save: (state: PositionWalletState) => Promise<void>;
+  /**
+   * Must durably save the whole state before resolving. `leaveOut` lists the records of payments
+   * others made that a save short of room may leave out (`PositionWallet.leaveOut`).
+   */
+  save: (
+    state: PositionWalletState,
+    leaveOut?: () => LeaveOutRecord[] | undefined,
+  ) => Promise<void>;
   /**
    * Cancels the action under way, read when it starts: an order waiting for the root it asked
    * for stops at once with the signal's reason and sends nothing more.
@@ -479,6 +497,13 @@ export class RefundNotReadyError extends Error {
         : `This payment can be reclaimed seven days after the pool next commits its tree, ${availableAt} (unix time) at the earliest.`,
     );
   }
+}
+/**
+ * A transaction a signer refused before its wallet was asked: the wallet is on another network
+ * than the one the transaction names (its `chainId`). Nothing was sent.
+ */
+export class WrongNetworkError extends Error {
+  override name = "WrongNetworkError";
 }
 export class NeedsConsolidationError extends Error {
   override name = "NeedsConsolidationError";
@@ -738,7 +763,56 @@ export class PositionWallet {
     return this.state.pool;
   }
   private async save() {
-    await this.options.save(structuredClone(this.state));
+    await this.options.save(structuredClone(this.state), () => this.leaveOut());
+  }
+
+  /**
+   * The records of payments others made to this account (notes from memos and payment files) that
+   * a saved copy short of room may leave out, oldest leaf first, each with its leaves' nullifiers:
+   * one whose every leaf a confirmed log spent (collected, or taken back by its payer), or one
+   * whose unspent leaves the app has classed as too small to collect. Which of them goes is the
+   * app's to decide; no other unspent payment ever goes. None that an open order, RFQ leg or action
+   * in flight holds is listed, nor one no leaf holds yet. Undefined before the first sync: without
+   * a view nothing is proven, so a save then leaves out nothing.
+   */
+  leaveOut(): LeaveOutRecord[] | undefined {
+    const view = this.last;
+    if (!view) return undefined;
+    const { nfs, inFlight } = this.reserved(view);
+    const acting = new Set(
+      this.state.inFlight
+        .filter((record) => !isFinalInFlight(record.state))
+        .flatMap((record) => [...record.notes, ...record.nullifiers])
+        .map(lower),
+    );
+    const received = new Set(
+      this.state.notes
+        .filter((n) => n.source === "received" || n.source === "direct")
+        .map((n) => lower(n.cm)),
+    );
+    const records = new Map<string, LeaveOutRecord & { held: boolean }>();
+    for (const n of this.notes(view)) {
+      if (!received.has(n.cm)) continue;
+      const record = records.get(n.cm) ?? {
+        cm: n.cm,
+        nullifiers: [],
+        unspent: [],
+        held: false,
+      };
+      record.nullifiers.push(n.nf);
+      if (view.ledger.spentBy(n.nf, view.confirmedLogs) === undefined)
+        record.unspent.push(n.nf);
+      record.held ||=
+        nfs.has(n.nf) ||
+        inFlight.has(n.nf) ||
+        inFlight.has(n.cm) ||
+        acting.has(lower(n.nf)) ||
+        acting.has(n.cm);
+      records.set(n.cm, record);
+    }
+    return [...records.values()]
+      .filter((record) => !record.held)
+      .map(({ cm, nullifiers, unspent }) => ({ cm, nullifiers, unspent }));
   }
   position(id: string): PoolPosition {
     const p = this.options.positions.find((p) => BigInt(p.id) === BigInt(id));
@@ -1932,7 +2006,10 @@ export class PositionWallet {
     }
   }
 
-  /** Track a wallet spend through signing, broadcast and confirmation. */
+  /**
+   * Track a wallet spend through signing, broadcast and confirmation. It names the pool's network,
+   * so a wallet on another one refuses it rather than sending it there.
+   */
   private async send(
     signer: Signer,
     call: { to: string; data: string; value?: bigint; gasLimit?: bigint },
@@ -1941,7 +2018,11 @@ export class PositionWallet {
     this.progress("wallet");
     let tx;
     try {
-      tx = await signer.sendTransaction({ ...call, value: call.value ?? 0n });
+      tx = await signer.sendTransaction({
+        ...call,
+        value: call.value ?? 0n,
+        chainId: this.chainId,
+      });
     } catch (error) {
       if (!id) throw error;
       const sent = sentTransactionHash(error);
@@ -1949,6 +2030,7 @@ export class PositionWallet {
         await this.markInFlight(id, "broadcast", { transactionHash: sent });
       else if (staleRoot(error)) await this.dropInFlight(id);
       else if (
+        error instanceof WrongNetworkError ||
         isError(error, "ACTION_REJECTED") ||
         isError(error, "INSUFFICIENT_FUNDS") ||
         (isError(error, "CALL_EXCEPTION") && error.action === "estimateGas")
@@ -2750,26 +2832,48 @@ export class PositionWallet {
     });
   }
 
-  /** Claims a received pending payment (or a payment link) into an ordinary note of the account. */
+  /**
+   * Claims a received pending payment (or a payment link) into an ordinary note of the account.
+   * Several leaves can hold one commitment (a payer's client chooses `rho`), each its own note:
+   * `nullifier` names the one to claim, else it is the first of them this account may still claim.
+   */
   async claim(
     signer: Signer | undefined,
     commitment: string,
     relay?: PositionActionRelay,
+    { nullifier }: { nullifier?: string } = {},
   ) {
-    return this.settlePending(signer, commitment, false, relay);
+    return this.settlePending(signer, commitment, false, relay, nullifier);
   }
 
   /**
    * Takes back a pending payment the account sent, once a root holding it is seven days old
    * (§1.7). Before then it throws `RefundNotReadyError` with the time it opens, and commits a root
-   * over the payment if none holds it yet.
+   * over the payment if none holds it yet. `nullifier` names the note as for `claim`.
    */
   async reclaim(
     signer: Signer | undefined,
     commitment: string,
     relay?: PositionActionRelay,
+    { nullifier }: { nullifier?: string } = {},
   ) {
-    return this.settlePending(signer, commitment, true, relay);
+    return this.settlePending(signer, commitment, true, relay, nullifier);
+  }
+
+  /**
+   * Whether this account's key may claim the pending note `n` (`refund` false), or take it back
+   * once a root holding it is seven days old. A payment to the account's own address is both: its
+   * key is the receiver's and the payer's.
+   */
+  maySettle(n: HeldNote, refund = false): boolean {
+    if (n.kind === "note") return false;
+    if (n.kind === (refund ? "refundable" : "claimable")) return true;
+    const key = refund ? n.file.refundPk : n.file.recipientPk;
+    return (
+      key !== undefined &&
+      lower(key) === lower(this.pk) &&
+      n.file.sk.every((x, i) => x === this.sk[i])
+    );
   }
 
   private async settlePending(
@@ -2777,18 +2881,27 @@ export class PositionWallet {
     commitment: string,
     refund: boolean,
     relay?: PositionActionRelay,
+    nullifier?: string,
   ): Promise<SpendResult & { commitment: string }> {
     return this.exclusive(async () => {
       const view = await this.sync();
       const cm = lower(commitment);
-      const note = this.notes(view).find((n) => n.cm === cm);
-      if (!note) throw new Error("This account holds no such payment");
-      if (note.spent)
+      const held = this.notes(view).filter(
+        (n) =>
+          n.cm === cm && (nullifier === undefined || n.nf === lower(nullifier)),
+      );
+      if (!held.length) throw new Error("This account holds no such payment");
+      const open = held.filter((n) => !n.spent);
+      if (!open.length)
         throw new Error("This payment is already claimed or reclaimed");
-      if (note.kind !== (refund ? "refundable" : "claimable"))
+      const allowed = open.filter((n) => this.maySettle(n, refund));
+      if (!allowed.length)
         throw new Error(
           `This account may not ${refund ? "reclaim" : "claim"} this payment`,
         );
+      // A note an action in flight already spends is taken only when no other is left.
+      const { inFlight } = this.reserved(view);
+      const note = allowed.find((n) => !inFlight.has(n.nf)) ?? allowed[0];
       // A refund's root is seven days old, so only a claim can need the commit priced in.
       if (!refund) relay = await this.relayFor(view, [note], relay);
       const out = await this.spend({

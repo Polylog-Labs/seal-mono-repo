@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { VoidSigner } from "ethers";
 import {
   PositionWallet,
+  WrongNetworkError,
   type PositionWalletState,
 } from "../src/stark/wallet.js";
 import {
@@ -47,9 +48,11 @@ describe("wallet-paid withdrawals", () => {
       await w.withdraw(signer, USDC.id, 40n, RECIPIENT, 0n);
       expect(estimateGas).toHaveBeenCalledTimes(1);
       expect(sendTransaction).toHaveBeenCalledTimes(1);
+      // Naming the pool's network: a wallet on another one refuses it.
       expect(sendTransaction).toHaveBeenCalledWith({
         ...estimateGas.mock.calls[0][0],
         gasLimit: limit,
+        chainId: 11155111n,
       });
     },
   );
@@ -166,6 +169,18 @@ describe("wallet-paid withdrawals", () => {
     { code: "CALL_EXCEPTION", action: "estimateGas" },
   ])("releases the input on a wallet refusal ($code)", async (error) => {
     const { w, saved } = wallet();
+    await expect(
+      withdraw(w, async () => {
+        throw error;
+      }),
+    ).rejects.toBe(error);
+    expect(reservedByInFlight(saved.at(-1)!.inFlight, 1_999n).size).toBe(0);
+    expect(w.inFlight()[0].transactionHash).toBeUndefined();
+  });
+
+  it("releases the input when the signer finds its wallet on another network", async () => {
+    const { w, saved } = wallet();
+    const error = new WrongNetworkError("Switch your wallet to Sepolia.");
     await expect(
       withdraw(w, async () => {
         throw error;

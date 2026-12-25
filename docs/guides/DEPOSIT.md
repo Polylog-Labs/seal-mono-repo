@@ -13,6 +13,8 @@ Mainnet deposits are not yet available. Use demonstration funds in the sandbox o
 5. Review the asset, amount and fees. Approve token spending if requested and confirm shielding.
 6. Wait for confirmation and account synchronization before using the balance.
 
+Every transaction the app asks your wallet to send names your account's network, and the app reads the wallet's network again just before it asks. If the wallet was switched to another network meanwhile, in the wallet or in another SEAL tab, nothing is sent and the app asks you to switch back.
+
 ## Deposit address screening
 
 **Screening is off by default on every frontend, including Vercel production.** Only `VITE_DEPOSIT_SCREENING=true` enables it. If the setting is missing or false, deposits and statements make no list requests. The pool contracts have no address list.

@@ -128,6 +128,7 @@ function injectedSigner(
 ) {
   const browser = new WalletProvider(provider, "any");
   browser.expectedChainId = config.chainId;
+  browser.expectedChainName = config.chainName;
   return new providers.JsonRpcSigner(browser, address);
 }
 

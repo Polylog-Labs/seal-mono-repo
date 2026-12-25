@@ -112,6 +112,8 @@ If the payment is still unclaimed, its row then shows **Ready to reclaim**. Choo
 
 After the wait, the recipient can still claim the payment. Whichever action confirms first wins. Contact the recipient before reclaiming. Direct payments are final.
 
+A reclaimable payment to your own SEAL address is both sent and received: its row in **Your transfers** has **Collect now** at once, and **Reclaim** once the wait ends. Either returns it to your balance.
+
 ### Making sure a payment arrives
 
 The waiting period sets the earliest time you can reclaim. The pool never returns the money automatically. You can leave a payment open as long as the recipient needs.

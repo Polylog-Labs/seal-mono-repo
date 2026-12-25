@@ -45,7 +45,15 @@ export function recordArrivals(
       `claim:${commitment}`,
       `collect:${commitment}`,
     ];
-    if (vault.activity.some((item) => named.includes(item.id))) continue;
+    // A collection's row also names its leaf (`collectRowId`).
+    if (
+      vault.activity.some(
+        (item) =>
+          named.includes(item.id) ||
+          item.id.startsWith(`collect:${commitment}@`),
+      )
+    )
+      continue;
     const entry: Activity = {
       id,
       kind: "receive",
