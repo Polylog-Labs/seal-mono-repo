@@ -677,8 +677,16 @@ A pending note's nullifier key is different (§1.7).
 h     = keccak256(abi.encode(SCOPE_TAG, chainId, pool))      SCOPE_TAG = bytes32("seal/scope")
 scope = [(h >> 30·i) mod 2^30 for i in 0..5]                 5 field elements, 150 bits
 ```
-* `scope` is a public value of every transact and consolidation proof (§2.2, §6.2). The pool
-  computes its own at construction (an immutable) and rejects any other (`ScopeMismatch`).
+* `scope` is a public value of every transact and consolidation proof (§2.2, §6.2) and of
+  every batch slot. The pool stores no scope: on every call it computes the expected one from
+  the live `block.chainid` and its own address (`TransactPV.scope`), and rejects any other
+  (`ScopeMismatch`, or `BatchContextMismatch` for a batch slot).
+* **A changed chain id.** If the chain that hosts the pool changes its id and keeps its state,
+  the expected scope changes, and with it the nullifier of every note. The nullifiers already
+  spent no longer match, so a note spent before the change could be spent again against that
+  chain's copy of the pool, out of the funds that back the notes still unspent there. A chain
+  that keeps the original id is unaffected, and so are the funds on it. The ctx hash reads
+  `block.chainid` too (§2.2), so a proof made before the change does not verify after it.
 * **Why.** Note secrets may derive from a wallet's recovery words, so without a scope the same
   note on two chains (or in two pools) would have the same nullifier. With it, the nullifiers
   of one note in two pools are unrelated (seal-pool-mono's `P(3, scope, nk, cm)` does the same).
