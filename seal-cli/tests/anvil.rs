@@ -4,7 +4,7 @@
 //! deposit, a pending payment claimed by its receiver and withdrawn, a payment reclaimed after
 //! seven days, a consolidation, and an account rebuilt from its words alone. Every proof is made
 //! natively by the CLI and checked by the contracts' verifiers. The last tests put a misbehaving
-//! RPC (support/proxy.rs) between the CLI and Anvil.
+//! RPC (support/proxy.rs) between the CLI and Anvil, and pause an Aave market under an exit.
 
 use std::{
     fs,
@@ -63,6 +63,8 @@ sol! {
         returns (bytes32);
     function settle(Leg maker, Leg taker, Terms terms) returns (bytes32);
     function commitRoot() returns (bytes32);
+    function aavePool() returns (address);
+    function setPaused(bool p);
 }
 
 fn repo() -> PathBuf {
@@ -1739,5 +1741,85 @@ async fn a_raw_key_deposit_is_saved_before_it_is_sent() -> Result<()> {
     let to_text = format!("{to:#x}");
     f.fees(&["fees", "claim", "--recipient", &to_text, "--position", &eth])?;
     assert_eq!(f.eth_balance(to).await?, U256::from(E18));
+    Ok(())
+}
+
+/// A position that cannot be withdrawn does not hold back the others: the exit lists it under
+/// `remaining` with the reason, goes on, and a later exit withdraws it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_exit_goes_on_past_a_paused_market() -> Result<()> {
+    let f = Fixture::start().await?;
+    // A second token, listed after the first token's Aave position.
+    let out = std::env::var_os("SEAL_TEST_FOUNDRY_OUT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| repo().join("seal-pool/packages/contracts/out"));
+    let other = deploy(&f.rpc, &f.deployer, &out, "MockERC20:MockERC20", vec![]).await?;
+    let register = registerPositionCall {
+        token: other,
+        mode: U256::ZERO,
+    };
+    f.rpc.send(&f.deployer, CHAIN, f.pool, register).await?;
+    let mint = mintCall {
+        to: dev_signer(1)?.address(),
+        amount: U256::from(1_000 * E18),
+    };
+    f.rpc.send(&f.deployer, CHAIN, other, mint).await?;
+    f.import_words(1, "alice")?;
+    let paused = position(f.token, 1);
+    f.deposit(1, "alice", &paused, &(500 * E18).to_string())?;
+    f.deposit(1, "alice", &format!("{other:#x}"), &(700 * E18).to_string())?;
+    let aave = f.rpc.call(f.pool, aavePoolCall {}, "latest").await?;
+    f.rpc
+        .send(&f.deployer, CHAIN, aave, setPausedCall { p: true })
+        .await?;
+
+    let to = Address::with_last_byte(0xaa);
+    let to_text = format!("{to:#x}");
+    let exit = f.cli(1, "alice", &["exit", "--to", &to_text])?;
+    let paid = f
+        .rpc
+        .call(other, balanceOfCall { owner: to }, "latest")
+        .await?;
+    assert_eq!(paid, U256::from(700 * E18), "{exit}");
+    let remaining = exit["remaining"].as_array().context("remaining")?;
+    assert_eq!(remaining.len(), 1, "{exit}");
+    assert_eq!(remaining[0]["position"], paused);
+    let reason = remaining[0]["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains("reverted"), "{exit}");
+
+    // The market resumes, and the next exit withdraws the rest.
+    f.rpc
+        .send(&f.deployer, CHAIN, aave, setPausedCall { p: false })
+        .await?;
+    let exit = f.cli(1, "alice", &["exit", "--to", &to_text])?;
+    assert_eq!(exit["remaining"], json!([]), "{exit}");
+    assert!(f.token_balance(to).await? >= U256::from(500 * E18 - 1));
+    Ok(())
+}
+
+/// A received payment in ETH worth less than the gas a claim uses is left where it is: the exit lists
+/// it under `remaining` with the reason instead of paying more gas than it is worth.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_exit_leaves_a_payment_worth_less_than_its_gas() -> Result<()> {
+    let f = Fixture::start().await?;
+    f.import_words(1, "payer")?;
+    f.import_words(2, "bob")?;
+    f.deposit(1, "payer", ETH, &E18.to_string())?;
+    let address = f.cli(2, "bob", &["account", "address"])?["paymentAddress"]
+        .as_str()
+        .context("address")?
+        .to_owned();
+    let file = f.path("dust.payment").to_string_lossy().into_owned();
+    f.cli(1, "payer", &payment_send("1", &address, &file))?;
+    f.cli(2, "bob", &["payment", "import", &file])?;
+    let to = Address::with_last_byte(0xdd);
+    let exit = f.cli(2, "bob", &["exit", "--to", &format!("{to:#x}")])?;
+    assert_eq!(exit["claimed"], json!([]), "{exit}");
+    let remaining = exit["remaining"].as_array().context("remaining")?;
+    assert_eq!(remaining.len(), 1, "{exit}");
+    assert_eq!(remaining[0]["shares"], "1", "{exit}");
+    let reason = remaining[0]["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains("less than the gas"), "{exit}");
+    assert_eq!(f.eth_balance(to).await?, U256::ZERO);
     Ok(())
 }

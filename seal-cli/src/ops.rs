@@ -1,6 +1,6 @@
 //! The commands that read or spend an account's notes.
 
-use std::{fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path};
 
 use alloy::{
     primitives::{Address, B256, U256},
@@ -41,6 +41,9 @@ mod balance;
 
 const LATEST: &str = "latest";
 const REFUND_DELAY: u64 = 7 * 24 * 3600;
+/// Less gas than any claim uses (a transact uses more than 4.2 million, docs/hash-based/SPEC.md):
+/// an exit leaves a payment in ETH worth less than this much gas at the current price.
+const CLAIM_GAS_FLOOR: u64 = 3_000_000;
 pub const PAYMENT_FORMAT: &str = "seal-payment";
 pub const INTENT_FORMAT: &str = "seal-intent";
 
@@ -1235,11 +1238,16 @@ impl Wallet {
                 json!({"position": position_hex(note.id), "shares": note.shares.to_string()}),
             ));
         }
+        self.claim_note(view, &note, refund).await
+    }
+
+    /// Spends one received or sent payment, at its own leaf, into a note of the account.
+    async fn claim_note(&mut self, view: View, note: &Owned, refund: bool) -> Result<Value> {
         let op = if refund { None } else { Some(Op::Split) };
         let out = self
             .spend_with(
                 view,
-                std::slice::from_ref(&note),
+                std::slice::from_ref(note),
                 Address::ZERO,
                 0,
                 None,
@@ -1607,22 +1615,23 @@ impl Wallet {
         }
     }
 
-    pub async fn fees_claim(
+    /// Withdraws each position of `ids` to `recipient` (`drain`), or with `dry_run` says what it
+    /// holds. A position whose consolidation or withdrawal reverts is returned with the reason
+    /// and the others go on. Any other failure stops, above all a transaction whose outcome the
+    /// RPC lost: only a reverted simulation or a canonical failed receipt says nothing landed.
+    async fn drain_each(
         &mut self,
         recipient: Address,
-        positions: &[U256],
+        ids: &[U256],
         dry_run: bool,
-    ) -> Result<Value> {
+    ) -> Result<(Vec<Value>, BTreeMap<U256, String>)> {
         let view = self.sync().await?;
         let notes = self.notes(&view)?;
         let reserved = self.reserved(&view);
-        let mut ids: Vec<U256> = if positions.is_empty() {
-            view.positions.iter().map(|l| l.id).collect()
-        } else {
-            positions.to_vec()
-        };
+        let mut ids = ids.to_vec();
         ids.dedup();
         let mut claims = Vec::new();
+        let mut failed = BTreeMap::new();
         for id in ids {
             let held: Vec<&Owned> = notes
                 .iter()
@@ -1641,46 +1650,139 @@ impl Wallet {
                 let total: u128 = held.iter().map(|n| n.shares).sum();
                 claims.push(json!({"position": position_hex(id), "notes": held.len(),
                     "shares": total.to_string()}));
-            } else if let Some(c) = self.drain(id, recipient).await? {
-                claims.push(c);
+                continue;
             }
+            match self.drain(id, recipient).await {
+                Ok(Some(c)) => claims.push(c),
+                Ok(None) => {}
+                Err(e) if e.downcast_ref::<TransactionReverted>().is_some() => {
+                    failed.insert(id, format!("{e:#}"));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok((claims, failed))
+    }
+
+    pub async fn fees_claim(
+        &mut self,
+        recipient: Address,
+        positions: &[U256],
+        dry_run: bool,
+    ) -> Result<Value> {
+        let ids: Vec<U256> = if positions.is_empty() {
+            self.sync().await?.positions.iter().map(|l| l.id).collect()
+        } else {
+            positions.to_vec()
+        };
+        let (claims, failed) = self.drain_each(recipient, &ids, dry_run).await?;
+        if !failed.is_empty() {
+            // An error, so that a caller such as the relayer tries again; the other positions
+            // were withdrawn.
+            let reasons: Vec<String> = failed
+                .iter()
+                .map(|(id, reason)| format!("{}: {reason}", position_hex(*id)))
+                .collect();
+            bail!(
+                "{} of {} positions were withdrawn; not withdrawn: {}",
+                claims.len(),
+                claims.len() + failed.len(),
+                reasons.join("; ")
+            );
         }
         Ok(json!({"recipient": recipient, "dryRun": dry_run, "claims": claims}))
     }
 
+    /// Withdraws everything the account can to `to`: each position's notes first, then each
+    /// received payment, claimed at its own leaf and withdrawn with its position. A position or
+    /// payment whose transaction reverts is listed under `remaining` with the reason, and the
+    /// exit goes on (docs/guides/RECOVERY.md); a transaction whose outcome is unknown stops it.
+    /// A payment in ETH worth less than the least gas a claim uses is left where it is.
     pub async fn exit(&mut self, to: Address, dry_run: bool) -> Result<Value> {
         let view = self.sync().await?;
+        let positions: Vec<U256> = view.positions.iter().map(|l| l.id).collect();
+        let (mut claims, mut failed) = self.drain_each(to, &positions, dry_run).await?;
+        let view = self.sync().await?;
         let reserved = self.reserved(&view);
-        let claimable: Vec<Owned> = self
+        let payments: Vec<Owned> = self
             .notes(&view)?
             .into_iter()
-            .filter(|n| n.kind == Kind::Claimable && !n.spent && !reserved.contains(&n.nf))
+            .filter(|n| {
+                n.kind == Kind::Claimable && !n.spent && n.shares > 0 && !reserved.contains(&n.nf)
+            })
             .collect();
+        let mut skipped: BTreeMap<u32, String> = BTreeMap::new();
+        let mut gas_floor = None;
         let mut claimed = Vec::new();
-        if !dry_run {
-            for n in &claimable {
-                claimed.push(self.claim(&dec(&n.cm), false, true).await?);
+        let mut credited = Vec::new();
+        for n in &payments {
+            if Address::from(view.listed(n.id)?.position.token) == Address::ZERO {
+                if gas_floor.is_none() {
+                    let price: U256 = self.chain.rpc.request("eth_gasPrice", json!([])).await?;
+                    gas_floor = Some(price.saturating_mul(U256::from(CLAIM_GAS_FLOOR)));
+                }
+                let worth = self.preview_redeem(n.id, U256::from(n.shares)).await?;
+                if gas_floor.is_some_and(|floor| worth < floor) {
+                    skipped.insert(
+                        n.index,
+                        format!("worth {worth} wei, less than the gas to claim it"),
+                    );
+                    continue;
+                }
+            }
+            if dry_run {
+                continue;
+            }
+            let view = self.sync().await?;
+            match self.claim_note(view, n, false).await {
+                Ok(c) => {
+                    claimed.push(c);
+                    credited.push(n.id);
+                }
+                Err(e) if e.downcast_ref::<TransactionReverted>().is_some() => {
+                    skipped.insert(n.index, format!("{e:#}"));
+                }
+                Err(e) => return Err(e),
             }
         }
-        let positions: Vec<U256> = view.positions.iter().map(|l| l.id).collect();
-        let mut out = self.fees_claim(to, &positions, dry_run).await?;
-        out["claimed"] = json!(claimed);
-        if dry_run {
-            out["claimable"] = json!(claimable.len());
+        if !credited.is_empty() {
+            credited.sort();
+            let (more, again) = self.drain_each(to, &credited, false).await?;
+            claims.extend(more);
+            failed.extend(again);
         }
         let view = self.sync().await?;
-        let left: Vec<Value> = self
-            .notes(&view)?
-            .iter()
-            .filter(|n| {
-                !n.spent && n.shares > 0 && (n.kind != Kind::Claimable || reserved.contains(&n.nf))
-            })
-            .map(|n| {
-                json!({"position": position_hex(n.id), "commitment": dec(&n.cm),
-                "shares": n.shares.to_string(), "kind": format!("{:?}", n.kind)})
-            })
-            .collect();
-        out["remaining"] = json!(left);
+        let reserved = self.reserved(&view);
+        let mut remaining = Vec::new();
+        for n in self.notes(&view)? {
+            if n.spent || n.shares == 0 {
+                continue;
+            }
+            let reason = if reserved.contains(&n.nf) {
+                Some("an action in progress holds it".to_owned())
+            } else if let Some(reason) = skipped.get(&n.index) {
+                Some(reason.clone())
+            } else if n.kind == Kind::Note {
+                failed.get(&n.id).cloned()
+            } else {
+                None
+            };
+            // A dry run lists what the exit would leave.
+            if dry_run && reason.is_none() && n.kind != Kind::Refundable {
+                continue;
+            }
+            let mut row = json!({"position": position_hex(n.id), "commitment": dec(&n.cm),
+                "shares": n.shares.to_string(), "kind": format!("{:?}", n.kind)});
+            if let Some(reason) = reason {
+                row["reason"] = json!(reason);
+            }
+            remaining.push(row);
+        }
+        let mut out = json!({"recipient": to, "dryRun": dry_run, "claims": claims,
+            "claimed": claimed, "remaining": remaining});
+        if dry_run {
+            out["claimable"] = json!(payments.len() - skipped.len());
+        }
         Ok(out)
     }
 }

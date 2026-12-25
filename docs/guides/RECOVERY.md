@@ -125,12 +125,12 @@ Your words work on any copy of the app: the main site, a Tor or IPFS mirror, or 
 
 ## Without the app
 
-With no copy of the app at all, the `seal` command-line wallet rebuilds your account from your words and the chain and withdraws available funds to an address you choose, paying gas from your own Ethereum key. The exit reports shares that still need liquidity or are worth less than one base unit of the token. The words and the chain alone don't bring back payments others sent you, so import your account file too. See [Leave without the app](CROPS.md#leave-without-the-app).
+With no copy of the app at all, the `seal` command-line wallet rebuilds your account from your words and the chain and withdraws available funds to an address you choose, paying gas from your own Ethereum key. It withdraws each position first, then claims the payments you received, one at a time, and withdraws them too. The exit reports shares that still need liquidity or are worth less than one base unit of the token, and leaves a received payment in ETH that is worth less than the gas to claim it. The words and the chain alone don't bring back payments others sent you, so import your account file too. See [Leave without the app](CROPS.md#leave-without-the-app).
 
-If one position’s quote, consolidation or withdrawal reverts, the exit lists its shares under
-`remaining` and continues with other positions. Retry those shares when the vault or token allows
-the operation. If the RPC loses track of a submitted transaction, the exit stops. Check that
-transaction’s receipt and sync the account before retrying.
+If one position’s quote, consolidation or withdrawal reverts, or one payment’s claim reverts, the
+exit lists its shares under `remaining` with the reason and continues with the others. Retry those
+shares when the vault or token allows the operation. If the RPC loses track of a submitted
+transaction, the exit stops. Check that transaction’s receipt and sync the account before retrying.
 
 ## Before you send or withdraw
 

@@ -364,6 +364,7 @@ Use `--json` for the envelope `{"schemaVersion":1,"ok":true,"data":…}` or
 - `rfq precommitment` prints a precommitment the counterparty pays; `rfq leg` proves a leg bound to `RfqAdapter.tradeHash` with the adapter as executor and prints the ABI-encoded `Leg` (`data`), its notes stay reserved until the deadline. With `--counterparty-root`, the root of a counterparty leg proved first, it names that root when it holds the leg's notes: the maker's leg runs first in `RfqAdapter.settle`, so a taker's leg against the pool's current root is committed inline instead of left behind.
 - Add `--receive POSITION SHARES PRECOMMITMENT` to `rfq leg` to save the expected incoming note in the same encrypted wallet before returning the proof. Use a precommitment from `rfq precommitment` for that position. Check the returned decimal commitment (`receives`) against the quote before submitting a pair. Sync counts only payments in the pool, including after a restart. Keep the wallet file backed up. For a leg made without this option, use `rfq receive` to record the payment manually.
 - `--raw-keys` opens the account of `SEAL_FEE_SPEND_KEY` (eight canonical KoalaBear elements, comma-separated) and sends with `--key-file` or `SEAL_SENDER_PRIVATE_KEY`. A fee ledger is `{"notes":[{"position","shares","blind":[7 elements]}]}`, notes at `out(TAG_PRE ‖ pk ‖ blind)` of that key. Its notes are only in its wallet file.
+- `fees claim` withdraws each position in turn. A position whose consolidation or withdrawal reverts does not hold back the others; the command then fails, naming each position it did not withdraw and why, so that a caller such as the relayer tries again.
 
 ## Leave without the app
 
@@ -375,7 +376,7 @@ seal exit --to <your address> --dry-run
 seal exit --to <your address>
 ```
 
-The import reads every pool log from the deployment block by the pool's address only and rebuilds the account (deposits by their hints, every action's outputs and credits by its hint). `exit` claims received payments, consolidates each position down to two notes and withdraws them to `--to`.
+The import reads every pool log from the deployment block by the pool's address only and rebuilds the account (deposits by their hints, every action's outputs and credits by its hint). `exit` consolidates each position down to two notes and withdraws them to `--to`, then claims each received payment at its own leaf and withdraws what the claims credited. A position or payment whose transaction reverts, such as one in a paused market, is listed under `remaining` with the reason and the exit goes on; a transaction the RPC lost track of stops it. A received payment in ETH worth less than 3,000,000 gas at the current gas price, less than any claim uses, is left and listed with that reason. With `--dry-run`, `remaining` lists only what the exit would leave.
 
 Limits: payments others sent you (the CLI reads them from their payment files, not from the relayer's memo store), direct payments to your address, notes paid to precommitments you handed out (RFQ legs) and pending payments you sent to another account's key are not in the words; keep the wallet file or an `account export`. Notes behind an open intent or a live RFQ leg stay reserved.
 
