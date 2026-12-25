@@ -131,6 +131,8 @@ If one position’s quote, consolidation or withdrawal reverts, or one payment�
 exit lists its shares under `remaining` with the reason and continues with the others. Retry those
 shares when the vault or token allows the operation. If the RPC loses track of a submitted
 transaction, the exit stops. Check that transaction’s receipt and sync the account before retrying.
+If a command says a leaf is missing from the saved logs, the wallet file was saved from an RPC that
+was behind: `seal sync --rescan` reads every log again.
 
 ## Before you send or withdraw
 

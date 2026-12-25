@@ -1898,3 +1898,61 @@ async fn equal_payments_are_claimed_one_by_one() -> Result<()> {
     assert_eq!(f.eth_balance(to).await?, U256::from(2 * amount));
     Ok(())
 }
+
+/// A log answer from a node a block behind is not saved as complete: the wallet keeps its earlier
+/// logs and the next command reads the block again. `sync --rescan` repairs a wallet file saved
+/// short, as earlier versions saved one after such an answer.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lagging_log_answer_does_not_break_the_wallet() -> Result<()> {
+    let f = Fixture::start().await?;
+    let eth = position(Address::ZERO, 0);
+    f.import_words(1, "alice")?;
+    f.deposit(1, "alice", ETH, &E18.to_string())?;
+    let script = Script {
+        logs_behind: 1,
+        ..Script::default()
+    };
+    let (url, _proxy) = Proxy::start(&f.upstream()?, script).await?;
+    let amount = E18.to_string();
+    let args = [
+        "deposit",
+        ETH,
+        &amount,
+        "--min-shares",
+        &amount,
+        "--execute",
+    ];
+    let lagging = [("SEAL_RPC_URL", url.as_str())];
+    let second = f.run_with(1, "alice", None, &lagging, &args);
+    assert_eq!(
+        f.shares(1, "alice", &eth)?,
+        2 * E18,
+        "after the lagging run: {second:?}"
+    );
+    let message = format!("{:#}", second.unwrap_err());
+    ensure!(
+        message.contains("landed") && message.contains("hold 1 of the 2 leaves"),
+        "{message}"
+    );
+    f.import_words(2, "bob")?;
+    f.deposit(2, "bob", ETH, &E18.to_string())?;
+    assert_eq!(f.shares(1, "alice", &eth)?, 2 * E18);
+
+    // A file rebuilt through a node whose logs and leaf count are both a block behind its head
+    // misses the last deposit's leaf.
+    let script = Script {
+        logs_behind: 1,
+        stale_leaf_count: true,
+        ..Script::default()
+    };
+    let (url, _stale) = Proxy::start(&f.upstream()?, script).await?;
+    let words = f.path("1.words");
+    let stale = [("SEAL_RPC_URL", url.as_str())];
+    let import = ["account", "import", "--words"];
+    f.run_with(1, "again", Some(&words), &stale, &import)?;
+    let short = f.cli(1, "again", &["balance"]).unwrap_err();
+    ensure!(format!("{short:#}").contains("sync --rescan"), "{short:#}");
+    f.cli(1, "again", &["sync", "--rescan"])?;
+    assert_eq!(f.shares(1, "again", &eth)?, 2 * E18);
+    Ok(())
+}

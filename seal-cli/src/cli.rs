@@ -161,7 +161,12 @@ enum Command {
         notes: bool,
     },
     /// Read the pool's new logs and show the balances
-    Sync,
+    Sync {
+        /// Read every log again from the deployment block, as a wallet file whose saved logs
+        /// miss a leaf needs
+        #[arg(long)]
+        rescan: bool,
+    },
     /// Create, import, export or show the account
     Account {
         #[command(subcommand)]
@@ -617,7 +622,7 @@ fn open(cli: &Cli, chain: Chain) -> Result<Opened> {
                 let mut problem = Problem::new("wallet_busy",
                     "Another process is using this wallet. Check its result before retrying a live action.")
                     .next(json!({"action":"balance"}));
-                problem.retryable = matches!(cli.command, Command::Balance {..} | Command::Sync);
+                problem.retryable = matches!(cli.command, Command::Balance {..} | Command::Sync {..});
                 problem.into()
             } else { e }
         })?
@@ -961,7 +966,13 @@ async fn execute(cli: &Cli, matches: &clap::ArgMatches) -> Result<Value> {
             asset: Some(asset),
             notes,
         } => diagnostics::filter_balance(w.balances().await?, asset, *notes),
-        Command::Balance { asset: None, .. } | Command::Sync => w.balances().await,
+        Command::Balance { asset: None, .. } => w.balances().await,
+        Command::Sync { rescan } => {
+            if *rescan {
+                w.rescan();
+            }
+            w.balances().await
+        }
 
         Command::Account { action } => match action {
             AccountCommand::Address => address_json(&w),

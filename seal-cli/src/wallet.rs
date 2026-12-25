@@ -333,6 +333,13 @@ impl Wallet {
         Ok(view)
     }
 
+    /// Drops the logs read so far, so that the next sync reads every log from the deployment
+    /// block again. Nothing else in the wallet changes.
+    pub fn rescan(&mut self) {
+        self.state.cursor = None;
+        self.state.logs.clear();
+    }
+
     /// The transaction that put commitment `cm` in the pool, from the saved logs.
     pub fn landed(&self, cm: B256) -> Option<B256> {
         self.state.logs.iter().find_map(|l| match &l.event {
