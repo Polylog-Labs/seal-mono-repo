@@ -6000,5 +6000,16 @@
   "The app uses separate storage. Restore your account there once with your 24 words or recovery PDF.": "La app guarda los datos por separado. Restaura ahí tu cuenta una sola vez con tus 24 palabras o el PDF de recuperación.",
   "This browser couldn’t check the password ({0}). Nothing was changed. Reload SEAL and try again. If this continues, restore with your 24 words or recovery PDF.": "Este navegador no pudo comprobar la contraseña ({0}). No se cambió nada. Recarga SEAL e inténtalo de nuevo. Si el problema persiste, restaura con tus 24 palabras o el PDF de recuperación.",
   "This encrypted copy saves payment records your 24 words alone can’t restore.": "Esta copia cifrada guarda registros de pagos que tus 24 palabras por sí solas no pueden recuperar.",
-  "Recover a stuck deposit": "Recuperar un depósito atascado"
+  "Recover a stuck deposit": "Recuperar un depósito atascado",
+  "Sweep confirmed. Open your account on that network to see it. Transaction {0}": "Barrido confirmado. Abre tu cuenta en esa red para verlo. Transacción {0}",
+  "On another network, recovery needs the deposit-address contract at the same address there. The asset the address was issued for goes into your private balance on that network when its pool takes that asset, and needs no destination. Other tokens can be recovered only from addresses of the newer contract. The app checks before you confirm.": "En otra red, la recuperación necesita el contrato de direcciones de depósito en la misma dirección allí. El activo para el que se emitió la dirección va a tu saldo privado en esa red cuando su pool acepta ese activo, y no necesita destino. Los demás tokens solo se pueden recuperar desde direcciones del contrato más nuevo. La app lo comprueba antes de que confirmes.",
+  "Sweep the full balance of {amount} base units of {token} into your private balance on {network}. No fee; your wallet pays gas. Open your account on that network to see it.": "Barre el saldo completo de {amount} unidades base de {token} a tu saldo privado en {network}. Sin comisión; tu billetera paga el gas. Abre tu cuenta en esa red para verlo.",
+  "Missing payments": "Pagos que faltan",
+  "Done. A payment that still hasn’t shown up needs its payment file from the sender.": "Listo. Un pago que aún no aparece necesita su archivo de pago del remitente.",
+  "If a payment sent to you hasn’t shown up, read the pool and its payment messages again from the start.": "Si un pago que te enviaron no aparece, vuelve a leer el pool y sus mensajes de pago desde el principio.",
+  "Looking…": "Buscando…",
+  "Look for missing payments": "Buscar pagos que faltan",
+  "The pool on chain {0} doesn’t take the asset this address was issued for, so it can’t be recovered there now.": "El pool de la cadena {0} no acepta el activo para el que se emitió esta dirección, así que no se puede recuperar allí ahora.",
+  "Could not read which pool the deposit-address contract on chain {0} sweeps into.": "No se pudo leer a qué pool barre el contrato de direcciones de depósito de la cadena {0}.",
+  "The deposit-address contract on chain {0} sweeps into a pool this app doesn’t list, so the app can’t sweep there.": "El contrato de direcciones de depósito de la cadena {0} barre a un pool que esta app no lista, así que la app no puede barrer allí."
 }

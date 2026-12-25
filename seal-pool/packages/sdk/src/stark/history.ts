@@ -13,7 +13,9 @@
  * IndexedDB), never in the account document: it is public and shared by every account of the pool.
  * Logs deeper than `KEPT_DEPTH` blocks are kept; a sync re-reads only the blocks after them, and a
  * kept block whose hash changed (a reorganisation, or another chain at the same RPC) drops the
- * cache.
+ * cache. An RPC that has no kept block (a node behind it) is asked again, and a sync it can't serve
+ * fails with the cache kept. A cache whose leaves give another root than the pool's is dropped by
+ * the wallet that finds it out (`PositionWallet`), so the next sync reads every log again.
  *
  * The kept logs are read from the store once per page and stay in memory, indexed once
  * (`PoolLedger`): a sync reads only the new blocks, appends the ones that are now deep enough to the
@@ -24,9 +26,15 @@ import { type Log, type Provider } from "ethers";
 import { SEAL_POOL } from "./abi.js";
 import { logRanges } from "./logPages.js";
 import type { RebuildLogs } from "./types.js";
+import { pause } from "./wait.js";
 
 /** Logs at least this deep are kept between syncs. */
 export const KEPT_DEPTH = 64;
+/** Reads of the kept block a sync makes while the RPC answers with no block, a pause apart. */
+const KEPT_BLOCK_READS = 3;
+const KEPT_BLOCK_PAUSE_MS = 400;
+/** Block timestamps a history remembers (`blockTime`). */
+const KEPT_TIMES = 4096;
 export { LOG_SPAN } from "./logPages.js";
 
 interface At {
@@ -182,6 +190,11 @@ export interface ChainHead {
   number: number;
   hash: string;
   timestamp: number;
+  /**
+   * The newest block the RPC calls finalized (the `finalized` tag), when it names one: a
+   * reorganisation can't replace it or the blocks before it.
+   */
+  finalized?: number;
 }
 
 const word = (value: bigint) => `0x${value.toString(16).padStart(64, "0")}`;
@@ -466,11 +479,13 @@ export class PoolView {
   /**
    * The view of `logs` in chain order. With `ledger`, the view of the ledger as it is now followed by
    * `logs` (what a history reads); the ledger may grow later without changing the view.
+   * `blockTime` gives a block's timestamp from the history's RPC (undefined when it can't).
    */
   constructor(
     readonly head: ChainHead,
     logs: readonly PoolEvent[],
     ledger?: PoolLedger,
+    readonly blockTime?: (block: number) => Promise<number | undefined>,
   ) {
     if (!ledger) {
       ledger = new PoolLedger();
@@ -617,6 +632,8 @@ export class PoolHistory {
   /** Read from the store once, then extended by each sync. */
   private kept?: Kept;
   private loaded = false;
+  /** Timestamps of blocks a wallet asked for (`blockTime`), by number. */
+  private readonly times = new Map<number, number>();
   constructor(readonly options: PoolHistoryOptions) {
     this.store = options.store ?? memoryHistoryStore();
   }
@@ -656,6 +673,54 @@ export class PoolHistory {
     await this.store.clear();
   }
 
+  /**
+   * The timestamp of block `number`, as the RPC gives it, or undefined when it gives none. Asked for
+   * final blocks only, so it is remembered.
+   */
+  async blockTime(number: number): Promise<number | undefined> {
+    const known = this.times.get(number);
+    if (known !== undefined) return known;
+    try {
+      const block = await this.options.provider.getBlock(number);
+      if (!block || !Number.isSafeInteger(block.timestamp)) return undefined;
+      if (this.times.size >= KEPT_TIMES)
+        this.times.delete(this.times.keys().next().value!);
+      this.times.set(number, block.timestamp);
+      return block.timestamp;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * The kept block as the RPC gives it now. A node behind it answers with no block, which says
+   * nothing about the kept logs: it is asked again, then the sync fails and the kept logs stay.
+   */
+  private async keptBlock(number: number) {
+    for (let read = 1; ; read++) {
+      const block = await this.options.provider.getBlock(number);
+      if (block) return block;
+      if (read >= KEPT_BLOCK_READS)
+        throw new Error(
+          `The RPC has no block ${number} yet: it is behind the chain. Try again, or use another RPC.`,
+        );
+      await pause(KEPT_BLOCK_PAUSE_MS * read);
+    }
+  }
+
+  /** The newest finalized block, if the RPC names one (an RPC without the tag names none). */
+  private async finalizedBlock() {
+    try {
+      const number = (await this.options.provider.getBlock("finalized"))
+        ?.number;
+      return number !== undefined && Number.isSafeInteger(number) && number >= 0
+        ? number
+        : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** The store's snapshot as a ledger, if it is this pool's and complete. */
   private async load(): Promise<Kept | undefined> {
     const { chainId, pool, deploymentBlock } = this.options;
@@ -687,15 +752,21 @@ export class PoolHistory {
       this.loaded = true;
     }
     if (this.kept) {
-      const block = await provider.getBlock(this.kept.through);
-      if (!block || block.hash !== this.kept.hash) await this.drop();
+      const block = await this.keptBlock(this.kept.through);
+      if (block.hash !== this.kept.hash) await this.drop();
     }
-    const latest = await provider.getBlock("latest");
+    const [latest, finalized] = await Promise.all([
+      provider.getBlock("latest"),
+      this.finalizedBlock(),
+    ]);
     if (!latest?.hash) throw new Error("The RPC returned no latest block");
     const head: ChainHead = {
       number: latest.number,
       hash: latest.hash,
       timestamp: latest.timestamp,
+      ...(finalized !== undefined && finalized <= latest.number
+        ? { finalized }
+        : {}),
     };
     const from = this.kept ? this.kept.through + 1 : deploymentBlock;
     const keepThrough = head.number - KEPT_DEPTH;
@@ -734,7 +805,12 @@ export class PoolHistory {
       tail.push(...logs);
     }
     try {
-      return new PoolView(head, tail, this.kept?.ledger ?? new PoolLedger());
+      return new PoolView(
+        head,
+        tail,
+        this.kept?.ledger ?? new PoolLedger(),
+        (block) => this.blockTime(block),
+      );
     } catch (error) {
       // A gap after the kept logs: an older wallet's page, or a log the RPC dropped. Read every log
       // from the deployment again.

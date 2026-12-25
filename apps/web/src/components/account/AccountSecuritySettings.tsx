@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Download, FileUp, KeyRound, Lock, QrCode } from "lucide-react";
+import { Download, FileUp, KeyRound, Lock, QrCode, Search } from "lucide-react";
 import { backupAge, useBackupState } from "../../account-backup-status";
 import {
   AUTO_LOCK_CHOICES,
@@ -29,6 +29,7 @@ export function AccountSecuritySettings({
   hasAccounts,
   openPanel,
   lock,
+  findMissing,
   disabled = false,
 }: {
   /** The open account, or null while locked. */
@@ -37,6 +38,8 @@ export function AccountSecuritySettings({
   openPanel: (panel: AccountPanel) => void;
   /** Opens the AML page, where reports are made. */
   lock: () => void;
+  /** Reads every pool log and payment message again for the open account (`rebuild`). */
+  findMissing?: () => Promise<unknown>;
   disabled?: boolean;
 }) {
   const id = useId();
@@ -45,6 +48,8 @@ export function AccountSecuritySettings({
   const weak = useWeakDevicePassword();
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
+  const [looking, setLooking] = useState(false);
+  const [searched, setSearched] = useState(false);
   const privateSession = session?.vault.access ? session : null;
   const kept = recoveryKept(privateSession?.vault);
   const persistent = usePersistentStorage();
@@ -417,6 +422,42 @@ export function AccountSecuritySettings({
               <FileUp size={15} /> {t("Restore")}
             </button>
           </div>
+          {findMissing && (
+            <div className="setting-row">
+              <div>
+                <strong>{t("Missing payments")}</strong>
+                <p aria-live="polite">
+                  {searched
+                    ? t(
+                        "Done. A payment that still hasn’t shown up needs its payment file from the sender.",
+                      )
+                    : t(
+                        "If a payment sent to you hasn’t shown up, read the pool and its payment messages again from the start.",
+                      )}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="button secondary"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    setSearched(false);
+                    setLooking(true);
+                    try {
+                      await findMissing();
+                      setSearched(true);
+                    } finally {
+                      setLooking(false);
+                    }
+                  })
+                }
+              >
+                <Search size={15} />{" "}
+                {looking ? t("Looking…") : t("Look for missing payments")}
+              </button>
+            </div>
+          )}
           {appShell && session && (
             <div className="setting-row">
               <div>

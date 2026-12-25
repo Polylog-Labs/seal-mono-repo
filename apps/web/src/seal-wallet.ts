@@ -34,8 +34,9 @@ import {
 import { checkMainnetFee } from "./relay-fee-ceiling";
 import { accountRpc, latestBlock } from "./rpc";
 import type { Provider } from "ethers";
+import { readAccountStorage, writeAccountStorage } from "./account-storage";
 import { assertUnlocked } from "./storage";
-import { sealWalletStorage } from "./wallet-storage";
+import { sealWalletStorage, type SealWalletStorage } from "./wallet-storage";
 import {
   loadHelpers,
   proveBatch,
@@ -719,11 +720,55 @@ export function browserProve(session: Session, hooks: SealWalletHooks): Prove {
   }) as Prove;
 }
 
+/**
+ * A memo position counts the memos one relayer gave. Another relayer (chosen in Settings, or the
+ * deployment's new one) may hold memos the last one never had, so the account reads every memo
+ * again from it. This device keeps, per account and deployment, the relayer it last read.
+ */
+export async function readMemosAgainOnNewRelayer(
+  config: Config,
+  session: Pick<Session, "storageKey">,
+  storage: Pick<SealWalletStorage, "state" | "save">,
+) {
+  const key = `seal:memo-relayer:v1:${session.storageKey}`;
+  const relayer = config.relayerUrl ?? "";
+  try {
+    const last = await readAccountStorage(key);
+    if (last === relayer) return;
+    if (last !== null && storage.state.memosScanned) {
+      storage.state.memosScanned = 0;
+      await storage.save(structuredClone(storage.state));
+    }
+    await writeAccountStorage(key, relayer);
+  } catch {
+    // Compared again when the wallet is next built.
+  }
+}
+
+/**
+ * The catalog's other deployments with a deposit-address factory, by the domain their addresses'
+ * hints and notes are derived with: one of their addresses can receive its asset on this network.
+ */
+export const depositDomainsOf = (
+  config: Config,
+  deployments: readonly Config[],
+) =>
+  deployments.flatMap((other) => {
+    const seal = other.sealPool;
+    return seal?.depositAddressFactory &&
+      (other.chainId !== config.chainId ||
+        seal.pool.toLowerCase() !== config.sealPool?.pool.toLowerCase())
+      ? [{ chainId: BigInt(other.chainId), pool: seal.pool }]
+      : [];
+  });
+
 /** The open account's wallet on the deployment's hash-based pool. */
 export async function createSealWallet(
   config: Config,
   session: Session,
   hooks: SealWalletHooks = {},
+  /** The catalog's deployments: deposits swept here for their addresses are the account's too. */
+  deployments: readonly Config[] = [],
 ) {
   const seal = sealPoolOf(config);
   if (!seal) throw new Error("This network has no hash-based pool yet.");
@@ -738,6 +783,7 @@ export async function createSealWallet(
     chainId: config.chainId,
     pool: seal.pool,
   });
+  await readMemosAgainOnNewRelayer(config, session, storage);
   return new PositionWallet({
     chainId: BigInt(config.chainId),
     pool: seal.pool,
@@ -763,6 +809,7 @@ export async function createSealWallet(
     proofsVerifiedByProver: true,
     memos,
     startBlock,
+    depositDomains: depositDomainsOf(config, deployments),
     openMemos: openMemosOffThread,
     // Cancel stops an order waiting for the root it asked for, before it sends anything more.
     signal: hooks.signal,
@@ -807,11 +854,17 @@ export async function createSealAccount(
   session: Session,
   progress: Progress,
   signal?: () => AbortSignal | undefined,
+  deployments: readonly Config[] = [],
 ) {
-  const sdk = await createSealWallet(config, session, {
-    onStage: (stage) => progress(STAGES[stage], undefined, undefined, stage),
-    onProof: (message, proof) => progress(message, proofProgress(proof)),
-    signal,
-  });
+  const sdk = await createSealWallet(
+    config,
+    session,
+    {
+      onStage: (stage) => progress(STAGES[stage], undefined, undefined, stage),
+      onProof: (message, proof) => progress(message, proofProgress(proof)),
+      signal,
+    },
+    deployments,
+  );
   return new SealAccountWallet(sdk, accountRpc(config));
 }

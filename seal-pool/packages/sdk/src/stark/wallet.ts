@@ -160,7 +160,7 @@ import type {
   TransactWitness,
 } from "./types.js";
 import { abortable, pause } from "./wait.js";
-import { NoteDiscovery } from "./discovery.js";
+import { NoteDiscovery, type DepositDomain } from "./discovery.js";
 import { readMemoFeed, type FeedRead } from "./memoFeed.js";
 import { spendingKeyPk } from "./poseidon1.js";
 
@@ -168,6 +168,21 @@ import { spendingKeyPk } from "./poseidon1.js";
 type MemoLog = Extract<PoolEvent, { event: "Transact" | "Consolidate" }>;
 /** Memos read before any is opened: bounds what one sync holds while it reads side by side. */
 const MEMO_WINDOW = 64;
+/**
+ * How long a memo its relayer says it doesn't hold is looked for: until its log is final and this
+ * old in chain time. A relayer copies another relayer's memos only once their log is final (Base's
+ * finalized block lags its head by about 20 minutes) and its copier has run, so hours leave room for
+ * a relayer that was down. Reading every memo again (`rebuild`) finds one that came later still.
+ */
+export const MEMO_WAIT_SECONDS = 6 * 60 * 60;
+/**
+ * The waits between reads of a missing memo, in chain time: the first read again goes at the next
+ * head; after that the wait starts at about one background sync and doubles with each miss.
+ */
+const MEMO_RETRY_FIRST_SECONDS = 12;
+const MEMO_RETRY_SECONDS = 300;
+/** When a missing memo is read again (chain time), and the wait that led there. */
+type MemoRetry = { at: number; wait: number };
 
 /** Allow for state changes before mining without padding past Ethereum's gas cap. */
 function walletGasLimit(estimate: bigint, chainId: bigint): bigint {
@@ -402,6 +417,12 @@ export interface PositionWalletOptions {
    * every leaf. A restore from the words alone knows no such block and starts at the deployment.
    */
   startBlock?: number;
+  /**
+   * The other deployments whose deposit addresses the account may have issued. An address is the
+   * same on every chain its factory is at, so its own asset sent to it here is swept into this pool
+   * with the issuing deployment's hint and precommitment; note discovery reads those too.
+   */
+  depositDomains?: readonly DepositDomain[];
   /**
    * Opens memos off the calling thread (the page's memo worker): the note each memo carries to
    * this viewing key, or undefined, in order. Without it they are opened here.
@@ -690,12 +711,15 @@ export class PositionWallet {
   private readonly nullifiers = new Map<string, string>();
   private applying = Promise.resolve();
   private syncNeedsSave = false;
-  // The saved cursor stops at the first unresolved log. While the wallet is
-  // open, remember the gaps so a retry need not read the whole suffix again.
+  // The saved cursor stops at the first unresolved log, and before any log a
+  // reorganisation can still replace. While the wallet is open, remember the
+  // gaps so a retry need not read the whole suffix again.
   private memoGaps?: {
     cursor: number;
     through: number;
     pending: number[];
+    /** The memos the relayer said it doesn't hold, by log: when each is read again. */
+    due: Map<number, MemoRetry>;
     retriedAt?: string;
   };
   /** Chain time of the last sync. */
@@ -734,6 +758,7 @@ export class PositionWallet {
       chainId: options.chainId,
       pool,
       startBlock: options.startBlock,
+      depositDomains: options.depositDomains,
       nullifierOf: (file, cm, index) => this.nullifierOf(file, cm, index),
     });
   }
@@ -913,31 +938,67 @@ export class PositionWallet {
   /** The first log of `view` at or after the account's creation block (`startBlock`). */
   private firstLog(view: PoolView) {
     const start = this.options.startBlock;
-    if (start === undefined) return 0;
+    return start === undefined ? 0 : this.firstLogFrom(view, start);
+  }
+
+  /** The first log of `view` in block `block` or later. */
+  private firstLogFrom(view: PoolView, block: number) {
     let lo = 0;
     let hi = view.logCount;
     while (lo < hi) {
       const mid = (lo + hi) >>> 1;
-      if (view.log(mid).block < start) lo = mid + 1;
+      if (view.log(mid).block < block) lo = mid + 1;
       else hi = mid;
     }
     return lo;
   }
 
   /**
+   * The newest block of `view` a reorganisation can't replace: the RPC's finalized block, or
+   * `KEPT_DEPTH` deep when it names none.
+   */
+  private finalBlock(view: PoolView) {
+    return view.head.finalized ?? view.head.number - KEPT_DEPTH;
+  }
+
+  /**
+   * Of `blocks`, those whose memos are given up when the relayer doesn't hold them: final, and
+   * `MEMO_WAIT_SECONDS` old in chain time. A block's time never falls as its number rises, so those
+   * are the lowest of `blocks`: a binary search over them reads about log2(n) block times, however
+   * many memos are missing. A block whose time the RPC doesn't give is not given up, nor any after it.
+   */
+  private async givenUp(view: PoolView, blocks: Iterable<number>) {
+    const final = this.finalBlock(view);
+    const sorted = [...new Set(blocks)]
+      .filter((block) => block <= final)
+      .sort((a, b) => a - b);
+    let lo = 0;
+    let hi = sorted.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const at = await view.blockTime?.(sorted[mid]);
+      if (at !== undefined && view.time - at >= MEMO_WAIT_SECONDS) lo = mid + 1;
+      else hi = mid;
+    }
+    return new Set(sorted.slice(0, lo));
+  }
+
+  /**
    * Incoming payments: the memo of each action, opened if it is ours. With a feed
    * (`MemoStore.feed`) memos are read from it 500 at a time, and by `memoHash` only for the logs it
    * lacks; a feed that stops early (a 429) leaves the logs after what it covered for the next sync.
+   * A memo the relayer doesn't hold is read again by hash, less often each time, until its log is
+   * final and `MEMO_WAIT_SECONDS` old. The feed is read from the new logs only, so a memo still
+   * missing hours later doesn't make the relayer send every memo since. The saved position never
+   * passes a missing memo, nor a log that isn't final.
    */
   private async scanMemos(view: PoolView, previous?: PoolView) {
     const store = this.options.memos;
     if (!store) return false;
     let changed = false;
     const count = view.logCount;
-    let cursor = Math.max(
-      Math.min(this.state.memosScanned, count),
-      this.firstLog(view),
-    );
+    const floor = this.firstLog(view);
+    let cursor = Math.max(Math.min(this.state.memosScanned, count), floor);
     let gaps =
       this.memoGaps?.cursor === cursor && this.memoGaps.through <= count
         ? this.memoGaps
@@ -962,11 +1023,29 @@ export class PositionWallet {
         break;
       }
     }
+    const due = gaps?.due ?? new Map<number, MemoRetry>();
+    // A memo given up at this sync is read once more first.
+    const waited = (gaps?.pending ?? []).filter((index) => due.has(index));
+    const ended = await this.givenUp(
+      view,
+      waited.map((index) => view.log(index).block),
+    );
+    const expiring = new Set(
+      waited.filter((index) => ended.has(view.log(index).block)),
+    );
     // Rotate at most one window of retries per head, even when the UI polls
     // repeatedly. Fetch new messages without waiting for a gap to close.
     const limit = gaps?.retriedAt === view.head.hash ? 0 : MEMO_WINDOW;
-    const retry = gaps?.pending.slice(0, limit) ?? [];
-    const pending = gaps?.pending.slice(limit) ?? [];
+    const retry = (gaps?.pending ?? [])
+      .filter(
+        (index) =>
+          expiring.has(index) || (due.get(index)?.at ?? 0) <= view.time,
+      )
+      .slice(0, limit);
+    const retrying = new Set(retry);
+    const pending = (gaps?.pending ?? []).filter(
+      (index) => !retrying.has(index),
+    );
     const carrying: { index: number; log: MemoLog }[] = [];
     const include = (index: number) => {
       const log = view.log(index);
@@ -977,29 +1056,39 @@ export class PositionWallet {
         carrying.push({ index, log });
     };
     for (const index of retry.sort((a, b) => a - b)) include(index);
+    const retried = carrying.length;
     for (let i = gaps?.through ?? cursor; i < count; i++) include(i);
+    /** The new logs' memos. */
+    const fresh = carrying.slice(retried);
 
     // The feed first, for more memos than one round of reads by hash takes (fewer take one round
-    // trip either way). Where it stopped early, the logs from the first it says nothing about wait.
+    // trip either way), read from the first new log: a retry's log may be hours old, and reading
+    // from it would make the relayer send every memo since. A retry the feed doesn't give is read
+    // by hash. Where the feed stopped early, the new logs from the first it says nothing about wait.
     let fed: FeedRead | undefined;
-    if (store.feed && carrying.length > MEMO_READS_AT_ONCE) {
+    if (store.feed && fresh.length && carrying.length > MEMO_READS_AT_ONCE) {
       fed = await readMemoFeed(
         store,
         new Set(carrying.map(({ log }) => log.memoHash)),
-        carrying.reduce((min, { log }) => Math.min(min, log.block), Infinity),
+        fresh.reduce((min, { log }) => Math.min(min, log.block), Infinity),
       );
     }
-    // A 429 cuts the scan at the first log the feed said nothing about; without a feed, or after it
-    // failed, every memo it did not give is read by hash.
+    // A 429 cuts the scan at the first new log the feed said nothing about; without a feed, or
+    // after it failed, every memo it did not give is read by hash.
     let through = count;
     if (fed && !fed.complete && !fed.unavailable) {
-      const unknown = carrying.find(
+      const unknown = fresh.find(
         ({ log }) => !fed!.memos.has(log.memoHash) && log.block >= fed!.through,
       );
       if (unknown) through = unknown.index;
     }
 
     let windows = 0;
+    /**
+     * The memos this sync didn't get, in reading order: a read that failed, or one the relayer
+     * answered it doesn't hold (not given up before the reads).
+     */
+    const unread: { index: number; block: number; failed: boolean }[] = [];
     const reading = carrying.filter(({ index }) => index < through);
     for (let start = 0; start < reading.length; start += MEMO_WINDOW) {
       const window = reading.slice(start, start + MEMO_WINDOW);
@@ -1021,31 +1110,67 @@ export class PositionWallet {
       } else if (windows++) await pause(0);
       const opened = await this.openMemos(memos);
       for (const [at, { index, log }] of window.entries()) {
-        // A sender can publish after mining. Revisit missing memos while the
-        // log is in the live tail. A failed read at any age still needs a reply.
-        // The decision never depends on whether this account can open a memo.
-        if (
-          memos[at] === undefined &&
-          (failed.has(at) || log.block > view.head.number - KEPT_DEPTH)
-        )
-          pending.push(index);
+        // A sender can publish after mining, and a relayer copies another's memos after the log is
+        // final. Revisit a missing memo until its log is final and MEMO_WAIT_SECONDS old; a failed
+        // read at any age still needs a reply. The decision never depends on whether this account
+        // can open a memo.
+        if (memos[at] !== undefined) due.delete(index);
+        else if (failed.has(at))
+          unread.push({ index, block: log.block, failed: true });
+        else if (expiring.has(index)) due.delete(index);
+        else unread.push({ index, block: log.block, failed: false });
         if (this.takeMemo(log, opened[at])) changed = true;
       }
     }
+    // One search decides every missing memo of the sync: a cold scan past many memos the relayer
+    // never had reads a few block times, not one per memo.
+    const over = await this.givenUp(
+      view,
+      unread.flatMap(({ block, failed }) => (failed ? [] : [block])),
+    );
+    for (const { index, block, failed } of unread) {
+      if (failed) {
+        pending.push(index);
+        continue;
+      }
+      if (over.has(block)) {
+        due.delete(index);
+        continue;
+      }
+      const last = due.get(index)?.wait;
+      const wait =
+        last === undefined
+          ? 0
+          : Math.min(
+              MEMO_RETRY_SECONDS,
+              Math.max(MEMO_RETRY_FIRST_SECONDS, 2 * last),
+            );
+      due.set(index, { at: view.time + wait, wait });
+      pending.push(index);
+    }
     // Logs from `through` on are read again as new ones.
     const waiting = pending.filter((index) => index < through);
+    const open = new Set(waiting);
+    for (const index of due.keys()) if (!open.has(index)) due.delete(index);
     const next = waiting.reduce((n, index) => Math.min(n, index), through);
+    // Saved no further than the first log a reorganisation can still replace: an app opened again
+    // reads it again. While the wallet is open, `memoGaps` keeps its place.
+    const saved = Math.max(
+      floor,
+      Math.min(next, this.firstLogFrom(view, this.finalBlock(view) + 1)),
+    );
     this.memoGaps =
-      waiting.length || through < count
+      waiting.length || through < count || saved < count
         ? {
-            cursor: next,
+            cursor: saved,
             through,
             pending: waiting,
+            due,
             retriedAt: retry.length ? view.head.hash : gaps?.retriedAt,
           }
         : undefined;
-    if (this.state.memosScanned !== next) {
-      this.state.memosScanned = next;
+    if (this.state.memosScanned !== saved) {
+      this.state.memosScanned = saved;
       changed = true;
     }
     return changed;
@@ -1598,15 +1723,26 @@ export class PositionWallet {
    * between proofs (#370): checked against `root`, so a view whose leaves the root does not
    * hold is refused before proving.
    */
-  private membership(view: PoolView, root: ProofRoot, indices: number[]) {
-    return poolMembership(
-      this.options.helpers,
-      `${this.chainId}:${lower(this.poolAddress)}`,
-      view.leaves,
-      root,
-      indices,
-      this.options.signal?.(),
-    );
+  private async membership(view: PoolView, root: ProofRoot, indices: number[]) {
+    try {
+      return await poolMembership(
+        this.options.helpers,
+        `${this.chainId}:${lower(this.poolAddress)}`,
+        view.leaves,
+        root,
+        indices,
+        this.options.signal?.(),
+      );
+    } catch (error) {
+      // The leaves give another root than the pool's: the kept history is wrong (an RPC dropped or
+      // altered a log). Drop it, so the next sync reads every log again from the RPC in use.
+      if (
+        error instanceof Error &&
+        error.message.startsWith("The pool's root does not match its logs")
+      )
+        await this.history.reset();
+      throw error;
+    }
   }
 
   private expiry(view: PoolView, relay?: PositionActionRelay) {

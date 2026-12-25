@@ -5893,5 +5893,16 @@
   "The app uses separate storage. Restore your account there once with your 24 words or recovery PDF.": "Uygulama ayrı bir depolama alanı kullanır. Hesabınızı 24 kelimenizle veya kurtarma PDF’siyle uygulamada bir kez geri yükleyin.",
   "This browser couldn’t check the password ({0}). Nothing was changed. Reload SEAL and try again. If this continues, restore with your 24 words or recovery PDF.": "Tarayıcı parolayı kontrol edemedi ({0}). Hiçbir şey değişmedi. SEAL’i yeniden yükleyip tekrar deneyin. Sorun devam ederse 24 kelimenizle veya kurtarma PDF’siyle geri yükleyin.",
   "This encrypted copy saves payment records your 24 words alone can’t restore.": "Bu şifreli kopya, yalnızca 24 kelimeyle geri yükleyemeyeceğiniz ödeme kayıtlarını saklar.",
-  "Recover a stuck deposit": "Takılı kalan yatırma işlemini kurtar"
+  "Recover a stuck deposit": "Takılı kalan yatırma işlemini kurtar",
+  "Sweep confirmed. Open your account on that network to see it. Transaction {0}": "Süpürme onaylandı. Görmek için o ağdaki hesabınızı açın. İşlem {0}",
+  "On another network, recovery needs the deposit-address contract at the same address there. The asset the address was issued for goes into your private balance on that network when its pool takes that asset, and needs no destination. Other tokens can be recovered only from addresses of the newer contract. The app checks before you confirm.": "Başka bir ağda kurtarma için yatırma adresi sözleşmesinin orada da aynı adreste olması gerekir. Adresin verildiği varlık, o ağın havuzu bu varlığı kabul ediyorsa o ağdaki gizli bakiyenize geçer ve hedef adres gerekmez. Diğer tokenlar yalnızca yeni sözleşmenin adreslerinden kurtarılabilir. Siz onaylamadan önce uygulama bunu denetler.",
+  "Sweep the full balance of {amount} base units of {token} into your private balance on {network}. No fee; your wallet pays gas. Open your account on that network to see it.": "{token} bakiyesinin tamamını ({amount} temel birim) {network} üzerindeki gizli bakiyenize süpürün. Ücret yok; gas ücretini cüzdanınız öder. Görmek için o ağdaki hesabınızı açın.",
+  "Missing payments": "Eksik ödemeler",
+  "Done. A payment that still hasn’t shown up needs its payment file from the sender.": "Tamam. Hâlâ görünmeyen bir ödeme için gönderenden ödeme dosyası gerekir.",
+  "If a payment sent to you hasn’t shown up, read the pool and its payment messages again from the start.": "Size gönderilen bir ödeme görünmediyse havuzu ve ödeme mesajlarını baştan yeniden okuyun.",
+  "Looking…": "Aranıyor…",
+  "Look for missing payments": "Eksik ödemeleri ara",
+  "The pool on chain {0} doesn’t take the asset this address was issued for, so it can’t be recovered there now.": "Zincir {0} üzerindeki havuz bu adresin verildiği varlığı kabul etmiyor; bu yüzden orada şu anda kurtarılamaz.",
+  "Could not read which pool the deposit-address contract on chain {0} sweeps into.": "Zincir {0} üzerindeki yatırma adresi sözleşmesinin hangi havuza süpürdüğü okunamadı.",
+  "The deposit-address contract on chain {0} sweeps into a pool this app doesn’t list, so the app can’t sweep there.": "Zincir {0} üzerindeki yatırma adresi sözleşmesi bu uygulamanın listelemediği bir havuza süpürüyor; bu yüzden uygulama orada süpüremez."
 }

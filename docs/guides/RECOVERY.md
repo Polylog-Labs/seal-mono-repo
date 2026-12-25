@@ -50,7 +50,7 @@ A direct payment someone sent you is final. Your recovery words can't rebuild it
 
 1. On the welcome screen, choose **Restore account**. If an account is already open, choose **Settings → Account and backup → Restore**.
 2. Drop in your recovery file, or choose **Type the words instead** and type the 24 words in order. They are read on this device only.
-3. SEAL looks for your encrypted backup on the relayers: the words name the place it is kept, and only the words open it. Every copy found is merged.
+3. SEAL looks for your encrypted backup on the relayers: the words name the place it is kept, and only the words open it. Every copy found is merged. Each network has its own relayers: the first time you open the account on another network afterwards, SEAL asks that network's relayers too.
 4. If you have an encrypted account file, choose **Add an account file too**. In a browser or on Mac, use the device password or set one and choose **Restore account**. In the iPhone app, set and confirm your PIN.
 5. SEAL then reads the chain from your words and brings back everything it records for you. This can take a minute.
 

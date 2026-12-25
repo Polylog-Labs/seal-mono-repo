@@ -32,6 +32,7 @@ import {
 } from "./account-folder-backup";
 import { readAccountStorage, writeAccountStorage } from "./account-storage";
 import { exportAccountFile, mergeRecoveredBackups } from "./private-account";
+import { restoreCheckDue, restoreChecked } from "./restore-checks";
 import { onVaultSaved } from "./storage";
 import type { AccountVault, Config, Session } from "./types";
 
@@ -481,28 +482,43 @@ export function startAutoBackup(
   let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
   let recoveryFailures = 0;
   async function retryRestore() {
+    const open = () => {
+      if (!live()) throw new Error("Account closed.");
+    };
     try {
-      if (!live() || (await readAccountStorage(recoveryKey(session))) !== "1")
+      if (!live()) return;
+      // The first unlock of this network since a restore on another one: its relayers weren't
+      // asked for copies, and its memos are read again even when they hold none.
+      const restored = await restoreCheckDue(session);
+      if (!restored && (await readAccountStorage(recoveryKey(session))) !== "1")
         return;
       const secret = session.vault.keys.backupSecret;
       const keys = secret && (await deriveBackupKeys(secret));
+      if (restored && !keys && live()) {
+        await mergeRecoveredBackups(config, session, [], open);
+        await restoreChecked(session);
+        return;
+      }
       if (keys && live()) {
         const relayers = await backupRelayers(config);
         const result = await fetchAllBackups(keys, relayers);
         if (!live()) return;
-        if (result.copies.length) {
+        if (result.copies.length || restored)
           await mergeRecoveredBackups(
             config,
             session,
             result.copies.map((copy) => copy.text),
-            () => {
-              if (!live()) throw new Error("Account closed.");
-            },
+            open,
           );
-        }
+        if (restored) await restoreChecked(session);
         if (relayers.length && !result.unavailable.length && live()) {
           await writeAccountStorage(recoveryKey(session), "0");
           return;
+        }
+        if (restored) {
+          if (!result.unavailable.length) return;
+          // The relayers that didn't answer are asked again, as after a restore on this network.
+          await markBackupRestorePending(session);
         }
       }
     } catch {
