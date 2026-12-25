@@ -100,7 +100,7 @@ seal exit --to ADDRESS             # withdraws the available funds to ADDRESS
 
 `--words-file FILE` reads the app's recovery file, or a text file, instead of standard input.
 `seal account import ACCOUNT.json` then merges the app's account file, opened with the words: it is the same file `seal account export` writes.
-`seal exit` combines your notes and withdraws the shares each position can pay. If a market is paused or short of liquidity, check `remaining` and repeat the command when liquidity returns. A balance worth less than one base unit of the token stays in your account and can be redeemed together with more shares later. Your own key pays the gas, so its address becomes public as the sender.
+`seal exit` combines your notes and withdraws the shares each position can pay, then claims the payments you received and withdraws them. If a market is paused or short of liquidity, the exit goes on with the other positions and lists what it left under `remaining`, each with the reason: repeat the command when liquidity returns. A balance worth less than one base unit of the token stays in your account and can be redeemed together with more shares later, and a received payment in ETH worth less than the gas to claim it stays until claiming it is worth the gas. Your own key pays the gas, so its address becomes public as the sender.
 
 The prover is built into the command-line wallet, so no proof files need to be downloaded.
 

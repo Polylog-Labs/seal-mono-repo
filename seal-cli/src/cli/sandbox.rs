@@ -436,7 +436,7 @@ pub(super) fn execute(cli: &Cli) -> Result<Value> {
         ),
         Command::Positions => (json!({"positions":state.positions()}), false),
         Command::Balance { asset, notes } => (state.balance(asset.as_deref(), *notes)?, false),
-        Command::Sync => (state.balance(None, false)?, false),
+        Command::Sync { .. } => (state.balance(None, false)?, false),
         Command::Payment {
             action: PaymentCommand::Send(_),
         } => state.review(request.expect("parsed send"))?,

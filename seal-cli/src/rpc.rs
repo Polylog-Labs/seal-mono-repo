@@ -141,6 +141,14 @@ fn range_refusal(message: &str) -> bool {
     size && !rate
 }
 
+/// A transaction signed and not yet sent (`Rpc::sign`): its hash is known before the broadcast.
+pub struct Signed {
+    pub hash: B256,
+    pub from: Address,
+    pub nonce: u64,
+    raw: Bytes,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Block {
@@ -436,6 +444,23 @@ impl Rpc {
         data: Bytes,
         value: U256,
     ) -> Result<(B256, Value)> {
+        let signed = self.sign(signer, chain, target, data, value).await?;
+        self.broadcast(&signed).await?;
+        let receipt = self.receipt(signed.hash).await?;
+        Ok((signed.hash, receipt))
+    }
+
+    /// Estimates, prices and signs a transaction without sending it, so that what it creates can
+    /// be saved under its hash first. A simulation that reverts fails here, before anything is
+    /// broadcast.
+    pub async fn sign(
+        &self,
+        signer: &Secp256k1Signer,
+        chain: u64,
+        target: TxKind,
+        data: Bytes,
+        value: U256,
+    ) -> Result<Signed> {
         let mut request = json!({"from": signer.address(),"data":data,"value":value});
         if let TxKind::Call(address) = target {
             request["to"] = json!(address);
@@ -479,12 +504,20 @@ impl Rpc {
         };
         let sig = signer.sign_transaction_sync(&mut transaction)?;
         let signed = transaction.into_signed(sig);
-        let expected = *signed.hash();
+        Ok(Signed {
+            hash: *signed.hash(),
+            from: signer.address(),
+            nonce,
+            raw: Bytes::from(signed.encoded_2718()),
+        })
+    }
+
+    /// Sends a signed transaction. When this fails the outcome is unknown: the transaction may
+    /// still land.
+    pub async fn broadcast(&self, signed: &Signed) -> Result<()> {
+        let expected = signed.hash;
         let hash: B256 = self
-            .request(
-                "eth_sendRawTransaction",
-                json!([Bytes::from(signed.encoded_2718())]),
-            )
+            .request("eth_sendRawTransaction", json!([signed.raw]))
             .await
             .with_context(|| format!("transaction submission uncertain, hash {expected}"))?;
         ensure!(
@@ -494,9 +527,8 @@ impl Rpc {
         self.nonces
             .lock()
             .map_err(|_| anyhow!("nonce record poisoned"))?
-            .insert(signer.address(), nonce + 1);
-        let receipt = self.receipt(hash).await?;
-        Ok((hash, receipt))
+            .insert(signed.from, signed.nonce + 1);
+        Ok(())
     }
 
     /// `eth_estimateGas` for `request`. Once this client has confirmed a transaction, a revert
