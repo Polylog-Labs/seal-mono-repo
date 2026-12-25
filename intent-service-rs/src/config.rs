@@ -1783,6 +1783,13 @@ impl Config {
                     && self.sequencer_uptime_feed.is_some_and(|a| !a.is_zero()),
             "Base requires its gas and sequencer uptime oracles"
         );
+        // The pool history starts at the pool's first block. Without it no event is indexed, so no
+        // memo is ever backed and the memos of relayed payments expire unread.
+        config_ensure!(
+            !matches!(self.chain_id, 1 | 8453)
+                || self.deployment_block.is_some_and(|block| block > 0),
+            "Ethereum and Base need deploymentBlock, the pool's first block, as the deployment run records it (sealPool.deploymentBlock in mainnet-config.json): without it the pool history never runs and no memo is ever backed."
+        );
         match &self.measured_gas {
             Some(measured) => self.check_measured_gas(measured),
             None => Ok(()),

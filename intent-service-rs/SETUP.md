@@ -104,7 +104,8 @@ With no deployment on either mainnet, keep the existing Sepolia installation as 
    This checks the three local configurations and shared resources without opening
    journals, starting database servers, binding HTTP ports or sending transactions.
    It cannot check RPC availability, live deployments, funding or database access.
-   Recheck after changing the signing policy.
+   It refuses an Ethereum or Base configuration without the pool's `deploymentBlock`,
+   which `init` copies from `mainnet-config.json`. Recheck after changing the signing policy.
 5. When ready to start, save `INTENT_NETWORKS_DIR := /var/lib/seal/networks` in the
    ignored `intent-service-rs/.runtime.mk`. Your normal `make run` now uses
    `run-all`. Check each worker's `/relay/health` and `/relay/info`, chain,
