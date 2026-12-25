@@ -13,7 +13,11 @@ import {
   wordKeys,
 } from "./memo.js";
 import { decodeSealAddress } from "./address.js";
-import { PositionWallet, emptyPositionWalletState } from "./wallet.js";
+import {
+  MEMO_WAIT_SECONDS,
+  PositionWallet,
+  emptyPositionWalletState,
+} from "./wallet.js";
 import { KEPT_DEPTH, PoolView, type PoolEvent } from "./history.js";
 import { memoryMemoStore, httpMemoStore, type MemoStore } from "./relay.js";
 import { nodeProve } from "./types.js";
@@ -79,6 +83,8 @@ function bob(memos: MemoStore = memoryMemoStore()) {
         new PoolView(
           { number: height, hash: hex(height), timestamp: height * 12 },
           [...logs],
+          undefined,
+          async (block) => block * 12,
         ),
     );
   onTestFinished(() => {
@@ -498,11 +504,13 @@ describe("a direct payment's memo", () => {
     async (status) => {
       let response = new Response(null, { status });
       const http = httpMemoStore("https://relayer.test/", async () => response);
-      const { w, state, save, deliver } = bob({
+      const { w, state, save, deliver, mine } = bob({
         get: http.get,
         put: async () => {},
       });
       const d = directPayment(w.paymentAddress(), 17n);
+      // Saved positions stop before logs that aren't final.
+      mine(KEPT_DEPTH + 1);
       await deliver(d);
       expect(state.notes).toEqual([]);
       const saved = save.mock.calls[0][0];
@@ -558,7 +566,7 @@ describe("a direct payment's memo", () => {
     },
   );
 
-  it("retries a failed historical read but accepts a definitive absence after the live tail", async () => {
+  it("retries a failed historical read but accepts a definitive absence once the log is final and hours old", async () => {
     const { w, state, deliver, memos, mine } = bob();
     const missing = directPayment(w.paymentAddress(), 1n);
     const interrupted = directPayment(w.paymentAddress(), 2n);
@@ -566,7 +574,7 @@ describe("a direct payment's memo", () => {
     get
       .mockResolvedValueOnce(undefined)
       .mockRejectedValueOnce(new Error("Connection lost"));
-    mine(KEPT_DEPTH);
+    mine(MEMO_WAIT_SECONDS / 12);
     await deliver(missing, interrupted);
     expect(state.memosScanned).toBe(2);
     expect(await w.balances()).toEqual([
@@ -609,7 +617,8 @@ describe("a direct payment's memo", () => {
       memoHash(unavailable[64].memo),
     );
     expect(w.state.notes.map((n) => n.cm)).toEqual([d.cm]);
-    mine(KEPT_DEPTH);
+    // Final and six hours old: each is read once more, a window at a time, and given up.
+    mine(MEMO_WAIT_SECONDS / 12);
     await w.sync();
     mine();
     await w.sync();

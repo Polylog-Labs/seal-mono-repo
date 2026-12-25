@@ -1,12 +1,18 @@
 // The wallets live on Sepolia keep their stored pool history and account state across this build.
 // The fixture was written by main's own `PositionWallet` and `PoolHistory` (21e146915) over a
 // synthetic pool: its chain, its memos, and what main stored and found at two heads. This build
-// must read what main stored, continue from it, and find exactly what main found.
+// must read what main stored, continue from it, and find exactly what main found. Only its saved
+// memo position may stay further back: this build saves none past a log that isn't final.
 import { readFileSync } from "node:fs";
 import { Log, ZeroHash, type Provider } from "ethers";
 import { describe, expect, it } from "vitest";
 import { loadNodeProver } from "./testProver.js";
-import { memoryHistoryStore, type PoolHistorySnapshot } from "./history.js";
+import {
+  KEPT_DEPTH,
+  memoryHistoryStore,
+  type PoolHistorySnapshot,
+  type PoolView,
+} from "./history.js";
 import { memoryMemoStore } from "./relay.js";
 import {
   PositionWallet,
@@ -156,6 +162,26 @@ async function walletAt(
   };
 }
 
+/**
+ * What main found, with the memo position this build saves: no further than the logs a
+ * reorganisation can still replace, `KEPT_DEPTH` deep as the fixture's RPC names no finalized block.
+ */
+function settled(found: Found, view: PoolView): Found {
+  let final = 0;
+  while (
+    final < view.logCount &&
+    view.log(final).block <= view.head.number - KEPT_DEPTH
+  )
+    final++;
+  return {
+    ...found,
+    state: {
+      ...found.state,
+      memosScanned: Math.min(found.state.memosScanned, final),
+    },
+  };
+}
+
 describe("history and accounts written by main", () => {
   it("are what main wrote: notes, spends and payments found", () => {
     // The fixture exercises what the comparison is about.
@@ -171,30 +197,30 @@ describe("history and accounts written by main", () => {
 
   it("read at the head main wrote them, find what main found", async () => {
     const { first } = fixture;
-    const { found } = await walletAt(
+    const { found, view } = await walletAt(
       first.head,
       structuredClone(first.state),
       first.snapshot,
     );
-    expect(found).toEqual(first);
+    expect(found).toEqual(settled(first, view));
   });
 
   it("continue to a later head exactly as main did", async () => {
     const { first, second } = fixture;
-    const { found } = await walletAt(
+    const { found, view } = await walletAt(
       second.head,
       structuredClone(first.state),
       first.snapshot,
     );
-    expect(found).toEqual(second);
+    expect(found).toEqual(settled(second, view));
   });
 
   it("match a cold sync of this build", async () => {
     const { second } = fixture;
-    const { found } = await walletAt(
+    const { found, view } = await walletAt(
       second.head,
       emptyPositionWalletState(CHAIN, fixture.pool),
     );
-    expect(found).toEqual(second);
+    expect(found).toEqual(settled(second, view));
   });
 });

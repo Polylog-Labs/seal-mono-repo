@@ -37,7 +37,7 @@ A reclaimable payment's sender keeps its opening, so they can compute its nullif
 
 ### Delivery
 
-Both kinds are delivered automatically through the relayer. Once the payment is mined, the relayer keeps its encrypted envelope, and the recipient's app picks it up within about a minute while SEAL is open, or the next time they open it. The review and the completion panel say so.
+Both kinds are delivered automatically through the relayer. Once the payment is mined, the relayer keeps its encrypted envelope, and the recipient's app picks it up within about a minute while SEAL is open, or the next time they open it. The review and the completion panel say so. When the recipient's app reads another relayer, that relayer copies the envelope once the payment is final on the network, so it can take up to about half an hour.
 
 The payment file is the fallback, for when the relayer network isn't working. The app downloads it when you send, and **File** on the payment's row in **Your transfers** shares it again. Send it to the recipient by any channel; they open it in **Transfers → Receive → Open a transfer**. If the payment remains unclaimed, you can request a reclaim once the waiting period ends.
 
