@@ -254,6 +254,7 @@ import { useRfqRoute, type DarkPoolSale } from "./use-rfq-route";
 import {
   oneProofAmount,
   quoteSplit,
+  rootPricedRelay,
   spendNotes,
   splitFeeHold,
   splitsFirst,
@@ -4148,27 +4149,9 @@ export function PositionApp({
         // Said before the review, not after its confirm: no wallet can send it, nor the relayer.
         if (method === "wallet" && !connection && relayerDown)
           throw new RelayerUnreachableError();
-        const relay = await quoteFor(withdrawal?.sharesFor ?? shares);
+        let relay = await quoteFor(withdrawal?.sharesFor ?? shares);
         const actionSigner = () => (relay ? undefined : signer());
-        const feeShares = relay?.fee?.shares ?? 0n;
-        // The batch route beside the direct one (`batchOffer`): offered only when its default slot
-        // costs less, with the inline commit priced in as the direct quote has it.
-        const gate =
-          relay && batchBeside
-            ? await untilAborted(
-                optionalBatchQuote(
-                  batchBeside().then((batch) =>
-                    gateFor(
-                      batch,
-                      batch && withdrawal
-                        ? withdrawal.sharesFor(batch.relay)
-                        : shares,
-                    ),
-                  ),
-                ),
-                reviewSignal,
-              )
-            : undefined;
+        let feeShares = relay?.fee?.shares ?? 0n;
         /** The way picked in the review: a batch slot (`batchOffer`), or its own transaction. */
         const way: {
           slot?: () => { relay: PositionActionRelay; use: unknown } | undefined;
@@ -4211,15 +4194,55 @@ export function PositionApp({
           : claimQuote === undefined
             ? null
             : fundedClaimFee(claimQuote);
-        const sendPlan =
+        const planFor = (relayFee: bigint) =>
           operation === "send"
             ? paymentPlan({
                 requested: shares,
                 available,
-                relayFee: feeShares,
+                relayFee,
                 claimFee: claimFee ?? 0n,
               })
             : undefined;
+        /** A payment's debit at a relay fee of `fee`, claim fee in; undefined if it can't fit. */
+        const debitFor = (fee: bigint) => {
+          const plan = planFor(fee);
+          return plan && !("max" in plan) ? plan.debit : undefined;
+        };
+        // A payment's notes pay its relay and claim fees too. When only notes newer than every
+        // committed root hold all of it, the fee shown prices the inline commit in: the SDK proves
+        // with the reviewed quote and refuses a costlier one asked after (`RelayFeeRoseError`).
+        if (operation === "send") {
+          relay = await untilAborted(
+            rootPricedRelay(relay, debitFor, (debit) =>
+              wallet.commitsRoot(source, debit),
+            ),
+            reviewSignal,
+          );
+          feeShares = relay?.fee?.shares ?? 0n;
+        }
+        /**
+         * What the spend takes from the notes at `quoted`'s fee: a withdrawal's shares, its fee
+         * out of them, or a payment's debit, its relay and claim fees with it.
+         */
+        const spentWith = (quoted: PositionActionRelay) =>
+          withdrawal
+            ? withdrawal.sharesFor(quoted)
+            : (debitFor(quoted.fee?.shares ?? 0n) ?? shares);
+        // The batch route beside the direct one (`batchOffer`): offered only when its default slot
+        // costs less. Like the direct quote, it has the inline commit priced in when what the spend
+        // takes at the slot's fee (a payment's relay and claim fees too) names the current root.
+        const gate =
+          relay && batchBeside
+            ? await untilAborted(
+                optionalBatchQuote(
+                  batchBeside().then(
+                    (batch) => batch && gateFor(batch, spentWith(batch.relay)),
+                  ),
+                ),
+                reviewSignal,
+              )
+            : undefined;
+        const sendPlan = planFor(feeShares);
         if (sendPlan && "max" in sendPlan)
           throw new Error(
             `After fees, you can send at most ${
@@ -4590,6 +4613,11 @@ export function PositionApp({
               });
               if ("max" in slotPlan)
                 throw new Error("The payment doesn’t fit this batch slot.");
+              // Offered only when its fee is the one proved (`rootPricedRelay`).
+              if (!slotRelay.newRoot && wallet.commitsRoot(source, slotPlan.debit))
+                throw new Error(
+                  "The relayer's fee doesn't cover these notes yet: ask it for a new quote.",
+                );
               const slotReceive = await receiveOf(slotPlan);
               return {
                 fee: unit(await shown(slotFee), "up"),
@@ -6467,11 +6495,13 @@ export function PositionApp({
       sendNow: (row) =>
         whileWorking(async () => {
           const to = pay(row.to);
-          const relay = await fundsRelay(
-            config,
-            "transfer",
-            pos,
-            wallet.chainTime,
+          // Quoted with the inline commit priced in when its notes need it: the SDK never asks
+          // again for a costlier fee.
+          const relay = await quoteSplit(
+            row.shares,
+            (amount) => wallet.commitsRoot(pos, amount),
+            (newRoot) =>
+              fundsRelay(config, "transfer", pos, wallet.chainTime, newRoot),
           );
           const sent = await wallet.directSend(
             undefined,
@@ -6487,30 +6517,32 @@ export function PositionApp({
     };
   };
   /**
-   * `shown` with "When it settles" (`batchOffer`), when it is a relayed spend the batch route may
-   * take (`batchable`) and the relayer's default slot costs less than its own transaction: each
-   * fee from a quote made now. Otherwise `shown` as it is.
+   * `shown` for a relayed spend (`batchable`) with its relay fee quoted now and shown: confirmed,
+   * it proves with that quote, never one asked after the review. With "When it settles"
+   * (`batchOffer`) when the batch route may take it and the relayer's default slot costs less
+   * than its own transaction, each fee from a quote made now. A reclaim the relayer doesn't quote
+   * is paid by the wallet; no other spend is confirmed without its fee. Otherwise `shown`.
    */
   const offerBatch = async (
     shown: NonNullable<typeof review>,
   ): Promise<NonNullable<typeof review>> => {
     const batchable = shown.batchable;
-    if (
-      !batchable ||
-      !shown.relayed ||
-      !shown.execute ||
-      (!batchRouteOffered(config) && !batchable.payWithWallet)
-    )
-      return shown;
+    if (!batchable || !shown.relayed || !shown.execute) return shown;
     const [direct, gate] = await Promise.all([
       spendRelay("transfer", batchable.position, batchable.newRoot).catch(
-        () => undefined,
+        (failure: unknown) => {
+          if (batchable.payWithWallet) return undefined;
+          throw failure;
+        },
       ),
       batchGate("transfer", batchable.position, batchable.newRoot),
     ]);
     const directFee = direct?.fee?.shares;
     if (!direct || directFee === undefined) {
-      if (!batchable.payWithWallet) return shown;
+      if (!batchable.payWithWallet)
+        throw new Error(
+          "The intent service didn’t quote a fee for this. Try again in a moment.",
+        );
       spendNeedsGas(false);
       return {
         ...shown,
@@ -6521,14 +6553,17 @@ export function PositionApp({
         execute: batchable.payWithWallet,
       };
     }
-    // The direct reclaim also uses the quote obtained during review.
-    if (batchable.payWithWallet)
-      shown = { ...shown, execute: () => batchable.execute(direct) };
     const position = positions.find((p) => p.id === batchable.position);
     const feeText = (shares: bigint) =>
       (position &&
         positionSharesText(position, shares, balances[position.id], "up")) ??
       shares.toString();
+    // The fee shown is the fee paid: the direct route proves with this quote.
+    shown = {
+      ...shown,
+      terms: [{ label: en("Relay fee"), value: feeText(directFee) }],
+      execute: () => batchable.execute(direct),
+    };
     const batched = await batchOffer({
       gate,
       now: batchable.now,
@@ -6691,10 +6726,11 @@ export function PositionApp({
                 BigInt(witness.publicOut ?? "0"),
               )
             : undefined;
+        // Its notes newer than every committed root: the quote shown prices the inline commit, as
+        // the SDK never proves with a costlier quote asked after the review.
         const view = wallet.view;
         const newRoot = Boolean(
-          withdrawal &&
-            view &&
+          view &&
             wallet.sdk
               .notes(view)
               .some(
@@ -6841,6 +6877,9 @@ export function PositionApp({
           value: en("Taken from the amount, quoted when you confirm"),
         }
       : { label: en("Network gas"), value: en("Paid in ETH by your wallet") };
+  /** A local review's fee row until `offerBatch` has quoted the relayed spend's fee. */
+  const quotedSpendTerm = (relayed: boolean) =>
+    relayed ? { label: en("Relay fee"), value: pendingValue } : spendTerm(false);
   const spendNeedsGas = (relayed: boolean) => {
     if (!relayed && !connection)
       throw relayerDown
@@ -6904,11 +6943,9 @@ export function PositionApp({
         note: en(
           "They didn’t claim it within 7 days, so you can take it back. After this they can’t claim it.",
         ),
-        terms: [spendTerm(relaySpends)],
-        execute: async () => {
-          const relay = await spendRelay("transfer", position.id);
-          return wallet.reclaim(await spendSigner(relay), commitment, relay);
-        },
+        terms: [quotedSpendTerm(relaySpends)],
+        // Relayed, it proves with the quote the review shows (`offerBatch`).
+        execute: async () => wallet.reclaim(await signer(), commitment),
         batchable: {
           now: en("Take back now"),
           position: position.id,
@@ -6934,8 +6971,10 @@ export function PositionApp({
       const payment = sentLinks.find((p) => p.commitment === commitment);
       if (!payment)
         throw new Error("This link can’t be cancelled from this device.");
-      spendNeedsGas(relaySpends);
       const feeAt = positionOf(payment.asset);
+      // The relayer takes its fee from the link's position, so it needs one listed here.
+      const relayed = Boolean(relaySpends && feeAt);
+      spendNeedsGas(relayed);
       return {
         ...reviewFields(
           en("Cancel payment link"),
@@ -6944,8 +6983,8 @@ export function PositionApp({
           en("Cancel link"),
         ),
         symbol: symbolOf(payment.asset) ?? (selected.symbol as TokenSymbol),
-        submissionMethod: relaySpends ? "relayer" : "wallet",
-        relayed: Boolean(relaySpends),
+        submissionMethod: relayed ? "relayer" : "wallet",
+        relayed,
         action: "reclaim",
         details: [
           { label: en("From"), value: en("Your payment link") },
@@ -6954,19 +6993,14 @@ export function PositionApp({
         note: en(
           "The money comes back to your main balance and the link stops working. If someone claims it first, there’s nothing left to cancel.",
         ),
-        terms: [spendTerm(relaySpends)],
-        execute: async () => {
-          const position = positionOf(payment.asset);
-          const relay = position && (await spendRelay("transfer", position));
-          return wallet.cancelLink(
-            await spendSigner(relay),
-            commitment,
-            relay || undefined,
-          );
-        },
+        terms: [quotedSpendTerm(relayed)],
+        // Relayed, it proves with the quote the review shows (`offerBatch`).
+        execute: async () => wallet.cancelLink(await signer(), commitment),
         batchable: feeAt
           ? {
               position: feeAt,
+              // A link no committed root holds yet: its quote prices the inline commit.
+              newRoot: wallet.commitmentCommitsRoot(commitment),
               execute: async (relay: PositionActionRelay) => {
                 const sent = await wallet.cancelLink(
                   undefined,
@@ -7054,15 +7088,17 @@ export function PositionApp({
         note: en(
           "Your app spends the link’s payment into your own address. After this, the link is used up.",
         ),
-        terms: [spendTerm(relaySpends)],
+        terms: [quotedSpendTerm(relaySpends)],
+        // Relayed, it proves with the quote the review shows (`offerBatch`).
         execute: async () => {
           await wallet.importPayment(file);
-          const relay = await spendRelay("transfer", file.position);
-          await claimLink(relay, await spendSigner(relay));
+          await claimLink(undefined, await signer());
         },
         batchable: {
           now: en("Claim now"),
           position: positionOf(asset) ?? file.position,
+          // A link no committed root holds yet: its quote prices the inline commit.
+          newRoot: wallet.commitmentCommitsRoot(BigInt(file.commitment)),
           execute: async (relay) => {
             await wallet.importPayment(file);
             return claimLink(relay);
@@ -7257,47 +7293,73 @@ export function PositionApp({
       const onePosition =
         !collect || claims.every((n) => positionOf(n.note.asset) === feeAt);
       // Quotes now, for each kind of step this runs: a collect's claims and a combine's last
-      // join are transfers, its other steps merges.
+      // join are transfers, its other steps merges. Each claim pays in its payment's position:
+      // every position a collect's payments are in is quoted.
       // A claim of a payment newer than every committed root commits the pool's current root
       // inline: its quote prices that in. The latest goes first, so the claims after it find
       // their payments under the root it committed.
-      const claimsCommit =
-        collect && claims.some((n) => wallet.claimCommitsRoot(n));
-      const quoteNow = (operation: "transfer" | "consolidate") =>
-        relayed && feeAt && onePosition
+      const claimsCommit = (at: string) =>
+        claims.some(
+          (n) => positionOf(n.note.asset) === at && wallet.claimCommitsRoot(n),
+        );
+      // A refused quote stops the review with its own reason, as `offerBatch`'s does: a fee over
+      // the wallet's limit or a missing price feed is not worth trying again in a moment.
+      const quoteNow = (operation: "transfer" | "consolidate", at = feeAt) =>
+        relayed && at
           ? spendRelay(
               operation,
-              feeAt,
-              operation === "transfer" && claimsCommit,
-            ).catch(() => undefined)
+              at,
+              operation === "transfer" && collect && claimsCommit(at),
+            )
           : Promise.resolve(undefined);
+      const claimPositions = [
+        ...new Set(claims.map((n) => positionOf(n.note.asset))),
+      ].filter((at) => at !== undefined);
       const merging = steps.filter((step) => step === "merge").length;
       const pairing = steps.length - merging;
-      const [mergeRelay, transferRelay, batchClaim] = await Promise.all([
-        merging ? quoteNow("consolidate") : Promise.resolve(undefined),
-        collect || pairing ? quoteNow("transfer") : Promise.resolve(undefined),
-        // A collect's claims may also wait for the relayer's batch, where it is offered.
-        collect && relayed && feeAt && onePosition
-          ? batchGate("transfer", feeAt, claimsCommit)
-          : Promise.resolve(undefined),
-      ]);
+      const [mergeRelay, transferRelay, claimRelays, batchClaim] =
+        await Promise.all([
+          merging ? quoteNow("consolidate") : Promise.resolve(undefined),
+          !collect && pairing
+            ? quoteNow("transfer")
+            : Promise.resolve(undefined),
+          Promise.all(claimPositions.map((at) => quoteNow("transfer", at))),
+          // A collect's claims may also wait for the relayer's batch, where it is offered.
+          collect && relayed && feeAt && onePosition
+            ? batchGate("transfer", feeAt, claimsCommit(feeAt))
+            : Promise.resolve(undefined),
+        ]);
+      /** The claim fee this review shows for each position's payments. */
+      const claimFees = new Map(
+        claimPositions.map((at, index) => [at, claimRelays[index]?.fee?.shares]),
+      );
       const mergeFee = mergeRelay?.fee?.shares;
-      const transferFee = transferRelay?.fee?.shares;
-      const feePositionInfo = positions.find((p) => p.id === feeAt);
-      const feeText = (shares: bigint) =>
-        feePositionInfo
-          ? positionSharesText(
-              feePositionInfo,
-              shares,
-              balances[feePositionInfo.id],
-              "up",
-            )
+      const transferFee = collect
+        ? feeAt === undefined
+          ? undefined
+          : claimFees.get(feeAt)
+        : transferRelay?.fee?.shares;
+      const textAt = (at: string | undefined, shares: bigint) => {
+        const held = positions.find((p) => p.id === at);
+        return held
+          ? positionSharesText(held, shares, balances[held.id], "up")
           : undefined;
+      };
+      const feeText = (shares: bigint) => textAt(feeAt, shares);
       // Every step is quoted again as it runs, and stops before it spends if gas has moved its
       // fee past twice what this review shows.
-      const reviewed = { consolidate: mergeFee, transfer: transferFee };
+      const reviewed = (operation: "transfer" | "consolidate", at: string) =>
+        operation === "consolidate"
+          ? mergeFee
+          : collect
+            ? claimFees.get(at)
+            : transferFee;
+      const claimTexts = claimPositions.map((at) => {
+        const fee = claimFees.get(at);
+        return fee === undefined ? undefined : textAt(at, fee);
+      });
       const quotedAll = collect
-        ? transferFee !== undefined
+        ? claimTexts.length > 0 && claimTexts.every((text) => text !== undefined)
         : (!merging || mergeFee !== undefined) &&
           (!pairing || transferFee !== undefined);
       const total = collect
@@ -7305,8 +7367,13 @@ export function PositionApp({
         : BigInt(merging) * (mergeFee ?? 0n) +
           BigInt(pairing) * (transferFee ?? 0n);
       const shown = collect
-        ? transferFee !== undefined && feeText(transferFee)
+        ? quotedAll && claimTexts.join(", ")
         : quotedAll && total !== undefined && feeText(total);
+      // A relayed collect or combine is confirmed only with the fees it shows.
+      if (relayed && quote.proofs > 0 && !shown)
+        throw new Error(
+          "The intent service didn’t quote a fee for this. Try again in a moment.",
+        );
       const feeTerm = shown
         ? {
             label: en("Relay fee"),
@@ -7316,7 +7383,7 @@ export function PositionApp({
                 ? en`About ${shown} in all, each step quoted again as it runs`
                 : en`${shown}`,
           }
-        : spendTerm(relayed);
+        : spendTerm(false);
       // Offered only when the batch quote is the lower fee: each claim is a slot of the tier and
       // wait picked.
       const collectSettlement =
@@ -7389,21 +7456,21 @@ export function PositionApp({
       const guarded = async (
         operation: "transfer" | "consolidate",
         newRoot = false,
+        at = feeAt ?? feePosition,
       ) => {
-        const relay = await spendRelay(
-          operation,
-          feeAt ?? feePosition,
-          newRoot,
-        );
-        const limit = reviewed[operation];
+        const relay = await spendRelay(operation, at, newRoot);
+        const limit = reviewed(operation, at);
         const fee = relay?.fee?.shares;
         const rose = (now: bigint | undefined, then: bigint | undefined) =>
           relay && then !== undefined && now !== undefined && now > 2n * then;
         if (rose(fee, limit))
           throw new Error(
-            `The relay fee rose to ${feeText(fee!) ?? fee} since you reviewed ${feeText(limit!) ?? limit}, so this step was not sent. Review again to finish.`,
+            `The relay fee rose to ${textAt(at, fee!) ?? fee} since you reviewed ${textAt(at, limit!) ?? limit}, so this step was not sent. Review again to finish.`,
           );
-        return relay;
+        // Asked again with the inline commit priced in, a step is held to the same bound.
+        return relay && limit !== undefined
+          ? { ...relay, maxFee: 2n * limit }
+          : relay;
       };
       setReview({
         title: collect ? en("Review collecting") : en("Review combining"),
@@ -7495,11 +7562,7 @@ export function PositionApp({
                   });
                 continue;
               }
-              const relay =
-                at &&
-                (at === feeAt
-                  ? await guarded("transfer", fresh)
-                  : await spendRelay("transfer", at, fresh));
+              const relay = at && (await guarded("transfer", fresh, at));
               await claimReceived(
                 payment,
                 relay || undefined,

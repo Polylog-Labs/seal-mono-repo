@@ -98,6 +98,13 @@ export interface PositionActionRelay {
   /** The same action quoted again, with or without the inline commit priced in. */
   requote?(newRoot: boolean): Promise<PositionActionRelay>;
   /**
+   * The most this action may pay the relayer, in its fee's units (`fee.shares`, else
+   * `publicFee`). When the wallet asks again with the inline commit priced in (`requote`), a
+   * quote that charges more is refused (`RelayFeeRoseError`) before anything is proved. Unset,
+   * it is this quote's own fee: the one the person reviewed.
+   */
+  maxFee?: bigint;
+  /**
    * Sends the proved action and its memo; a consolidation also carries the transact that pays its
    * fee (`paying`). Resolves once the relayer accepted it, with the transaction when it knows it
    * (and a batch slot's status, `queued`); the wallet then follows the chain, not the relayer.

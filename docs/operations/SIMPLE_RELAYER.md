@@ -656,8 +656,12 @@ server-wide limit is 64 KiB, so each route needs its own limit.
 
 Each relayed transaction carries one proof: about 82 KB of calldata for a
 transact and 89 KB for a consolidation, under the 128 KiB that Geth and Reth
-accept into their mempools. `unsignedBytes` (default 98,304, at most 131,072)
-bounds the transaction the relayer prices and signs.
+accept into their mempools. `unsignedBytes` (default 98,304) is the transaction
+size at which the relayer prices Base's L1 data fee; the service accepts 4,096
+to 294,912. On Base the wallet allows that fee for 131,072 bytes per relayed
+transaction (twice that for a consolidation or an RFQ settlement), so it can
+refuse a relayer set above 131,072
+([wallet fee limits](RELAYER.md#wallet-fee-limits-on-ethereum-and-base)).
 
 On every start the service reads its own public origin (`SEAL_RELAYER_ORIGIN`)
 through the proxy, once for each of `/healthz`, `/relay/info`, `/archive/health`

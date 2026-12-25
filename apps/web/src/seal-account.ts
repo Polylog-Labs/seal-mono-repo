@@ -484,6 +484,17 @@ export class SealAccountWallet {
   claimCommitsRoot(note: AccountNote) {
     return Boolean(this.view && !this.view.committedRoot(note.index + 1));
   }
+  /**
+   * Whether spending the payment whose commitment is `commitment` (a payment link, before it is
+   * imported) commits the pool's current root inline: no committed root holds it, or the last
+   * sync hasn't seen it.
+   */
+  commitmentCommitsRoot(commitment: bigint) {
+    const leaves = this.view?.indicesOf(hex32(commitment)) ?? [];
+    return (
+      !leaves.length || !this.view!.committedRoot(Math.max(...leaves) + 1)
+    );
+  }
   /** Notes an open intent or a live RFQ leg holds, by position. */
   heldShares(position: string) {
     const id = BigInt(position);
