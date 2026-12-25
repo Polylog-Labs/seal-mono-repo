@@ -160,7 +160,7 @@ import type {
   TransactWitness,
 } from "./types.js";
 import { abortable, pause } from "./wait.js";
-import { NoteDiscovery } from "./discovery.js";
+import { NoteDiscovery, type DepositDomain } from "./discovery.js";
 import { readMemoFeed, type FeedRead } from "./memoFeed.js";
 import { spendingKeyPk } from "./poseidon1.js";
 
@@ -405,6 +405,12 @@ export interface PositionWalletOptions {
    * every leaf. A restore from the words alone knows no such block and starts at the deployment.
    */
   startBlock?: number;
+  /**
+   * The other deployments whose deposit addresses the account may have issued. An address is the
+   * same on every chain its factory is at, so its own asset sent to it here is swept into this pool
+   * with the issuing deployment's hint and precommitment; note discovery reads those too.
+   */
+  depositDomains?: readonly DepositDomain[];
   /**
    * Opens memos off the calling thread (the page's memo worker): the note each memo carries to
    * this viewing key, or undefined, in order. Without it they are opened here.
@@ -727,6 +733,7 @@ export class PositionWallet {
       chainId: options.chainId,
       pool,
       startBlock: options.startBlock,
+      depositDomains: options.depositDomains,
       nullifierOf: (file, cm, index) => this.nullifierOf(file, cm, index),
     });
   }

@@ -9,6 +9,11 @@
  * else. Before anything is signed for the wallet, the rescue is simulated where it will run: a
  * network without the factory, or an older factory that checks its registry during rescue, can't
  * recover funds there, and the person is told so.
+ *
+ * The asset the address was issued for is never rescued. On another network the person's own wallet
+ * sweeps it (`factory.sweep(terms, 0)`) into that network's pool, where it takes the asset: the
+ * note carries the issuing network's hint, which the account's wallet there reads too
+ * (`depositDomains` of `PositionWallet`).
  */
 import { AbiCoder, getAddress, type BrowserProvider } from "ethers";
 import {
@@ -16,6 +21,7 @@ import {
   DEPOSIT_ADDRESS_FACTORY,
   depositRescueAddressOf,
   encodeDepositRescue,
+  encodeDepositSweep,
   signDepositRescue,
   type DepositAddress,
   type DepositRescue,
@@ -68,6 +74,7 @@ export const currentChain = async (reader: Pick<BrowserProvider, "send">) =>
   BigInt(await reader.send("eth_chainId", []));
 
 export interface RescuePlan {
+  kind: "rescue";
   source: string;
   token: string;
   to: string;
@@ -79,6 +86,19 @@ export interface RescuePlan {
   factory: string;
   request: DepositRescue;
   /** `factory.rescue` calldata, signed with the issuing network's rescuer key. */
+  data: string;
+}
+
+/** The address's own asset, on another network: swept into the account's note in the pool there. */
+export interface SweepPlan {
+  kind: "sweep";
+  source: string;
+  token: string;
+  /** What the sweep moves into the pool, as the network simulates it now. */
+  amount: bigint;
+  chainId: bigint;
+  factory: string;
+  /** `factory.sweep(terms, 0)` calldata: sent from the person's own wallet, it pays no fee. */
   data: string;
 }
 
@@ -123,7 +143,8 @@ export function rescueRevert(error: unknown): string | undefined {
 /**
  * The rescue of `token` from the account's address `deposit` to `to`, signed for `chainId`, the
  * network `reader` serves, and simulated there. `home` is the chain that issued the address, whose
- * rescuer key `deposit` carries.
+ * rescuer key `deposit` carries. The address's own asset on another network is a sweep instead,
+ * with no destination.
  */
 export async function prepareRescue(options: {
   reader: RescueReader;
@@ -133,22 +154,19 @@ export async function prepareRescue(options: {
   factory: string;
   deposit: DepositAddress;
   token: string;
-  to: string;
-}): Promise<RescuePlan> {
+  to?: string;
+}): Promise<RescuePlan | SweepPlan> {
   const { reader, chainId, factory, deposit, homeName } = options;
   const away = chainId !== options.home;
   const source = depositRescueAddressOf({ factory, terms: deposit.terms });
   const token = getAddress(options.token);
-  const to = getAddress(options.to);
-  if (token === getAddress(deposit.token)) {
-    if (away)
-      throw new Error(
-        `On chain ${chainId} the asset this address was issued for can’t be recovered on-chain. Only other tokens can.`,
-      );
+  const bound = token === getAddress(deposit.token);
+  if (bound && !away)
     throw new Error(
       "Use Sweep for the asset assigned to this deposit address.",
     );
-  }
+  if (!bound && !options.to)
+    throw new Error("Choose a wallet address that can receive this asset.");
   const [block, current] = await Promise.all([
     reader.getBlock("latest"),
     currentChain(reader),
@@ -168,6 +186,31 @@ export async function prepareRescue(options: {
       `${homeName} has no deposit-address contract at ${factory}.`,
     );
   }
+  if (bound) {
+    const data = encodeDepositSweep(deposit.terms, 0n);
+    let swept: string;
+    try {
+      swept = await reader.call({ to: factory, data, blockTag: block.number });
+    } catch (error) {
+      const name = rescueRevert(error);
+      if (name && REGISTRY_ERRORS.has(name))
+        throw new Error(
+          `The pool on chain ${chainId} doesn’t take the asset this address was issued for, so it can’t be recovered there now.`,
+        );
+      if (name) throw new Error(`The network refuses this recovery: ${name}.`);
+      throw new Error("The network refuses this recovery.");
+    }
+    const [account, amount] = DEPOSIT_ADDRESS_FACTORY.decodeFunctionResult(
+      "sweep",
+      swept,
+    ) as unknown as [string, bigint];
+    if (getAddress(account) !== source)
+      throw new Error("The factory derives a different deposit address.");
+    if (amount === 0n)
+      throw new Error("This deposit address holds none of the selected asset.");
+    return { kind: "sweep", source, token, amount, chainId, factory, data };
+  }
+  const to = getAddress(options.to!);
   const nonce =
     code === "0x"
       ? 0n
@@ -216,5 +259,16 @@ export async function prepareRescue(options: {
     throw new Error("The factory derives a different deposit address.");
   if (amount === 0n)
     throw new Error("This deposit address holds none of the selected asset.");
-  return { source, token, to, amount, nonce, chainId, factory, request, data };
+  return {
+    kind: "rescue",
+    source,
+    token,
+    to,
+    amount,
+    nonce,
+    chainId,
+    factory,
+    request,
+    data,
+  };
 }

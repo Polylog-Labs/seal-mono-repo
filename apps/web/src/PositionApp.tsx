@@ -2134,6 +2134,7 @@ export function PositionApp({
       next,
       reportProgress,
       () => proofControl.current?.control.signal,
+      deployments,
     );
     if (mount.current && !next.locked)
       setActiveAccount({ session: next, wallet: client });

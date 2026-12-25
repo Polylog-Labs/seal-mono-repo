@@ -11,7 +11,14 @@
  * The logs go to `rebuild` in pieces of `DISCOVERY_CHUNK` logs, never as one JSON text of every
  * log (V8 refuses a string past about 537M characters). `prepare` yields between pieces, so the
  * first read of a large pool does not hold the page's thread.
+ *
+ * A deposit address is the same on every chain its factory is at (SPEC §4.12), so its own asset sent
+ * to it on another chain is swept into that chain's pool with the issuing deployment's hint and
+ * `deposit.rho`. `rebuild` reads hints with this deployment's domain only: the deposits it leaves
+ * are read again with each of `depositDomains`.
  */
+import { bytesToHex } from "@noble/hashes/utils.js";
+import { openDepositHint, wordKeys } from "./memo.js";
 import { positionHex } from "./position.js";
 import {
   rebuildLog,
@@ -46,6 +53,12 @@ interface Scan {
   notes: FoundNote[];
 }
 
+/** A deployment, by the chain and pool that name its domain (SPEC §1.2). */
+export interface DepositDomain {
+  chainId: bigint;
+  pool: string;
+}
+
 export interface NoteDiscoveryOptions {
   helpers: StarkHelpers;
   words: string;
@@ -53,6 +66,12 @@ export interface NoteDiscoveryOptions {
   pool: string;
   /** Logs of earlier blocks hold none of the account's notes (its creation block). */
   startBlock?: number;
+  /**
+   * The other deployments whose deposit addresses the account may have issued: a deposit swept
+   * here for one of them carries that deployment's hint, and its note that deployment's
+   * `deposit.rho`.
+   */
+  depositDomains?: readonly DepositDomain[];
   nullifierOf(file: NoteFile, cm: string, index: number): string;
 }
 
@@ -66,6 +85,13 @@ const covers = (positions: readonly string[], listed: readonly string[]) =>
 export class NoteDiscovery {
   private readonly ledgers = new WeakMap<PoolLedger, Scan>();
   private readonly views = new WeakMap<PoolView, FoundNote[]>();
+  /** What reading deposits with `depositDomains` takes, derived at its first deposit. */
+  private elsewhere?: {
+    domains: DepositDomain[];
+    recoveryKey: Uint8Array;
+    pk: string;
+    sk: number[];
+  };
   constructor(private readonly options: NoteDiscoveryOptions) {}
 
   /** Every note the words rebuild in `view`, by leaf index. */
@@ -112,6 +138,13 @@ export class NoteDiscovery {
         nf: this.options.nullifierOf(note, cm, index),
         pending: note.recipientPk !== undefined,
       });
+    }
+    const found = new Set(out.map((note) => note.index));
+    const swept = this.sweptElsewhere(view.rebuildLogs().logs, found);
+    if (swept.length) {
+      for (const { index, note } of swept)
+        out.push(this.depositNote(index, 0, note));
+      out.sort((a, b) => a.index - b.index);
     }
     this.views.set(view, out);
     return out;
@@ -217,7 +250,79 @@ export class NoteDiscovery {
           pending: note.recipientPk !== undefined,
         });
       }
+      const found = new Set(rebuilt.notes.map((note) => note.index));
+      for (const { index, note } of this.sweptElsewhere(logs, found))
+        out.push(this.depositNote(index, leafLog.get(index) ?? stop - 1, note));
     }
     return out;
+  }
+
+  /**
+   * The deposits of `logs` that `rebuild` left (`found` holds its leaves) whose hint one of
+   * `depositDomains` opens and whose commitment that domain's `deposit.rho` gives: swept here for
+   * an address another deployment issued. One HKDF per deposit and domain.
+   */
+  private sweptElsewhere(
+    logs: RebuildLogs["logs"],
+    found: ReadonlySet<number>,
+  ): { index: number; note: NoteFile }[] {
+    const { helpers, words, chainId, pool, depositDomains } = this.options;
+    if (!depositDomains?.length) return [];
+    const out: { index: number; note: NoteFile }[] = [];
+    for (const log of logs) {
+      if (log.event !== "Deposit" || !log.hint || found.has(log.index))
+        continue;
+      this.elsewhere ??= {
+        domains: depositDomains.filter(
+          (d) => d.chainId !== chainId || lower(d.pool) !== lower(pool),
+        ),
+        recoveryKey: wordKeys(words).recoveryKey,
+        pk: helpers.accountPk(words),
+        sk: helpers.depositNote(words, chainId, pool).sk,
+      };
+      const { domains, recoveryKey, pk, sk } = this.elsewhere;
+      for (const domain of domains) {
+        const nonce = openDepositHint(
+          recoveryKey,
+          domain.chainId,
+          domain.pool,
+          log.hint,
+        );
+        if (!nonce) continue;
+        const blind = helpers.noteSecret(
+          words,
+          domain.chainId,
+          domain.pool,
+          "deposit.rho",
+          `0x${bytesToHex(nonce)}`,
+          0,
+        );
+        const pre = helpers.precommitment(pk, blind);
+        const position = positionHex(log.position);
+        const cm = helpers.noteCommitment(position, log.shares, pre);
+        // A copied hint opens too: only the commitment shows the note is the account's.
+        if (lower(cm) !== lower(log.cm)) continue;
+        out.push({
+          index: log.index,
+          note: { sk, blind, pk, position, shares: log.shares, cm, pre },
+        });
+        break;
+      }
+    }
+    return out;
+  }
+
+  private depositNote(index: number, at: number, note: NoteFile): FoundNote {
+    const cm = lower(note.cm!);
+    return {
+      index,
+      at,
+      file: note,
+      position: positionHex(note.position!),
+      shares: BigInt(note.shares!),
+      cm,
+      nf: this.options.nullifierOf(note, cm, index),
+      pending: false,
+    };
   }
 }

@@ -19,6 +19,7 @@ import {
   findRescueAddress,
   prepareRescue,
   type RescuePlan,
+  type SweepPlan,
 } from "../deposit-rescue";
 import { appShell } from "../platform/shell";
 import { accountRpc } from "../rpc";
@@ -81,8 +82,11 @@ async function review(props: Props, fields: Fields, from: number) {
   const source = getAddress((fields.source ?? props.address ?? "").trim());
   const asset = fields.token.trim();
   const token = asset.toUpperCase() === "ETH" ? ZeroAddress : getAddress(asset);
-  const to = getAddress(fields.destination.trim());
+  // None for a sweep of the address's own asset: it goes into the pool.
+  const destination = fields.destination.trim();
+  const to = destination ? getAddress(destination) : undefined;
   if (
+    to &&
     [ZeroAddress, source, ...factories, token].some(
       (address) => address.toLowerCase() === to.toLowerCase(),
     )
@@ -113,10 +117,18 @@ async function review(props: Props, fields: Fields, from: number) {
 }
 
 type Quote = Pick<
-  RescuePlan,
-  "source" | "token" | "to" | "amount" | "nonce" | "chainId"
->;
+  RescuePlan | SweepPlan,
+  "kind" | "source" | "token" | "amount" | "chainId"
+> &
+  Partial<Pick<RescuePlan, "to" | "nonce">>;
+const quoteOf = (plan: RescuePlan | SweepPlan): Quote => {
+  const { kind, source, token, amount, chainId } = plan;
+  return plan.kind === "rescue"
+    ? { kind, source, token, amount, chainId, to: plan.to, nonce: plan.nonce }
+    : { kind, source, token, amount, chainId };
+};
 const sameQuote = (quote: Quote, next: Quote) =>
+  quote.kind === next.kind &&
   quote.source === next.source &&
   quote.to === next.to &&
   quote.token === next.token &&
@@ -133,12 +145,10 @@ export async function reviewOrSend(
   fields: Fields,
   from: number,
   quote?: Quote,
-): Promise<{ quote: Quote } | { hash: string }> {
+): Promise<{ quote: Quote } | { hash: string; kind: Quote["kind"] }> {
   const next = await review(props, fields, from);
-  if (!quote || !props.signer || !sameQuote(quote, next)) {
-    const { source, token, to, amount, nonce, chainId } = next;
-    return { quote: { source, token, to, amount, nonce, chainId } };
-  }
+  if (!quote || !props.signer || !sameQuote(quote, quoteOf(next)))
+    return { quote: quoteOf(next) };
   const wallet = providerOf(props.signer);
   if (!wallet || (await currentChain(wallet)) !== next.chainId)
     throw new Error("Switch the connected wallet to the recovery network.");
@@ -148,7 +158,7 @@ export async function reviewOrSend(
     data: next.data,
   });
   await response.wait();
-  return { hash: response.hash };
+  return { hash: response.hash, kind: next.kind };
 }
 
 export function DepositRescue(props: Props) {
@@ -182,7 +192,11 @@ export function DepositRescue(props: Props) {
         return;
       }
       setQuote(undefined);
-      setMessage(en`Recovery confirmed. Transaction ${result.hash}`);
+      setMessage(
+        result.kind === "sweep"
+          ? en`Sweep confirmed. Open your account on that network to see it. Transaction ${result.hash}`
+          : en`Recovery confirmed. Transaction ${result.hash}`,
+      );
     } catch (error) {
       setQuote(undefined);
       if (error instanceof RescueNotFoundError) setFrom(from + RESCUE_SEARCHED);
@@ -254,7 +268,7 @@ export function DepositRescue(props: Props) {
             </label>
             <p className="fine-print">
               {t(
-                "On another network, only addresses from the newer deposit-address contract can be recovered, and only where that contract is deployed. Other funds sent there can’t be recovered now. The app checks before you confirm.",
+                "On another network, recovery needs the deposit-address contract at the same address there. The asset the address was issued for goes into your private balance on that network when its pool takes that asset, and needs no destination. Other tokens can be recovered only from addresses of the newer contract. The app checks before you confirm.",
               )}
             </p>
           </>
@@ -279,18 +293,29 @@ export function DepositRescue(props: Props) {
         </label>
         {quote && (
           <p>
-            {t(
-              "Recover the full balance of {amount} base units of {token} on {network} to {address}. No fee; your wallet pays gas.",
-              {
-                amount: quote.amount.toString(),
-                token: quote.token === ZeroAddress ? "ETH" : quote.token,
-                network:
-                  quote.chainId === BigInt(props.config.chainId)
-                    ? home
-                    : t("chain {id}", { id: quote.chainId.toString() }),
-                address: quote.to,
-              },
-            )}
+            {quote.kind === "sweep"
+              ? t(
+                  "Sweep the full balance of {amount} base units of {token} into your private balance on {network}. No fee; your wallet pays gas. Open your account on that network to see it.",
+                  {
+                    amount: quote.amount.toString(),
+                    token: quote.token === ZeroAddress ? "ETH" : quote.token,
+                    network: t("chain {id}", {
+                      id: quote.chainId.toString(),
+                    }),
+                  },
+                )
+              : t(
+                  "Recover the full balance of {amount} base units of {token} on {network} to {address}. No fee; your wallet pays gas.",
+                  {
+                    amount: quote.amount.toString(),
+                    token: quote.token === ZeroAddress ? "ETH" : quote.token,
+                    network:
+                      quote.chainId === BigInt(props.config.chainId)
+                        ? home
+                        : t("chain {id}", { id: quote.chainId.toString() }),
+                    address: quote.to ?? "",
+                  },
+                )}
           </p>
         )}
         {needsWallet ? (

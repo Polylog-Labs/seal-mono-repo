@@ -745,11 +745,30 @@ export async function readMemosAgainOnNewRelayer(
   }
 }
 
+/**
+ * The catalog's other deployments with a deposit-address factory, by the domain their addresses'
+ * hints and notes are derived with: one of their addresses can receive its asset on this network.
+ */
+export const depositDomainsOf = (
+  config: Config,
+  deployments: readonly Config[],
+) =>
+  deployments.flatMap((other) => {
+    const seal = other.sealPool;
+    return seal?.depositAddressFactory &&
+      (other.chainId !== config.chainId ||
+        seal.pool.toLowerCase() !== config.sealPool?.pool.toLowerCase())
+      ? [{ chainId: BigInt(other.chainId), pool: seal.pool }]
+      : [];
+  });
+
 /** The open account's wallet on the deployment's hash-based pool. */
 export async function createSealWallet(
   config: Config,
   session: Session,
   hooks: SealWalletHooks = {},
+  /** The catalog's deployments: deposits swept here for their addresses are the account's too. */
+  deployments: readonly Config[] = [],
 ) {
   const seal = sealPoolOf(config);
   if (!seal) throw new Error("This network has no hash-based pool yet.");
@@ -790,6 +809,7 @@ export async function createSealWallet(
     proofsVerifiedByProver: true,
     memos,
     startBlock,
+    depositDomains: depositDomainsOf(config, deployments),
     openMemos: openMemosOffThread,
     // Cancel stops an order waiting for the root it asked for, before it sends anything more.
     signal: hooks.signal,
@@ -834,11 +854,17 @@ export async function createSealAccount(
   session: Session,
   progress: Progress,
   signal?: () => AbortSignal | undefined,
+  deployments: readonly Config[] = [],
 ) {
-  const sdk = await createSealWallet(config, session, {
-    onStage: (stage) => progress(STAGES[stage], undefined, undefined, stage),
-    onProof: (message, proof) => progress(message, proofProgress(proof)),
-    signal,
-  });
+  const sdk = await createSealWallet(
+    config,
+    session,
+    {
+      onStage: (stage) => progress(STAGES[stage], undefined, undefined, stage),
+      onProof: (message, proof) => progress(message, proofProgress(proof)),
+      signal,
+    },
+    deployments,
+  );
   return new SealAccountWallet(sdk, accountRpc(config));
 }

@@ -11,11 +11,13 @@ import {
 import { RelayerDownError } from "./errors";
 import { initializeAccountStorage } from "./account-storage";
 import {
+  depositDomainsOf,
   fundsRelay,
   memoStoreFor,
   readMemosAgainOnNewRelayer,
   walletMemoStore,
 } from "./seal-wallet";
+import type { Config } from "./types";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -205,4 +207,26 @@ it("another relayer reads every memo again: the last one may never have had some
   // Back to the first: it may have missed what the second one gave.
   expect(await open("https://one.example.test", 7)).toBe(0);
   expect(saved).toEqual([0, 0]);
+});
+
+it("reads deposits with every other deployment that issues deposit addresses", () => {
+  const address = (n: number) => "0x" + n.toString(16).padStart(40, "0");
+  const at = (chainId: number, factory?: string) =>
+    ({
+      ...deployment,
+      chainId,
+      deploymentId: `chain-${chainId}`,
+      sealPool: {
+        ...deployment.sealPool,
+        pool: address(0x5ea1),
+        depositAddressFactory: factory,
+      },
+    }) as unknown as Config;
+  const ethereum = at(1, address(0xfac7));
+  const base = at(8453, address(0xfac7));
+  const without = at(10);
+  expect(depositDomainsOf(base, [ethereum, base, without])).toEqual([
+    { chainId: 1n, pool: address(0x5ea1) },
+  ]);
+  expect(depositDomainsOf(ethereum, [ethereum])).toEqual([]);
 });

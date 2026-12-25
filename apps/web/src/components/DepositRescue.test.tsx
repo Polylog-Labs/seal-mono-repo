@@ -14,6 +14,7 @@ import {
   DEPOSIT_ADDRESS_FACTORY,
   DEPOSIT_RESCUE_TYPES,
   depositRescueDomain,
+  encodeDepositSweep,
   type DepositAddress,
 } from "@seal-pool/sdk";
 import mock from "../../test-support/sepolia-config.json";
@@ -56,7 +57,7 @@ describe("deposit recovery", () => {
       '<option value="wallet">Another network: the one your wallet is on</option>',
     );
     expect(html).toContain(
-      "On another network, only addresses from the newer deposit-address contract can be recovered, and only where that contract is deployed. Other funds sent there can’t be recovered now.",
+      "On another network, recovery needs the deposit-address contract at the same address there. The asset the address was issued for goes into your private balance on that network when its pool takes that asset, and needs no destination. Other tokens can be recovered only from addresses of the newer contract.",
     );
     expect(html).toContain("Review recovery");
   });
@@ -133,10 +134,19 @@ describe("reviewing and sending a rescue", () => {
                 ? "0x6080"
                 : "0x";
             case "eth_call":
-              return DEPOSIT_ADDRESS_FACTORY.encodeFunctionResult("rescue", [
-                deposit.address,
-                5n,
-              ]);
+              return (params as [{ data: string }])[0].data.startsWith(
+                DEPOSIT_ADDRESS_FACTORY.getFunction("sweep")!.selector,
+              )
+                ? DEPOSIT_ADDRESS_FACTORY.encodeFunctionResult("sweep", [
+                    deposit.address,
+                    5n,
+                    ZeroHash,
+                    5n,
+                  ])
+                : DEPOSIT_ADDRESS_FACTORY.encodeFunctionResult("rescue", [
+                    deposit.address,
+                    5n,
+                  ]);
             default:
               throw new Error(`Unexpected ${method}`);
           }
@@ -147,7 +157,11 @@ describe("reviewing and sending a rescue", () => {
   }
 
   /** A connected wallet on `chainId`, and one press of the button on `where`. */
-  function connected(where: "home" | "wallet", chainId: number) {
+  function connected(
+    where: "home" | "wallet",
+    chainId: number,
+    fields: { token?: string; destination?: string } = {},
+  ) {
     const state = { chainId };
     const signer = new JsonRpcSigner(network(state), to);
     const send = vi
@@ -156,7 +170,12 @@ describe("reviewing and sending a rescue", () => {
     const press = (quote?: Parameters<typeof reviewOrSend>[3]) =>
       reviewOrSend(
         { config, vault, position, signer },
-        { source: deposit.address, token, destination: to, network: where },
+        {
+          source: deposit.address,
+          token: fields.token ?? token,
+          destination: fields.destination ?? to,
+          network: where,
+        },
         0,
         quote,
       );
@@ -187,6 +206,7 @@ describe("reviewing and sending a rescue", () => {
     );
     state.chainId = away;
     expect(await review()).toEqual({
+      kind: "rescue",
       source: deposit.address,
       token,
       to,
@@ -200,7 +220,7 @@ describe("reviewing and sending a rescue", () => {
     const { send, press, review } = connected("wallet", away);
     const quote = await review();
     expect(send).not.toHaveBeenCalled();
-    expect(await press(quote)).toEqual({ hash: "0x5e17" });
+    expect(await press(quote)).toEqual({ hash: "0x5e17", kind: "rescue" });
     expect(send).toHaveBeenCalledTimes(1);
     const sent = send.mock.calls[0][0] as TransactionRequest;
     expect(sent).toMatchObject({ chainId: BigInt(away), to: factory });
@@ -236,7 +256,36 @@ describe("reviewing and sending a rescue", () => {
     );
     expect(send).not.toHaveBeenCalled();
     state.chainId = home;
-    expect(await press(quote)).toEqual({ hash: "0x5e17" });
+    expect(await press(quote)).toEqual({ hash: "0x5e17", kind: "rescue" });
     expect(send.mock.calls[0][0]).toMatchObject({ chainId: BigInt(home) });
+  });
+
+  it("sweeps the address's own asset into the pool on another network, with no destination", async () => {
+    const { send, press, review } = connected("wallet", away, {
+      token: deposit.token,
+      destination: "",
+    });
+    const quote = await review();
+    expect(quote).toEqual({
+      kind: "sweep",
+      source: deposit.address,
+      token: getAddress(deposit.token),
+      amount: 5n,
+      chainId: BigInt(away),
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(await press(quote)).toEqual({ hash: "0x5e17", kind: "sweep" });
+    expect(send.mock.calls[0][0]).toMatchObject({
+      chainId: BigInt(away),
+      to: factory,
+      data: encodeDepositSweep(deposit.terms, 0n),
+    });
+  });
+
+  it("asks where another token goes on another network", async () => {
+    const { review } = connected("wallet", away, { destination: "" });
+    await expect(review()).rejects.toThrow(
+      "Choose a wallet address that can receive this asset.",
+    );
   });
 });
