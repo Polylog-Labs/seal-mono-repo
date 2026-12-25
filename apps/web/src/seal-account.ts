@@ -326,10 +326,16 @@ export class SealAccountWallet {
       .filter((n) => spendable.has(n.nf))
       .map((n) => toNote(n, 0));
     // A link this account sent and then cancelled is claimed back with the link's own key: it is
-    // still this account's sent payment, never one received.
+    // still this account's sent payment, never one received. A payment to the account's own
+    // address is both: it is collected like one received, or taken back like one sent.
     const sentCms = new Set(this.sdk.state.sent.map((s) => lower(s.cm)));
+    const sentLinks = new Set(
+      this.sdk.state.sent
+        .filter((s) => s.kind === "link")
+        .map((s) => lower(s.cm)),
+    );
     this.claimable = held
-      .filter((n) => n.kind === "claimable" && !n.spent && !sentCms.has(n.cm))
+      .filter((n) => !n.spent && !sentLinks.has(n.cm) && this.sdk.maySettle(n))
       .map((n) => toNote(n, 2));
     const refunds = new Map(
       held

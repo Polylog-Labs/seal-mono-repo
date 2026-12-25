@@ -2778,6 +2778,22 @@ export class PositionWallet {
     return this.settlePending(signer, commitment, true, relay, nullifier);
   }
 
+  /**
+   * Whether this account's key may claim the pending note `n` (`refund` false), or take it back
+   * once a root holding it is seven days old. A payment to the account's own address is both: its
+   * key is the receiver's and the payer's.
+   */
+  maySettle(n: HeldNote, refund = false): boolean {
+    if (n.kind === "note") return false;
+    if (n.kind === (refund ? "refundable" : "claimable")) return true;
+    const key = refund ? n.file.refundPk : n.file.recipientPk;
+    return (
+      key !== undefined &&
+      lower(key) === lower(this.pk) &&
+      n.file.sk.every((x, i) => x === this.sk[i])
+    );
+  }
+
   private async settlePending(
     signer: Signer | undefined,
     commitment: string,
@@ -2796,9 +2812,7 @@ export class PositionWallet {
       const open = held.filter((n) => !n.spent);
       if (!open.length)
         throw new Error("This payment is already claimed or reclaimed");
-      const allowed = open.filter(
-        (n) => n.kind === (refund ? "refundable" : "claimable"),
-      );
+      const allowed = open.filter((n) => this.maySettle(n, refund));
       if (!allowed.length)
         throw new Error(
           `This account may not ${refund ? "reclaim" : "claim"} this payment`,
