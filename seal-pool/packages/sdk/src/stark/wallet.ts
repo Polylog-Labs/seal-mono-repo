@@ -405,8 +405,14 @@ export interface PositionWalletOptions {
   /** Where a history the wallet makes itself keeps the pool's logs. */
   historyStore?: PoolHistoryStore;
   state?: PositionWalletState;
-  /** Must durably save the whole state before resolving. */
-  save: (state: PositionWalletState) => Promise<void>;
+  /**
+   * Must durably save the whole state before resolving. `leaveOut` gives the order in which a
+   * save that runs out of room leaves out the records of payments others made (`leaveOutOrder`).
+   */
+  save: (
+    state: PositionWalletState,
+    leaveOut?: () => string[],
+  ) => Promise<void>;
   /**
    * Cancels the action under way, read when it starts: an order waiting for the root it asked
    * for stops at once with the signal's reason and sends nothing more.
@@ -745,7 +751,60 @@ export class PositionWallet {
     return this.state.pool;
   }
   private async save() {
-    await this.options.save(structuredClone(this.state));
+    await this.options.save(structuredClone(this.state), () =>
+      this.leaveOutOrder(),
+    );
+  }
+
+  /**
+   * The records of payments others made to this account (notes from memos and payment files, and
+   * announced payments), by commitment, in the order a saved copy leaves them out when the account
+   * runs out of room: those a confirmed log spent at every leaf first (collected, or taken back by
+   * their payer), then the others by value, least first. None that an open order, RFQ leg or
+   * action in flight holds is named. Each comes back from its memo while a relayer keeps it, or
+   * from its payment file.
+   */
+  leaveOutOrder(): string[] {
+    const view = this.last;
+    const settled = new Map<string, boolean>();
+    const held = new Set(
+      this.state.inFlight
+        .filter((record) => !isFinalInFlight(record.state))
+        .flatMap((record) => record.notes.map(lower)),
+    );
+    if (view) {
+      const { nfs, inFlight } = this.reserved(view);
+      for (const n of this.notes(view)) {
+        if (nfs.has(n.nf) || inFlight.has(n.nf) || inFlight.has(n.cm))
+          held.add(n.cm);
+        const final =
+          view.ledger.spentBy(n.nf, view.confirmedLogs) !== undefined;
+        settled.set(n.cm, (settled.get(n.cm) ?? true) && final);
+      }
+    }
+    const units = (position: string, shares: string) => {
+      const p = this.options.positions.find(
+        (item) => BigInt(item.id) === BigInt(position),
+      );
+      const decimals = (p?.decimals ?? 18) + (p?.mode === "aave" ? 6 : 0);
+      return Number(shares) / 10 ** decimals;
+    };
+    return [
+      ...this.state.notes.filter(
+        (n) => n.source === "received" || n.source === "direct",
+      ),
+      ...this.state.announced,
+    ]
+      .map((record) => ({
+        cm: lower(record.cm),
+        settled: settled.get(lower(record.cm)) === true,
+        value: units(record.position, record.shares),
+      }))
+      .filter((record) => !held.has(record.cm))
+      .sort(
+        (a, b) => Number(b.settled) - Number(a.settled) || a.value - b.value,
+      )
+      .map((record) => record.cm);
   }
   position(id: string): PoolPosition {
     const p = this.options.positions.find((p) => BigInt(p.id) === BigInt(id));

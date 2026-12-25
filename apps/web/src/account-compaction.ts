@@ -17,11 +17,16 @@
  * Nothing else goes: notes, direct requests, the sent records (a reclaimable payment keeps its
  * opening until it is reclaimed or claimed), orders, RFQ legs and announced payments. A merge with
  * an older copy brings a left-out record back, and the next save leaves it out again.
+ *
+ * Only a device vault that runs out of room leaves out more (storage.ts): records of payments
+ * others made to the account (`receivedLeaveOrder`), as few as bring it back under its headroom.
  */
 import {
   compactInFlight,
+  isFinalInFlight,
   type InFlightRecord,
   type PositionWalletState,
+  type StoredNote,
 } from "@seal-pool/sdk/stark";
 
 /** How long past its hold (`until`, chain seconds) an RFQ precommitment is kept. */
@@ -72,6 +77,82 @@ export function compactPoolState(
         request.purpose !== "rfq" ||
         request.until === undefined ||
         request.until + RFQ_REQUEST_GRACE_SECONDS >= seconds,
+    ),
+  };
+}
+
+/** Notes that payments others made bring: from their memos or payment files. */
+const RECEIVED: readonly StoredNote["source"][] = ["received", "direct"];
+
+/**
+ * The records of payments others made to the account (`notes` from memos and payment files, and
+ * `announced`), by commitment, in the order a saved vault that runs out of room leaves them out:
+ * as `order` names them (`PositionWallet.leaveOutOrder`, which names none that an order or an
+ * action in flight holds). Without it: announced payments, then reclaimable ones, then direct
+ * ones, each the fewest shares first, and none an action in flight spends.
+ */
+export function receivedLeaveOrder(
+  state: PositionWalletState,
+  order?: readonly string[],
+): string[] {
+  const held = new Set([
+    ...state.notes
+      .filter((note) => RECEIVED.includes(note.source))
+      .map((note) => lower(note.cm)),
+    ...state.announced.map((payment) => lower(payment.cm)),
+  ]);
+  const ranked = order
+    ? order.map(lower)
+    : (() => {
+        const busy = new Set(
+          state.inFlight
+            .filter((record) => !isFinalInFlight(record.state))
+            .flatMap((record) => record.notes.map(lower)),
+        );
+        const rank = (
+          kind: number,
+          record: { cm: string; shares: string },
+        ) => ({
+          kind,
+          cm: lower(record.cm),
+          shares: BigInt(record.shares),
+        });
+        return [
+          ...state.announced.map((payment) => rank(0, payment)),
+          ...state.notes
+            .filter((note) => note.source === "received")
+            .map((note) => rank(1, note)),
+          ...state.notes
+            .filter((note) => note.source === "direct")
+            .map((note) => rank(2, note)),
+        ]
+          .filter((record) => !busy.has(record.cm))
+          .sort(
+            (a, b) =>
+              a.kind - b.kind ||
+              (a.shares < b.shares ? -1 : a.shares > b.shares ? 1 : 0),
+          )
+          .map((record) => record.cm);
+      })();
+  const out = new Set<string>();
+  for (const cm of ranked) if (held.has(cm)) out.add(cm);
+  return [...out];
+}
+
+/** `state` without the records `receivedLeaveOrder` lists for `commitments`; `state` is left as it is. */
+export function withoutReceived(
+  state: PositionWalletState,
+  commitments: ReadonlySet<string>,
+): PositionWalletState {
+  if (!commitments.size) return state;
+  return {
+    ...state,
+    notes: state.notes.filter(
+      (note) =>
+        !RECEIVED.includes(note.source) || !commitments.has(lower(note.cm)),
+    ),
+    announced: state.announced.filter(
+      (payment) => !commitments.has(lower(payment.cm)),
     ),
   };
 }
