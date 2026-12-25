@@ -1,7 +1,8 @@
 //! The wallet file (`--db`): one account on one pool, encrypted under a key derived from the
 //! signing key. It holds the account's words (or a raw spending key), the pool's settled logs and
 //! what the chain and the words cannot rebuild: notes received or made under keys of their own,
-//! the precommitments handed out, payments sent to other keys, intents and RFQ legs.
+//! the precommitments handed out, payments sent to other keys, intents and RFQ legs, and the
+//! payments and raw-key deposits on their way.
 //!
 //! ```text
 //! file  = {"format": "seal-cli-wallet", "stack": "hash-based", "chainId", "pool",
@@ -175,6 +176,30 @@ pub struct SentPayment {
     pub tx: Option<B256>,
 }
 
+/// A payment this wallet signed and broadcast without seeing it land: kept from before the
+/// broadcast until the payment is on chain, or a day after it can no longer land
+/// (`Wallet::settle`). Only in this wallet file, never in the account file.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Sending {
+    /// The payment's commitment: its `sent` record's.
+    pub cm: B256,
+    /// The transaction, signed before the broadcast.
+    pub tx: B256,
+    /// The proof's expiry, in chain time: the pool refuses the transaction after it.
+    pub expiry: u64,
+}
+
+/// A raw-key deposit sent and not yet seen in a `Deposit` log: the note's blinding, which nothing
+/// else holds. Its shares, and so its commitment, are known once it lands (`Wallet::settle`).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Depositing {
+    pub position: B256,
+    pub blind: [u32; 7],
+    pub tx: B256,
+}
+
 /// An intent this account proved: its terms and proof, and the notes it holds.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -234,6 +259,11 @@ pub struct State {
     /// Pool logs whose memos the web app read.
     #[serde(default)]
     pub memos_scanned: u64,
+    /// Payments and raw-key deposits this wallet sent and has not yet seen land.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sending: Vec<Sending>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub depositing: Vec<Depositing>,
 }
 
 impl State {
@@ -333,6 +363,13 @@ impl State {
         self.announced
             .retain(|r| !held.contains(&r["cm"].as_str().unwrap_or_default().to_lowercase()));
         self.memos_scanned = self.memos_scanned.min(other.memos_scanned);
+    }
+
+    /// Saves a payment before it is sent: one proved again replaces its earlier record, as the
+    /// app's `keepSent` does.
+    pub fn keep_sent(&mut self, sent: SentPayment) {
+        self.sent.retain(|s| s.cm != sent.cm);
+        self.sent.push(sent);
     }
 
     /// Records a note unless the wallet holds it already.

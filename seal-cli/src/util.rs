@@ -95,5 +95,15 @@ pub fn write_new_private(path: &Path, bytes: &[u8]) -> Result<()> {
         .with_context(|| format!("{} exists or cannot be created", path.display()))?;
     file.write_all(bytes)?;
     file.sync_all()?;
+    // A payment file is written before the transaction that pays it is sent: its directory entry
+    // must survive a restart too.
+    #[cfg(target_os = "linux")]
+    fs::File::open(
+        path.parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new(".")),
+    )
+    .and_then(|dir| dir.sync_all())
+    .with_context(|| format!("cannot sync the directory of {}", path.display()))?;
     Ok(())
 }

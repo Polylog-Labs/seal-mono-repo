@@ -62,6 +62,7 @@ sol! {
     function tradeHash(bytes32 makerNote, bytes32 takerNote, uint256 deadline, bytes32 nonce)
         returns (bytes32);
     function settle(Leg maker, Leg taker, Terms terms) returns (bytes32);
+    function commitRoot() returns (bytes32);
 }
 
 fn repo() -> PathBuf {
@@ -334,6 +335,17 @@ impl Fixture {
     fn import_words(&self, owner: u32, db: &str) -> Result<Value> {
         let words = self.path(&format!("{owner}.words"));
         self.run(owner, db, Some(&words), &["account", "import", "--words"])
+    }
+
+    /// The row of `payment list` for commitment `cm` (decimal).
+    fn payment_row(&self, owner: u32, db: &str, cm: &str) -> Result<Value> {
+        let rows = self.cli(owner, db, &["payment", "list"])?;
+        rows.as_array()
+            .context("payments")?
+            .iter()
+            .find(|row| row["commitment"] == cm)
+            .cloned()
+            .with_context(|| format!("no payment {cm} in {rows}"))
     }
 
     /// `seal --json` for `owner`'s signing key and wallet file `db`, with the words saved there.
@@ -1496,6 +1508,20 @@ async fn receive_idle_eth_from_an_external_wallet_and_sweep_without_a_relayer() 
     Ok(())
 }
 
+/// `payment send` of `amount` of ETH to `to`, writing the payment file `output`.
+fn payment_send<'a>(amount: &'a str, to: &'a str, output: &'a str) -> [&'a str; 8] {
+    [
+        "payment",
+        "send",
+        ETH,
+        amount,
+        to,
+        "--output",
+        output,
+        "--execute",
+    ]
+}
+
 /// A position's id: its token and mode.
 fn position(token: Address, mode: u8) -> String {
     format!(
@@ -1557,5 +1583,161 @@ async fn a_lying_rpc_cannot_take_a_conversion() -> Result<()> {
     converted.with_context(|| format!("the thief's attempt: {outcome:?}"))?;
     assert_eq!(f.shares(1, "alice", &idle)?, 0);
     assert!(f.shares(1, "alice", &aave)? > 0);
+    Ok(())
+}
+
+/// A payment's file and record are written before its transaction is broadcast. With the answer
+/// to the broadcast lost, the payment is listed with its transaction until it lands, a new payment
+/// waits for it instead of paying twice, and the receiver claims it from the file.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_payment_is_saved_before_its_transaction_is_sent() -> Result<()> {
+    let f = Fixture::start().await?;
+    let eth = position(Address::ZERO, 0);
+    f.import_words(1, "alice")?;
+    f.import_words(2, "bob")?;
+    f.deposit(1, "alice", ETH, &(5 * E18).to_string())?;
+    let bob = f.cli(2, "bob", &["account", "address"])?["paymentAddress"]
+        .as_str()
+        .context("address")?
+        .to_owned();
+    // Anyone's root commitment over the deposit: the payment is the only transaction it sends.
+    f.rpc
+        .send(&f.deployer, CHAIN, f.pool, commitRootCall {})
+        .await?;
+    let script = Script {
+        drop_send_answer: true,
+        ..Script::default()
+    };
+    let (url, proxy) = Proxy::start(&f.upstream()?, script).await?;
+    let lossy = [("SEAL_RPC_URL", url.as_str())];
+    let amount = E18.to_string();
+    let (first, second, direct) = (
+        f.path("first.payment"),
+        f.path("second.payment"),
+        f.path("direct.payment"),
+    );
+    let (first_text, second_text, direct_text) = (
+        first.to_string_lossy().into_owned(),
+        second.to_string_lossy().into_owned(),
+        direct.to_string_lossy().into_owned(),
+    );
+    let send = |output| payment_send(&amount, &bob, output);
+
+    // A reclaimable payment that waits in the mempool, its broadcast's answer lost.
+    let _: Value = f.rpc.request("evm_setAutomine", json!([false])).await?;
+    let failed = f
+        .run_with(1, "alice", None, &lossy, &send(&first_text))
+        .unwrap_err();
+    let tx = proxy
+        .script
+        .lock()
+        .await
+        .sent
+        .first()
+        .copied()
+        .context("nothing was broadcast")?;
+    let message = format!("{failed:#}");
+    ensure!(first.exists(), "no payment file after: {message}");
+    ensure!(
+        message.contains(&tx.to_string()) && message.contains("payment list"),
+        "{message}"
+    );
+    let file: Value = serde_json::from_slice(&fs::read(&first)?)?;
+    let commitment: B256 = serde_json::from_value(file["commitment"].clone())?;
+    let cm = U256::from_be_bytes(commitment.0).to_string();
+    let row = f.payment_row(1, "alice", &cm)?;
+    assert_eq!(row["status"], "unconfirmed", "{row}");
+    assert_eq!(row["txHash"], json!(tx));
+    let reclaim = f.cli(1, "alice", &["payment", "reclaim", &cm]).unwrap_err();
+    ensure!(
+        format!("{reclaim:#}").contains("not on chain"),
+        "{reclaim:#}"
+    );
+
+    // Paying again waits for it.
+    let refused = f.cli(1, "alice", &send(&second_text)).unwrap_err();
+    ensure!(
+        format!("{refused:#}").contains("has not landed yet"),
+        "{refused:#}"
+    );
+    assert!(!second.exists());
+
+    // It lands. The next payment reports it once; the receiver claims it from its file.
+    let _: Value = f.rpc.request("evm_mine", json!([])).await?;
+    let _: Value = f.rpc.request("evm_setAutomine", json!([true])).await?;
+    let refused = f.cli(1, "alice", &send(&second_text)).unwrap_err();
+    ensure!(
+        format!("{refused:#}").contains("landed in transaction"),
+        "{refused:#}"
+    );
+    assert_eq!(f.payment_row(1, "alice", &cm)?["status"], "pending");
+    f.cli(2, "bob", &["payment", "import", &first_text])?;
+    f.cli(2, "bob", &["payment", "claim", &cm, "--execute"])?;
+    assert_eq!(f.shares(2, "bob", &eth)?, E18);
+
+    // A direct payment, mined at once, its broadcast's answer lost too.
+    let mut args = send(&direct_text).to_vec();
+    args.push("--direct");
+    f.run_with(1, "alice", None, &lossy, &args).unwrap_err();
+    let file: Value = serde_json::from_slice(&fs::read(&direct)?)?;
+    let commitment: B256 = serde_json::from_value(file["commitment"].clone())?;
+    let row = f.payment_row(1, "alice", &U256::from_be_bytes(commitment.0).to_string())?;
+    assert_eq!(row["status"], "final", "{row}");
+    f.cli(2, "bob", &["payment", "import", &direct_text])?;
+    assert_eq!(f.shares(2, "bob", &eth)?, 2 * E18);
+    Ok(())
+}
+
+/// A raw-key deposit's blinding is saved before its transaction is broadcast: with the answer
+/// lost, the deposit still reaches the balance, and its note is spent like any other.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_raw_key_deposit_is_saved_before_it_is_sent() -> Result<()> {
+    let f = Fixture::start().await?;
+    let script = Script {
+        drop_send_answer: true,
+        ..Script::default()
+    };
+    let (url, proxy) = Proxy::start(&f.upstream()?, script).await?;
+    let env = [
+        ("SEAL_FEE_SPEND_KEY", SPEND_KEY),
+        ("SEAL_RPC_URL", url.as_str()),
+    ];
+    let amount = E18.to_string();
+    let args = [
+        "--raw-keys",
+        "deposit",
+        ETH,
+        &amount,
+        "--min-shares",
+        &amount,
+        "--execute",
+    ];
+    let failed = f.run_with(3, "fees", None, &env, &args).unwrap_err();
+    let tx = proxy
+        .script
+        .lock()
+        .await
+        .sent
+        .first()
+        .copied()
+        .context("nothing was broadcast")?;
+    ensure!(
+        format!("{failed:#}").contains(&tx.to_string()),
+        "{failed:#}"
+    );
+    assert_eq!(f.eth_balance(f.pool).await?, U256::from(E18));
+    let eth = position(Address::ZERO, 0);
+    let row = f.fees(&["balance"])?["balances"]
+        .as_array()
+        .context("balances")?
+        .iter()
+        .find(|r| r["position"]["id"] == eth)
+        .cloned()
+        .context("position")?;
+    assert_eq!(row["shares"], amount);
+    let to = Address::with_last_byte(0xfe);
+    let to_text = format!("{to:#x}");
+    f.fees(&["fees", "claim", "--recipient", &to_text, "--position", &eth])?;
+    assert_eq!(f.eth_balance(to).await?, U256::from(E18));
     Ok(())
 }

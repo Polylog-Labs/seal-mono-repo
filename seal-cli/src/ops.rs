@@ -9,7 +9,11 @@ use alloy::{
 };
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use p3_field::PrimeField32;
-use seal_client::{notes::NoteFile, transact::DerivedPayment, words::deposit_note};
+use seal_client::{
+    notes::NoteFile,
+    transact::{DerivedPayment, Transacted, pool_calldata},
+    words::deposit_note,
+};
 use seal_core::{
     hash::digest_word,
     keys::{DEPOSIT_NONCE_BYTES, Op},
@@ -23,11 +27,12 @@ use crate::{
     address::{self, SealAddress},
     chain::{View, position_hex},
     memo::{self, SealedNote, scope_of},
-    store::{IntentRecord, LegRecord, NoteRecord, Request, SentPayment},
+    rpc::TransactionReverted,
+    store::{Depositing, IntentRecord, LegRecord, NoteRecord, Request, Sending, SentPayment},
     util::{random_bytes, rng, write_new_private},
     wallet::{
-        Kind, NoteRef, Owned, Wallet, b256, canonical, dec, digest, elements, input_nf, opening,
-        output_cm, parse_digest, pending_record, position_word, pv_words, round,
+        Kind, NoteRef, Owned, Timed, Wallet, b256, canonical, dec, digest, elements, input_nf,
+        opening, output_cm, parse_digest, pending_record, position_word, pv_words, round,
     },
     xwing::PublicKey,
 };
@@ -199,13 +204,41 @@ impl Wallet {
         } else {
             U256::ZERO
         };
+        let signed = self.sign(pool, call.abi_encode(), value).await?;
+        let tx = signed.hash;
+        let raw = self.keys.account().is_none();
+        if raw {
+            // Saved before the broadcast, which can end without an answer once the deposit is on
+            // its way: nothing else holds the note's blinding. The next sync finds the deposit by
+            // its commitment if the receipt below is never read (`Wallet::settle`).
+            self.state.depositing.push(Depositing {
+                position: position_word(&listed.position),
+                blind: elements(&file.owner.blind),
+                tx,
+            });
+            self.save()?;
+        }
         // Mined once this returns. What the deposit created is read from its own receipt and
         // recorded before anything else can fail, so a caller never has to send it again.
-        let (tx, receipt) = self
-            .send_for_receipt(pool, call.abi_encode(), value)
-            .await?;
+        let receipt = match self.land(&signed).await {
+            Ok(receipt) => receipt,
+            // Mined and reverted: the deposit never happened.
+            Err(e) if e.downcast_ref::<TransactionReverted>().is_some() => {
+                self.state.depositing.retain(|d| d.tx != tx);
+                self.save()?;
+                return Err(e);
+            }
+            Err(e) => {
+                let saved = if raw {
+                    ": its note is saved, and the balance counts it once it does"
+                } else {
+                    ""
+                };
+                return Err(e.context(format!("deposit transaction {tx} may still land{saved}")));
+            }
+        };
         let (cm, shares) = crate::chain::deposit_in_receipt(&receipt, pool)?;
-        if self.keys.account().is_none() {
+        if raw {
             self.state.add_note(NoteRecord {
                 position: position_word(&listed.position),
                 shares: shares.to_string(),
@@ -215,10 +248,13 @@ impl Wallet {
                 pending: None,
                 source: "deposit".into(),
             });
+            self.state.depositing.retain(|d| d.tx != tx);
             self.save()?;
         }
         // The saved logs reach the deposit's block (`Rpc::synced_head`).
-        self.sync().await?;
+        self.sync()
+            .await
+            .with_context(|| format!("deposit transaction {tx} landed"))?;
         Ok(
             json!({"txHash": tx, "commitment": U256::from_be_bytes(cm.0).to_string(),
             "shares": shares.to_string(), "hint": B256::from(file.deposit_hint.unwrap_or_default())}),
@@ -301,6 +337,34 @@ impl Wallet {
         memo: Option<Vec<u8>>,
         refund: bool,
     ) -> Result<Spent> {
+        let proved = self
+            .prove_spend(
+                view, inputs, recipient, public_out, to, payment, op, memo, refund,
+            )
+            .await?;
+        let tx = self.submit(&proved.value).await?;
+        self.sync().await?;
+        Ok(Spent {
+            tx,
+            seconds: round(proved.seconds),
+            t: proved.value,
+        })
+    }
+
+    /// `spend_with`'s proof, not sent.
+    #[allow(clippy::too_many_arguments)]
+    async fn prove_spend(
+        &mut self,
+        view: View,
+        inputs: &[Owned],
+        recipient: Address,
+        public_out: u128,
+        to: Option<(seal_core::hash::Digest, u128)>,
+        payment: Option<(DerivedPayment, u128)>,
+        op: Option<Op>,
+        memo: Option<Vec<u8>>,
+        refund: bool,
+    ) -> Result<Timed<Transacted>> {
         let max = inputs.iter().map(|n| n.index).max().context("no inputs")?;
         let (view, leaves) = if refund {
             let (root, n) = self.refund_root(&view, max).await?;
@@ -314,14 +378,110 @@ impl Wallet {
         let req = self.request(
             &view, leaves, inputs, ctx, to, payment, public_out, refund, op, memo,
         )?;
-        let proved = self.prove(&req)?;
-        let tx = self.submit(&proved.value).await?;
-        self.sync().await?;
+        self.prove(&req)
+    }
+
+    /// Sends a proved payment. What only this account knows of it, its `sent` record and the
+    /// payment file at `output`, is written durably once the transaction is signed and before it
+    /// is broadcast: a broadcast or receipt that fails leaves both, the payment may still land,
+    /// and a later sync records its transaction (`Wallet::settle`). Until then a new payment
+    /// waits (`check_sending`).
+    async fn send_payment(
+        &mut self,
+        proved: Timed<Transacted>,
+        record: SentPayment,
+        output: &Path,
+    ) -> Result<Spent> {
+        let t = proved.value;
+        let (_, data) = pool_calldata(&t.proved, &t.ctx);
+        // A simulation that reverts stops here, before anything is written.
+        let signed = self.sign(self.chain.pool, data, U256::ZERO).await?;
+        let (cm, tx) = (record.cm, signed.hash);
+        write_new_private(
+            output,
+            &serde_json::to_vec_pretty(&self.payment_file(&record))?,
+        )?;
+        self.state.keep_sent(record);
+        self.state.sending.retain(|s| s.cm != cm);
+        self.state.sending.push(Sending {
+            cm,
+            tx,
+            expiry: t.ctx.expiry,
+        });
+        self.after(&t, "change")?;
+        self.save()?;
+        match self.land(&signed).await {
+            Ok(_) => {}
+            // Mined and reverted: the payment never happened, and its file opens nothing.
+            Err(e) if e.downcast_ref::<TransactionReverted>().is_some() => {
+                self.state.sending.retain(|s| s.cm != cm);
+                self.state.sent.retain(|s| s.cm != cm);
+                self.save()?;
+                let _ = fs::remove_file(output);
+                return Err(e);
+            }
+            Err(e) => {
+                return Err(e.context(format!(
+                    "payment {} is saved in {} and in this wallet, and its transaction {tx} may \
+                     still land: `seal payment list` shows it. Do not pay again before it has \
+                     landed or expired",
+                    U256::from_be_bytes(cm.0),
+                    output.display()
+                )));
+            }
+        }
+        if let Some(r) = self.state.sent.iter_mut().find(|s| s.cm == cm) {
+            r.tx = Some(tx);
+        }
+        self.state.sending.retain(|s| s.cm != cm);
+        self.save()?;
+        self.sync()
+            .await
+            .with_context(|| format!("payment transaction {tx} landed"))?;
         Ok(Spent {
             tx,
             seconds: round(proved.seconds),
-            t: proved.value,
+            t,
         })
+    }
+
+    /// Refuses a new payment while one this wallet sent has an outcome its command never saw: a
+    /// rerun after a lost receipt must not prove and pay again blindly. A payment that may still
+    /// land blocks until it lands or expires; one that landed is reported once.
+    fn check_sending(&mut self, view: &View) -> Result<()> {
+        let now = view.head_time();
+        for s in &self.state.sending {
+            if self.landed(s.cm).is_none() && now <= s.expiry {
+                bail!(
+                    "payment {} has not landed yet: its transaction {} can land until {} (unix \
+                     time). `seal payment list` shows it. Pay again only once it has landed or \
+                     expired",
+                    U256::from_be_bytes(s.cm.0),
+                    s.tx,
+                    s.expiry
+                );
+            }
+        }
+        let landed: Vec<Sending> = self
+            .state
+            .sending
+            .iter()
+            .filter(|s| self.landed(s.cm).is_some())
+            .cloned()
+            .collect();
+        if let Some(s) = landed.first() {
+            self.state
+                .sending
+                .retain(|x| !landed.iter().any(|l| l.cm == x.cm));
+            self.save()?;
+            bail!(
+                "payment {} landed in transaction {} although its command did not finish. \
+                 `seal payment list` shows it. Run the command again to make another payment",
+                U256::from_be_bytes(s.cm.0),
+                s.tx
+            );
+        }
+        Ok(())
     }
 
     /// The oldest committed root over the note at `index`, once it is old enough to refund.
@@ -513,6 +673,7 @@ impl Wallet {
                     "recipientPk": b256(&recipient_pk)}),
             ));
         }
+        self.check_sending(&view)?;
         if direct {
             return self
                 .pay_direct(view, id, shares, recipient_pk, &ek, output)
@@ -539,8 +700,8 @@ impl Wallet {
                 blind: None,
             },
         )?;
-        let out = self
-            .spend(
+        let proved = self
+            .prove_spend(
                 view,
                 &inputs,
                 Address::ZERO,
@@ -549,9 +710,10 @@ impl Wallet {
                 Some((DerivedPayment::Pending(recipient_pk), shares)),
                 None,
                 Some(memo.clone()),
+                false,
             )
             .await?;
-        let sent = out.t.payment.as_ref().context("the payment note")?;
+        let sent = proved.value.payment.as_ref().context("the payment note")?;
         let record = SentPayment {
             kind: "pending".into(),
             position: position_word(&listed.position),
@@ -562,16 +724,12 @@ impl Wallet {
             blind: None,
             link_sk: None,
             memo: Some(hex::encode(&memo)),
-            tx: Some(out.tx),
+            tx: None,
         };
-        self.state.sent.push(record.clone());
-        self.save()?;
-        write_new_private(
-            output,
-            &serde_json::to_vec_pretty(&self.payment_file(&record))?,
-        )?;
+        let cm = record.cm;
+        let out = self.send_payment(proved, record, output).await?;
         Ok(
-            json!({"txHash": out.tx, "commitment": U256::from_be_bytes(record.cm.0).to_string(),
+            json!({"txHash": out.tx, "commitment": U256::from_be_bytes(cm.0).to_string(),
             "file": output, "proveSeconds": out.seconds, "consolidations": steps}),
         )
     }
@@ -595,10 +753,11 @@ impl Wallet {
         }
         ensure!(!output.exists(), "{} exists", output.display());
         self.keys.words_account()?;
+        self.check_sending(&view)?;
         let mut steps = Vec::new();
         let (view, inputs) = self.inputs_for(view, id, shares, &mut steps).await?;
-        let out = self
-            .spend(
+        let proved = self
+            .prove_spend(
                 view,
                 &inputs,
                 Address::ZERO,
@@ -607,9 +766,10 @@ impl Wallet {
                 Some((DerivedPayment::Link, shares)),
                 None,
                 None,
+                false,
             )
             .await?;
-        let link = out.t.link.as_ref().context("the link's note")?;
+        let link = proved.value.link.as_ref().context("the link's note")?;
         let record = SentPayment {
             kind: "link".into(),
             position: position_word(&listed.position),
@@ -620,16 +780,12 @@ impl Wallet {
             blind: None,
             link_sk: Some(elements(&link.sk)),
             memo: None,
-            tx: Some(out.tx),
+            tx: None,
         };
-        self.state.sent.push(record.clone());
-        self.save()?;
-        write_new_private(
-            output,
-            &serde_json::to_vec_pretty(&self.payment_file(&record))?,
-        )?;
+        let cm = record.cm;
+        let out = self.send_payment(proved, record, output).await?;
         Ok(
-            json!({"txHash": out.tx, "commitment": U256::from_be_bytes(record.cm.0).to_string(),
+            json!({"txHash": out.tx, "commitment": U256::from_be_bytes(cm.0).to_string(),
             "file": output, "proveSeconds": out.seconds, "consolidations": steps}),
         )
     }
@@ -668,8 +824,8 @@ impl Wallet {
         )?);
         let mut steps = Vec::new();
         let (view, inputs) = self.inputs_for(view, id, shares, &mut steps).await?;
-        let out = self
-            .spend(
+        let proved = self
+            .prove_spend(
                 view,
                 &inputs,
                 Address::ZERO,
@@ -678,9 +834,10 @@ impl Wallet {
                 None,
                 None,
                 memo.clone(),
+                false,
             )
             .await?;
-        let cm = output_cm(&out.t.proved, 0);
+        let cm = output_cm(&proved.value.proved, 0);
         let record = SentPayment {
             kind: "direct".into(),
             position: position_word(&listed.position),
@@ -691,14 +848,9 @@ impl Wallet {
             blind: Some(blind),
             link_sk: None,
             memo: memo.map(hex::encode),
-            tx: Some(out.tx),
+            tx: None,
         };
-        self.state.sent.push(record.clone());
-        self.save()?;
-        write_new_private(
-            output,
-            &serde_json::to_vec_pretty(&self.payment_file(&record))?,
-        )?;
+        let out = self.send_payment(proved, record, output).await?;
         Ok(
             json!({"txHash": out.tx, "commitment": dec(&cm), "file": output,
             "proveSeconds": out.seconds, "consolidations": steps}),
@@ -982,6 +1134,8 @@ impl Wallet {
         Ok(json!({"imported": added, "unspent": held}))
     }
 
+    /// Payments received and sent. A sent payment not on chain is `unconfirmed` while it may
+    /// still land, with its transaction where this wallet sent it, and `expired` once it cannot.
     pub async fn payment_list(&mut self) -> Result<Value> {
         let view = self.sync().await?;
         let notes = self.notes(&view)?;
@@ -990,12 +1144,40 @@ impl Wallet {
             .filter(|n| n.kind != Kind::Note)
             .map(payment_json)
             .collect();
+        let now = view.head_time();
         for s in &self.state.sent {
-            if s.pending.is_none() {
-                out.push(json!({"direction": "outgoing", "kind": s.kind,
-                    "commitment": U256::from_be_bytes(s.cm.0).to_string(),
-                    "position": s.position, "shares": s.shares, "status": "final"}));
+            let landed = self.landed(s.cm).is_some();
+            if landed && s.pending.is_some() {
+                // Listed above, from its leaves.
+                continue;
             }
+            let mut row = json!({"direction": "outgoing", "kind": s.kind,
+                "commitment": U256::from_be_bytes(s.cm.0).to_string(),
+                "position": s.position, "shares": s.shares, "status": "final"});
+            if !landed {
+                let sending = self.state.sending.iter().find(|x| x.cm == s.cm);
+                let expired = sending.is_some_and(|x| now > x.expiry);
+                row["status"] = json!(if expired { "expired" } else { "unconfirmed" });
+                if let Some(x) = sending {
+                    row["txHash"] = json!(x.tx);
+                    row["expiresAt"] = json!(x.expiry);
+                }
+            }
+            if let Some(tx) = s.tx {
+                row["txHash"] = json!(tx);
+            }
+            out.push(row);
+        }
+        // Reported here, a payment that landed after its command failed no longer holds back the
+        // next one (`check_sending`).
+        let before = self.state.sending.len();
+        let sending = std::mem::take(&mut self.state.sending);
+        self.state.sending = sending
+            .into_iter()
+            .filter(|s| self.landed(s.cm).is_none())
+            .collect();
+        if self.state.sending.len() != before {
+            self.save()?;
         }
         Ok(json!(out))
     }
@@ -1016,6 +1198,16 @@ impl Wallet {
     pub async fn claim(&mut self, cm: &str, refund: bool, execute: bool) -> Result<Value> {
         let cm = parse_digest(cm)?;
         let view = self.sync().await?;
+        if view.index_of(&cm).is_none()
+            && let Some(s) = self.state.sending.iter().find(|s| s.cm == b256(&cm))
+        {
+            bail!(
+                "payment {} is not on chain: its transaction {} can land until {} (unix time)",
+                dec(&cm),
+                s.tx,
+                s.expiry
+            );
+        }
         let note = self.held(&view, &cm)?;
         ensure!(!note.spent, "the payment is spent");
         ensure!(

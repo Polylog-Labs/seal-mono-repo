@@ -39,7 +39,8 @@ use crate::{
     abi::SealPool,
     chain::{Chain, View, id_of, position_hex, recover_logs},
     memo,
-    store::{NoteRecord, PendingRecord, State, Store},
+    rpc::Signed,
+    store::{Depositing, Event, NoteRecord, PendingRecord, State, Store},
     util::rng,
     words,
     xwing::SecretKey,
@@ -50,6 +51,9 @@ pub(crate) use holds::pending_holds;
 
 /// Seconds a proof stays valid after the latest block.
 pub const EXPIRY_SECONDS: u64 = 3600;
+/// How long past its expiry, in chain time, a payment that did not land keeps its records, as the
+/// app's `SENT_GRACE_SECONDS`: one RPC missing a log must not delete the only copy of an opening.
+pub const SENT_GRACE_SECONDS: u64 = 86_400;
 
 /// The account's keys: derived from its words, or a raw spending key.
 pub enum Keys {
@@ -320,11 +324,94 @@ impl Wallet {
         self.chain.pool.0.0
     }
 
-    /// Reads new logs, saves them, and returns the pool's view.
+    /// Reads new logs, records what landed of what this wallet sent, saves them, and returns the
+    /// pool's view.
     pub async fn sync(&mut self) -> Result<View> {
         let view = self.chain.sync(&mut self.state).await?;
+        self.settle(&view)?;
         self.save()?;
         Ok(view)
+    }
+
+    /// The transaction that put commitment `cm` in the pool, from the saved logs.
+    pub fn landed(&self, cm: B256) -> Option<B256> {
+        self.state.logs.iter().find_map(|l| match &l.event {
+            Event::Transact { cm: c, .. } if c.contains(&cm) => Some(l.tx),
+            Event::Deposit { cm: c, .. } | Event::Consolidate { cm: c, .. } if *c == cm => {
+                Some(l.tx)
+            }
+            _ => None,
+        })
+    }
+
+    /// Records what landed of the payments and raw-key deposits this wallet sent without seeing
+    /// them land: a payment's `sent` record gets its transaction, a deposit becomes a note. A
+    /// payment that can no longer land loses its records `SENT_GRACE_SECONDS` after its expiry.
+    fn settle(&mut self, view: &View) -> Result<()> {
+        let now = view.head_time();
+        let mut gone = Vec::new();
+        for s in self.state.sending.clone() {
+            let landed = self.landed(s.cm);
+            if let Some(tx) = landed
+                && let Some(r) = self.state.sent.iter_mut().find(|r| r.cm == s.cm)
+            {
+                r.tx.get_or_insert(tx);
+            }
+            if now > s.expiry.saturating_add(SENT_GRACE_SECONDS) {
+                self.state.sending.retain(|x| x.cm != s.cm);
+                if landed.is_none() {
+                    gone.push(s.cm);
+                }
+            }
+        }
+        self.state.sent.retain(|r| !gone.contains(&r.cm));
+        for d in std::mem::take(&mut self.state.depositing) {
+            match self.deposited(view, &d)? {
+                Some(note) => self.state.add_note(note),
+                None => self.state.depositing.push(d),
+            }
+        }
+        Ok(())
+    }
+
+    /// The note a raw-key deposit made, once its transaction's `Deposit` log holds the
+    /// commitment of its blinding and that log's shares.
+    fn deposited(&self, view: &View, d: &Depositing) -> Result<Option<NoteRecord>> {
+        let id = U256::from_be_bytes(d.position.0);
+        let Ok(listed) = view.listed(id) else {
+            return Ok(None);
+        };
+        for log in self.state.logs.iter().filter(|l| l.tx == d.tx) {
+            let Event::Deposit {
+                position,
+                cm,
+                shares,
+                ..
+            } = &log.event
+            else {
+                continue;
+            };
+            let Ok(n) = u128::try_from(*shares) else {
+                continue;
+            };
+            if *position != id {
+                continue;
+            }
+            let record = NoteRecord {
+                position: d.position,
+                shares: n.to_string(),
+                cm: *cm,
+                blind: Some(d.blind),
+                sk: None,
+                pending: None,
+                source: "deposit".into(),
+            };
+            let file = record_file(&self.keys, &record, listed.position, n)?;
+            if file.cm().map(|c| b256(&c)) == Some(*cm) {
+                return Ok(Some(record));
+            }
+        }
+        Ok(None)
     }
 
     /// Observe a concurrent CLI writer. The chain sync below updates only
@@ -723,16 +810,11 @@ impl Wallet {
             .await
     }
 
-    /// `send`, returning the confirmed transaction's receipt with its hash.
-    pub async fn send_for_receipt(
-        &self,
-        to: Address,
-        data: Vec<u8>,
-        value: U256,
-    ) -> Result<(B256, Value)> {
+    /// Signs a call without sending it (`Rpc::sign`), so that what it makes can be saved first.
+    pub async fn sign(&self, to: Address, data: Vec<u8>, value: U256) -> Result<Signed> {
         self.chain
             .rpc
-            .send_for_receipt(
+            .sign(
                 &self.signer,
                 self.chain.chain_id(),
                 TxKind::Call(to),
@@ -740,6 +822,12 @@ impl Wallet {
                 value,
             )
             .await
+    }
+
+    /// Broadcasts a signed transaction and waits for its receipt.
+    pub async fn land(&self, signed: &Signed) -> Result<Value> {
+        self.chain.rpc.broadcast(signed).await?;
+        self.chain.rpc.receipt(signed.hash).await
     }
 
     /// Submits a direct transact to the pool; a raw-key account records its change.
