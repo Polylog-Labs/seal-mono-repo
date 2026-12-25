@@ -663,7 +663,9 @@ Never remove the journal to clear pending transactions: recovery replays exact
 signed bytes. Confirmed status records expire, while earned fee notes remain local.
 
 Record the old SHA and binary, build the approved revision while the service is
-stopped, then restart and repeat acceptance checks. Avoid replacing a binary while
+stopped, then restart and repeat acceptance checks. A restart deletes no waiting memo:
+the memo store deletes provisional memos only once the pool history has read up to the
+finalized block again. Avoid replacing a binary while
 it is running. Preserve private state and never rerun initialization during an
 upgrade. Before rollback, review database and journal format compatibility; reverting
 Git alone does not reverse schema changes. If SIGTERM exceeds the stop timeout,

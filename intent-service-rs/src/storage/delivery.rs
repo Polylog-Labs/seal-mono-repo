@@ -6,12 +6,14 @@
 //! find its payments without saying which are its own.
 //!
 //! A memo is *backed* once an indexed `Transact` or `Consolidate` of the pool binds its hash, and
-//! is then kept and listed in the feed. Until then it is *provisional*: it expires after
-//! [`PROVISIONAL_SECONDS`]. Memos of the actions this relayer submits are stored when the action is
-//! mined, and promoted when its event is indexed; nothing but the storage limit bounds them. Of
-//! the memos anyone uploads at most [`MAX_PROVISIONAL`] wait at once: a new upload drops the
-//! oldest, so uploads nothing binds can neither fill the store nor refuse a payment's memo
-//! (#379). The API also bounds each client's (`transport::api`).
+//! is then kept and listed in the feed. Until then it is *provisional*: an event has
+//! [`PROVISIONAL_SECONDS`] to bind it, and it is deleted once the pool history has read past that
+//! hour ([`Store::expire`]), never while its event may still be indexed. Memos of the actions this
+//! relayer submits are stored when the action is mined, and promoted when its event is indexed;
+//! nothing but the storage limit bounds them. Of the memos anyone uploads at most
+//! [`MAX_PROVISIONAL`] wait at once: a new upload drops the oldest, so uploads nothing binds can
+//! neither fill the store nor refuse a payment's memo (#379). The API also bounds each client's
+//! (`transport::api`).
 
 use super::super::domain::relay::{MEMO_BYTES, check_memo};
 use alloy::primitives::{B256, keccak256};
@@ -22,8 +24,9 @@ use std::sync::LazyLock;
 use tokio::sync::watch;
 
 pub const SCHEMA: &str = include_str!("../../migrations/030_memo_store.sql");
-/// How long a memo no indexed event binds is kept: an hour, time for its action to be mined and
-/// finalized.
+/// How long an event has to bind a provisional memo: an hour from its upload, or from the receipt
+/// of the action this relayer submitted, for the action to be mined. The memo is kept until the
+/// pool history has read the finalized blocks of that hour.
 pub const PROVISIONAL_SECONDS: u64 = 3_600;
 /// Uploaded memos kept provisional at once, about 1.5 MB.
 pub const MAX_PROVISIONAL: i64 = 1_000;
@@ -84,11 +87,11 @@ pub enum Source {
     Uploaded,
 }
 
-async fn delete_expired(tx: &tokio_postgres::Transaction<'_>, now: i64) -> Result<u64> {
+async fn delete_expired(tx: &tokio_postgres::Transaction<'_>, time: i64) -> Result<u64> {
     Ok(tx
         .execute(
             "DELETE FROM seal_delivery.memos WHERE expires_at <= $1",
-            &[&now],
+            &[&time],
         )
         .await?)
 }
@@ -146,8 +149,10 @@ impl Store {
     }
     /// Stores `memo` under `memo_hash` after checking its length, format and hash, as `source`
     /// says. A memo already stored is the same one: its bytes are fixed by its hash; a provisional
-    /// one is promoted when an event binds it, and kept out of the upload quota once this relayer
-    /// relayed it.
+    /// one is promoted when an event binds it, kept out of the upload quota once this relayer
+    /// relayed it, and given a new hour when stored again after its hour. No other memo is
+    /// deleted here: one past its hour may still be bound by an event the pool history has yet to
+    /// read, and [`Store::expire`] deletes it once the history has read past its hour.
     pub async fn put(
         &self,
         memo_hash: B256,
@@ -169,9 +174,15 @@ impl Store {
             .await?;
         ensure!(state.get::<_, i32>(0) == 2, "Missing memo schema");
         let now_db = i64::try_from(now)?;
-        let expired = delete_expired(&tx, now_db).await?;
-        let mut delta = -i64::try_from(expired)?;
+        let mut delta = 0;
         let hash = memo_hash.as_slice();
+        // A provisional memo stored again after its hour starts a new one, as when first stored.
+        tx.execute(
+            "UPDATE seal_delivery.memos SET stored_at=$2, expires_at=$3
+             WHERE memo_hash=$1 AND expires_at <= $2",
+            &[&hash, &now_db, &(now_db + PROVISIONAL_SECONDS as i64)],
+        )
+        .await?;
         let existing = tx
             .query_opt(
                 "SELECT expires_at FROM seal_delivery.memos WHERE memo_hash=$1",
@@ -314,8 +325,11 @@ impl Store {
         }
         Ok(promoted)
     }
-    /// Deletes provisional memos past their time. Returns how many went.
-    pub async fn expire(&self, now: u64) -> Result<u64> {
+    /// Deletes the provisional memos whose hour ended by `indexed`, and returns how many went.
+    /// `indexed` is when the last block the pool history has read was produced, and the caller has
+    /// promoted every memo the events read by then bind (`runtime::archive`), so no memo whose
+    /// event may still be indexed is deleted. Without a history it is the clock.
+    pub async fn expire(&self, indexed: u64) -> Result<u64> {
         let mut client = self.pool.get().await?;
         let tx = client.transaction().await?;
         tx.query_one(
@@ -323,7 +337,7 @@ impl Store {
             &[],
         )
         .await?;
-        let gone = delete_expired(&tx, i64::try_from(now)?).await?;
+        let gone = delete_expired(&tx, i64::try_from(indexed)?).await?;
         account_rows(&tx, -i64::try_from(gone)?).await?;
         tx.commit().await?;
         Ok(gone)
@@ -485,10 +499,19 @@ mod tests {
             .put(first, &bytes, Source::Uploaded, 100)
             .await
             .unwrap();
-        // The upload expires just as another payment arrives, before the next cleanup tick.
+        // The upload's hour ends as another payment arrives. Its room is freed once the history
+        // has read that hour, not by the payment: until then its event may still be indexed.
         let (second, bytes) = memo(8);
+        let late = 100 + PROVISIONAL_SECONDS;
+        assert!(
+            store
+                .put(second, &bytes, Source::Relayed, late)
+                .await
+                .is_err()
+        );
+        assert_eq!(store.expire(late).await.unwrap(), 1);
         store
-            .put(second, &bytes, Source::Relayed, 100 + PROVISIONAL_SECONDS)
+            .put(second, &bytes, Source::Relayed, late)
             .await
             .unwrap();
         assert_eq!(store.get(first, 101).await.unwrap(), None);
@@ -542,6 +565,61 @@ mod tests {
         assert_eq!(receipt.expires_at, Some(mined + PROVISIONAL_SECONDS));
         assert_eq!(store.expire(mined + 6).await.unwrap(), 0);
         assert_eq!(store.get(hash, mined + 6).await.unwrap(), Some(bytes));
+    }
+
+    #[tokio::test]
+    #[ignore = "Starts a disposable loopback PostgreSQL; set SEAL_TEST_PG_BIN"]
+    async fn storing_a_memo_deletes_no_other_and_renews_its_own_hour() {
+        let database = Database::start();
+        let store = Store {
+            pool: database.pool(),
+        };
+        store
+            .pool
+            .get()
+            .await
+            .unwrap()
+            .batch_execute(SCHEMA)
+            .await
+            .unwrap();
+        // A relayed payment's memo whose hour has ended while the history has yet to read the
+        // event that binds it, as after a restart.
+        let (relayed, relayed_bytes) = memo(7);
+        store
+            .put(relayed, &relayed_bytes, Source::Relayed, 100)
+            .await
+            .unwrap();
+        let late = 100 + PROVISIONAL_SECONDS + 1;
+        // Another payment's memo and an upload arriving then delete nothing.
+        let (payment, payment_bytes) = memo(8);
+        store
+            .put(payment, &payment_bytes, Source::Relayed, late)
+            .await
+            .unwrap();
+        let (upload, upload_bytes) = memo(9);
+        store
+            .put(upload, &upload_bytes, Source::Uploaded, late)
+            .await
+            .unwrap();
+        assert_eq!(
+            store.get(relayed, 100).await.unwrap(),
+            Some(relayed_bytes.clone())
+        );
+        assert_eq!(count(&store, "true").await, 3);
+        // Stored again after its hour, a memo starts a new one and stays out of the upload quota.
+        let again = store
+            .put(relayed, &relayed_bytes, Source::Uploaded, late)
+            .await
+            .unwrap();
+        assert_eq!(again.expires_at, Some(late + PROVISIONAL_SECONDS));
+        assert_eq!(count(&store, "relayed").await, 2);
+        // Only expiry deletes, against the time the history has read to.
+        assert_eq!(
+            store.expire(late + PROVISIONAL_SECONDS - 1).await.unwrap(),
+            0
+        );
+        assert_eq!(store.expire(late + PROVISIONAL_SECONDS).await.unwrap(), 3);
+        assert_eq!(count(&store, "true").await, 0);
     }
 
     /// A memo that is not `memo(byte)`'s: `n` in its bytes.
