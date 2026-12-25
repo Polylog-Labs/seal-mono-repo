@@ -87,8 +87,8 @@ export interface SealWalletStorage extends WalletStorage<PositionWalletState> {
   /** The state the wallet starts from: the saved one, or an empty one for this pool. */
   state: PositionWalletState;
   /**
-   * Also keeps the wallet's order for leaving out the records of payments others made, which a
-   * save past its headroom follows (storage.ts `roomyVault`).
+   * Also keeps the wallet's list of the records of payments others made that a save past its
+   * headroom may leave out (`PositionWallet.leaveOut`, storage.ts `roomyVault`).
    */
   save: (state: PositionWalletState, leaveOut?: LeaveOutOrder) => Promise<void>;
 }

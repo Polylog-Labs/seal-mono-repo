@@ -60,6 +60,7 @@ import {
   activityAmount,
   activityDetail,
   activitySwap,
+  collectRowId,
   ownIndex,
   ownership,
   type DetailContext,
@@ -5731,7 +5732,7 @@ export function PositionApp({
         try {
           const out = await claimReceived(note, relay);
           const hash = out.transactionHash;
-          const id = `collect:${note.proof.leaf}`;
+          const id = collectRowId(note);
           if (!session.vault.activity.some((item) => item.id === id))
             session.vault.activity.unshift({
               id,
@@ -7460,7 +7461,7 @@ export function PositionApp({
                     amount: noteAmount(payment.note.asset, payment.note.value),
                     token: held.symbol as TokenSymbol,
                     entry: {
-                      id: `collect:${payment.proof.leaf}`,
+                      id: collectRowId(payment),
                       kind: "receive",
                       token: held.symbol as TokenSymbol,
                       amount: payment.note.value.toString(),

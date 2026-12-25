@@ -157,6 +157,17 @@ export interface OwnRecords {
   credits: readonly string[];
 }
 
+/**
+ * The id of the history row of a received payment collected on its own, by its note:
+ * `collect:<commitment>@<leaf>`. Two payments can share a commitment and each is collected once,
+ * so the row is keyed per note, as the note's nullifier is (one per commitment and leaf). The
+ * commitment stays first, where `idNote` reads it; a row saved before this names it alone.
+ */
+export const collectRowId = (note: {
+  proof: { leaf: bigint };
+  index: number;
+}) => `collect:${note.proof.leaf}@${note.index}`;
+
 const ID_COMMITMENT = /^(move|claim|collect|arrival|link):(\d+)(?:@\d+)?$/;
 /** The note a row's id names: `move:`, `claim:`, `collect:` (a received payment collected on its
  * own) or `arrival:` (received) or `link:` (a sent link's payment), and its commitment. */

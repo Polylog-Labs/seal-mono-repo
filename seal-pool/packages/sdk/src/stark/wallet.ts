@@ -206,6 +206,18 @@ export interface StoredNote {
   source: "received" | "direct" | "rfq" | "link";
 }
 /**
+ * A record of a payment others made to the account (a `StoredNote` from a memo or a payment file),
+ * as a saved copy short of room may leave it out (`PositionWallet.leaveOut`).
+ */
+export interface LeaveOutRecord {
+  /** Its commitment, lowercase hex. */
+  cm: string;
+  /** The nullifier of each leaf that holds the commitment. */
+  nullifiers: string[];
+  /** Those of `nullifiers` no confirmed log spent: none once it is collected or taken back. */
+  unspent: string[];
+}
+/**
  * A precommitment the account handed out (seal-cli's `Request`). For an RFQ (`purpose: "rfq"`) it
  * is one of two things. With `until`, or from seal-cli or a build before #369, a precommitment a
  * desk was given, whose note the words can't rebuild. Without `until`, from `rfqReceive`, the
@@ -406,12 +418,12 @@ export interface PositionWalletOptions {
   historyStore?: PoolHistoryStore;
   state?: PositionWalletState;
   /**
-   * Must durably save the whole state before resolving. `leaveOut` gives the order in which a
-   * save that runs out of room leaves out the records of payments others made (`leaveOutOrder`).
+   * Must durably save the whole state before resolving. `leaveOut` lists the records of payments
+   * others made that a save short of room may leave out (`PositionWallet.leaveOut`).
    */
   save: (
     state: PositionWalletState,
-    leaveOut?: () => string[],
+    leaveOut?: () => LeaveOutRecord[] | undefined,
   ) => Promise<void>;
   /**
    * Cancels the action under way, read when it starts: an order waiting for the root it asked
@@ -751,60 +763,56 @@ export class PositionWallet {
     return this.state.pool;
   }
   private async save() {
-    await this.options.save(structuredClone(this.state), () =>
-      this.leaveOutOrder(),
-    );
+    await this.options.save(structuredClone(this.state), () => this.leaveOut());
   }
 
   /**
-   * The records of payments others made to this account (notes from memos and payment files, and
-   * announced payments), by commitment, in the order a saved copy leaves them out when the account
-   * runs out of room: those a confirmed log spent at every leaf first (collected, or taken back by
-   * their payer), then the others by value, least first. None that an open order, RFQ leg or
-   * action in flight holds is named. Each comes back from its memo while a relayer keeps it, or
-   * from its payment file.
+   * The records of payments others made to this account (notes from memos and payment files) that
+   * a saved copy short of room may leave out, oldest leaf first, each with its leaves' nullifiers:
+   * one whose every leaf a confirmed log spent (collected, or taken back by its payer), or one
+   * whose unspent leaves the app has classed as too small to collect. Which of them goes is the
+   * app's to decide; no other unspent payment ever goes. None that an open order, RFQ leg or action
+   * in flight holds is listed, nor one no leaf holds yet. Undefined before the first sync: without
+   * a view nothing is proven, so a save then leaves out nothing.
    */
-  leaveOutOrder(): string[] {
+  leaveOut(): LeaveOutRecord[] | undefined {
     const view = this.last;
-    const settled = new Map<string, boolean>();
-    const held = new Set(
+    if (!view) return undefined;
+    const { nfs, inFlight } = this.reserved(view);
+    const acting = new Set(
       this.state.inFlight
         .filter((record) => !isFinalInFlight(record.state))
-        .flatMap((record) => record.notes.map(lower)),
+        .flatMap((record) => [...record.notes, ...record.nullifiers])
+        .map(lower),
     );
-    if (view) {
-      const { nfs, inFlight } = this.reserved(view);
-      for (const n of this.notes(view)) {
-        if (nfs.has(n.nf) || inFlight.has(n.nf) || inFlight.has(n.cm))
-          held.add(n.cm);
-        const final =
-          view.ledger.spentBy(n.nf, view.confirmedLogs) !== undefined;
-        settled.set(n.cm, (settled.get(n.cm) ?? true) && final);
-      }
+    const received = new Set(
+      this.state.notes
+        .filter((n) => n.source === "received" || n.source === "direct")
+        .map((n) => lower(n.cm)),
+    );
+    const records = new Map<string, LeaveOutRecord & { held: boolean }>();
+    for (const n of this.notes(view)) {
+      if (!received.has(n.cm)) continue;
+      const record = records.get(n.cm) ?? {
+        cm: n.cm,
+        nullifiers: [],
+        unspent: [],
+        held: false,
+      };
+      record.nullifiers.push(n.nf);
+      if (view.ledger.spentBy(n.nf, view.confirmedLogs) === undefined)
+        record.unspent.push(n.nf);
+      record.held ||=
+        nfs.has(n.nf) ||
+        inFlight.has(n.nf) ||
+        inFlight.has(n.cm) ||
+        acting.has(lower(n.nf)) ||
+        acting.has(n.cm);
+      records.set(n.cm, record);
     }
-    const units = (position: string, shares: string) => {
-      const p = this.options.positions.find(
-        (item) => BigInt(item.id) === BigInt(position),
-      );
-      const decimals = (p?.decimals ?? 18) + (p?.mode === "aave" ? 6 : 0);
-      return Number(shares) / 10 ** decimals;
-    };
-    return [
-      ...this.state.notes.filter(
-        (n) => n.source === "received" || n.source === "direct",
-      ),
-      ...this.state.announced,
-    ]
-      .map((record) => ({
-        cm: lower(record.cm),
-        settled: settled.get(lower(record.cm)) === true,
-        value: units(record.position, record.shares),
-      }))
-      .filter((record) => !held.has(record.cm))
-      .sort(
-        (a, b) => Number(b.settled) - Number(a.settled) || a.value - b.value,
-      )
-      .map((record) => record.cm);
+    return [...records.values()]
+      .filter((record) => !record.held)
+      .map(({ cm, nullifiers, unspent }) => ({ cm, nullifiers, unspent }));
   }
   position(id: string): PoolPosition {
     const p = this.options.positions.find((p) => BigInt(p.id) === BigInt(id));

@@ -43,7 +43,10 @@ import {
   readPoolEntry,
   type PoolEntry,
 } from "./account-document";
-import { emptyPositionWalletState } from "@seal-pool/sdk/stark";
+import {
+  emptyPositionWalletState,
+  type LeaveOutRecord,
+} from "@seal-pool/sdk/stark";
 import {
   accountStorageKey,
   readRememberedKey,
@@ -58,7 +61,7 @@ import { readBatchSlots } from "./batch-settlement";
 import { readEthereumWallets } from "./ethereum-wallets";
 import {
   compactPoolState,
-  receivedLeaveOrder,
+  leaveOutOrder,
   withoutReceived,
 } from "./account-compaction";
 import { en } from "../../shared/i18n/core";
@@ -282,10 +285,13 @@ export function vaultOfEntry(
 }
 
 /**
- * What a vault saves: its root, pool state, app records and device projections. `leftOut` names
- * the payments others made whose records a vault that ran out of room leaves out (`roomyVault`).
+ * What a vault saves: its root, pool state, app records and device projections. `leftOut` lists
+ * the payments others made whose records a vault short of room leaves out (`roomyVault`).
  */
-function persistedVault(vault: AccountVault, leftOut?: ReadonlySet<string>) {
+function persistedVault(
+  vault: AccountVault,
+  leftOut: readonly LeaveOutRecord[] = [],
+) {
   const saved: Record<string, unknown> = {
     stack: STACK,
     root: vault.keys.root,
@@ -297,24 +303,34 @@ function persistedVault(vault: AccountVault, leftOut?: ReadonlySet<string>) {
       pool: vault.sealWallet.pool,
       state: withoutReceived(
         compactPoolState(vault.sealWallet),
-        leftOut ?? new Set(),
+        new Set(leftOut.map((record) => record.cm.toLowerCase())),
       ),
     });
   for (const field of SAVED_FIELDS)
     if (vault[field] !== undefined) saved[field] = vault[field];
-  if (leftOut) Object.assign(saved, appRecordsLeftOut(vault, leftOut));
+  if (leftOut.length) Object.assign(saved, appRecordsLeftOut(vault, leftOut));
   return saved;
 }
 
 /**
- * The app records of a vault that ran out of room, without what names only the payments of
- * `leftOut`: their announcement (`announcedPayments`) and the history row of a direct payment's
- * arrival. The plans to collect payments too small to collect go too: the next sync makes them
- * again.
+ * The app records of a vault short of room, without what names only the payments of `leftOut`:
+ * their announcement (`announcedPayments`), the history row of a direct payment's arrival, and
+ * the plans to collect them (`autoCollect`, by their leaves' nullifiers). Other plans stay: one
+ * that classes a payment as too small to collect is what lets a later save leave it out.
  */
-function appRecordsLeftOut(vault: AccountVault, leftOut: ReadonlySet<string>) {
-  const decimal = new Set([...leftOut].map((cm) => BigInt(cm).toString()));
+function appRecordsLeftOut(
+  vault: AccountVault,
+  leftOut: readonly LeaveOutRecord[],
+) {
+  const decimal = new Set(
+    leftOut.map((record) => BigInt(record.cm).toString()),
+  );
   const named = (key: string) => decimal.has(key.split("@")[0]);
+  const plans = new Set(
+    leftOut.flatMap((record) =>
+      record.nullifiers.map((nf) => nf.toLowerCase()),
+    ),
+  );
   const out: Partial<AccountVault> = {
     activity: vault.activity.filter(
       (item) => !(item.id.startsWith("arrival:") && named(item.id.slice(8))),
@@ -327,7 +343,7 @@ function appRecordsLeftOut(vault: AccountVault, leftOut: ReadonlySet<string>) {
   if (vault.autoCollect)
     out.autoCollect = Object.fromEntries(
       Object.entries(vault.autoCollect).filter(
-        ([, plan]) => plan.manual !== "small",
+        ([nf]) => !plans.has(nf.toLowerCase()),
       ),
     );
   return out;
@@ -790,7 +806,8 @@ function validateActivityRecipients(vault: AccountVault) {
 /**
  * What the vault saves, checked with the reader that opens it: a record the reader refuses fails
  * this save and the last good copy stays, instead of replacing it with one that can't be opened.
- * Past its headroom, payments others made leave it first (`roomyVault`, in `order`).
+ * Past its headroom, records of payments others made that `order` proves collected, or that the
+ * app classed as too small to collect, may leave it (`roomyVault`).
  */
 function readableVault(vault: AccountVault, order?: LeaveOutOrder) {
   let plaintext = stringify(persistedVault(vault));
@@ -815,12 +832,15 @@ function readableVault(vault: AccountVault, order?: LeaveOutOrder) {
 
 /**
  * The plaintext of `vault`, whose envelope passes the headroom line (`ACCOUNT_HEADROOM_BYTES`),
- * with records of payments others made left out, the first of `order` first
- * (`receivedLeaveOrder`), until it is back under the line, or under MAX_ACCOUNT_BYTES when its
- * other records alone pass the line. Anyone who knows the account's address can pay it, so
- * without this enough payments would stop every save: syncs, withdrawals, cancellations. The open
- * account keeps every record; a record left out comes back from its memo while a relayer keeps it,
- * or from its payment file.
+ * with records of payments others made left out until it is back under the line: first those
+ * `order` proves a confirmed log spent at every leaf (collected, or taken back by their payer),
+ * then unspent ones the app classed as too small to collect (`leaveOutOrder`). No other unspent
+ * payment goes, nor one an order, RFQ leg or action in flight holds, and without `order` (no
+ * wallet has saved in this session, it has no view yet, or `order` throws) nothing goes. When all
+ * of those would still leave it past the line, as few go as bring it under MAX_ACCOUNT_BYTES, and
+ * past that the save fails (`VaultSizeError`) and the last good copy stays. The open account keeps
+ * every record. A collected payment's record is needed for nothing; one too small to collect comes
+ * back from its memo at a restore while a relayer keeps it, or from its payment file.
  */
 function roomyVault(
   vault: AccountVault,
@@ -829,48 +849,63 @@ function roomyVault(
 ) {
   const line = MAX_ACCOUNT_BYTES - ACCOUNT_HEADROOM_BYTES;
   const state = compactPoolState(vault.sealWallet!);
-  let named: readonly string[] | undefined;
+  let records: readonly LeaveOutRecord[] | undefined;
   try {
-    named = order?.();
+    records = order?.();
   } catch {
-    // The wallet's order is a preference: without it, the fallback order.
+    // Nothing proven collected or classed: nothing leaves.
   }
-  const ranked = receivedLeaveOrder(state, named);
+  const ranked = leaveOutOrder(state, vault.autoCollect, records);
+  if (!ranked.length) return plaintext;
   // What each payment's records take in the plaintext, in UTF-8 bytes with a separator.
   const bytes = (value: unknown) =>
     new TextEncoder().encode(stringify(value)).length + 1;
+  const lower = (text: string) => text.toLowerCase();
   const cost = new Map<string, number>();
   const add = (cm: string | undefined, size: number) => {
     if (cm !== undefined) cost.set(cm, (cost.get(cm) ?? 0) + size);
   };
-  const ranks = new Set(ranked);
-  const lower = (cm: string) => cm.toLowerCase();
+  const ranks = new Set(ranked.map((record) => lower(record.cm)));
   for (const note of state.notes)
-    if (ranks.has(lower(note.cm))) add(lower(note.cm), bytes(note));
+    if (
+      (note.source === "received" || note.source === "direct") &&
+      ranks.has(lower(note.cm))
+    )
+      add(lower(note.cm), bytes(note));
   for (const payment of state.announced)
     if (ranks.has(lower(payment.cm))) add(lower(payment.cm), bytes(payment));
-  const byDecimal = new Map(ranked.map((cm) => [BigInt(cm).toString(), cm]));
+  const byDecimal = new Map(
+    ranked.map((record) => [BigInt(record.cm).toString(), lower(record.cm)]),
+  );
   const owner = (key: string) => byDecimal.get(key.split("@")[0]);
   for (const key of vault.announcedPayments ?? []) add(owner(key), bytes(key));
   for (const item of vault.activity)
     if (item.id.startsWith("arrival:"))
       add(owner(item.id.slice(8)), bytes(item));
-  let freed = 0;
-  for (const [key, plan] of Object.entries(vault.autoCollect ?? {}))
-    if (plan.manual === "small") freed += bytes(key) + bytes(plan);
-  const all = ranked.reduce((sum, cm) => sum + (cost.get(cm) ?? 0), freed);
+  const byNullifier = new Map(
+    ranked.flatMap((record) =>
+      record.nullifiers.map((nf) => [lower(nf), lower(record.cm)] as const),
+    ),
+  );
+  for (const [nf, plan] of Object.entries(vault.autoCollect ?? {}))
+    add(byNullifier.get(lower(nf)), bytes(nf) + bytes(plan));
+  const all = ranked.reduce(
+    (sum, record) => sum + (cost.get(lower(record.cm)) ?? 0),
+    0,
+  );
   const size = envelopeLength(plaintext);
   const limit =
     size - Math.floor((all * 4) / 3) <= line ? line : MAX_ACCOUNT_BYTES;
   if (size <= limit) return plaintext;
   // The envelope holds 4 characters for every 3 bytes.
   const over = (envelope: number) => Math.ceil(((envelope - limit) * 3) / 4);
-  const leftOut = new Set<string>();
+  const leftOut: LeaveOutRecord[] = [];
+  let freed = 0;
   let wanted = over(size) + 64;
   for (let at = 0; ; ) {
     while (at < ranked.length && freed < wanted) {
-      leftOut.add(ranked[at]);
-      freed += cost.get(ranked[at]) ?? 0;
+      leftOut.push(ranked[at]);
+      freed += cost.get(lower(ranked[at].cm)) ?? 0;
       at++;
     }
     const text = stringify(persistedVault(vault, leftOut));
@@ -907,8 +942,8 @@ export function assertReadable(source: AccountVault) {
   return readableVault(vault);
 }
 /**
- * The envelope that saves `source`. `order` orders the records of payments others made for a
- * vault past its headroom (`roomyVault`).
+ * The envelope that saves `source`. `order` lists the records of payments others made that a
+ * vault past its headroom may leave out (`roomyVault`).
  */
 export async function encryptVault(
   source: AccountVault,
@@ -963,9 +998,12 @@ export class AccountNearlyFullError extends Error {
   }
 }
 
-/** The order a vault past its headroom leaves out the records of payments others made in. */
-export type LeaveOutOrder = () => readonly string[];
-/** Each session's, from its pool wallet's last save (`PositionWallet.leaveOutOrder`). */
+/**
+ * The records of payments others made that a vault past its headroom may leave out, as its pool
+ * wallet lists them (`PositionWallet.leaveOut`): undefined before the wallet's first sync.
+ */
+export type LeaveOutOrder = () => readonly LeaveOutRecord[] | undefined;
+/** Each session's, from its pool wallet's last save. */
 const leaveOutOrders = new WeakMap<Session, LeaveOutOrder>();
 /** Keeps `order` for `session`'s next saves (`roomyVault`). */
 export function keepLeaveOutOrder(session: Session, order: LeaveOutOrder) {

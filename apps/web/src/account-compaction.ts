@@ -18,13 +18,15 @@
  * opening until it is reclaimed or claimed), orders, RFQ legs and announced payments. A merge with
  * an older copy brings a left-out record back, and the next save leaves it out again.
  *
- * Only a device vault that runs out of room leaves out more (storage.ts): records of payments
- * others made to the account (`receivedLeaveOrder`), as few as bring it back under its headroom.
+ * Only a device vault that runs out of room leaves out more (storage.ts `roomyVault`): records of
+ * payments others made to the account that are collected or taken back, then unspent ones too small
+ * to collect (`leaveOutOrder`), as few as bring it back under its headroom.
  */
 import {
   compactInFlight,
   isFinalInFlight,
   type InFlightRecord,
+  type LeaveOutRecord,
   type PositionWalletState,
   type StoredNote,
 } from "@seal-pool/sdk/stark";
@@ -85,61 +87,59 @@ export function compactPoolState(
 const RECEIVED: readonly StoredNote["source"][] = ["received", "direct"];
 
 /**
- * The records of payments others made to the account (`notes` from memos and payment files, and
- * `announced`), by commitment, in the order a saved vault that runs out of room leaves them out:
- * as `order` names them (`PositionWallet.leaveOutOrder`, which names none that an order or an
- * action in flight holds). Without it: announced payments, then reclaimable ones, then direct
- * ones, each the fewest shares first, and none an action in flight spends.
+ * The records of payments others made to the account that a saved vault short of room may leave
+ * out, in the order it leaves them out (storage.ts `roomyVault`): first those a confirmed log spent
+ * at every leaf (collected, or taken back by their payer), then unspent ones whose every unspent
+ * leaf the app has classed as too small to collect (`schedule`'s `manual: "small"`, worth less
+ * than 25 claim fees). No other unspent payment is ever listed. `records` is the wallet's account
+ * of them (`PositionWallet.leaveOut`); without it nothing is proven, so nothing is listed. Nor is a
+ * record that `state`'s orders, RFQ legs or actions in flight name, whatever `records` says: the
+ * vault being saved can be older than the wallet that listed them.
  */
-export function receivedLeaveOrder(
+export function leaveOutOrder(
   state: PositionWalletState,
-  order?: readonly string[],
-): string[] {
-  const held = new Set([
-    ...state.notes
+  schedule: Readonly<Record<string, { manual?: string }>> | undefined,
+  records: readonly LeaveOutRecord[] | undefined,
+): LeaveOutRecord[] {
+  if (!records?.length) return [];
+  const saved = new Set(
+    state.notes
       .filter((note) => RECEIVED.includes(note.source))
       .map((note) => lower(note.cm)),
-    ...state.announced.map((payment) => lower(payment.cm)),
-  ]);
-  const ranked = order
-    ? order.map(lower)
-    : (() => {
-        const busy = new Set(
-          state.inFlight
-            .filter((record) => !isFinalInFlight(record.state))
-            .flatMap((record) => record.notes.map(lower)),
-        );
-        const rank = (
-          kind: number,
-          record: { cm: string; shares: string },
-        ) => ({
-          kind,
-          cm: lower(record.cm),
-          shares: BigInt(record.shares),
-        });
-        return [
-          ...state.announced.map((payment) => rank(0, payment)),
-          ...state.notes
-            .filter((note) => note.source === "received")
-            .map((note) => rank(1, note)),
-          ...state.notes
-            .filter((note) => note.source === "direct")
-            .map((note) => rank(2, note)),
-        ]
-          .filter((record) => !busy.has(record.cm))
-          .sort(
-            (a, b) =>
-              a.kind - b.kind ||
-              (a.shares < b.shares ? -1 : a.shares > b.shares ? 1 : 0),
-          )
-          .map((record) => record.cm);
-      })();
-  const out = new Set<string>();
-  for (const cm of ranked) if (held.has(cm)) out.add(cm);
-  return [...out];
+  );
+  const busy = new Set(
+    [
+      ...state.inFlight
+        .filter((record) => !isFinalInFlight(record.state))
+        .flatMap((record) => [...record.notes, ...record.nullifiers]),
+      ...state.intents.flatMap((intent) => intent.nullifiers),
+      ...(state.legs ?? []).flatMap((leg) => leg.nullifiers),
+    ].map(lower),
+  );
+  const free = records.filter(
+    (record) =>
+      saved.has(lower(record.cm)) &&
+      !busy.has(lower(record.cm)) &&
+      !record.nullifiers.some((nf) => busy.has(lower(nf))),
+  );
+  const small = (nf: string) => schedule?.[lower(nf)]?.manual === "small";
+  const out = new Map<string, LeaveOutRecord>();
+  for (const record of free)
+    if (!record.unspent.length) out.set(lower(record.cm), record);
+  for (const record of free)
+    if (
+      record.unspent.length &&
+      record.unspent.every(small) &&
+      !out.has(lower(record.cm))
+    )
+      out.set(lower(record.cm), record);
+  return [...out.values()];
 }
 
-/** `state` without the records `receivedLeaveOrder` lists for `commitments`; `state` is left as it is. */
+/**
+ * `state` without the records of payments others made for `commitments` (`notes` and
+ * `announced`); `state` is left as it is.
+ */
 export function withoutReceived(
   state: PositionWalletState,
   commitments: ReadonlySet<string>,
