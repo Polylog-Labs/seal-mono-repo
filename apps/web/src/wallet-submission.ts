@@ -1,6 +1,7 @@
 import * as ethersV6 from "ethers";
 import { type BigNumberish, type Signer } from "ethers";
 import * as providers from "ethers";
+import { WrongNetworkError } from "@seal-pool/sdk/stark";
 
 type Broadcast = (hash: string) => Promise<void>;
 const transactionKey = (from: string, nonce: BigNumberish) =>
@@ -10,6 +11,8 @@ const transactionKey = (from: string, nonce: BigNumberish) =>
 export class WalletProvider extends providers.BrowserProvider {
   /** The deployment selected when the wallet was connected. */
   expectedChainId?: number;
+  /** Its network's name, as the person knows it. */
+  expectedChainName?: string;
   private broadcasts = new Map<string, Broadcast>();
 
   watchBroadcast(from: string, nonce: BigNumberish, broadcast: Broadcast) {
@@ -21,6 +24,7 @@ export class WalletProvider extends providers.BrowserProvider {
   }
 
   override async send(method: string, params: Array<unknown>): Promise<any> {
+    if (method === "eth_sendTransaction") params = await this.onNetwork(params);
     let result;
     try {
       result = await super.send(method, params);
@@ -59,6 +63,33 @@ export class WalletProvider extends providers.BrowserProvider {
         )?.(result);
     }
     return result;
+  }
+
+  /**
+   * `params` of a transaction, naming the network it is for: its own `chainId`, else the
+   * deployment's. The wallet's network is read right before the wallet is asked, so a transaction
+   * prepared for one network is never asked for on another the wallet switched to since (one
+   * network per site, shared by its tabs), and a wallet that switches after this read refuses it
+   * by its `chainId`.
+   */
+  private async onNetwork(params: unknown[]) {
+    const request = params?.[0] as { chainId?: BigNumberish } | undefined;
+    const chainId =
+      request?.chainId != null ? Number(request.chainId) : this.expectedChainId;
+    if (!request || !chainId) return params;
+    if (Number(await super.send("eth_chainId", [])) !== chainId) {
+      if (chainId === this.expectedChainId && this.expectedChainName)
+        throw new WrongNetworkError(
+          `Switch your wallet to ${this.expectedChainName}.`,
+        );
+      throw new WrongNetworkError(
+        "Switch your wallet to the network of this transaction.",
+      );
+    }
+    return [
+      { ...request, chainId: ethersV6.toQuantity(chainId) },
+      ...params.slice(1),
+    ];
   }
 }
 

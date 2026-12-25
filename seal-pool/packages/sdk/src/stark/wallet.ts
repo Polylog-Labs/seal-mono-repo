@@ -480,6 +480,13 @@ export class RefundNotReadyError extends Error {
     );
   }
 }
+/**
+ * A transaction a signer refused before its wallet was asked: the wallet is on another network
+ * than the one the transaction names (its `chainId`). Nothing was sent.
+ */
+export class WrongNetworkError extends Error {
+  override name = "WrongNetworkError";
+}
 export class NeedsConsolidationError extends Error {
   override name = "NeedsConsolidationError";
   constructor(readonly position: string) {
@@ -1932,7 +1939,10 @@ export class PositionWallet {
     }
   }
 
-  /** Track a wallet spend through signing, broadcast and confirmation. */
+  /**
+   * Track a wallet spend through signing, broadcast and confirmation. It names the pool's network,
+   * so a wallet on another one refuses it rather than sending it there.
+   */
   private async send(
     signer: Signer,
     call: { to: string; data: string; value?: bigint; gasLimit?: bigint },
@@ -1941,7 +1951,11 @@ export class PositionWallet {
     this.progress("wallet");
     let tx;
     try {
-      tx = await signer.sendTransaction({ ...call, value: call.value ?? 0n });
+      tx = await signer.sendTransaction({
+        ...call,
+        value: call.value ?? 0n,
+        chainId: this.chainId,
+      });
     } catch (error) {
       if (!id) throw error;
       const sent = sentTransactionHash(error);
@@ -1949,6 +1963,7 @@ export class PositionWallet {
         await this.markInFlight(id, "broadcast", { transactionHash: sent });
       else if (staleRoot(error)) await this.dropInFlight(id);
       else if (
+        error instanceof WrongNetworkError ||
         isError(error, "ACTION_REJECTED") ||
         isError(error, "INSUFFICIENT_FUNDS") ||
         (isError(error, "CALL_EXCEPTION") && error.action === "estimateGas")
