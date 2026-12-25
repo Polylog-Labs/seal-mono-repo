@@ -13,7 +13,9 @@
  * The asset the address was issued for is never rescued. On another network the person's own wallet
  * sweeps it (`factory.sweep(terms, 0)`) into that network's pool, where it takes the asset: the
  * note carries the issuing network's hint, which the account's wallet there reads too
- * (`depositDomains` of `PositionWallet`).
+ * (`depositDomains` of `PositionWallet`). The sweep is offered only when the factory there names a
+ * pool of the app's catalog as its own (`factory.pool()`): any contract can sit at that address on a
+ * network the app doesn't list, and only a listed pool is one the account can open.
  */
 import { AbiCoder, getAddress, type BrowserProvider } from "ethers";
 import {
@@ -102,6 +104,12 @@ export interface SweepPlan {
   data: string;
 }
 
+/** A pool of the app's catalog, on its network. */
+export interface CatalogPool {
+  chainId: bigint;
+  pool: string;
+}
+
 /** Errors of a factory that checks its registry during rescue: an older one, away from home. */
 const REGISTRY_ERRORS = new Set([
   "PositionNotRegistered",
@@ -144,7 +152,7 @@ export function rescueRevert(error: unknown): string | undefined {
  * The rescue of `token` from the account's address `deposit` to `to`, signed for `chainId`, the
  * network `reader` serves, and simulated there. `home` is the chain that issued the address, whose
  * rescuer key `deposit` carries. The address's own asset on another network is a sweep instead,
- * with no destination.
+ * with no destination, into the factory's pool there if `pools` lists it.
  */
 export async function prepareRescue(options: {
   reader: RescueReader;
@@ -155,6 +163,8 @@ export async function prepareRescue(options: {
   deposit: DepositAddress;
   token: string;
   to?: string;
+  /** The app's catalog: a sweep goes only into one of these pools. */
+  pools: readonly CatalogPool[];
 }): Promise<RescuePlan | SweepPlan> {
   const { reader, chainId, factory, deposit, homeName } = options;
   const away = chainId !== options.home;
@@ -187,6 +197,33 @@ export async function prepareRescue(options: {
     );
   }
   if (bound) {
+    // The factory sweeps into the pool it names. One the app doesn't list is a pool the account
+    // can't open there, so nothing is offered.
+    let pool: string;
+    try {
+      pool = DEPOSIT_ADDRESS_FACTORY.decodeFunctionResult(
+        "pool",
+        await reader.call({
+          to: factory,
+          data: DEPOSIT_ADDRESS_FACTORY.encodeFunctionData("pool"),
+          blockTag: block.number,
+        }),
+      )[0] as string;
+    } catch {
+      throw new Error(
+        `Could not read which pool the deposit-address contract on chain ${chainId} sweeps into.`,
+      );
+    }
+    if (
+      !options.pools.some(
+        (listed) =>
+          listed.chainId === chainId &&
+          listed.pool.toLowerCase() === pool.toLowerCase(),
+      )
+    )
+      throw new Error(
+        `The deposit-address contract on chain ${chainId} sweeps into a pool this app doesn’t list, so the app can’t sweep there.`,
+      );
     const data = encodeDepositSweep(deposit.terms, 0n);
     let swept: string;
     try {

@@ -36,6 +36,14 @@ const factory = getAddress(toBeHex(0xfac7, 20));
 const usdc = getAddress(toBeHex(0x05dc, 20));
 const other = getAddress(toBeHex(0x0bad, 20));
 const to = getAddress(toBeHex(0x7e57, 20));
+/** The catalog's pools: the issuing network's, and the other network's. */
+const homePool = getAddress(toBeHex(0x9001, 20));
+const awayPool = getAddress(toBeHex(0x9002, 20));
+const pools = [
+  { chainId: home, pool: homePool },
+  { chainId: away, pool: awayPool },
+];
+const poolCall = DEPOSIT_ADDRESS_FACTORY.encodeFunctionData("pool");
 const depositKey = new Uint8Array(32).fill(7);
 const derive = (chainId: bigint) => (index: number) =>
   recoverDepositAddress({
@@ -49,7 +57,7 @@ const derive = (chainId: bigint) => (index: number) =>
     depositKey,
     recoveryKey: new Uint8Array(32).fill(9),
     chainId,
-    pool: getAddress(toBeHex(0x9001, 20)),
+    pool: homePool,
     factory,
     position: positionId(usdc, "idle"),
     index,
@@ -58,7 +66,11 @@ const derive = (chainId: bigint) => (index: number) =>
 const deposit = derive(home)(3);
 const nonceBytes = getBytes(`0x${deposit.nonce}`);
 
-/** A network as the rescue reads it: the factory's code, the address's, and the simulated rescue. */
+/**
+ * A network as the rescue reads it: the factory's code, the address's, the pool the factory names
+ * (the catalog's on that network unless `pool` says otherwise; null: the call reverts) and the
+ * simulated rescue.
+ */
 function network(
   chainId: bigint,
   options: {
@@ -67,6 +79,7 @@ function network(
     nonce?: bigint;
     refuse?: string;
     account?: string;
+    pool?: string | null;
   } = {},
 ) {
   const calls: { to: string; data: string }[] = [];
@@ -83,6 +96,16 @@ function network(
           : "0x",
     call: async ({ to, data }: { to: string; data: string }) => {
       calls.push({ to: getAddress(to), data });
+      if (data === poolCall) {
+        if (options.pool === null)
+          throw Object.assign(new Error("execution reverted"), {
+            code: "CALL_EXCEPTION",
+            data: "0x",
+          });
+        return DEPOSIT_ADDRESS_FACTORY.encodeFunctionResult("pool", [
+          options.pool ?? (chainId === away ? awayPool : homePool),
+        ]);
+      }
       if (data.startsWith(DEPOSIT_ADDRESS.getFunction("rescueNonce")!.selector))
         return AbiCoder.defaultAbiCoder().encode(
           ["uint256"],
@@ -121,6 +144,7 @@ const rescue = async (reader: RescueReader, chainId: bigint, token = other) =>
     deposit,
     token,
     to,
+    pools,
   })) as RescuePlan;
 const signed = (data: string) => {
   const [terms, request, signature] =
@@ -246,6 +270,7 @@ describe("a rescue", () => {
       factory,
       deposit,
       token: usdc,
+      pools,
     });
     // No destination, and no fee: the person's own wallet sends `sweep(terms, 0)`, and the note
     // is the account's in that network's pool.
@@ -258,7 +283,11 @@ describe("a rescue", () => {
       factory,
       data: encodeDepositSweep(deposit.terms, 0n),
     });
-    expect(calls).toEqual([{ to: factory, data: plan.data }]);
+    // The factory names the catalog's pool there before the sweep is simulated.
+    expect(calls).toEqual([
+      { to: factory, data: poolCall },
+      { to: factory, data: plan.data },
+    ]);
     // At home the ordinary sweep takes it.
     const atHome = network(home);
     await expect(rescue(atHome.reader, home, usdc)).rejects.toThrow(
@@ -279,6 +308,44 @@ describe("a rescue", () => {
     );
   });
 
+  it("sweeps only into a pool of the app's catalog", async () => {
+    const sweep = (reader: RescueReader, listed = pools) =>
+      prepareRescue({
+        reader,
+        chainId: away,
+        home,
+        homeName: "Sepolia",
+        factory,
+        deposit,
+        token: usdc,
+        pools: listed,
+      });
+    const unlisted =
+      "The deposit-address contract on chain 42161 sweeps into a pool this app doesn’t list, so the app can’t sweep there.";
+    // A contract at the factory's address that names another pool is never asked to sweep.
+    const elsewhere = network(away, { pool: other });
+    await expect(sweep(elsewhere.reader)).rejects.toThrow(unlisted);
+    expect(elsewhere.calls).toEqual([{ to: factory, data: poolCall }]);
+    // The issuing network's pool, named on this one, is not this network's.
+    await expect(
+      sweep(network(away, { pool: homePool }).reader),
+    ).rejects.toThrow(unlisted);
+    // Nor is a catalog without this network.
+    await expect(
+      sweep(network(away).reader, [{ chainId: home, pool: awayPool }]),
+    ).rejects.toThrow(unlisted);
+    await expect(sweep(network(away, { pool: null }).reader)).rejects.toThrow(
+      "Could not read which pool the deposit-address contract on chain 42161 sweeps into.",
+    );
+    // Addresses compare in any case.
+    const lower = [{ chainId: away, pool: awayPool.toLowerCase() }];
+    expect((await sweep(network(away).reader, lower)).kind).toBe("sweep");
+    // Another token goes to a wallet, not a pool: its rescue doesn't ask.
+    const rescued = network(away, { pool: null });
+    expect((await rescue(rescued.reader, away)).kind).toBe("rescue");
+    expect(rescued.calls.some(({ data }) => data === poolCall)).toBe(false);
+  });
+
   it("asks where another token goes", async () => {
     await expect(
       prepareRescue({
@@ -289,6 +356,7 @@ describe("a rescue", () => {
         factory,
         deposit,
         token: other,
+        pools,
       }),
     ).rejects.toThrow("Choose a wallet address that can receive this asset.");
   });

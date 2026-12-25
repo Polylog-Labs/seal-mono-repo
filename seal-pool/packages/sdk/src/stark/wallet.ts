@@ -888,21 +888,35 @@ export class PositionWallet {
   }
 
   /**
-   * Whether a memo the relayer doesn't hold is given up: its log is final and
-   * `MEMO_WAIT_SECONDS` old. A block whose time the RPC doesn't give is not.
+   * Of `blocks`, those whose memos are given up when the relayer doesn't hold them: final, and
+   * `MEMO_WAIT_SECONDS` old in chain time. A block's time never falls as its number rises, so those
+   * are the lowest of `blocks`: a binary search over them reads about log2(n) block times, however
+   * many memos are missing. A block whose time the RPC doesn't give is not given up, nor any after it.
    */
-  private async memoExpired(view: PoolView, block: number) {
-    if (block > this.finalBlock(view)) return false;
-    const at = await view.blockTime?.(block);
-    return at !== undefined && view.time - at >= MEMO_WAIT_SECONDS;
+  private async givenUp(view: PoolView, blocks: Iterable<number>) {
+    const final = this.finalBlock(view);
+    const sorted = [...new Set(blocks)]
+      .filter((block) => block <= final)
+      .sort((a, b) => a - b);
+    let lo = 0;
+    let hi = sorted.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const at = await view.blockTime?.(sorted[mid]);
+      if (at !== undefined && view.time - at >= MEMO_WAIT_SECONDS) lo = mid + 1;
+      else hi = mid;
+    }
+    return new Set(sorted.slice(0, lo));
   }
 
   /**
    * Incoming payments: the memo of each action, opened if it is ours. With a feed
    * (`MemoStore.feed`) memos are read from it 500 at a time, and by `memoHash` only for the logs it
    * lacks; a feed that stops early (a 429) leaves the logs after what it covered for the next sync.
-   * A memo the relayer doesn't hold is read again, less often each time, until its log is final and
-   * `MEMO_WAIT_SECONDS` old. The saved position never passes it, nor a log that isn't final.
+   * A memo the relayer doesn't hold is read again by hash, less often each time, until its log is
+   * final and `MEMO_WAIT_SECONDS` old. The feed is read from the new logs only, so a memo still
+   * missing hours later doesn't make the relayer send every memo since. The saved position never
+   * passes a missing memo, nor a log that isn't final.
    */
   private async scanMemos(view: PoolView, previous?: PoolView) {
     const store = this.options.memos;
@@ -937,13 +951,14 @@ export class PositionWallet {
     }
     const due = gaps?.due ?? new Map<number, MemoRetry>();
     // A memo given up at this sync is read once more first.
-    const expiring = new Set<number>();
-    for (const index of gaps?.pending ?? [])
-      if (
-        due.has(index) &&
-        (await this.memoExpired(view, view.log(index).block))
-      )
-        expiring.add(index);
+    const waited = (gaps?.pending ?? []).filter((index) => due.has(index));
+    const ended = await this.givenUp(
+      view,
+      waited.map((index) => view.log(index).block),
+    );
+    const expiring = new Set(
+      waited.filter((index) => ended.has(view.log(index).block)),
+    );
     // Rotate at most one window of retries per head, even when the UI polls
     // repeatedly. Fetch new messages without waiting for a gap to close.
     const limit = gaps?.retriedAt === view.head.hash ? 0 : MEMO_WINDOW;
@@ -967,29 +982,39 @@ export class PositionWallet {
         carrying.push({ index, log });
     };
     for (const index of retry.sort((a, b) => a - b)) include(index);
+    const retried = carrying.length;
     for (let i = gaps?.through ?? cursor; i < count; i++) include(i);
+    /** The new logs' memos. */
+    const fresh = carrying.slice(retried);
 
     // The feed first, for more memos than one round of reads by hash takes (fewer take one round
-    // trip either way). Where it stopped early, the logs from the first it says nothing about wait.
+    // trip either way), read from the first new log: a retry's log may be hours old, and reading
+    // from it would make the relayer send every memo since. A retry the feed doesn't give is read
+    // by hash. Where the feed stopped early, the new logs from the first it says nothing about wait.
     let fed: FeedRead | undefined;
-    if (store.feed && carrying.length > MEMO_READS_AT_ONCE) {
+    if (store.feed && fresh.length && carrying.length > MEMO_READS_AT_ONCE) {
       fed = await readMemoFeed(
         store,
         new Set(carrying.map(({ log }) => log.memoHash)),
-        carrying.reduce((min, { log }) => Math.min(min, log.block), Infinity),
+        fresh.reduce((min, { log }) => Math.min(min, log.block), Infinity),
       );
     }
-    // A 429 cuts the scan at the first log the feed said nothing about; without a feed, or after it
-    // failed, every memo it did not give is read by hash.
+    // A 429 cuts the scan at the first new log the feed said nothing about; without a feed, or
+    // after it failed, every memo it did not give is read by hash.
     let through = count;
     if (fed && !fed.complete && !fed.unavailable) {
-      const unknown = carrying.find(
+      const unknown = fresh.find(
         ({ log }) => !fed!.memos.has(log.memoHash) && log.block >= fed!.through,
       );
       if (unknown) through = unknown.index;
     }
 
     let windows = 0;
+    /**
+     * The memos this sync didn't get, in reading order: a read that failed, or one the relayer
+     * answered it doesn't hold (not given up before the reads).
+     */
+    const unread: { index: number; block: number; failed: boolean }[] = [];
     const reading = carrying.filter(({ index }) => index < through);
     for (let start = 0; start < reading.length; start += MEMO_WINDOW) {
       const window = reading.slice(start, start + MEMO_WINDOW);
@@ -1016,26 +1041,38 @@ export class PositionWallet {
         // read at any age still needs a reply. The decision never depends on whether this account
         // can open a memo.
         if (memos[at] !== undefined) due.delete(index);
-        else if (failed.has(at)) pending.push(index);
-        else if (
-          expiring.has(index) ||
-          (await this.memoExpired(view, log.block))
-        )
-          due.delete(index);
-        else {
-          const last = due.get(index)?.wait;
-          const wait =
-            last === undefined
-              ? 0
-              : Math.min(
-                  MEMO_RETRY_SECONDS,
-                  Math.max(MEMO_RETRY_FIRST_SECONDS, 2 * last),
-                );
-          due.set(index, { at: view.time + wait, wait });
-          pending.push(index);
-        }
+        else if (failed.has(at))
+          unread.push({ index, block: log.block, failed: true });
+        else if (expiring.has(index)) due.delete(index);
+        else unread.push({ index, block: log.block, failed: false });
         if (this.takeMemo(log, opened[at])) changed = true;
       }
+    }
+    // One search decides every missing memo of the sync: a cold scan past many memos the relayer
+    // never had reads a few block times, not one per memo.
+    const over = await this.givenUp(
+      view,
+      unread.flatMap(({ block, failed }) => (failed ? [] : [block])),
+    );
+    for (const { index, block, failed } of unread) {
+      if (failed) {
+        pending.push(index);
+        continue;
+      }
+      if (over.has(block)) {
+        due.delete(index);
+        continue;
+      }
+      const last = due.get(index)?.wait;
+      const wait =
+        last === undefined
+          ? 0
+          : Math.min(
+              MEMO_RETRY_SECONDS,
+              Math.max(MEMO_RETRY_FIRST_SECONDS, 2 * last),
+            );
+      due.set(index, { at: view.time + wait, wait });
+      pending.push(index);
     }
     // Logs from `through` on are read again as new ones.
     const waiting = pending.filter((index) => index < through);

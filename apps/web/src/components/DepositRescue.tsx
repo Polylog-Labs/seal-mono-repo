@@ -21,6 +21,7 @@ import {
   type RescuePlan,
   type SweepPlan,
 } from "../deposit-rescue";
+import { useDeployments } from "../deployment-context";
 import { appShell } from "../platform/shell";
 import { accountRpc } from "../rpc";
 import type { AccountVault, Config } from "../types";
@@ -35,6 +36,9 @@ type Props = {
   signer?: Signer;
   connect?: () => void;
   children?: ReactNode;
+  /** The app's catalog (the account's deployment alone when unset): a sweep goes only into one of
+   * its pools. */
+  deployments?: readonly Config[];
 };
 
 /**
@@ -104,6 +108,11 @@ async function review(props: Props, fields: Fields, from: number) {
     ),
   );
   const { factory, deposit } = await findRescueAddress(derivers, source, from);
+  const pools = (props.deployments ?? [config]).flatMap((listed) =>
+    listed.sealPool
+      ? [{ chainId: BigInt(listed.chainId), pool: listed.sealPool.pool }]
+      : [],
+  );
   return prepareRescue({
     reader: wallet ?? accountRpc(config),
     chainId,
@@ -113,6 +122,7 @@ async function review(props: Props, fields: Fields, from: number) {
     deposit,
     token,
     to,
+    pools,
   });
 }
 
@@ -172,6 +182,7 @@ export function DepositRescue(props: Props) {
   /** Where the next search starts, after one that found nothing. */
   const [from, setFrom] = useState(0);
   const [message, setMessage] = useState("");
+  const catalog = useDeployments()?.catalog.deployments;
   const home = props.config.chainName;
   function change<Field extends keyof Fields>(
     field: Field,
@@ -186,7 +197,12 @@ export function DepositRescue(props: Props) {
     setBusy(true);
     setMessage("");
     try {
-      const result = await reviewOrSend(props, fields, from, quote);
+      const result = await reviewOrSend(
+        { ...props, deployments: props.deployments ?? catalog },
+        fields,
+        from,
+        quote,
+      );
       if ("quote" in result) {
         setQuote(result.quote);
         return;

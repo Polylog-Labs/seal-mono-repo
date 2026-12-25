@@ -5786,5 +5786,16 @@
   "The app uses separate storage. Restore your account there once with your 24 words or recovery PDF.": "App 使用独立的存储空间。请在 App 中用 24 个助记词或恢复 PDF 恢复一次账户。",
   "This browser couldn’t check the password ({0}). Nothing was changed. Reload SEAL and try again. If this continues, restore with your 24 words or recovery PDF.": "此浏览器无法检查密码（{0}）。未做任何更改。请重新加载 SEAL 后重试。如果问题仍然存在，请用 24 个助记词或恢复 PDF 恢复账户。",
   "This encrypted copy saves payment records your 24 words alone can’t restore.": "这份加密副本会保存仅靠 24 个助记词无法还原的付款记录。",
-  "Recover a stuck deposit": "找回未到账的充值"
+  "Recover a stuck deposit": "找回未到账的充值",
+  "Sweep confirmed. Open your account on that network to see it. Transaction {0}": "划转已确认。在该网络上打开你的账户即可查看。交易 {0}",
+  "On another network, recovery needs the deposit-address contract at the same address there. The asset the address was issued for goes into your private balance on that network when its pool takes that asset, and needs no destination. Other tokens can be recovered only from addresses of the newer contract. The app checks before you confirm.": "在其他网络上找回，需要该网络的同一地址上也有存入地址合约。该地址对应的资产，在该网络的池接受此资产时会进入你在该网络上的隐私余额，无需填写目标地址。其他代币只能从新版合约的地址找回。应用会在你确认前检查。",
+  "Sweep the full balance of {amount} base units of {token} into your private balance on {network}. No fee; your wallet pays gas. Open your account on that network to see it.": "把 {token} 的全部余额 {amount} 个基本单位划转到你在 {network} 上的隐私余额。没有费用；由你的钱包支付 gas。在该网络上打开你的账户即可查看。",
+  "Missing payments": "缺失的付款",
+  "Done. A payment that still hasn’t shown up needs its payment file from the sender.": "完成。仍未显示的付款需要发送方提供付款文件。",
+  "If a payment sent to you hasn’t shown up, read the pool and its payment messages again from the start.": "如果别人发给你的付款没有显示，请从头重新读取池及其付款消息。",
+  "Looking…": "查找中…",
+  "Look for missing payments": "查找缺失的付款",
+  "The pool on chain {0} doesn’t take the asset this address was issued for, so it can’t be recovered there now.": "链 {0} 上的池不接受此地址对应的资产，因此目前无法在那里找回。",
+  "Could not read which pool the deposit-address contract on chain {0} sweeps into.": "无法读取链 {0} 上的存入地址合约会划转到哪个池。",
+  "The deposit-address contract on chain {0} sweeps into a pool this app doesn’t list, so the app can’t sweep there.": "链 {0} 上的存入地址合约会划转到本应用未列出的池，因此应用无法在那里划转。"
 }

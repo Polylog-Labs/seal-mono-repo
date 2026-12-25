@@ -6108,5 +6108,16 @@
   "The app uses separate storage. Restore your account there once with your 24 words or recovery PDF.": "У приложения отдельное хранилище. Один раз восстановите в нём аккаунт с помощью 24 слов или PDF для восстановления.",
   "This browser couldn’t check the password ({0}). Nothing was changed. Reload SEAL and try again. If this continues, restore with your 24 words or recovery PDF.": "Браузер не смог проверить пароль ({0}). Ничего не изменилось. Перезагрузите Сил и попробуйте ещё раз. Если ошибка повторится, восстановите аккаунт с помощью 24 слов или PDF для восстановления.",
   "This encrypted copy saves payment records your 24 words alone can’t restore.": "В этой зашифрованной копии хранятся записи о платежах, которые нельзя восстановить только по 24 словам.",
-  "Recover a stuck deposit": "Вернуть зависший депозит"
+  "Recover a stuck deposit": "Вернуть зависший депозит",
+  "Sweep confirmed. Open your account on that network to see it. Transaction {0}": "Зачисление подтверждено. Откройте аккаунт в той сети, чтобы увидеть его. Транзакция {0}",
+  "On another network, recovery needs the deposit-address contract at the same address there. The asset the address was issued for goes into your private balance on that network when its pool takes that asset, and needs no destination. Other tokens can be recovered only from addresses of the newer contract. The app checks before you confirm.": "В другой сети для возврата нужен контракт адресов депозита по тому же адресу. Актив, для которого выдан адрес, зачисляется на ваш приватный баланс в той сети, если её пул принимает этот актив, и адрес назначения не нужен. Другие токены можно вернуть только с адресов нового контракта. Приложение проверит это до подтверждения.",
+  "Sweep the full balance of {amount} base units of {token} into your private balance on {network}. No fee; your wallet pays gas. Open your account on that network to see it.": "Зачислить весь баланс {amount} базовых единиц {token} на ваш приватный баланс ({network}). Без комиссии; за газ платит ваш кошелёк. Откройте аккаунт в той сети, чтобы увидеть его.",
+  "Missing payments": "Пропавшие платежи",
+  "Done. A payment that still hasn’t shown up needs its payment file from the sender.": "Готово. Для платежа, который так и не появился, нужен файл платежа от отправителя.",
+  "If a payment sent to you hasn’t shown up, read the pool and its payment messages again from the start.": "Если отправленный вам платёж не появился, прочитайте пул и его сообщения о платежах заново с самого начала.",
+  "Looking…": "Ищем…",
+  "Look for missing payments": "Найти пропавшие платежи",
+  "The pool on chain {0} doesn’t take the asset this address was issued for, so it can’t be recovered there now.": "Пул в сети {0} не принимает актив, для которого выдан этот адрес, поэтому сейчас вернуть средства там нельзя.",
+  "Could not read which pool the deposit-address contract on chain {0} sweeps into.": "Не удалось узнать, в какой пул зачисляет контракт адресов депозита в сети {0}.",
+  "The deposit-address contract on chain {0} sweeps into a pool this app doesn’t list, so the app can’t sweep there.": "Контракт адресов депозита в сети {0} зачисляет в пул, которого нет в списке приложения, поэтому приложение не может зачислить там."
 }

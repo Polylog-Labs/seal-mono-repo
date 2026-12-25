@@ -26,7 +26,7 @@ import {
   exchangeDepositFees,
 } from "../exchange-deposit";
 import { accountRpc } from "../rpc";
-import type { AccountVault } from "../types";
+import type { AccountVault, Config } from "../types";
 import { DepositRescue, reviewOrSend } from "./DepositRescue";
 
 vi.mock("../rpc", async (original) => ({
@@ -86,6 +86,19 @@ describe("reviewing and sending a rescue", () => {
   const token = getAddress(toBeHex(0x0bad, 20));
   const to = getAddress(toBeHex(0x7e57, 20));
   const [factory] = depositFactories(config);
+  /** The catalog: the account's deployment, and one on the other network with its own pool. */
+  const awayPool = getAddress(toBeHex(0x9002, 20));
+  const catalog: Config[] = [
+    config,
+    {
+      ...config,
+      chainId: away,
+      sealPool: { ...config.sealPool!, pool: awayPool },
+    },
+  ];
+  /** The pool the factory names on each network; on any other it names the other network's. */
+  const poolOn = (chainId: number) =>
+    chainId === home ? config.sealPool!.pool : awayPool;
   let vault: AccountVault;
   let deposit: DepositAddress;
 
@@ -134,6 +147,13 @@ describe("reviewing and sending a rescue", () => {
                 ? "0x6080"
                 : "0x";
             case "eth_call":
+              if (
+                (params as [{ data: string }])[0].data ===
+                DEPOSIT_ADDRESS_FACTORY.encodeFunctionData("pool")
+              )
+                return DEPOSIT_ADDRESS_FACTORY.encodeFunctionResult("pool", [
+                  poolOn(state.chainId),
+                ]);
               return (params as [{ data: string }])[0].data.startsWith(
                 DEPOSIT_ADDRESS_FACTORY.getFunction("sweep")!.selector,
               )
@@ -161,6 +181,9 @@ describe("reviewing and sending a rescue", () => {
     where: "home" | "wallet",
     chainId: number,
     fields: { token?: string; destination?: string } = {},
+    { deployments }: { deployments?: readonly Config[] } = {
+      deployments: catalog,
+    },
   ) {
     const state = { chainId };
     const signer = new JsonRpcSigner(network(state), to);
@@ -169,7 +192,7 @@ describe("reviewing and sending a rescue", () => {
       .mockResolvedValue({ hash: "0x5e17", wait: async () => null } as never);
     const press = (quote?: Parameters<typeof reviewOrSend>[3]) =>
       reviewOrSend(
-        { config, vault, position, signer },
+        { config, vault, position, signer, deployments },
         {
           source: deposit.address,
           token: fields.token ?? token,
@@ -280,6 +303,20 @@ describe("reviewing and sending a rescue", () => {
       to: factory,
       data: encodeDepositSweep(deposit.terms, 0n),
     });
+  });
+
+  it("offers no sweep into a pool the app doesn't list", async () => {
+    const own = { token: deposit.token, destination: "" };
+    // The factory there names a pool the catalog lists on another network only.
+    const { send, review } = connected("wallet", 10, own);
+    await expect(review()).rejects.toThrow(
+      "The deposit-address contract on chain 10 sweeps into a pool this app doesn’t list, so the app can’t sweep there.",
+    );
+    // Without the catalog only the account's own deployment is known.
+    await expect(connected("wallet", away, own, {}).review()).rejects.toThrow(
+      `The deposit-address contract on chain ${away} sweeps into a pool this app doesn’t list, so the app can’t sweep there.`,
+    );
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("asks where another token goes on another network", async () => {
