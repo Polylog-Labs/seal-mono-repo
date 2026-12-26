@@ -12,8 +12,8 @@
     "sha256": "33bfc9169e11acc23c2aac1c91a91576894739531b9227e471b0589281f91d4e"
   },
   "calls-loop": {
-    "count": 22,
-    "sha256": "032bee36bbf62b52622409e9db27aef84c37ed5778eb0c4b474c560127c82a3f"
+    "count": 24,
+    "sha256": "9310b1549ce01385157e80d285a3e281da58c8b9680d12a33a02a83c67deeee1"
   },
   "incorrect-strict-equality": {
     "count": 13,

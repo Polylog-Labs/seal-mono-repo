@@ -87,6 +87,10 @@ contract PoolMarginTest is PoolMarginBase {
     }
 
     function test_failed_market_execution_rolls_back_spend_and_clone() public {
+        checkFailedOpening();
+    }
+
+    function checkFailedOpening() private {
         vm.mockCall(address(aave), IMarginAave.flashLoanSimple.selector, "");
         bytes memory signature = sign(order);
         SealPoolMarginAdapter.Spend memory proof = spend(order, statement);
@@ -96,6 +100,25 @@ contract PoolMarginTest is PoolMarginBase {
         assertEq(pool.totalShares(0), 1 ether);
         assertEq(address(pool).balance, 1 ether);
         assertEq(order.account.code.length, 0);
+    }
+
+    function test_first_open_keeps_allowed_collateral_and_rolls_back_on_failure() public {
+        // Reserve 127 is eligible. Reserve 65 is counted but excluded. The two maps index them differently.
+        order.eModeCategory = 47;
+        uint256 flags = (uint256(1) << 255) | (uint256(1) << 131);
+        vm.mockCall(address(aave), abi.encodeCall(IMarginAave.getUserConfiguration, (order.account)), abi.encode(flags));
+        vm.mockCall(address(aave), abi.encodeCall(IMarginAave.getIsEModeCategoryIsolated, (47)), abi.encode(true));
+        vm.mockCall(
+            address(aave), abi.encodeCall(IMarginAave.getEModeCategoryCollateralBitmap, (47)), abi.encode(uint128(1) << 127)
+        );
+        address foreign = makeAddr("foreign reserve");
+        vm.mockCall(address(aave), abi.encodeCall(IMarginAave.getReserveAddressById, (65)), abi.encode(foreign));
+        bytes memory disable = abi.encodeCall(IMarginAave.setUserUseReserveAsCollateral, (foreign, false));
+        vm.mockCall(address(aave), disable, "");
+        vm.expectCall(address(aave), disable, 1);
+        vm.mockCall(address(aave), IMarginAave.getUserEMode.selector, abi.encode(uint256(0)));
+        vm.mockCall(address(aave), abi.encodeCall(IMarginAave.setUserEMode, (47)), "");
+        checkFailedOpening();
     }
 
     function test_funding_cannot_report_exit_proceeds_or_fees() public {

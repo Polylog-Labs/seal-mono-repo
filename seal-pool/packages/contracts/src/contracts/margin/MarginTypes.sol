@@ -238,6 +238,9 @@ interface IMarginAave is IAaveV3 {
     ) external;
     function setUserEMode(uint8 categoryId) external;
     function getUserEMode(address user) external view returns (uint256);
+    function getIsEModeCategoryIsolated(uint8 categoryId) external view returns (bool);
+    function getEModeCategoryCollateralBitmap(uint8 categoryId) external view returns (uint128);
+    function getReserveAddressById(uint16 id) external view returns (address);
     /// @dev Enabling fails while the asset's LTV for the account is zero. Disabling fails if the health
     /// factor would fall below 1.0, or if another counted collateral has LTV zero and the asset does not.
     function setUserUseReserveAsCollateral(address asset, bool useAsCollateral) external;

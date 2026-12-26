@@ -56,7 +56,7 @@ While a counted asset has LTV zero, which every Aave freeze sets, Aave refuses w
 
 Neither route can stop counting the collateral of the market the account acted in last, which is the only collateral of a pool-funded account. A wallet-funded account with several markets can switch off another market's collateral. Aave refuses if the health factor would fall below 1.0, or while another counted asset has LTV zero and this one does not, so switch off LTV-zero assets first. The balance stays on the account, and the account's next supply of the same asset counts it again.
 
-The first OPEN selects the account's eMode. If someone supplied an asset for the address beforehand, a wallet-funded user can call `createAccount`, stop counting the asset and then open. A pool-funded account exists only after its first funding, so use another note, which gives another salt and address.
+If an asset supplied to the future account address prevents entry into an isolated eMode, a wallet-funded user can call `createAccount`, stop counting the asset and then open. A pool-funded account is created during its first funding. Before the first OPEN or LOOP enters the signed isolated eMode, the adapter stops counting collateral that the category excludes. Balances stay on the account. The selected collateral must be eligible for the category.
 
 ## Checks
 

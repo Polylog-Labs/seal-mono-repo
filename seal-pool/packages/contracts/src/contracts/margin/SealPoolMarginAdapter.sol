@@ -329,9 +329,29 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
             Clones.cloneDeterministic(IMPLEMENTATION, MarginTypes.accountSalt(action.controller, action.salt));
         SealMarginAccount(account)
             .initialize(action.controller, IERC20(action.collateral), IERC20(action.debt), action.poolFee);
+        if (action.eModeCategory != 0) _prepareEMode(aave, account, action.eModeCategory);
         // The funding lock covers creation and successful initialization of the clone.
         // forge-lint: disable-next-line
         emit PositionOpened(account, action.controller, action.salt);
+    }
+
+    /// @dev Only a new clone reaches this point. It has no debt and cannot call disableCollateral before
+    /// funding. Clear only collateral that the signed isolated eMode excludes. The clone protects its own
+    /// collateral, and any failure rolls back creation and funding together.
+    function _prepareEMode(IMarginAave aave, address account, uint8 category) private {
+        uint256 flags = aave.getUserConfiguration(account);
+        if (flags == 0 || !aave.getIsEModeCategoryIsolated(category)) return;
+        uint256 allowed = aave.getEModeCategoryCollateralBitmap(category);
+        // The user map has two bits per reserve and the category map has one. At most 128 iterations.
+        for (uint16 id = 0; flags != 0; ++id) {
+            if (flags & 2 != 0 && allowed & 1 == 0) {
+                // Only the fixed Aave pool and the new clone are called, under the funding lock.
+                // forge-lint: disable-next-line
+                SealMarginAccount(account).disableCollateral(aave.getReserveAddressById(id));
+            }
+            flags >>= 2;
+            allowed >>= 1;
+        }
     }
 
     function _withdraw(MarginTypes.Action calldata action, Spend calldata spend, bytes32 digest, IERC20 input) private {

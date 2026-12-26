@@ -7,7 +7,13 @@ import {IMarginAave, MarginTypes} from "../../src/contracts/margin/MarginTypes.s
 import {SealMarginAccount} from "../../src/contracts/margin/SealMarginAccount.sol";
 import {SealPoolMarginAdapter} from "../../src/contracts/margin/SealPoolMarginAdapter.sol";
 import {SealPublicMarginAdapter} from "../../src/contracts/margin/SealPublicMarginAdapter.sol";
-import {LtvValidationFailed, PoolMarginForkBase, PublicMarginForkBase} from "./MarginForeignAssetsFork.t.sol";
+import {TransactPV} from "../../src/contracts/seal/verifiers/TransactPV.sol";
+import {
+    IForkPriceFeed,
+    LtvValidationFailed,
+    PoolMarginForkBase,
+    PublicMarginForkBase
+} from "./MarginForeignAssetsFork.t.sol";
 import {PoolMarginBase} from "./SealPoolMarginAdapter.t.sol";
 
 /// Aave's Errors.InvalidCollateralInEmode.
@@ -106,6 +112,55 @@ contract MarginDisableCollateralForkTest is PublicMarginForkBase {
 }
 
 contract PoolMarginDisableCollateralForkTest is PoolMarginForkBase {
+    /// A pool-funded account cannot disable foreign collateral in a separate call before its first OPEN.
+    function test_first_private_open_enters_isolated_emode_with_foreign_collateral() public {
+        vm.skip(!eth);
+        address susde = 0x9D39A5DE30e57443BfF2A8307A4256c8797A3497;
+        address usdt = 0xdAC17F958D2ee523a2206206994597C13D831ec7;
+        uint256 margin = 50 ether;
+        list(pool, susde, 0);
+        deal(susde, alice, margin);
+        vm.startPrank(alice);
+        IERC20(susde).approve(address(pool), margin);
+        pool.deposit(susde, margin, digest(nonce++), 0, bytes32(0));
+        vm.stopPrank();
+
+        TransactPV.Statement memory statement = newStatement(idOf(susde, 0), margin);
+        MarginTypes.Action memory order = trade(susde, usdt, statement.nullifiers[0]);
+        order.settlementPosition = susde;
+        order.poolFee = 100;
+        order.margin = margin;
+        order.flashAmount = 0.0001 ether;
+        order.maxDebt = convert(susde, usdt, order.flashAmount) * 110 / 100;
+        order.maxSwapInput = order.maxDebt;
+        order.eModeCategory = 47;
+        supplyFor(wrappedEth, 10, order.account);
+        supplyFor(cbEth, 10, order.account);
+        assertTrue(counts(wrappedEth, order.account));
+        assertTrue(counts(cbEth, order.account));
+
+        adapter.fund(order, sign(order), spend(order, statement));
+        assertTrue(pool.nullifierSpent(order.salt));
+        assertEq(lending.getUserEMode(order.account), 47);
+        assertTrue(counts(susde, order.account));
+        assertFalse(counts(wrappedEth, order.account));
+        assertFalse(counts(cbEth, order.account));
+        assertEq(SealMarginAccount(order.account).nonce(), 1);
+    }
+
+    function test_signed_request_restores_reduce_with_a_failing_feed() public {
+        MarginTypes.Action memory order = privateReduce(privateOpen(1 ether, 0.5 ether));
+        supplyFor(cbEth, 10, order.account);
+        assertTrue(counts(cbEth, order.account));
+        vm.mockCallRevert(oracle.getSourceOfAsset(cbEth), abi.encodeCall(IForkPriceFeed.latestAnswer, ()), "down");
+        bytes memory orderSignature = sign(order);
+        vm.expectRevert(bytes("down"));
+        adapter.settle(order, orderSignature);
+        disableForeignCollateral(order);
+        adapter.settle(order, orderSignature);
+        assertEq(SealMarginAccount(order.account).nonce(), 2);
+    }
+
     function test_signed_request_disables_zero_ltv_dust() public {
         MarginTypes.Action memory order = privateOpen(1 ether, 0.5 ether);
         supplyFor(cbEth, 10, order.account);
@@ -115,6 +170,12 @@ contract PoolMarginDisableCollateralForkTest is PoolMarginForkBase {
         vm.expectRevert(LtvValidationFailed.selector);
         adapter.settle(order, orderSignature);
 
+        disableForeignCollateral(order);
+        adapter.settle(order, orderSignature);
+        assertEq(SealMarginAccount(order.account).nonce(), 2);
+    }
+
+    function disableForeignCollateral(MarginTypes.Action memory order) private {
         SealPoolMarginAdapter.DisableCollateral memory request = SealPoolMarginAdapter.DisableCollateral({
             account: order.account,
             controller: controller,
@@ -129,8 +190,7 @@ contract PoolMarginDisableCollateralForkTest is PoolMarginForkBase {
         adapter.disableCollateral(request, signature);
         assertFalse(counts(cbEth, order.account));
         adapter.disableCollateral(request, signature);
-        adapter.settle(order, orderSignature);
-        assertEq(SealMarginAccount(order.account).nonce(), 2);
+        assertEq(SealMarginAccount(order.account).nonce(), 1);
     }
 }
 

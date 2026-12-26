@@ -36,7 +36,7 @@ export const marginPins = {
   SealPublicMarginAdapter:
     "0xaba3a904f9f22603657b7d938674ef073987991a0342c6c904be7602688997d6",
   SealPoolMarginAdapter:
-    "0x871186c75e97d1bf4319c65c68ac7f4a8500b7059d68b735b667adf617af8ec0",
+    "0x6edc7abb2955f27a44028225b6065130dc695791b5f9b93a497f01c6279074fc",
   SealMarginSponsor:
     "0x1ee57c0048dd4ad197633054914570e082b5540719a84d27ec0f22a68b22197f",
 };
