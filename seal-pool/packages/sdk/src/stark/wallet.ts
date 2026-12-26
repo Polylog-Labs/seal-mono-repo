@@ -2716,9 +2716,17 @@ export class PositionWallet {
         order,
         token,
       );
-      const transactionHash = await this.send(signer, {
+      const call = {
         to: adapter,
         data: POOL_MARGIN.encodeFunctionData("settle", [action, signature]),
+        value: 0n,
+      };
+      // Both the Aave repayment and the deposit of the proceeds can cost
+      // more in the inclusion block than they did during estimation.
+      const estimate = await signer.estimateGas(call);
+      const transactionHash = await this.send(signer, {
+        ...call,
+        gasLimit: walletGasLimit(estimate, this.chainId),
       });
       this.progress("syncing");
       await this.sync();

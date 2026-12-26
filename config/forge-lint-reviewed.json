@@ -8,12 +8,12 @@
     "sha256": "5013481ccbf027664e36f9666acea7824a41d2daad934138ce63dc9a5a8a6c47"
   },
   "block-timestamp": {
-    "count": 14,
-    "sha256": "40aeb939e121eb783e7908dd47508205873a6323840ac20dc482deb56662978d"
+    "count": 15,
+    "sha256": "33bfc9169e11acc23c2aac1c91a91576894739531b9227e471b0589281f91d4e"
   },
   "calls-loop": {
-    "count": 22,
-    "sha256": "032bee36bbf62b52622409e9db27aef84c37ed5778eb0c4b474c560127c82a3f"
+    "count": 24,
+    "sha256": "9310b1549ce01385157e80d285a3e281da58c8b9680d12a33a02a83c67deeee1"
   },
   "incorrect-strict-equality": {
     "count": 13,
@@ -32,12 +32,12 @@
     "sha256": "9ae086abf11369e16d2ad2e6771603ba9c68ce98d9253d92fce4da4ec2304f2e"
   },
   "reentrancy-events": {
-    "count": 30,
-    "sha256": "f5c1152208d4c0470aa6a985974f2270bc265d606032463ee4aba820ab0a99fe"
+    "count": 32,
+    "sha256": "d50baaddae276daa65f216a2594e081eb53a6d3756c4bad59f8c706c2d223371"
   },
   "reentrancy-no-eth": {
-    "count": 24,
-    "sha256": "aa7155b724c2b44b9978b7beee8d411c11d72ad00a2d5df0202ab308c28dfae3"
+    "count": 25,
+    "sha256": "37c55d1a17dd77b267a4b2deb31b93380da8947662617292736b40dc353e4c50"
   },
   "require-revert-in-loop": {
     "count": 72,
@@ -48,7 +48,7 @@
     "sha256": "25e1d7b018d271e893ebd83f937be15a293d1efac586f02baa909f5772981e6c"
   },
   "unused-return": {
-    "count": 6,
-    "sha256": "9b2ecf11d3e07a6e7bf67e80b861a9db5cee67ca2236d1c23077c3f8082dd9f7"
+    "count": 5,
+    "sha256": "cb7f310ed82c074759112a89f5e35881d88dc8f564ffa4bbeac1f70eaa4f2250"
   }
 }

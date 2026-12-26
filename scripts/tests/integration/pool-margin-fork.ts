@@ -31,7 +31,12 @@ import {
 } from "@seal-pool/sdk";
 import { resolveAnvil, startAnvil } from "../../lib/deploy-chain.ts";
 import { freePort } from "../../lib/local-postgres.ts";
-import { marginController, marginSigningData } from "@seal-pool/sdk/stark";
+import {
+  marginController,
+  marginSigningData,
+  POOL_MARGIN,
+  signDisableCollateral,
+} from "@seal-pool/sdk/stark";
 import {
   FORK_ASSETS,
   FORK_CHAIN_ID,
@@ -372,6 +377,29 @@ try {
   const { salt } = adapter.interface.parseLog(events[0])!.args;
   const recovered = controllerFor(salt);
   assert.equal(recovered.address, controller.address);
+  // The SDK must sign the adapter's exact request and reach the clone's selected-asset check.
+  const disable = await signDisableCollateral(chainId, target, recovered, {
+    account: address,
+    salt,
+    asset: open.collateral,
+    deadline,
+  });
+  assert.equal(
+    await adapter.disableCollateralHash(disable.request),
+    disable.requestHash,
+  );
+  await assert.rejects(
+    rpc.call({
+      to: target,
+      from: relayer.address,
+      data: POOL_MARGIN.encodeFunctionData("disableCollateral", [
+        disable.request,
+        disable.signature,
+      ]),
+    }),
+    (error: { data?: string }) =>
+      error.data === account.interface.getError("SelectedCollateral")!.selector,
+  );
   const output = restore().prepareDepositNote();
   const close = {
     ...open,

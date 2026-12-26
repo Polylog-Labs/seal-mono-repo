@@ -86,6 +86,8 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     uint256 private constant VARIABLE_RATE_MODE = 2;
     /// @dev Buffer for variable-debt rounding between the balance read and Aave repayment.
     uint256 private constant CLOSE_DEBT_BUFFER = 2;
+    /// @dev Aave's UserConfiguration.BORROWING_MASK. Bit 2i is set while the account borrows reserve i.
+    uint256 private constant BORROWING_MASK = 0x5555555555555555555555555555555555555555555555555555555555555555;
     /// @dev Uniswap V3's exclusive TickMath bounds, shifted inward by one unit for swaps.
     uint160 private constant MIN_SQRT_PRICE_LIMIT = 4_295_128_740;
     uint160 private constant MAX_SQRT_PRICE_LIMIT = 1_461_446_703_485_210_103_287_273_052_203_988_822_378_723_970_341;
@@ -235,6 +237,8 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     error SwapCallbackMissing();
     /// @notice Aave's post-action health factor is below the signed minimum.
     error UnsafeHealthFactor(uint256 healthFactor, uint256 minimum);
+    /// @notice The collateral of the selected market must keep counting.
+    error SelectedCollateral();
 
     /// @param aave The Aave V3 pool.
     /// @param factory The Uniswap V3 factory.
@@ -334,6 +338,15 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         }
 
         executing = false;
+    }
+
+    /// @notice Stop counting `asset` as collateral. Anyone can supply an Aave asset for this account, and
+    /// while such an asset counts with LTV zero, Aave refuses withdrawals of other collateral that leave debt.
+    /// @dev Aave refuses if the health factor would fall below 1.0, or if another counted collateral has
+    /// LTV zero and `asset` does not. A later supply of `asset` by this account counts it again.
+    function disableCollateral(address asset) external onlyAdapter {
+        if (asset == address(collateral)) revert SelectedCollateral();
+        AAVE.setUserUseReserveAsCollateral(asset, false);
     }
 
     // --- Callbacks ---
@@ -671,10 +684,9 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
     /// @dev Status summarizes debt and pending proceeds across all markets. CLOSED can still
     /// hold supplied collateral, which remains withdrawable through a debt-free CLOSE.
     function _updateStatus() private {
-        // Only outstanding debt determines whether any market remains open.
-        // forge-lint: disable-next-line
-        (, uint256 totalDebt,,,,) = AAVE.getUserAccountData(address(this));
-        if (totalDebt != 0) {
+        // Only outstanding debt determines whether any market remains open. Aave's borrowing flags need
+        // no price, unlike getUserAccountData, which prices every counted collateral.
+        if (AAVE.getUserConfiguration(address(this)) & BORROWING_MASK != 0) {
             status = Status.OPEN;
             return;
         }
@@ -831,10 +843,13 @@ contract SealMarginAccount is IUniswapV3SwapCallback {
         debt.forceApprove(address(AAVE), 0);
     }
 
+    /// @dev Aave counts a supply as collateral by itself only when the account held none of the asset,
+    /// and anyone can transfer aTokens to the account first. Aave returns early if it already counts.
     function _supply(uint256 amount) private {
         collateral.forceApprove(address(AAVE), amount);
         AAVE.supply(address(collateral), amount, address(this), 0);
         collateral.forceApprove(address(AAVE), 0);
+        AAVE.setUserUseReserveAsCollateral(address(collateral), true);
     }
 
     // --- Swaps ---

@@ -120,8 +120,8 @@
     "check": "reentrancy-eth",
     "reason": "Only the adapter can call execute, and the executing flag blocks reentry until settlement ends.",
     "findings": {
-      "76b72998f2e43982": "SealMarginAccount.execute(MarginTypes.Action,uint256)",
-      "3c79de8a58772e26": "SealMarginAccount.execute(MarginTypes.Action,uint256)"
+      "87e97c9a5a456bd5": "SealMarginAccount.execute(MarginTypes.Action,uint256)",
+      "4adc1026af2e238a": "SealMarginAccount.execute(MarginTypes.Action,uint256)"
     }
   },
   {
@@ -205,7 +205,6 @@
     "findings": {
       "b59007845c712ffe": "SealMarginAccount._stake(uint256)",
       "e854f01af2d6be1b": "SealMarginAccount._swap(IERC20,IERC20,uint256,uint256,uint160,bytes)",
-      "f3860a99dfe9c6d4": "SealMarginAccount._updateStatus()",
       "c589835f210807d5": "SealMarginAccount.healthFactor()",
       "17df5d6285823674": "SealPoolMarginAdapter._settleFees(MarginTypes.Action,IERC20,uint256,uint256)",
       "6718e2a4cda0d336": "SealPublicMarginAdapter._validSignature(address,bytes32,bytes)"

@@ -75,6 +75,19 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
         bytes32 hint;
     }
 
+    /// @notice A controller's request to stop counting `asset` as its account's Aave collateral.
+    struct DisableCollateral {
+        address account;
+        address controller;
+        bytes32 salt;
+        address asset;
+        uint256 deadline;
+    }
+
+    /// @dev EIP-712 type hash of `DisableCollateral`, signed under the same domain as `MarginAction`.
+    bytes32 private constant DISABLE_COLLATERAL_TYPEHASH =
+        keccak256("DisableCollateral(address account,address controller,bytes32 salt,address asset,uint256 deadline)");
+
     SealPool public immutable POOL;
     MarginFees public immutable FEES;
     address public immutable IMPLEMENTATION;
@@ -99,6 +112,7 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
     event Executed(address indexed account, MarginTypes.Operation operation, uint256 nonce, bytes32 commitment);
     event ProtocolFeeAccrued(address indexed token, uint256 amount);
     event ProtocolFeesClaimed(address indexed token, uint256 amount);
+    event CollateralDisabled(address indexed account, address indexed asset);
 
     /// @param wstEth Lido's wstETH, or zero to disable staked loops.
     constructor(
@@ -132,6 +146,12 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
     /// @notice The same digest is signed by the controller and bound by the funding proof.
     function actionHash(MarginTypes.Action calldata a) public view returns (bytes32) {
         return _hashTypedDataV4(MarginTypes.hash(a));
+    }
+
+    /// @notice The digest the controller signs for `disableCollateral`.
+    function disableCollateralHash(DisableCollateral calldata request) public view returns (bytes32) {
+        // forge-lint: disable-next-line(asm-keccak256)
+        return _hashTypedDataV4(keccak256(abi.encode(DISABLE_COLLATERAL_TYPEHASH, request)));
     }
 
     /// @notice Fund an OPEN, LOOP, ADD_COLLATERAL or REPAY action from an idle or Aave note.
@@ -192,6 +212,23 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
         // The lock covers the deposit that supplies the emitted commitment.
         // forge-lint: disable-next-line
         emit Executed(action.account, action.operation, action.nonce, commitment);
+    }
+
+    /// @notice Stop counting an asset that somebody else supplied for the account as its Aave collateral.
+    /// @dev Anyone may submit the controller's signature. The request moves no funds, and repeating it
+    /// changes nothing. The account keeps its own collateral counted.
+    function disableCollateral(DisableCollateral calldata request, bytes calldata signature) external nonReentrant {
+        // The controller signs the last permitted block time.
+        // forge-lint: disable-next-line
+        if (block.timestamp > request.deadline) revert InvalidAction();
+        if (ECDSA.recover(disableCollateralHash(request), signature) != request.controller) revert InvalidController();
+        if (request.account != accountFor(request.controller, request.salt) || request.account.code.length == 0) {
+            revert InvalidAccount();
+        }
+        SealMarginAccount(request.account).disableCollateral(request.asset);
+        // The adapter lock spans the account call and the event.
+        // forge-lint: disable-next-line
+        emit CollateralDisabled(request.account, request.asset);
     }
 
     /// @notice Permissionless payout to the fee policy's immutable manager.
@@ -292,9 +329,29 @@ contract SealPoolMarginAdapter is EIP712, ReentrancyGuard {
             Clones.cloneDeterministic(IMPLEMENTATION, MarginTypes.accountSalt(action.controller, action.salt));
         SealMarginAccount(account)
             .initialize(action.controller, IERC20(action.collateral), IERC20(action.debt), action.poolFee);
+        if (action.eModeCategory != 0) _prepareEMode(aave, account, action.eModeCategory);
         // The funding lock covers creation and successful initialization of the clone.
         // forge-lint: disable-next-line
         emit PositionOpened(account, action.controller, action.salt);
+    }
+
+    /// @dev Only a new clone reaches this point. It has no debt and cannot call disableCollateral before
+    /// funding. Clear only collateral that the signed isolated eMode excludes. The clone protects its own
+    /// collateral, and any failure rolls back creation and funding together.
+    function _prepareEMode(IMarginAave aave, address account, uint8 category) private {
+        uint256 flags = aave.getUserConfiguration(account);
+        if (flags == 0 || !aave.getIsEModeCategoryIsolated(category)) return;
+        uint256 allowed = aave.getEModeCategoryCollateralBitmap(category);
+        // The user map has two bits per reserve and the category map has one. At most 128 iterations.
+        for (uint16 id = 0; flags != 0; ++id) {
+            if (flags & 2 != 0 && allowed & 1 == 0) {
+                // Only the fixed Aave pool and the new clone are called, under the funding lock.
+                // forge-lint: disable-next-line
+                SealMarginAccount(account).disableCollateral(aave.getReserveAddressById(id));
+            }
+            flags >>= 2;
+            allowed >>= 1;
+        }
     }
 
     function _withdraw(MarginTypes.Action calldata action, Spend calldata spend, bytes32 digest, IERC20 input) private {
