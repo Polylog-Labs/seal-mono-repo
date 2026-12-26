@@ -1,5 +1,7 @@
 # Base and Ethereum deployments
 
+For release `4a4b59019`, use the [deployment handoff](HANDOFF.md) for plan digests, restart commands and the ordered ETH and ERC-20 listings on each chain.
+
 Use the same reviewed commit for preflight, deployment, recovery and finalization. Each core deployment sends 18 contract creation transactions. Constructors create three additional contracts for a total of 21 verified runtimes. Neither driver deploys test tokens, faucets or simulated lending markets. Only a separate transaction through the pool-manager Safe can register positions and open deposits.
 
 | Network           | Driver                     | Primary and secondary RPC settings                  | Default execution fee limit |
