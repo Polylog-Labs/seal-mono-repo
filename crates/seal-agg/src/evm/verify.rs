@@ -6,11 +6,11 @@
 use p3_field::{BasedVectorSpace, Field, PrimeCharacteristicRing, TwoAdicField};
 use p3_util::reverse_bits_len;
 use seal_core::evm::transcript::{Event, P, Transcript};
-use seal_core::evm::verify::fold_row_pub;
+use seal_core::evm::verify::{fold_row_pub, fri_leaf_digest};
 use sha3::{Digest, Keccak256};
 
 use crate::cfg::{EF, F};
-use crate::evm::encode::{DB, EB, FB, Layout, MAIN, PERM, QUOT, monty, put_ef};
+use crate::evm::encode::{DB, EB, FB, Layout, MAIN, PERM, QUOT, monty};
 use crate::evm::key::{Node, RootKey};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -584,7 +584,8 @@ impl Verifier {
                 let arity = 1 << la;
                 let pos = idx % arity;
                 let mut evals = Vec::with_capacity(arity);
-                let mut sp = qb + l.fri_rows[r];
+                let start = qb + l.fri_rows[r];
+                let mut sp = start;
                 for j in 0..arity {
                     if j == pos {
                         evals.push(folded_eval);
@@ -593,12 +594,11 @@ impl Verifier {
                         sp += EB;
                     }
                 }
-                let mut leaf = Vec::with_capacity(arity * EB);
-                evals.iter().for_each(|e| put_ef(&mut leaf, e));
+                let leaf = fri_leaf_digest(cd, start, sp, pos, &folded_eval);
                 idx >>= la;
                 log_h -= la;
                 fri_indices[r].push(idx);
-                fri_digests[r].push(vec![keccak(&leaf)]);
+                fri_digests[r].push(vec![leaf]);
                 folded_eval = fold_row_pub(idx, log_h, la, betas[r], &evals);
                 if let Some(v) = ro.get(&log_h) {
                     folded_eval += betas[r].exp_u64(arity as u64) * *v;

@@ -14,7 +14,7 @@ namespace SealPool
 variable {D : Type}
 
 /-- The words of a transact or consolidation `ctx` that vary per call (§2.2). `CTX_TAG`,
-`chainId` and `pool` are fixed by the deployment and folded into `Deployment.ctxHash`. -/
+`chainId` and `pool` are folded into `Deployment.ctxHash`; the model fixes the chain id (§1.6). -/
 structure CtxArgs where
   recipient : Addr
   relayer : Addr
@@ -25,7 +25,8 @@ structure CtxArgs where
   expiry : Nat
   deriving DecidableEq
 
-/-- The immutable parameters of one pool. -/
+/-- The parameters of one pool, fixed for its lifetime. `scope` and `ctxHash` include the chain
+id: the contracts read `block.chainid` on every call, and the model takes it as fixed (§1.6). -/
 structure Deployment (D : Type) where
   H : Hash D
   /-- This pool's scope (§1.6), `keccak256(SCOPE_TAG, chainId, pool)` in 5 limbs. -/

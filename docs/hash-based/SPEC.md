@@ -320,6 +320,9 @@ design. Each returns true, or reverts with `VerifyFailed(code)`:
    * Each fold of arity 2^k runs as k radix-2 steps, in the Montgomery domain, because
      folding is linear.
    * The inverse points come from the root-of-unity tables.
+   * A query's leaf in a round is its sibling values and salt as sent, with the verifier's own
+     folded value written canonically at its position. Folding reads the siblings modulo p;
+     the commitment binds their bytes.
    * The fold must reach the final constant.
 6. Merkle:
    * Sort the queries once.
@@ -674,8 +677,16 @@ A pending note's nullifier key is different (§1.7).
 h     = keccak256(abi.encode(SCOPE_TAG, chainId, pool))      SCOPE_TAG = bytes32("seal/scope")
 scope = [(h >> 30·i) mod 2^30 for i in 0..5]                 5 field elements, 150 bits
 ```
-* `scope` is a public value of every transact and consolidation proof (§2.2, §6.2). The pool
-  computes its own at construction (an immutable) and rejects any other (`ScopeMismatch`).
+* `scope` is a public value of every transact and consolidation proof (§2.2, §6.2) and of
+  every batch slot. The pool stores no scope: on every call it computes the expected one from
+  the live `block.chainid` and its own address (`TransactPV.scope`), and rejects any other
+  (`ScopeMismatch`, or `BatchContextMismatch` for a batch slot).
+* **A changed chain id.** If the chain that hosts the pool changes its id and keeps its state,
+  the expected scope changes, and with it the nullifier of every note. The nullifiers already
+  spent no longer match, so a note spent before the change could be spent again against that
+  chain's copy of the pool, out of the funds that back the notes still unspent there. A chain
+  that keeps the original id is unaffected, and so are the funds on it. The ctx hash reads
+  `block.chainid` too (§2.2), so a proof made before the change does not verify after it.
 * **Why.** Note secrets may derive from a wallet's recovery words, so without a scope the same
   note on two chains (or in two pools) would have the same nullifier. With it, the nullifiers
   of one note in two pools are unrelated (seal-pool-mono's `P(3, scope, nk, cm)` does the same).
@@ -2205,6 +2216,13 @@ The 486 constraints at ζ are evaluated as follows:
   * rejection of: each of the 76 public values changed, swapped statements, `pv ≥ p`, a
     fuzzed byte change anywhere in the proof (256 runs), length changes, non-canonical opened
     values, a wrong data contract, and a bad stage input.
+* **Aliases.** `transact_aliases_get_the_on_chain_verdict` (`crates/seal-core/tests/verify.rs`)
+  replaces words of both fixtures by their alias `v + p`, one region at a time: each opened
+  value, final polynomial and PoW witness word, which must be canonical (failure 2); the first
+  and last value and salt words of each input row, and each FRI sibling and salt word, alone
+  and all of a query's siblings together, which change a leaf (failure 8, or 9 where another
+  query opens the same leaf). `verify_transact` must return the failure of
+  `TransactVerifierP100T`.
 * **Fresh proofs.** `just demo-transact` (`scripts/hash-based/demo-transact.sh`):
   * proves a transfer and a relayed withdraw with OS randomness;
   * checks them with Plonky3 and the mirror;
@@ -2627,6 +2645,8 @@ One generator serves both AIRs, parameterised by the AIR and its shape:
   * rejected: each of the 93 public values changed, swapped statements, `pv ≥ p`, a fuzzed
     byte change (256 runs), tampering at fixed positions, length changes, a non-canonical
     opened value, a wrong data contract, and a bad stage input.
+* **Aliases** (`consolidate_aliases_get_the_on_chain_verdict`): the cases of §5.2 on both
+  fixtures. `verify_consolidate` must return the failure of `ConsolidateVerifierP100T`.
 
 **Gas.** The measurements use P100T and the procedure in §5.3.
 
@@ -3214,13 +3234,17 @@ then the FRI rounds
   root verifier and data contracts together with an aggregator emitting `SR02`.
 * The preprocessed commitment and the degree bits are constants of the key.
 * Terminals, opened values, the final polynomial and the PoW witness must be canonical
-  (< p). Merkle-opened rows and FRI siblings may be any u32: the commitments bind the bytes,
-  and they are read modulo p.
+  (< p). Merkle-opened rows and FRI siblings may be any u32 and are read modulo p, but the
+  commitments bind the bytes: a leaf digest hashes them as sent (a FRI leaf with the
+  verifier's own folded value written canonically), so an alias `v + p` opens another leaf.
 
 **Executable specification.** `evm::verify::Verifier` (in `crates/seal-agg`) verifies this
 calldata directly (no Plonky3 types). It accepts what `verify_batch` accepts on the fixtures
 and rejects every mutation of the tests (`crates/seal-agg/tests/evm.rs`); its challenges and intermediates are
-the forge tests' reference values.
+the forge tests' reference values. It hashes the bytes the contract hashes:
+`p100_fixture_aliases_get_the_root_verifier_verdict` aliases one word at a time (terminals,
+opened values, final polynomial, PoW witness, input rows, FRI siblings) and expects the
+contract's failure code (§A.9).
 
 ### A.7 Security
 

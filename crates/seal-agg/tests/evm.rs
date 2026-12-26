@@ -11,11 +11,13 @@ use rand::rngs::StdRng;
 use seal_agg::batch::{Aggregator, Batch, P100_BATCH, TEST_BATCH};
 use seal_agg::child::{Child, Transact};
 use seal_agg::evm::compile::{OP_LIN, compile, fill_v, run};
+use seal_agg::evm::encode::{EB, FB, RowOffset};
 use seal_agg::evm::key::Node;
 use seal_agg::evm::verify::ef_any;
 use seal_agg::evm::{Layout, RootKey, Verifier, VerifyError, encode_root};
 use seal_core::F;
 use seal_core::demo::transact_demo;
+use seal_core::evm::transcript::P;
 
 /// The committed P100 batch fixture (`seal-stark batch-fixture-transact --slots 16`).
 fn fixture_dir() -> PathBuf {
@@ -218,6 +220,100 @@ fn p100_fixture_calldata_verifies() {
     let mut d = digest.clone();
     d[0] += F::ONE;
     assert!(v.verify(&cd, &d).is_err());
+}
+
+/// Words of the P100 fixture, each replaced by its alias `v + p` (the same residue in other
+/// bytes), get the root verifier's verdict (SPEC §A.6, §A.9). Terminals, opened values, the
+/// final polynomial and the PoW witness must be canonical (`VerifyFailed(2)`). A Merkle
+/// commitment binds the bytes of every other word: the input rows, and the FRI siblings hashed
+/// with the verifier's own folded value in its canonical form. An alias there changes a digest:
+/// its tree's root no longer matches (8), or, first, the digest of another query that opens the
+/// same row (9). Every FRI sibling word of the first and last query is aliased, and one word per
+/// round of every other query. A case changes one word, so one tree: the contract compares the
+/// duplicate openings of every tree before any root and this verifier goes tree by tree, so
+/// with several trees wrong the two can report different codes (both reject).
+#[test]
+fn p100_fixture_aliases_get_the_root_verifier_verdict() {
+    let (key, cd, digest) = fixture();
+    let v = Verifier::new(key);
+    let indices = v.verify(&cd, &digest).expect("fixture verifies").indices;
+    let l = &v.layout;
+    let log_max = v.key.log_max_height();
+    let n = indices.len();
+    // A changed row of query `q` in a tree whose rows are keyed by `index >> shift`.
+    let changed = |q: usize, shift: usize| {
+        let key = indices[q] >> shift;
+        if (0..n).any(|o| o != q && indices[o] >> shift == key) {
+            VerifyError::Duplicate
+        } else {
+            VerifyError::Merkle
+        }
+    };
+    let mut aliases: Vec<(String, usize, VerifyError)> = Vec::new();
+    for (what, start, end) in [
+        ("terminal", l.terminals, l.opened),
+        ("opened value", l.opened, l.fri_commits),
+        ("final polynomial", l.final_poly, l.pow),
+        ("PoW witness", l.pow, l.pow + FB),
+    ] {
+        for at in (start..end).step_by(FB) {
+            aliases.push((format!("{what} at {at}"), at, VerifyError::NonCanonical));
+        }
+    }
+    // Shared rows: every query hashes the same bytes, so no two digests disagree.
+    for &(h, row, bytes) in l.groups.iter().flatten() {
+        if let RowOffset::Shared(_) = row {
+            let start = row.absolute(l.shared, l.queries);
+            for at in [start, start + bytes - FB] {
+                let what = format!("shared row of height {h} at {at}");
+                aliases.push((what, at, VerifyError::Merkle));
+            }
+        }
+    }
+    for q in 0..n {
+        let qb = l.queries + q * l.per_query;
+        for &(h, row, bytes) in l.groups.iter().flatten() {
+            if let RowOffset::Query(_) = row {
+                let start = row.absolute(l.shared, qb);
+                for at in [start, start + bytes - FB] {
+                    let what = format!("query {q} row of height {h} at {at}");
+                    aliases.push((what, at, changed(q, log_max - h)));
+                }
+            }
+        }
+        let mut shift = 0;
+        for (r, &la) in v.key.log_arities.iter().enumerate() {
+            shift += la;
+            let start = qb + l.fri_rows[r];
+            let words: Vec<usize> = (start..start + ((1 << la) - 1) * EB).step_by(FB).collect();
+            let chosen = if q == 0 || q == n - 1 {
+                words
+            } else {
+                vec![words[q % words.len()]]
+            };
+            for at in chosen {
+                let what = format!("query {q} FRI round {r} at {at}");
+                aliases.push((what, at, changed(q, shift)));
+            }
+        }
+    }
+    let mut bad = cd.clone();
+    for (what, at, verdict) in &aliases {
+        let word = *at..*at + FB;
+        let w = u32::from_le_bytes(cd[word.clone()].try_into().unwrap());
+        assert!(w < P, "{what}: not canonical");
+        bad[word.clone()].copy_from_slice(&(w + P).to_le_bytes());
+        assert_eq!(v.verify(&bad, &digest).err(), Some(*verdict), "{what}");
+        bad[word.clone()].copy_from_slice(&cd[word]);
+    }
+    let duplicates = aliases
+        .iter()
+        .filter(|a| a.2 == VerifyError::Duplicate)
+        .count();
+    eprintln!(
+        "{} aliases, {duplicates} of them in a row another query opens",
+        aliases.len()
+    );
 }
 
 #[test]

@@ -92,6 +92,23 @@ fn keccak(bytes: &[u8]) -> [u8; 32] {
     Keccak256::digest(bytes).into()
 }
 
+/// Digest of a FRI commit-phase leaf exactly as the Solidity verifiers hash it (SPEC §0.9,
+/// §A.6). `cd[start..end]` holds the leaf's other values (Montgomery words, possibly
+/// non-canonical) and then whatever the leaf hashes after them (the salt of a hiding
+/// commitment); the verifier's own folded value `own` goes in at position `pos`, written
+/// canonically. The calldata bytes are hashed as sent: folding reads them modulo p, but the
+/// commitment binds the bytes, so an alias `v + p` is another leaf.
+pub fn fri_leaf_digest(cd: &[u8], start: usize, end: usize, pos: usize, own: &EF) -> [u8; 32] {
+    let at = start + pos * EB;
+    let mut own_bytes = Vec::with_capacity(EB);
+    put_ef(&mut own_bytes, own);
+    let mut h = Keccak256::new();
+    h.update(&cd[start..at]);
+    h.update(&own_bytes);
+    h.update(&cd[at..end]);
+    h.finalize().into()
+}
+
 fn compress(l: &[u8; 32], r: &[u8; 32]) -> [u8; 32] {
     let mut h = Keccak256::new();
     h.update(l);
@@ -457,15 +474,12 @@ impl Verifier {
                         sp += EB;
                     }
                 }
-                let mut leaf = Vec::with_capacity(arity * EB + SALT * FB);
-                for e in &evals {
-                    put_ef(&mut leaf, e);
-                }
-                leaf.extend_from_slice(&cd[sp..sp + SALT * FB]);
-                p = sp + SALT * FB;
+                let end = sp + SALT * FB;
+                let leaf = fri_leaf_digest(cd, p, end, pos, &folded_eval);
+                p = end;
                 idx >>= la;
                 log_h -= la;
-                fri_leaves[r].push((idx, keccak(&leaf)));
+                fri_leaves[r].push((idx, leaf));
                 folded_eval = fold_row(idx, log_h, la, betas[r], &evals);
             }
             debug_assert_eq!(log_h, log_final);
