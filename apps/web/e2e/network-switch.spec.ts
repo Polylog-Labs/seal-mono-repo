@@ -96,6 +96,39 @@ test("the three wallet networks switch offline before signup and restore the rig
   await expect(trigger(page, "Sepolia")).toBeVisible();
 });
 
+test("a slow Ethereum relay cannot delay the picker or replace a later Base choice", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const request = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url !== "https://intent-ethereum.sealpool.app/relay/info")
+        return request(input, init);
+      document.documentElement.dataset.discovery = "waiting";
+      await new Promise<void>((resolve) =>
+        window.addEventListener("finish-discovery", () => resolve(), {
+          once: true,
+        }),
+      );
+      document.documentElement.dataset.discovery = "done";
+      return new Response("Unavailable", { status: 503 });
+    };
+  });
+  await page.goto("/?network=ethereum#activity");
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-discovery", "waiting");
+  await choose(page, "Ethereum", "Base");
+  expect(new URL(page.url()).hash).toBe("");
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("finish-discovery")),
+  );
+  await expect(html).toHaveAttribute("data-discovery", "done");
+  await expect(trigger(page, "Base")).toBeVisible();
+  await page.reload();
+  await expect(trigger(page, "Base")).toBeVisible();
+});
+
 test("a sandbox visit keeps the chosen wallet and its demo balance separate", async ({
   page,
 }) => {

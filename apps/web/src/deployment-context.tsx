@@ -1,6 +1,8 @@
 import { createContext, useContext } from "react";
 import type { DeploymentCatalog } from "./types";
 
+export class NetworkSwitchBusy extends Error {}
+
 export const DeploymentContext = createContext<{
   catalog: DeploymentCatalog;
   select: (deploymentId: string) => Promise<void>;

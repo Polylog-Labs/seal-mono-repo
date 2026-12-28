@@ -15,7 +15,8 @@ import {
 } from "lucide-react";
 import { networkName, sandboxPathForChain } from "./network";
 import type { Config } from "./types";
-import { useDeployments } from "./deployment-context";
+import { NetworkSwitchBusy, useDeployments } from "./deployment-context";
+import { switchBusyMessage } from "./saved-accounts";
 import { mockSepoliaDeployment } from "./config";
 import { appShell } from "./platform/shell";
 import { Modal } from "./components/Modal";
@@ -251,8 +252,8 @@ export function NetworkMenu({
               className={`network-option ${current ? "selected" : ""}`}
               onClick={() => {
                 if (current) return back();
-                if (!phone) setOpen(false);
                 if (network.href) {
+                  setOpen(false);
                   location.assign(network.href);
                   return;
                 }
@@ -262,12 +263,15 @@ export function NetworkMenu({
                   void deployments
                     .select(network.deploymentId)
                     .then(() => setOpen(false))
-                    .catch(() =>
-                      setFailure(en("Couldn’t switch networks. Try again.")),
+                    .catch((error) =>
+                      setFailure(
+                        error instanceof NetworkSwitchBusy
+                          ? switchBusyMessage()
+                          : en("Couldn’t switch networks. Try again."),
+                      ),
                     )
                     .finally(() => setSwitching(false));
                 }
-                if (!phone) trigger.current?.focus();
               }}
               onKeyDown={moveFocus}
             >
@@ -296,6 +300,7 @@ export function NetworkMenu({
           </Fragment>
         );
       })}
+      {failure && <p role="alert">{say(failure)}</p>}
     </div>
   );
   return (
@@ -367,12 +372,10 @@ export function NetworkMenu({
       {open && phone ? (
         <Modal title={t("Network")} compact locked={switching} close={back}>
           {options}
-          {failure && <p role="alert">{say(failure)}</p>}
         </Modal>
       ) : (
         options
       )}
-      {!phone && failure && <span role="alert">{say(failure)}</span>}
     </div>
   );
 }

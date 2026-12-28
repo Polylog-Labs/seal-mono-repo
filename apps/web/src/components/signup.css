@@ -56,11 +56,12 @@
   .signup-layout:has(.signup-network):not(:has(.dock-panel:not([hidden]))) {
   padding-top: calc(72px + var(--safe-top));
 }
-.signup-network {
+.signup-network[data-theme] {
   position: absolute;
   top: calc(12px + var(--safe-top));
   right: calc(16px + var(--safe-right));
   z-index: 2;
+  background: transparent;
 }
 .signup-network .network-tag {
   display: inline-flex;

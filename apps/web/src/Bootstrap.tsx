@@ -17,7 +17,7 @@ import {
   selectAccountDeployment,
   discoverAccountRelayer,
 } from "./config";
-import { DeploymentContext } from "./deployment-context";
+import { DeploymentContext, NetworkSwitchBusy } from "./deployment-context";
 import type { Config, DeploymentCatalog } from "./types";
 import type { WalletLink } from "./wallet-connection";
 import { forgetWallet } from "./wallet-cache";
@@ -133,7 +133,7 @@ export function Bootstrap() {
   const navigate = useCallback(
     async (next: Config, push = true, wallet?: WalletLink) => {
       if (canLeave.current && !canLeave.current()) {
-        if (push) throw new Error("Account busy");
+        if (push) throw new NetworkSwitchBusy();
         // A browser history traversal already changed the address. Keep the
         // account mounted and its network explicit while it finishes saving.
         if (config)
@@ -236,11 +236,12 @@ export function Bootstrap() {
               selected.preview ? import("./OverviewHome") : loadAccount()
             ).catch(() => {});
             const chosen = withCustomRelayer(selected);
-            // Installed apps can open their bundled UI and local accounts
-            // offline. Start unpinned discovery below, off the launch path.
-            // Never expose an existing key before the normal identity check.
+            // Keep the picker available even if the remembered network's
+            // relayer is down. As on Apple, discover the key in the background.
+            // An existing key still requires the normal identity check first.
             const ready =
-              appShell && !chosen.relayerSubmissionKey
+              (appShell || accounts.deployments.length > 1) &&
+              !chosen.relayerSubmissionKey
                 ? chosen
                 : await discoverAccountRelayer(chosen, controller.signal);
             if (!active) return accounts;
