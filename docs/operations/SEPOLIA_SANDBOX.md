@@ -138,12 +138,13 @@ there. Changing the wallet configuration cannot move notes between pools.
 
 ## Deploy with Make
 
-Use a full clone on a private machine with Git, Make, [Node.js](../../config/node-version)
-and npm, just 1.59.0, Python 3 and Forge 1.5.1. From the repository root, start
-with a read-only check. It needs no key and reports the deployer's balance and
-the maximum spend in Sepolia ETH.
+Use a full clone of `main` on a private machine. From the repository root, check
+the [laptop setup](../../scripts/deploy/README.md#deploy-from-a-new-laptop)
+and then the build and live network. Neither command needs a key. The preflight
+reports the deployer's balance and the maximum spend in Sepolia ETH.
 
 ```sh
+make check-deploy
 make preflight-sepolia
 ```
 

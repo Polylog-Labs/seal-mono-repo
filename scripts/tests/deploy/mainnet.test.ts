@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
-  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { productionProfile } from "../../lib/production-profile.ts";
+import { installCachedForge, installLauncher } from "./make-fixture.ts";
 
 const release = "4a4b590191cab4983f159ade130e464811d39dc5";
 const dummy = "12".repeat(32);
@@ -24,12 +24,12 @@ function fixture(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "seal deploy ")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const path = (name: string) => join(root, name);
-  mkdirSync(path("scripts/deploy"), { recursive: true });
-  for (const name of ["Makefile", "scripts/deploy/mainnet.ts"])
-    copyFileSync(new URL("../../../" + name, import.meta.url), path(name));
+  installLauncher(root, "mainnet.ts");
   const trace = path("trace");
   for (const [command, body] of Object.entries({
     git: `case "$1" in
+      --version) echo 'git version 2.45.2' ;;
+      cat-file) test "$3" = "${release}^{commit}" && exit "\${RELEASE_STATUS:-0}" ;;
       worktree)
         test "$2" = add && test "$3" = --detach || exit 11
         mkdir -p "$4/.git" "$4/scripts/deploy"
@@ -41,17 +41,20 @@ function fixture(t: TestContext) {
       *) exit 12 ;;
     esac`,
     just: `case "$1" in
+      --version) echo "just \${JUST_VERSION:-1.59.0}" ;;
       check-launch-freeze) exit "\${FREEZE_STATUS:-0}" ;;
       install) mkdir -p node_modules && touch node_modules/.package-lock.json ;;
-      build-contracts) ;;
+      build-contracts) test "$(forge --version)" = "forge Version: 1.5.1-stable" ;;
       *) exit 13 ;;
     esac`,
+    python3: `echo 3.12; exit "\${PYTHON_STATUS:-0}"`,
+    npm: `echo 10; exit "\${NPM_STATUS:-0}"`,
   })) {
     writeFileSync(
       path(command),
       `#!/bin/sh
 set -eu
-test -z "\${DEPLOYER_KEY-}\${SEAL_DEPLOYER_PRIVATE_KEY-}\${UNRELATED-}" || exit 10
+test -z "\${DEPLOYER_KEY-}\${SEAL_DEPLOYER_PRIVATE_KEY-}\${SEAL_TESTNET_PRIVATE_KEY-}\${UNRELATED-}" || exit 10
 echo "${command} $1" >> "$HOME/trace"
 ${body}
 `,
@@ -98,6 +101,62 @@ ${body}
     checkout: path(".local/deploy-" + release.slice(0, 9)),
   };
 }
+
+test("the laptop check needs no key, package install, release checkout or network driver", (t) => {
+  const f = fixture(t);
+  mkdirSync(join(f.root, ".env")); // Reading this as a file would fail.
+  const result = f.make("check-deploy", {
+    DEPLOYER_KEY: dummy,
+    SEAL_DEPLOYER_PRIVATE_KEY: dummy,
+    SEAL_TESTNET_PRIVATE_KEY: dummy,
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Laptop checks passed/);
+  assert.match(result.stdout, /make preflight-sepolia/);
+  assert.match(readFileSync(f.trace, "utf8"), /just check-launch-freeze/);
+  assert(!existsSync(f.checkout));
+  assert(!existsSync(join(f.root, "node_modules")));
+});
+
+test("the laptop check reports missing tools and history, and propagates a failed freeze check", (t) => {
+  const f = fixture(t);
+  const bad = f.make("check-deploy", {
+    RELEASE_STATUS: "1",
+    JUST_VERSION: "1.1.0",
+    PYTHON_STATUS: "1",
+    NPM_STATUS: "1",
+    FORGE_VERSION: "1.11.0",
+  });
+  assert.notEqual(bad.status, 0);
+  for (const message of [
+    "full clone",
+    "just 1.59.0",
+    "Python 3",
+    "npm",
+    "foundryup --install 1.5.1",
+  ])
+    assert.ok(bad.stderr.includes(message), bad.stderr);
+  assert.doesNotMatch(bad.stdout, /checks passed/);
+  assert.notEqual(f.make("check-deploy", { FREEZE_STATUS: "1" }).status, 0);
+  writeFileSync(join(f.root, "config/node-version"), "22.0.1");
+  assert.match(f.make("check-deploy").stderr, /Use Node.js 22.0.1/);
+});
+
+test("Make selects an installed pinned Forge for the check and mainnet builds, checking the binary itself", (t) => {
+  const f = fixture(t);
+  const env = { FORGE_VERSION: "1.11.0" };
+  const home = join(f.root, ".foundry");
+  installCachedForge(home, "1.5.10");
+  assert.notEqual(f.make("preflight-ethereum", env).status, 0);
+  assert(!existsSync(f.checkout));
+  installCachedForge(home);
+  const check = f.make("check-deploy", env);
+  assert.equal(check.status, 0, check.stderr);
+  assert.match(check.stdout, /Using Forge 1\.5\.1/);
+  assert.equal(f.success("preflight-ethereum", env).signer, false);
+  f.setFile(`DEPLOYER_KEY=${dummy}\nBASE_BUDGET_ETH=0.01`);
+  assert.equal(f.success("deploy-base", env).signer, true);
+});
 
 test("Make pins both networks to the reviewed plans and reuses each run", (t) => {
   const f = fixture(t);

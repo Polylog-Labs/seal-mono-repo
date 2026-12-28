@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
-  copyFileSync,
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -13,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { installCachedForge, installLauncher } from "./make-fixture.ts";
 
 const dummy = "12".repeat(32);
 
@@ -20,12 +19,7 @@ const dummy = "12".repeat(32);
 function fixture(t: TestContext) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "seal sepolia ")));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, "scripts/deploy"), { recursive: true });
-  for (const name of ["Makefile", "scripts/deploy/sepolia-make.ts"])
-    copyFileSync(
-      new URL("../../../" + name, import.meta.url),
-      join(root, name),
-    );
+  installLauncher(root, "sepolia-make.ts");
   writeFileSync(
     join(root, "just"),
     `#!/bin/sh
@@ -35,7 +29,7 @@ echo "$*" >> trace
 case "$1" in
   check-launch-freeze) exit "\${CHECK_STATUS:-0}" ;;
   install) mkdir -p node_modules && touch node_modules/.package-lock.json ;;
-  build-contracts) ;;
+  build-contracts) test "$(forge --version)" = "forge Version: 1.5.1-stable" ;;
   *) exit 11 ;;
 esac
 `,
@@ -79,6 +73,22 @@ process.exitCode = Number(process.env.DRIVER_STATUS ?? "0");
     setFile: (contents: string) => writeFileSync(join(root, ".env"), contents),
   };
 }
+
+test("Sepolia Make targets select the installed pin under FOUNDRY_DIR without switching the default", (t) => {
+  const f = fixture(t);
+  const env = {
+    FORGE_VERSION: "1.11.0",
+    FOUNDRY_DIR: join(f.root, "my foundry"),
+  };
+  f.setFile("DEPLOYER_KEY=" + dummy);
+  const missing = f.make("deploy-sepolia", env);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /foundryup --install 1\.5\.1/);
+  assert(!existsSync(f.trace));
+  installCachedForge(env.FOUNDRY_DIR);
+  assert.equal(f.success("preflight-sepolia", env).signer, false);
+  assert.equal(f.success("deploy-sepolia", env).signer, true);
+});
 
 test("Sepolia public preflight runs without a key and never forwards one", (t) => {
   const f = fixture(t);

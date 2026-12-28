@@ -1,7 +1,16 @@
 .PHONY: setup init run run-testnet run-all check-all reset seal-cli seal-stark check-config delivery-migrate intent-build intent-toolchain intent-host postgres owned-postgres site mirror
 .DEFAULT_GOAL := intent-build
 
-# Only the mainnet launcher reads DEPLOYER_KEY. Keep .env out of Make and the shell.
+# Keep .env out of Make and the shell. The laptop check needs no signing key.
+.PHONY: check-deploy
+check-deploy:
+	@unset DEPLOYER_KEY SEAL_DEPLOYER_PRIVATE_KEY SEAL_TESTNET_PRIVATE_KEY; \
+	expected=$$(cat config/node-version); actual=$$(node --version 2>/dev/null); \
+	if [ "$$actual" != "v$$expected" ]; then \
+		echo "Use Node.js $$expected with npm (found $${actual:-no node})." >&2; exit 1; \
+	fi; \
+	exec node --experimental-strip-types scripts/deploy/check-deploy.ts
+
 .PHONY: deploy-ethereum deploy-base preflight-ethereum preflight-base
 deploy-ethereum deploy-base preflight-ethereum preflight-base:
 	@node --experimental-strip-types scripts/deploy/mainnet.ts $@

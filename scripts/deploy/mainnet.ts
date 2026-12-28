@@ -6,9 +6,13 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
+import {
+  clearSigningKeys,
+  mainnetCommit as commit,
+  selectForge,
+} from "./make-tools.ts";
 
 // The plan covers the exact Git commit. Never approve a digest supplied by a preflight.
-const commit = "4a4b590191cab4983f159ade130e464811d39dc5";
 const plans = {
   ethereum: "d98ef5d524e48ea66d08005679f182db1f43c206df086a21b6965911e5ced0af",
   base: "ae77b2c47a52b79b2e03af831dd51e0ab70ebca90714f4f5d177798f289f4930",
@@ -83,8 +87,7 @@ async function budgetFor(name: string, value: string | undefined) {
 }
 
 process.umask(0o077);
-delete process.env.DEPLOYER_KEY;
-delete process.env.SEAL_DEPLOYER_PRIVATE_KEY;
+clearSigningKeys();
 const [action, network] = (process.argv[2] ?? "").split("-");
 if (
   (network !== "ethereum" && network !== "base") ||
@@ -99,7 +102,7 @@ const prefix = network === "ethereum" ? "ETH" : "BASE";
 const rpc =
   network === "ethereum" ? "ETHEREUM_MAINNET_RPC" : "BASE_MAINNET_RPC";
 const args = ["--experimental-strip-types", `scripts/deploy/${network}.ts`];
-const env = { ...process.env };
+const env: NodeJS.ProcessEnv = {};
 if (file[rpc]) env[rpc] = file[rpc];
 
 if (action === "deploy") {
@@ -130,5 +133,6 @@ if (action === "deploy") {
   env.SEAL_DEPLOYER_PRIVATE_KEY = "0x" + key;
 }
 
+selectForge();
 prepare();
-run(process.execPath, args, checkout, env);
+run(process.execPath, args, checkout, { ...process.env, ...env });

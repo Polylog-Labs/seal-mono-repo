@@ -17,7 +17,15 @@ The drivers write local records. They never publish a wallet or start a relayer.
 
 ## Deploy from a new laptop
 
-Use a full clone on a private machine with Git, Make, [Node.js](../../config/node-version) and npm, just 1.59.0, Python 3 and Forge 1.5.1. From the repository root, choose the network you intend to deploy.
+From the root of a full clone of `main` on a private machine, run this before adding a key.
+
+```sh
+make check-deploy
+```
+
+The local check needs Git, Make, [Node.js](../../config/node-version) and npm, just 1.59.0, Python 3 with `fcntl` and Forge 1.5.1. It checks the reviewed commit, launch freeze and prover without reading `.env`, installing dependencies or contacting an RPC. If another Forge comes first on `PATH`, the Make commands use the installed 1.5.1 under `FOUNDRY_DIR` (default `~/.foundry`) for that command only. If missing, run `foundryup --install 1.5.1` and repeat the check.
+
+Next, run the preflight for the network you intend to deploy. This checks the contract build and the live network.
 
 | Network     | Read-only check           | Live deployment or resume |
 | ----------- | ------------------------- | ------------------------- |
