@@ -20,7 +20,7 @@ check-ethereum-build: check-production-toolchain check-stark-prover check-genera
 check-launch-freeze:
     #!/bin/sh
     set -eu
-    source_commit=eacf8f917a66eb91f1ac75f92df9668192ddecef
+    source_commit=47409fc1edd9beff9ca4d50a4cc755ee4c796a6e
     contracts=seal-pool/packages/contracts
     sdk=seal-pool/packages/sdk/src
     set -- crates vendor releases/prover "$sdk/stark" "$sdk/xwing.ts" "$sdk/mnemonic.ts" \
