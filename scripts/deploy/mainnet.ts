@@ -27,6 +27,12 @@ const plans = {
   ethereum: "d98ef5d524e48ea66d08005679f182db1f43c206df086a21b6965911e5ced0af",
   base: "ae77b2c47a52b79b2e03af831dd51e0ab70ebca90714f4f5d177798f289f4930",
 };
+// These plans additionally commit to each finalized launch wallet. Keep
+// the pinned driver's comparison before it opens the live signer.
+const marginPlans = {
+  ethereum: "f082e8b2dadb8e7b70dfd4d9f0d8aee5567dbba55a0e9b4f4a1857186717e93f",
+  base: "8355d9a62e499565df960618bbb13070cc3e1b6ded0c8d01aba5c10b31815df1",
+};
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const release = commit.slice(0, 9);
 const checkout = join(root, ".local", "deploy-" + release);
@@ -363,9 +369,9 @@ if (action === "deploy") {
   console.log(
     `Live ${margin ? "margin" : "core"} deployment on ${chain} from ${release}.\nRun directory: ${directory}`,
   );
-  // The margin plan also commits to the exact finalized wallet bytes.
+  const planName = runPrefix + "_PLAN";
   const plan = margin
-    ? await approval(runPrefix + "_PLAN", "Approved margin plan SHA-256")
+    ? (file[planName] ?? process.env[planName] ?? marginPlans[network])
     : plans[network];
   if (!/^[0-9a-f]{64}$/.test(plan))
     stop(

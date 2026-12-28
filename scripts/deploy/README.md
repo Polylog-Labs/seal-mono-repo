@@ -168,7 +168,9 @@ The generated wallet uses the network’s public PublicNode RPC and `https://int
 
 Each margin preflight estimates the cost of its four creations separately, using the finalized pool configuration.
 
-Check the preflight's chain, pool address, deployer, four creations and `planSha256`. The digest depends on the exact `mainnet-config.json` from core finalization. Enter the independently approved digest and total margin budget in ETH at the prompts. For noninteractive operation, set `ETH_MARGIN_PLAN` and `ETH_MARGIN_BUDGET_ETH` or `BASE_MARGIN_PLAN` and `BASE_MARGIN_BUDGET_ETH`. With both set, the deploy step can broadcast immediately after its checks.
+Check the chain, pool, deployer and four creations in the preflight. For the launch wallets, Make supplies the reviewed margin plan for that chain. The only prompt is the total margin budget in ETH. The driver checks the plan against the exact finalized wallet and release before signing. If it differs, stop and check the wallet and release.
+
+For noninteractive operation, set `ETH_MARGIN_BUDGET_ETH` or `BASE_MARGIN_BUDGET_ETH`. With the budget set, the deploy step can broadcast immediately after its checks. Only set `ETH_MARGIN_PLAN` or `BASE_MARGIN_PLAN` to override the default for a separately reviewed custom wallet.
 
 Make reads `mainnet-config.json` from the core run directory. By default, it appends `-margin` to that directory's path for the new journal and output, for example `~/.local/share/seal-mainnet/4a4b59019/base-margin`. For custom paths, export `ETH_RUN` and `ETH_MARGIN_RUN` or `BASE_RUN` and `BASE_MARGIN_RUN` in the shell. On a retry, keep the same source file and restore the complete margin directory including its original journal.
 

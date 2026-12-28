@@ -418,9 +418,12 @@ test("each margin stage uses the finalized wallet, its own plan, budget and reus
     const dir = core + "-margin";
     mkdirSync(core, { recursive: true });
     writeFileSync(wallet, "finalized input");
-    const plan = (name === "ethereum" ? "ab" : "cd").repeat(32);
+    const plan =
+      name === "ethereum"
+        ? "f082e8b2dadb8e7b70dfd4d9f0d8aee5567dbba55a0e9b4f4a1857186717e93f"
+        : "8355d9a62e499565df960618bbb13070cc3e1b6ded0c8d01aba5c10b31815df1";
     f.setFile(
-      `DEPLOYER_KEY=${dummy}\n${prefix}_BUDGET_ETH=2\n${prefix}_MARGIN_BUDGET_ETH=0.003\n${prefix}_MARGIN_PLAN=${plan}\n`,
+      `DEPLOYER_KEY=${dummy}\n${prefix}_BUDGET_ETH=2\n${prefix}_MARGIN_BUDGET_ETH=0.003\n`,
     );
     const run = (action: string) =>
       f.success(`${action}-${name}-margin`, {
@@ -479,7 +482,7 @@ test("margin rejects missing inputs, core directory aliases and missing independ
       /separate BASE_MARGIN_RUN/,
     );
   assert.match(f.make("finalize-base-margin", env).stderr, /margin-receipts/);
-  assert.match(deploy().stderr, /BASE_MARGIN_PLAN/);
+  assert.match(deploy().stderr, /BASE_MARGIN_BUDGET_ETH/);
   assert.match(deploy({ BASE_MARGIN_PLAN: "wrong" }).stderr, /planSha256/);
   const plan = { BASE_MARGIN_PLAN: "cc".repeat(32) };
   assert.match(deploy(plan).stderr, /BASE_MARGIN_BUDGET_ETH/);
@@ -491,6 +494,10 @@ test("margin rejects missing inputs, core directory aliases and missing independ
   });
   assert.equal(result.args[1], join(core, "mainnet-config.json"));
   assert.equal(result.args[3], env.BASE_MARGIN_RUN);
+  assert.equal(
+    result.args[result.args.indexOf("--plan-sha256") + 1],
+    plan.BASE_MARGIN_PLAN,
+  );
 });
 
 test("Make streams verified costs and addresses, counts replays and only reports success on a clean exit", (t) => {
