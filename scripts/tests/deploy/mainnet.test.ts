@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
+import { listingFile } from "../../lib/ethereum-listings.ts";
 import { productionProfile } from "../../lib/production-profile.ts";
 import { installCachedForge, installLauncher } from "./make-fixture.ts";
 
@@ -120,6 +121,52 @@ ${body}
     checkout: path(".local/deploy-" + release.slice(0, 9)),
   };
 }
+
+test("Make prints the original Safe file for one chain without loading the deployer", (t) => {
+  const f = fixture(t);
+  mkdirSync(join(f.root, ".env"));
+  const runs = join(f.root, ".local/share/seal-mainnet", release.slice(0, 9));
+  for (const [network, command, variable] of [
+    ["ethereum", "output-l1-json", "ETH_RUN"],
+    ["base", "output-base-json", "BASE_RUN"],
+  ] as const) {
+    const dir = join(runs, network);
+    const file = join(dir, "safe-launch.json");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "deployment-journal.json"), dummy);
+    const p = productionProfile(network);
+    const batch = listingFile(
+      "0x" + "23".repeat(20),
+      p.poolManager,
+      p.positions,
+      p.chainId,
+    );
+    for (const invalid of [
+      undefined,
+      dummy,
+      JSON.stringify({ ...batch, chainId: network === "base" ? "1" : "8453" }),
+    ]) {
+      if (invalid) writeFileSync(file, invalid);
+      const r = f.make(command);
+      assert.notEqual(r.status, 0);
+      assert.equal(r.stdout, "");
+      assert.match(r.stderr, /safe-launch\.json/);
+    }
+    const bytes = JSON.stringify(batch, null, 2) + "\n";
+    writeFileSync(file, bytes);
+    const printed = f.make(command);
+    assert.equal(printed.status, 0, printed.stderr);
+    assert.equal(printed.stdout, bytes);
+    const custom = join(f.root, network + " custom");
+    mkdirSync(custom);
+    writeFileSync(join(custom, "safe-launch.json"), JSON.stringify(batch));
+    const override = f.make(command, { [variable]: custom });
+    assert.equal(override.status, 0, override.stderr);
+    assert.equal(override.stdout, JSON.stringify(batch));
+  }
+  assert.ok(!existsSync(f.checkout));
+  assert.ok(!existsSync(f.trace));
+});
 
 test("the laptop check needs no key, package install, release checkout or network driver", (t) => {
   const f = fixture(t);

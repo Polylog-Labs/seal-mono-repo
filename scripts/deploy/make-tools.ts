@@ -6,6 +6,20 @@ import { delimiter, join, resolve } from "node:path";
 
 export const mainnetCommit = "4a4b590191cab4983f159ade130e464811d39dc5";
 
+export function coreRunDirectory(network: "ethereum" | "base") {
+  const override =
+    network === "ethereum" ? process.env.ETH_RUN : process.env.BASE_RUN;
+  return resolve(
+    override ||
+      join(
+        homedir(),
+        ".local/share/seal-mainnet",
+        mainnetCommit.slice(0, 9),
+        network,
+      ),
+  );
+}
+
 export function clearSigningKeys() {
   delete process.env.DEPLOYER_KEY;
   delete process.env.SEAL_DEPLOYER_PRIVATE_KEY;

@@ -2,7 +2,6 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -10,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 import {
   clearSigningKeys,
+  coreRunDirectory,
   mainnetCommit as commit,
   selectForge,
 } from "./make-tools.ts";
@@ -253,10 +253,7 @@ delete process.env.ETHEREUM_MAINNET_RPC;
 delete process.env.BASE_MAINNET_RPC;
 if (endpoint) env[rpc] = endpoint;
 
-const core = resolve(
-  process.env[prefix + "_RUN"] ||
-    join(homedir(), ".local/share/seal-mainnet", release, network),
-);
+const core = coreRunDirectory(network);
 const runPrefix = margin ? prefix + "_MARGIN" : prefix;
 const directory = margin
   ? resolve(process.env[runPrefix + "_RUN"] || core + "-margin")

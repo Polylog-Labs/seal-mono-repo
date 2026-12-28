@@ -11,6 +11,7 @@ export function installLauncher(root: string, launcher: string) {
     "scripts/deploy/check-deploy.ts",
     "scripts/deploy/estimate.ts",
     "scripts/deploy/make-tools.ts",
+    "scripts/deploy/output-safe-json.ts",
     "scripts/deploy/rehearsal-gas.json",
     "scripts/deploy/" + launcher,
   ])
