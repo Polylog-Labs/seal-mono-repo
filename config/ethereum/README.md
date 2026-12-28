@@ -1,6 +1,6 @@
 # Ethereum deployment records
 
-[SealPool on Ethereum](https://etherscan.io/address/0x98F828439CeFe5c808a388300Cbd5a07d35Aa8C3#code) was deployed at block 26,729,184 on chain 1. The [manager Safe registered twelve positions](https://etherscan.io/tx/0x176a13bee277fa922145b218039c5690e500cacc85717223b53e63e8fd809fe8). Ethereum margin is pending. [Base](../base/README.md) uses the same pool address on a different chain.
+[SealPool on Ethereum](https://etherscan.io/address/0x98F828439CeFe5c808a388300Cbd5a07d35Aa8C3#code) was deployed at block 26,729,184 on chain 1. The [manager Safe registered twelve positions](https://etherscan.io/tx/0x176a13bee277fa922145b218039c5690e500cacc85717223b53e63e8fd809fe8). The wallet record includes the [Ethereum margin contracts](../../docs/protocol/DEPLOYMENTS.md#ethereum-margin-contracts) starting at block 26,731,315. [Base](../base/README.md) uses the same pool address on a different chain.
 
 The Ethereum wallet uses [vercel.ethereum.json](../../apps/web/vercel.ethereum.json) for hosting. The default hosted build stays on Sepolia.
 

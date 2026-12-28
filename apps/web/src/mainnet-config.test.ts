@@ -18,8 +18,37 @@ for (const [network, chainId, record, block, count] of [
     expect(config.tokens).toHaveLength(chainId === 8453 ? 4 : 7);
     expect(config.sealPool?.positions).toHaveLength(count);
     expect(config.relayerUrl).toBe(`https://intent-${network}.sealpool.app`);
-    expect(config.sealPool?.marginAdapters ?? []).toHaveLength(
-      chainId === 8453 ? 1 : 0,
-    );
+  });
+
+  it(`loads the finalized ${network} margin adapters`, () => {
+    const deployments = validateConfig(record).sealPool?.marginAdapters;
+    expect(deployments).toHaveLength(1);
+    const [margin] = deployments!;
+    expect(margin.open).toBe(true);
+    expect(margin.fromBlock).toBe(chainId === 1 ? 26731315 : 76393963);
+    expect(new Set(margin.creationTxs).size).toBe(4);
+    expect(Object.keys(margin.codeHashes)).toHaveLength(chainId === 1 ? 8 : 6);
   });
 }
+
+it("uses the network to distinguish margin roles at shared addresses", () => {
+  const [l1] = ethereum.sealPool.marginAdapters;
+  const [l2] = base.sealPool.marginAdapters;
+  expect(l1.fees).toBe(l2.walletAdapter);
+  expect(l1.walletAdapter).toBe(l2.poolAdapter);
+  expect(l1.poolAdapter).toBe(l2.sponsor);
+
+  for (const [record, other] of [
+    [ethereum, base],
+    [base, ethereum],
+  ]) {
+    const mixed = {
+      ...record,
+      sealPool: {
+        ...record.sealPool,
+        marginAdapters: other.sealPool.marginAdapters,
+      },
+    };
+    expect(() => validateConfig(mixed)).toThrow("Invalid margin deployment.");
+  }
+});

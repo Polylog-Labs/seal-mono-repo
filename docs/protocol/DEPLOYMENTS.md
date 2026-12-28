@@ -101,6 +101,21 @@ The pool manager is a separate 3-of-6 Safe on each chain at `0x60e30eB6b7144e04C
 
 The last five contracts store verifier tables. Their constructors return a `STOP` byte followed by the table data. The explorers could not match these bytes to the compiler’s runtime template. The contract names link to the exact constructor sources.
 
+### Ethereum margin contracts
+
+Check the chain and the contract role together. For example, `0x857f12d61999bc6DB8981d6B3650835F3A42Ea43` is the public wallet adapter on Ethereum and the pool adapter on Base.
+
+| Ethereum margin contract | Address | Creation transaction |
+| --- | --- | --- |
+| `MarginFees` | [`0x6DE85cD13e9CF700e60b324776Ee79785d3c738a`](https://etherscan.io/address/0x6DE85cD13e9CF700e60b324776Ee79785d3c738a#code) | [Block 26,731,315](https://etherscan.io/tx/0x2839f724bae92dbe3de2ea7961f9c4d979dded4640ae24f191b3fe92357a5795) |
+| `SealPublicMarginAdapter` | [`0x857f12d61999bc6DB8981d6B3650835F3A42Ea43`](https://etherscan.io/address/0x857f12d61999bc6DB8981d6B3650835F3A42Ea43#code) | [Block 26,731,317](https://etherscan.io/tx/0x5618e2335ab27cdf49625a8e1eccef616c24b210434f52c1e0f1ab808455caa6) |
+| `MarginLidoStaking` for `SealPublicMarginAdapter` | [`0x3672eb2BDa0427104c887f627Bb1b37816b47e10`](https://etherscan.io/address/0x3672eb2BDa0427104c887f627Bb1b37816b47e10#code) | [Block 26,731,317](https://etherscan.io/tx/0x5618e2335ab27cdf49625a8e1eccef616c24b210434f52c1e0f1ab808455caa6) |
+| `SealMarginAccount` for `SealPublicMarginAdapter` | [`0xA497FE3D5B152Bdc319146F7726eD77cD4c335c8`](https://etherscan.io/address/0xA497FE3D5B152Bdc319146F7726eD77cD4c335c8#code) | [Block 26,731,317](https://etherscan.io/tx/0x5618e2335ab27cdf49625a8e1eccef616c24b210434f52c1e0f1ab808455caa6) |
+| `SealPoolMarginAdapter` | [`0x742715E0CACaf5F2e25DeB625950ecEb27e0Cc69`](https://etherscan.io/address/0x742715E0CACaf5F2e25DeB625950ecEb27e0Cc69#code) | [Block 26,731,319](https://etherscan.io/tx/0xda6babeeacd7ce0021b2f54ac4edb840ac74c9f7c1d301e57d183f6d8e3876c5) |
+| `MarginLidoStaking` for `SealPoolMarginAdapter` | [`0x65F4BD95960Ed9496193A2b0512272d701ad6423`](https://etherscan.io/address/0x65F4BD95960Ed9496193A2b0512272d701ad6423#code) | [Block 26,731,319](https://etherscan.io/tx/0xda6babeeacd7ce0021b2f54ac4edb840ac74c9f7c1d301e57d183f6d8e3876c5) |
+| `SealMarginAccount` for `SealPoolMarginAdapter` | [`0x1501eb9C7c063c01649531C53307B044cEb2a2B0`](https://etherscan.io/address/0x1501eb9C7c063c01649531C53307B044cEb2a2B0#code) | [Block 26,731,319](https://etherscan.io/tx/0xda6babeeacd7ce0021b2f54ac4edb840ac74c9f7c1d301e57d183f6d8e3876c5) |
+| `SealMarginSponsor` | [`0x93ECa0F337C9C5184B932BA59358980Ba80330B0`](https://etherscan.io/address/0x93ECa0F337C9C5184B932BA59358980Ba80330B0#code) | [Block 26,731,322](https://etherscan.io/tx/0x0bc6356c7b99327b7ef60a7ad58944ad8397109557265141dcd405920e4807f9) |
+
 ### Base margin contracts
 
 | Base margin contract | Address |

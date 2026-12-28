@@ -15,7 +15,7 @@ Section 9 describes the hosted frontend at the time of submission. For the curre
 > [!NOTE]
 >
 > **The [Ethereum and Base contracts](protocol/DEPLOYMENTS.md#mainnet) are deployed.**
-> The pools have 12 registered positions on Ethereum and 7 on Base. Only Base has margin contracts.
+> The pools have 12 registered positions on Ethereum and 7 on Base. Both networks have margin contracts.
 > The hosted wallet uses Sepolia test tokens. The [sandbox](https://app.sealpool.app/sandbox?network=ethereum)
 > uses demonstration balances and local proofs without submitting transactions.
 
