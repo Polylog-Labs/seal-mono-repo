@@ -164,7 +164,7 @@
 .network-page-options .network-option-name small {
   font: 400 14px/1.35 var(--sans);
 }
-.network-page-options .network-page-sandbox {
+.network-page-sandbox {
   border-radius: 50%;
   padding: 5px;
   background: var(--blue-soft);

@@ -38,6 +38,7 @@ export default defineConfig({
     "ui-polish.spec.ts",
     "flow-background.spec.ts",
     "network-sandbox.spec.ts",
+    "network-switch.spec.ts",
     "fees.spec.ts",
     "rpc-settings.spec.ts",
     "responsive-layout.spec.ts",

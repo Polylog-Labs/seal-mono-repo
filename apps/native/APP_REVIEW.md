@@ -18,9 +18,9 @@ See the [English listing and screenshot instructions](APP_STORE.md) for iPhone a
   Check that the relayer serves the configured pool on chain 11155111 and can process
   test transfers. Arrange a verified way for reviewers to obtain test tokens. Confirm
   that the listing, terms and screens distinguish the test network from the sandbox.
-- [ ] For an Ethereum mainnet release, review the contracts, relayer keys and operational
-  services. Check the catalog, relayer pins and deployment receipts into `config/ethereum/`
-  through the release process. The native client does not use the website's hosted
+- [ ] For the combined wallet, review the contracts, relayer keys and operational
+  services for Ethereum and Base. Check the catalog, relayer pins and deployment receipts
+  under `config/ethereum/`, `config/base/` and `config/sepolia/`. The native client does not use the website's hosted
   deposit-screening endpoint. Confirm that the chosen configuration meets launch requirements.
 - [ ] Use a clean checkout of the reviewed release commit, pinned Node, locked dependencies,
   the shipping bundle ID and an unused build number. Check the intended team, provisioning
@@ -59,7 +59,7 @@ executable and the entry page in
 `apps/web/dist-app`. It verifies the wallet inputs against Git and checks the package
 metadata, deployment targets, permission translations and privacy manifest.
 
-The following commands are for Ethereum mainnet and reject a Sepolia UI.
+The following commands build the wallet with Ethereum, Base and Sepolia. Check that the first launch selects Sepolia, that both mainnets are selectable and that the app remembers the last selection after relaunch.
 
 ```sh
 npm run build:release:ios
@@ -102,7 +102,7 @@ check the signed app inside that export before uploading it.
 npm run check:apple -- --signed --sepolia "$IPA"
 ```
 
-For Ethereum mainnet use `npm run build:app-store:ios` and omit `--sepolia` from the
+For the combined wallet use `npm run build:app-store:ios` and omit `--sepolia` from the
 signed package check. In Xcode Organizer validate the matching archive, then choose
 Distribute App → App Store Connect → Upload. An authorized team member can use
 [cloud-managed distribution signing](https://developer.apple.com/help/account/certificates/cloud-managed-certificates/).
@@ -121,7 +121,7 @@ export MAC_PROVISION_PROFILE=/private/path/SEAL.provisionprofile
 npm run build:app-store:mac:sepolia
 ```
 
-This writes `target/mac-app-store/SEAL.pkg` and uploads nothing. For Ethereum mainnet use
+This writes `target/mac-app-store/SEAL.pkg` and uploads nothing. For the combined wallet use
 `npm run build:app-store:mac`. The signed checks verify code signing, the application
 identifier, App Sandbox with the rights the app uses, and debug entitlements. Verify the
 actual team, device support and distribution channel separately.

@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
   "installCommand": "cd ../.. && npm --prefix config/npm ci",
-  "buildCommand": "cd ../.. && node --experimental-strip-types scripts/build/build-web.ts --target testnet",
+  "buildCommand": "cd ../.. && node --experimental-strip-types scripts/build/build-web.ts --target networks",
   "outputDirectory": "dist",
   "functions": {
     "api/*.ts": {
@@ -77,7 +77,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'none'; base-uri 'none'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:* http://localhost:* https: https://base-mainnet.public.blastapi.io https://ethereum-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://ethereum-sepolia.publicnode.com https://intent.sealpool.app https://mainnet.base.org https://sepolia.gateway.tenderly.co; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; worker-src 'self' blob:; frame-src 'none'; form-action 'none'; frame-ancestors 'none'"
+          "value": "default-src 'none'; base-uri 'none'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' https://api.geckoterminal.com https://base-mainnet.public.blastapi.io https://base-rpc.publicnode.com https://base.gateway.tenderly.co https://eth.drpc.org https://ethereum-rpc.publicnode.com https://ethereum-sepolia-rpc.publicnode.com https://ethereum-sepolia.publicnode.com https://intent-base.sealpool.app https://intent-ethereum.sealpool.app https://intent.sealpool.app https://mainnet.base.org https://mainnet.gateway.tenderly.co https://sepolia.gateway.tenderly.co; img-src 'self' data: blob:; font-src 'self'; manifest-src 'self'; worker-src 'self' blob:; frame-src 'none'; form-action 'none'; frame-ancestors 'none'"
         },
         {
           "key": "Cross-Origin-Opener-Policy",

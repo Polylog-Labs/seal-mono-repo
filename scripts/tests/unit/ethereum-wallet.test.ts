@@ -1,12 +1,20 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { sha256Hex } from "../../lib/deploy-plan.ts";
-import { walletBuildRecord } from "../../lib/wallet-inputs.ts";
-import { checkEthereumWallet } from "../../release/ethereum-wallet.ts";
+import {
+  walletBuildRecord,
+  walletCatalog,
+  walletInputs,
+} from "../../lib/wallet-inputs.ts";
+import {
+  checkEthereumWallet,
+  mainnetWalletInventory,
+} from "../../release/ethereum-wallet.ts";
+import { catalogDeployments } from "../../release/manifest.ts";
 import {
   checkAppleBinary,
   checkAppleExecutable,
@@ -27,22 +35,39 @@ const hosted = JSON.stringify({ ...catalog, relayerSubmissionKey: "pinned" });
 const mirror =
   JSON.stringify({ ...catalog, relayerDiscoverKey: true }, null, 2) + "\n";
 
-async function fixture(t: TestContext, nodeVersion = node, sepolia?: string) {
+async function fixture(
+  t: TestContext,
+  nodeVersion = node,
+  sepolia?: string,
+  networks = false,
+) {
   const root = await mkdtemp(join(tmpdir(), "seal-ethereum-wallet-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const repository = join(root, "source");
   const network = sepolia ? "sepolia" : "ethereum";
   const filename = sepolia ? "testnet-config.json" : config;
-  const inputs = {
+  const inputs: Record<string, string> = {
     "config/npm/package-lock.json": "lock",
     "config/node-version": nodeVersion + "\n",
-    [sepolia ? "apps/web/vercel.json" : "apps/web/vercel.ethereum.json"]:
-      "policy",
+    [sepolia
+      ? "apps/web/vercel.sepolia.json"
+      : "apps/web/vercel.ethereum.json"]: "policy",
     "releases/prover/seal-wasm/manifest.json": "pins",
     [`config/${network}/${filename}`]: sepolia ?? hosted,
     [`config/${network}/relayer-pins.json`]: "relayer",
     [`config/${network}/deployment-receipts.json`]: "receipts",
   };
+  if (networks) {
+    delete inputs["apps/web/vercel.ethereum.json"];
+    for (const file of walletInputs("networks")) inputs[file] ??= "test input";
+    for (const file of Object.keys(inputs).filter((path) =>
+      path.endsWith("-config.json"),
+    ))
+      inputs[file] = await readFile(
+        new URL("../../../" + file, import.meta.url),
+        "utf8",
+      );
+  }
   for (const [path, bytes] of Object.entries(inputs)) {
     await mkdir(dirname(join(repository, path)), { recursive: true });
     await writeFile(join(repository, path), bytes);
@@ -96,8 +121,113 @@ async function fixture(t: TestContext, nodeVersion = node, sepolia?: string) {
       { node: nodeVersion, nodeUsed: nodeVersion },
     );
   }
-  return { record, check, repository, site };
+  return { record, check, repository, site, inputs };
 }
+
+test("a networks release binds all three wallets and the Sepolia compatibility file to Git", async (t) => {
+  const { repository, site, inputs, record } = await fixture(
+    t,
+    process.versions.node,
+    undefined,
+    true,
+  );
+  const filename = "networks-config.json";
+  const alias = "testnet-config.json";
+  const read = (path: string) => Buffer.from(inputs[path]);
+  const catalog = walletCatalog(read);
+  const value = JSON.parse(catalog.toString());
+  const deployments = await catalogDeployments(value);
+  const sepolia = read("config/sepolia/testnet-config.json");
+  assert.equal(deployments[0].pool, deployments[1].pool);
+  assert.notEqual(deployments[0].deploymentId, deployments[1].deploymentId);
+  for (const generation of value.deployments[1].sealPool.marginAdapters)
+    for (const [address, hash] of Object.entries(generation.codeHashes))
+      assert.equal(
+        deployments[1].contracts.find((c) => c.address === address)?.codeHash,
+        hash,
+      );
+
+  const build = { ...record, target: "networks", configUrl: "/" + filename };
+  const web = Buffer.from(JSON.stringify(build));
+  const files = {
+    [walletBuildRecord]: sha256Hex(web),
+    [filename]: sha256Hex(catalog),
+    [alias]: sha256Hex(sepolia),
+  };
+  const entries = [
+    { path: filename, sha256: files[filename], deployments },
+    { path: alias, sha256: files[alias], deployments: [deployments[2]] },
+  ];
+  assert.ok(mainnetWalletInventory(entries, files));
+  assert.ok(!mainnetWalletInventory(entries.slice(0, 1), files));
+  assert.ok(!mainnetWalletInventory([...entries, entries[0]], files));
+  assert.ok(
+    !mainnetWalletInventory(
+      [{ ...entries[0], deployments: deployments.slice(1) }, entries[1]],
+      files,
+    ),
+  );
+  const path = join(site, walletBuildRecord);
+  await writeFile(path, web);
+  const checkWeb = (inventory = files) =>
+    checkEthereumWallet(repository, site, inventory, record.commit, {
+      node: process.versions.node,
+      nodeUsed: process.versions.node,
+    });
+  await checkWeb();
+  await assert.rejects(
+    checkWeb({ ...files, [alias]: sha256Hex("stale") }),
+    /Sepolia configuration/,
+  );
+  await assert.rejects(
+    checkWeb({ ...files, [filename]: files[alias] }),
+    /network catalog/,
+  );
+
+  const entry = "<html>SEAL</html>";
+  const packaged = Buffer.from(
+    JSON.stringify({ ...build, shell: "app", entry: sha256Hex(entry) }),
+  );
+  await writeFile(join(site, "index.html"), entry);
+  await writeFile(path, packaged);
+  await writeFile(join(site, filename), catalog);
+  await checkAppleWallet(repository, site, packaged, "mainnet");
+  await assert.rejects(
+    checkAppleWallet(repository, site, packaged, "sepolia"),
+    /Sepolia release/,
+  );
+  assert.throws(
+    () =>
+      checkAppleExecutable(
+        Buffer.from("seal-app-record:" + sha256Hex(packaged) + ":smoke"),
+        packaged,
+      ),
+    /smoke test script/,
+  );
+  value.defaultDeploymentId = deployments[0].deploymentId;
+  await writeFile(join(site, filename), JSON.stringify(value, null, 2) + "\n");
+  await assert.rejects(
+    checkAppleWallet(repository, site, packaged, "mainnet"),
+    /network catalog/,
+  );
+  for (const changes of [
+    { chainId: 1 },
+    { preview: true },
+    { local: true },
+    { fork: {} },
+  ])
+    assert.throws(
+      () =>
+        walletCatalog((file) =>
+          file.includes("/base/")
+            ? Buffer.from(
+                JSON.stringify({ ...value.deployments[1], ...changes }),
+              )
+            : read(file),
+        ),
+      /live base wallet/,
+    );
+});
 
 test("Apple releases require the app shell, exact packaged inputs and a clean mainnet build", async (t) => {
   const { repository, site, record } = await fixture(t, process.versions.node);

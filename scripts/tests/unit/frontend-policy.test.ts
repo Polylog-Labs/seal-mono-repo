@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +15,11 @@ import {
   isWorkerPath,
 } from "../../lib/frontend-policy.ts";
 import { checkedStarkProver } from "../../build/release-stark-prover.ts";
-import { walletHostingConfig, walletInputs } from "../../lib/wallet-inputs.ts";
+import {
+  walletCatalog,
+  walletHostingConfig,
+  walletInputs,
+} from "../../lib/wallet-inputs.ts";
 
 for (const network of ["ethereum", "base"] as const) {
   test(`${network} wallet uses its pinned hosts and preserves the shared security headers`, async () => {
@@ -23,14 +28,15 @@ for (const network of ["ethereum", "base"] as const) {
     assert.equal(file, `apps/web/vercel.${network}.json`);
     assert.ok(walletInputs("mainnet", network).includes(file));
     const shared = JSON.parse(
-      await readFile(join(root, "apps/web/vercel.json"), "utf8"),
+      await readFile(join(root, walletHostingConfig("testnet")), "utf8"),
     );
     const config = JSON.parse(await readFile(join(root, file), "utf8"));
     const plugin = frontendPolicyPlugin({
       appRoot: join(root, "apps/web"),
       env: { VITE_CONFIG_URL: "/mainnet-config.json" },
       development: false,
-      testnetConfig: join(root, "config", network, "mainnet-config.json"),
+      selectedConfig: () =>
+        readFileSync(join(root, "config", network, "mainnet-config.json")),
     });
     await plugin.configResolved();
     const meta = plugin.transformIndexHtml()[0].attrs.content;
@@ -57,6 +63,57 @@ for (const network of ["ethereum", "base"] as const) {
   });
 }
 
+test("the combined wallet pins the three live networks and keeps workers confined", async () => {
+  const root = fileURLToPath(new URL("../../../", import.meta.url));
+  const selectedConfig = () =>
+    walletCatalog((file) => readFileSync(join(root, file)));
+  const catalog = JSON.parse(selectedConfig().toString());
+  assert.deepEqual(
+    catalog.deployments.map((entry) => entry.chainId),
+    [1, 8453, 11155111],
+  );
+  assert.equal(
+    catalog.defaultDeploymentId,
+    catalog.deployments[2].deploymentId,
+  );
+  const plugin = frontendPolicyPlugin({
+    appRoot: join(root, "apps/web"),
+    env: { VITE_CONFIG_URL: "/networks-config.json" },
+    development: false,
+    selectedConfig,
+  });
+  await plugin.configResolved();
+  const meta = plugin.transformIndexHtml()[0].attrs.content;
+  const hosts = meta.split("connect-src ")[1].split(";")[0].split(" ");
+  assert.ok(
+    hosts.every(
+      (host) => host === "'self'" || /^https:\/\/[a-z0-9.-]+$/.test(host),
+    ),
+  );
+  for (const config of catalog.deployments)
+    for (const endpoint of [
+      config.relayerUrl,
+      config.rpcUrl,
+      ...config.rpcFallbacks,
+    ])
+      assert.ok(hosts.includes(new URL(endpoint).origin));
+  const shared = JSON.parse(
+    await readFile(join(root, walletHostingConfig("testnet")), "utf8"),
+  );
+  shared.buildCommand = shared.buildCommand.replace(
+    "--target testnet",
+    "--target networks",
+  );
+  shared.headers
+    .find((route) => route.source === "/(.*)")
+    .headers.find((header) => header.key === "Content-Security-Policy").value =
+    meta + "; frame-ancestors 'none'";
+  const config = JSON.parse(
+    await readFile(join(root, walletHostingConfig("networks")), "utf8"),
+  );
+  assert.deepEqual(config, shared);
+});
+
 test("custom RPC access allows HTTPS and loopback transport while keeping scripts and proof workers confined", () => {
   const policy = frontendPolicy([{ rpcUrl: "https://rpc.example" }], {
     customRpc: true,
@@ -77,7 +134,10 @@ test("the Sepolia page and Vercel both allow the RPC chosen in Settings", async 
   const builtPolicy = async (path: string) => {
     const plugin = frontendPolicyPlugin({
       appRoot,
-      testnetConfig,
+      selectedConfig:
+        path === "/preview-config.json"
+          ? undefined
+          : () => readFileSync(testnetConfig),
       development: false,
       env: { VITE_CONFIG_URL: path },
     });
@@ -86,7 +146,7 @@ test("the Sepolia page and Vercel both allow the RPC chosen in Settings", async 
   };
   const meta = await builtPolicy("/testnet-config.json");
   const vercel = JSON.parse(
-    await readFile(join(appRoot, "vercel.json"), "utf8"),
+    await readFile(join(appRoot, "vercel.sepolia.json"), "utf8"),
   );
   const header = vercel.headers
     .find((rule) => rule.source === "/(.*)")
@@ -345,7 +405,6 @@ test("preview serves the build's document and worker policies without a source c
       development: false,
       previewServer: true,
       env: {},
-      testnetConfig: undefined,
     });
     await plugin.configResolved();
     const records = new Map<string, string>();

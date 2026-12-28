@@ -12,9 +12,12 @@ export default function DispenserPage() {
   return (
     <div className="test-payment-page">
       <header>
-        <AppBrand navigate={() => location.assign("/")} celebration={0} />
+        <AppBrand
+          navigate={() => location.assign("/?network=sepolia")}
+          celebration={0}
+        />
         <LanguageMenu />
-        <a className="button secondary" href="/">
+        <a className="button secondary" href="/?network=sepolia">
           {t("Open wallet")} <ArrowUpRight size={17} />
         </a>
       </header>

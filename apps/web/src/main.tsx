@@ -64,7 +64,8 @@ const StatsPage =
 // native, sandbox-only and mainnet builds omit the page and its worker.
 const DispenserPage =
   import.meta.env.VITE_SHELL === "web" &&
-  import.meta.env.VITE_CONFIG_URL === "/testnet-config.json" &&
+  (import.meta.env.VITE_CONFIG_URL === "/testnet-config.json" ||
+    import.meta.env.VITE_CONFIG_URL === "/networks-config.json") &&
   /^\/testnet\/?$/.test(location.pathname)
     ? React.lazy(() => import("./testnet/DispenserPage"))
     : null;

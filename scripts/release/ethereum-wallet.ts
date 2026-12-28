@@ -3,12 +3,19 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { sha256Hex } from "../lib/deploy-plan.ts";
 import { mirrorDeployments } from "../lib/mirror.ts";
-import { walletBuildRecord, walletInputs } from "../lib/wallet-inputs.ts";
+import {
+  walletBuildRecord,
+  walletCatalog,
+  walletInputs,
+  type WalletTarget,
+} from "../lib/wallet-inputs.ts";
 
 const config = "mainnet-config.json";
 const source = "config/ethereum/" + config;
+const networks = "networks-config.json";
 
 /** Hosted builds keep both zero-pool previews. Only a live deployment
  * carries contract pins, as checked by catalogDeployments. */
@@ -26,11 +33,40 @@ export function singleEthereumDeployment(
   );
 }
 
-/** Match an Ethereum or Sepolia wallet to the selected commit, including
+/** A combined release has one ordered catalog and one byte-for-byte Sepolia
+ * copy for the existing release audit. No other live deployment can be added. */
+export function mainnetWalletInventory(
+  entries: ReleaseManifest["deployments"],
+  files: Record<string, string>,
+) {
+  if (!files[networks])
+    return Boolean(files[config]) && singleEthereumDeployment(entries);
+  const live = entries.filter((entry) =>
+    entry.deployments.some((d) => d.contracts.length),
+  );
+  const combined = live.find((entry) => entry.path === networks);
+  const testnet = live.find((entry) => entry.path === "testnet-config.json");
+  return (
+    !files[config] &&
+    live.length === 2 &&
+    combined?.sha256 === files[networks] &&
+    combined.deployments.length === 3 &&
+    [1, 8453, 11155111].every(
+      (id, index) =>
+        combined.deployments[index].chainId === id &&
+        combined.deployments[index].contracts.length > 0,
+    ) &&
+    testnet !== undefined &&
+    testnet.sha256 === files["testnet-config.json"] &&
+    isDeepStrictEqual(testnet.deployments, [combined.deployments[2]])
+  );
+}
+
+/** Match a wallet to the selected commit, including
  * deployment records that are intentionally absent from the public site. */
 export function checkWalletSource(
   repository: string,
-  target: "mainnet" | "testnet",
+  target: WalletTarget,
   record: Buffer,
   commit: string | null,
   toolchain: { node: string | null; nodeUsed: string },
@@ -111,11 +147,24 @@ export async function checkEthereumWallet(
   );
   const inputs = checkWalletSource(
     repository,
-    "mainnet",
+    files[networks] ? "networks" : "mainnet",
     bytes,
     commit,
     toolchain,
   );
+  if (files[networks]) {
+    assert.equal(
+      files[networks],
+      sha256Hex(walletCatalog((path) => inputs.get(path)!)),
+      "Wallet network catalog differs from the release commit",
+    );
+    assert.equal(
+      files["testnet-config.json"],
+      sha256Hex(inputs.get("config/sepolia/testnet-config.json")!),
+      "Sepolia configuration differs from the release commit",
+    );
+    return;
+  }
   // The mirror packager removes the fixed relayer key for onion routing.
   // Reconstruct its precise representation using only the committed catalog.
   const catalog = inputs.get(source)!;

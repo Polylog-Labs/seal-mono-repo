@@ -208,13 +208,13 @@ export function frontendPolicyPlugin({
   env,
   development,
   previewServer = false,
-  testnetConfig,
+  selectedConfig,
 }: {
   appRoot: string;
   env: Record<string, string | undefined>;
   development: boolean;
   previewServer?: boolean;
-  testnetConfig?: string;
+  selectedConfig?: () => Buffer;
 }) {
   let policy: ReturnType<typeof frontendPolicy>;
   return {
@@ -237,15 +237,16 @@ export function frontendPolicyPlugin({
           "CSP generation requires a local deployment catalog file",
         );
       const file =
-        (path === "/testnet-config.json" || path === "/mainnet-config.json") &&
-        testnetConfig
-          ? testnetConfig
-          : development && path.startsWith("/@fs/")
-            ? path.slice(4)
-            : resolve(appRoot, "public", path.slice(1));
+        development && path.startsWith("/@fs/")
+          ? path.slice(4)
+          : resolve(appRoot, "public", path.slice(1));
       let config;
       try {
-        config = JSON.parse(await readFile(file, "utf8"));
+        config = JSON.parse(
+          selectedConfig
+            ? selectedConfig().toString()
+            : await readFile(file, "utf8"),
+        );
       } catch (error) {
         if (
           !env.VITE_CONFIG_URL &&

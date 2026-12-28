@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sha256Hex } from "../lib/deploy-plan.ts";
-import { walletBuildRecord } from "../lib/wallet-inputs.ts";
+import { walletBuildRecord, walletCatalog } from "../lib/wallet-inputs.ts";
 import { checkWalletSource } from "./ethereum-wallet.ts";
 
 export type AppleBuild = "development" | "mainnet" | "sepolia";
@@ -21,7 +21,7 @@ export function checkAppleExecutable(
     smoke || executable.includes(marker + ":standard"),
     "The executable was compiled for a different UI build",
   );
-  if (distribution || JSON.parse(record.toString()).target === "mainnet")
+  if (distribution || JSON.parse(record.toString()).target !== "testnet")
     assert.ok(!smoke, "The distribution app contains the smoke test script");
 }
 
@@ -95,27 +95,29 @@ export async function checkAppleWallet(
     "The app has no hosted screening endpoint",
   );
   assert.ok(
-    build.target === "testnet" || build.target === "mainnet",
+    build.target === "testnet" ||
+      build.target === "mainnet" ||
+      build.target === "networks",
     "Unknown app network",
   );
   if (mode === "mainnet")
-    assert.equal(
-      build.target,
-      "mainnet",
+    assert.ok(
+      build.target === "mainnet" || build.target === "networks",
       "Expected a mainnet build. For the testnet release, use --sepolia",
     );
   if (mode === "sepolia")
     assert.equal(build.target, "testnet", "Expected a Sepolia release");
   const config = build.target + "-config.json";
   assert.equal(build.configUrl, "/" + config, "Wrong app configuration URL");
-  const network = build.target === "mainnet" ? "ethereum" : "sepolia";
   const deployment = await readFile(join(site, config));
-  const digest = sha256Hex(deployment);
-  assert.equal(
-    digest,
-    build.files["config/" + network + "/" + config],
-    "Wrong app configuration",
-  );
+  if (build.target !== "networks") {
+    const network = build.target === "mainnet" ? "ethereum" : "sepolia";
+    assert.equal(
+      sha256Hex(deployment),
+      build.files["config/" + network + "/" + config],
+      "Wrong app configuration",
+    );
+  }
   if (mode === "sepolia") {
     assert.equal(
       build.appDistribution,
@@ -130,7 +132,7 @@ export async function checkAppleWallet(
       "Expected a live Sepolia deployment",
     );
   }
-  if (mode === "sepolia" || build.target === "mainnet") {
+  if (mode === "sepolia" || build.target !== "testnet") {
     const commit = execFileSync("git", ["rev-parse", "HEAD"], {
       cwd: repository,
       encoding: "utf8",
@@ -138,12 +140,15 @@ export async function checkAppleWallet(
     const version = (
       await readFile(join(repository, "config/node-version"), "utf8")
     ).trim();
-    // The digest above binds the actual packaged config to build.files.
-    // Match every file in that record to the corresponding Git blob.
-    checkWalletSource(repository, build.target, record, commit, {
+    const inputs = checkWalletSource(repository, build.target, record, commit, {
       node: version,
       nodeUsed: process.versions.node,
     });
+    if (build.target === "networks")
+      assert.ok(
+        deployment.equals(walletCatalog((path) => inputs.get(path)!)),
+        "App network catalog differs from the release commit",
+      );
   }
   return {
     target: build.target,

@@ -51,6 +51,65 @@
   width: min(100%, 390px);
   min-width: 0;
 }
+/* Leave the selected chain visible even before an account exists. */
+.app-shell
+  .signup-layout:has(.signup-network):not(:has(.dock-panel:not([hidden]))) {
+  padding-top: calc(72px + var(--safe-top));
+}
+.signup-network {
+  position: absolute;
+  top: calc(12px + var(--safe-top));
+  right: calc(16px + var(--safe-right));
+  z-index: 2;
+}
+.signup-network .network-tag {
+  display: inline-flex;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid #a5c8f44d;
+  border-radius: 24px;
+  color: #f6f9ff;
+  background: #102444b3;
+  font-size: 14px;
+  font-weight: 600;
+}
+.signup-network .network-chevron {
+  color: #b5c8df;
+}
+.signup-network .network-tag:is(:hover, [aria-expanded="true"]) {
+  background: #19365f;
+}
+.signup-network .network-menu {
+  right: 0;
+  max-height: calc(100dvh - 84px - var(--safe-top) - var(--safe-bottom));
+  overflow-y: auto;
+}
+.signup-network .network-option:not(.selected):hover {
+  background: var(--surface-soft);
+}
+.signup-dock .dock-panel[data-page] > .modal:has(.network-page-options) {
+  overflow: hidden;
+  border-radius: 20px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.signup-dock .modal:has(.network-page-options) .panel-page-bar {
+  color: var(--text);
+  margin: 0;
+  padding: 6px;
+  min-height: 56px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.signup-dock .network-page-options {
+  border-radius: 0;
+}
+.signup-dock .network-page-options .network-option.selected {
+  background: var(--blue-soft);
+}
+.signup-layout:has(> .signup-dock > .dock-panel:not([hidden])) .signup-network {
+  display: none;
+}
 .signup-dock {
   width: min(100%, 460px);
   min-width: 0;

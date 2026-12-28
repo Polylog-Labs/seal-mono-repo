@@ -110,6 +110,20 @@ made natively instead of in WebAssembly.
   The window stays on bundled pages. External HTTPS links open in the system browser.
   See `src-tauri/capabilities/` for plugin permissions.
 
+## Switch wallet networks
+
+The release wallet includes Ethereum, Base and Sepolia. Tap the network button on the welcome screen or in the wallet header. Sepolia is the initial selection. The app remembers your choice across launches. Ethereum and Base use real assets and keep separate private balances, even when their pool addresses match. The sandbox is separate.
+
+After the setup below, run these commands in `apps/native` in a clean checkout of the wallet release. They check the mainnet deployments and bundle the three reviewed configurations. They require no signing wallet.
+
+```sh
+npm run build:release:mac       # unsigned macOS app
+npm run build:networks:ios:sim  # local iPhone simulator
+npm run build:release:ios       # unsigned iPhone and iPad device bundle
+```
+
+For a fresh simulator, run `npm run test:networks:ios -- "$UDID"` to check switching and relaunch. The normal development and smoke commands below keep using Sepolia alone.
+
 ## Development
 
 Use an Apple silicon Mac, Xcode with command-line tools and an iOS Simulator runtime,

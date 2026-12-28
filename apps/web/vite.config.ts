@@ -1,6 +1,7 @@
 import { defineConfig, loadEnv } from "vite";
 import { starkProverVersion } from "../../scripts/build/stark-prover-version.ts";
 import { frontendPolicyPlugin } from "../../scripts/lib/frontend-policy.ts";
+import { walletCatalog } from "../../scripts/lib/wallet-inputs.ts";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
 import {
@@ -12,18 +13,16 @@ import sepoliaRpc from "./server/sepolia-rpc.ts";
 import type { Connect, Plugin } from "vite";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { cpSync, readdirSync, readFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { cpSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+type SelectedConfig = { name: string; read: () => Buffer };
 const marketMiddleware =
-  (enabled: boolean, testnetConfig?: string): Connect.NextHandleFunction =>
+  (enabled: boolean, selected?: SelectedConfig): Connect.NextHandleFunction =>
   (request, response, next) => {
-    if (
-      testnetConfig &&
-      request.url?.split("?")[0] === "/" + basename(testnetConfig)
-    ) {
+    if (selected && request.url?.split("?")[0] === "/" + selected.name) {
       response.setHeader("Content-Type", "application/json");
       response.setHeader("Cache-Control", "no-store");
-      response.end(readFileSync(testnetConfig));
+      response.end(selected.read());
       return;
     }
     if (request.url === "/api/deposit-screening") {
@@ -66,9 +65,12 @@ const siteAssets = new Set([
  * (src/account-session.ts); code already running in the origin can still claim any build. The
  * development server writes none and reads as "development".
  */
-const buildIdentity = (configName: string, testnetConfig?: string): Plugin => {
+const buildIdentity = (
+  configName: string,
+  selected?: SelectedConfig,
+): Plugin => {
   const included = (name: string) =>
-    siteAssets.has(name) || (name === configName && !testnetConfig);
+    siteAssets.has(name) || (name === configName && !selected);
   const source = sourceCommit();
   let publicDir = "";
   return {
@@ -78,7 +80,8 @@ const buildIdentity = (configName: string, testnetConfig?: string): Plugin => {
     },
     writeBundle(options) {
       if (!options.dir || !publicDir) return;
-      if (testnetConfig) cpSync(testnetConfig, join(options.dir, configName));
+      if (selected)
+        writeFileSync(join(options.dir, configName), selected.read());
       for (const entry of readdirSync(publicDir)) {
         if (included(entry))
           cpSync(join(publicDir, entry), join(options.dir, entry), {
@@ -104,9 +107,9 @@ const buildIdentity = (configName: string, testnetConfig?: string): Plugin => {
               )
               .sort()
           : [];
-        if (testnetConfig) {
+        if (selected) {
           hash.update(`\0public/${configName}\0`);
-          hash.update(readFileSync(testnetConfig));
+          hash.update(selected.read());
         }
         for (const name of publicCode) {
           hash.update(`\0public/${name}\0`);
@@ -185,7 +188,7 @@ export default defineConfig(({ command, mode, isPreview }) => {
   // The app reaches no Vercel function, so it screens no deposits (as the mirrors).
   const screening = shell === "web" && depositScreeningEnabled(env);
   const configName = (env.VITE_CONFIG_URL || "/local-config.json").slice(1);
-  const testnetConfig =
+  const configFile =
     configName === "mainnet-config.json"
       ? join(
           process.env.SEAL_WALLET_REHEARSAL_RUN ||
@@ -207,6 +210,19 @@ export default defineConfig(({ command, mode, isPreview }) => {
           )
         : undefined;
 
+  const readConfig =
+    configName === "networks-config.json"
+      ? () =>
+          walletCatalog((path) => readFileSync(join(appRoot, "../..", path)))
+      : configFile
+        ? () => readFileSync(configFile)
+        : undefined;
+  // The CSP, build identity and emitted asset all use one snapshot.
+  const snapshot = command === "build" ? readConfig?.() : undefined;
+  const selected = readConfig
+    ? { name: configName, read: () => snapshot ?? readConfig() }
+    : undefined;
+
   return {
     envDir: nativeBuild ? false : appRoot,
     // The Apple parity suite starts two servers with different defines.
@@ -227,18 +243,18 @@ export default defineConfig(({ command, mode, isPreview }) => {
     },
     plugins: [
       react(),
-      buildIdentity(configName, testnetConfig),
+      buildIdentity(configName, selected),
       frontendPolicyPlugin({
         appRoot,
         env,
-        testnetConfig,
+        selectedConfig: selected?.read,
         previewServer: Boolean(isPreview),
         development: command === "serve" && !isPreview,
       }),
       {
         name: "seal-market-api",
         configureServer(server) {
-          server.middlewares.use(marketMiddleware(screening, testnetConfig));
+          server.middlewares.use(marketMiddleware(screening, selected));
         },
         configurePreviewServer(server) {
           server.middlewares.use(marketMiddleware(screening));

@@ -57,6 +57,31 @@ final class SEALUITests: XCTestCase {
     return (app, page, start)
   }
 
+  #if SEAL_NETWORK_TEST && targetEnvironment(simulator)
+    @MainActor
+    func testNetworkSwitch() {
+      let (app, page, _) = launchAtWelcome()
+      defer { app.terminate() }
+      func switchTo(_ next: String, from current: String) {
+        let picker = page.buttons["Network: " + current].firstMatch
+        checkTarget(picker, current)
+        picker.tap()
+        let options = page.descendants(matching: .any)
+        let item = options.matching(NSPredicate(format: "label BEGINSWITH %@", next)).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 10), next)
+        XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 5), next)
+        capture("Choose " + next)
+        item.tap()
+        checkTarget(page.buttons["Network: " + next].firstMatch, next)
+      }
+      switchTo("Ethereum", from: "Sepolia")
+      switchTo("Base", from: "Ethereum")
+      app.terminate()
+      app.launch()
+      switchTo("Sepolia", from: "Base")
+    }
+  #endif
+
   // Capture only the built-in sandbox, with no account or recovery data.
   #if SEAL_STORE_SCREENSHOTS && targetEnvironment(simulator)
     @MainActor
