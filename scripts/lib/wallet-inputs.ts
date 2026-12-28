@@ -1,6 +1,15 @@
 /** Files named by the hosted wallet's public build record. */
 export const walletBuildRecord = ".well-known/seal-build-inputs.json";
 
+export function walletHostingConfig(
+  target: "mainnet" | "testnet",
+  network: "ethereum" | "base" = "ethereum",
+) {
+  return target === "mainnet"
+    ? `apps/web/vercel.${network}.json`
+    : "apps/web/vercel.json";
+}
+
 export function walletInputs(
   target: "mainnet" | "testnet",
   mainnet: "ethereum" | "base" = "ethereum",
@@ -9,7 +18,7 @@ export function walletInputs(
   return [
     "config/npm/package-lock.json",
     "config/node-version",
-    "apps/web/vercel.json",
+    walletHostingConfig(target, mainnet),
     "releases/prover/seal-wasm/manifest.json",
     ...[
       target + "-config.json",
