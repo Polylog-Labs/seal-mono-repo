@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
+import { clearSigningKeys, selectForge } from "./make-tools.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -35,13 +36,11 @@ if (process.argv.length !== 3 || (!deploy && target !== "preflight-sepolia"))
   stop("Use make preflight-sepolia or make deploy-sepolia.");
 
 // Do not forward signing keys to the build or rely on a signer's shell environment.
-delete process.env.DEPLOYER_KEY;
-delete process.env.SEAL_DEPLOYER_PRIVATE_KEY;
-delete process.env.SEAL_TESTNET_PRIVATE_KEY;
+clearSigningKeys();
 const file = settings();
 const rpc = file.SEAL_SEPOLIA_RPC_URL || process.env.SEAL_SEPOLIA_RPC_URL;
 delete process.env.SEAL_SEPOLIA_RPC_URL;
-const env = { ...process.env };
+const env: NodeJS.ProcessEnv = {};
 if (rpc) {
   if (!URL.canParse(rpc) || new URL(rpc).protocol !== "https:")
     stop("Use an HTTPS URL for SEAL_SEPOLIA_RPC_URL.");
@@ -68,6 +67,7 @@ if (deploy) {
   args.push("--public-preflight");
 }
 
+selectForge();
 run("just", ["check-launch-freeze", "check-stark-prover"]);
 if (!existsSync(join(root, "node_modules/.package-lock.json")))
   run("just", ["install", "--ignore-scripts", "--no-audit", "--no-fund"]);
@@ -75,4 +75,4 @@ console.log(
   "Checking the contract build. The first build can take a few minutes.",
 );
 run("just", ["build-contracts", "--quiet"]);
-run(process.execPath, args, env);
+run(process.execPath, args, { ...process.env, ...env });

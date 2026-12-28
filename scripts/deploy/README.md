@@ -17,7 +17,15 @@ The drivers write local records. They never publish a wallet or start a relayer.
 
 ## Deploy from a new laptop
 
-Use a full clone on a private machine with Git, Make, [Node.js](../../config/node-version) and npm, just 1.59.0, Python 3 and Forge 1.5.1. From the repository root, choose the network you intend to deploy.
+From the root of a full clone of `main` on a private machine, run this before adding a key.
+
+```sh
+make check-deploy
+```
+
+The local check needs Git, Make, [Node.js](../../config/node-version) and npm, just 1.59.0, Python 3 with `fcntl` and Forge 1.5.1. It checks the reviewed commit, launch freeze and prover without reading `.env`, installing dependencies or contacting an RPC. If another Forge comes first on `PATH`, the Make commands use the installed 1.5.1 under `FOUNDRY_DIR` (default `~/.foundry`) for that command only. If missing, run `foundryup --install 1.5.1` and repeat the check.
+
+Next, run the preflight for the network you intend to deploy. This checks the contract build and the live network.
 
 | Network     | Read-only check           | Live deployment or resume |
 | ----------- | ------------------------- | ------------------------- |
@@ -36,9 +44,13 @@ Keep the file out of Git and restrict it to your account with `chmod 600 .env`. 
 
 On first use, Make prepares the [reviewed commit](https://github.com/Polylog-Labs/seal-mono-repo/commit/4a4b590191cab4983f159ade130e464811d39dc5) in `.local/deploy-4a4b59019`, installs the locked dependencies and builds the contracts. The plan hashes are pinned to that commit. Your current branch stays in place.
 
+Watch the terminal for gas waits, transaction hashes and verified creations. Each verified line shows the contract address, block and cumulative ETH spent against the approved budget. Base includes data and operator fees on the live network. A restart counts each confirmed creation once. The completion summary lists the directly deployed contracts. The receipt records also cover contracts created by constructors.
+
 **Resume with the same command and the same private run directory.** The defaults are `~/.local/share/seal-mainnet/4a4b59019/ethereum` and `~/.local/share/seal-mainnet/4a4b59019/base`. If a run already started elsewhere, restore the entire original directory including `deployment-journal.json` before continuing. For a custom path, export `ETH_RUN` or `BASE_RUN` in your shell. Never start a new journal for a partial deployment.
 
 Deposits stay closed. Keep `deployment-candidate.json` and `safe-launch.json` in the run directory. Before the Safe signs anything, export that directory as `ETH_RUN` or `BASE_RUN` and follow the [verification procedure](#verify-and-activate) from `.local/deploy-4a4b59019` with the signing key unset.
+
+For a launch with margin, return to the original checkout after the Safe activates the pool and the core driver finalizes its records. Complete the [margin deployment](#deploy-margin-with-make) before publishing the wallet.
 
 ## Build and rehearse
 
@@ -119,6 +131,23 @@ Use the [Ethereum procedure](../../docs/operations/MAINNET_RELEASE.md#independen
 ## Optional margin and looped yield
 
 The extension uses a finalized pool and its existing `transactForAction` entry point. It needs no change to the core deployment, verifiers or listing batch. Keep the original run directory intact. Use a new directory for each chain and generation, and the same input file for all four steps. The preflight digest covers the reviewed commit, wallet file, network profile, dependencies, initial fee and creation code.
+
+### Deploy margin with Make
+
+Run one column in order from the checkout with `make check-deploy`. Use the same root `.env` and deployer as for that chain's core. Only the deploy step signs. The Safe does not need to register the adapters.
+
+| Step                      | Ethereum L1                      | Base                         |
+| ------------------------- | -------------------------------- | ---------------------------- |
+| Check the finalized pool  | `make preflight-ethereum-margin` | `make preflight-base-margin` |
+| Deploy or resume          | `make deploy-ethereum-margin`    | `make deploy-base-margin`    |
+| Verify after finality     | `make verify-ethereum-margin`    | `make verify-base-margin`    |
+| Write the extended wallet | `make finalize-ethereum-margin`  | `make finalize-base-margin`  |
+
+Check the preflight's chain, pool address, deployer, four creations and `planSha256`. The digest depends on the exact `mainnet-config.json` from core finalization. Enter the independently approved digest and total margin budget in ETH at the prompts. For noninteractive operation, set `ETH_MARGIN_PLAN` and `ETH_MARGIN_BUDGET_ETH` or `BASE_MARGIN_PLAN` and `BASE_MARGIN_BUDGET_ETH`. With both set, the deploy step can broadcast immediately after its checks.
+
+Make reads `mainnet-config.json` from the core run directory. By default, it appends `-margin` to that directory's path for the new journal and output, for example `~/.local/share/seal-mainnet/4a4b59019/base-margin`. For custom paths, export `ETH_RUN` and `ETH_MARGIN_RUN` or `BASE_RUN` and `BASE_MARGIN_RUN` in the shell. On a retry, keep the same source file and restore the complete margin directory including its original journal.
+
+### Rehearse or run the driver directly
 
 The commands below illustrate a **local Base rehearsal**. Point `BASE_MAINNET_RPC` at the same loopback fork used for the finalized pool. For Ethereum, substitute `ethereum.ts`, the Ethereum RPC variable and its own files. The first command reads the network and prints the plan.
 

@@ -291,19 +291,20 @@ try {
   // Creations without a pin are estimated, within one transaction's cap each: the RFQ
   // calldata transport, the mock market and its aTokens. Calls cover registrations,
   // reserve listings, test balances and interest buffers.
+  const calls =
+    listings.flatMap((asset) => asset.modes).length +
+    reserves.length +
+    profile.assets.length +
+    reserves.filter((a) => a.interestBuffer).length;
+  const unpinnedCreations = 2 + reserves.length;
+  const total = Object.keys(creationPins).length + unpinnedCreations + calls;
   const gasBudget =
     Object.values(creationPins).reduce(
       (total, pin) => total + BigInt(pin.gasLimit),
       0n,
     ) +
-    BigInt(
-      listings.flatMap((asset) => asset.modes).length +
-        reserves.length +
-        profile.assets.length +
-        reserves.filter((a) => a.interestBuffer).length,
-    ) *
-      500_000n +
-    BigInt(2 + reserves.length) * 16_777_216n;
+    BigInt(calls) * 500_000n +
+    BigInt(unpinnedCreations) * 16_777_216n;
   const maximumWei = gasBudget * maxFeePerGas + wrapWei;
   const balance = await rpc.getBalance(deployer);
   assert.ok(
@@ -352,6 +353,12 @@ try {
     });
     await journal.recheck();
 
+    // Both journals replay each confirmed receipt once, including on a restart.
+    let completed = 0;
+    let fees = 0n;
+    let wrapped = 0n;
+    const spend = () =>
+      `Spent ${formatEther(fees + wrapped)} of ${formatEther(maximumWei)} Sepolia ETH (${formatEther(fees)} fees, ${formatEther(wrapped)} wrapped).`;
     const submit = async (
       journal: DeploymentJournal,
       name: string,
@@ -361,6 +368,9 @@ try {
       step = name;
       const saved = journal.find(name);
       const confirmed = saved?.status === "confirmed";
+      const progress = `[${completed + 1}/${total}]`;
+      if (!confirmed)
+        console.log(`${progress} ${saved ? "Resuming" : "Preparing"} ${name}`);
       if (saved)
         checkSavedDeployment(
           saved,
@@ -425,6 +435,7 @@ try {
             } catch (error) {
               if (!(await rpc.getTransaction(keccak256(raw)))) throw error;
             }
+            console.log(`${progress} Submitted ${name} ${keccak256(raw)}`);
           },
         },
       );
@@ -436,7 +447,15 @@ try {
           getCreateAddress({ from: wallet.address, nonce }),
         );
       }
-      console.log(`${name}: ${receipt.hash} (${receipt.gasUsed} gas)`);
+      completed++;
+      fees += receipt.gasUsed * receipt.gasPrice;
+      wrapped += BigInt(tx.value ?? 0);
+      const address = receipt.contractAddress
+        ? " at " + receipt.contractAddress
+        : "";
+      console.log(
+        `${progress} ${confirmed ? "Rechecked" : "Confirmed"} ${name}${address} in block ${receipt.blockNumber}. ${spend()}\n  ${receipt.hash} (${receipt.gasUsed} gas)`,
+      );
       // Give the other public RPC nodes time to see this block before estimating
       // or submitting a dependent transaction. Replays already have that state.
       if (!values.rehearse && !confirmed) await sleep(3_000);
@@ -685,6 +704,11 @@ try {
     });
     await journal.complete();
     await rfqJournal.complete();
+    console.log(
+      `Sepolia deployment complete. ${completed}/${total} transactions. ${spend()}`,
+    );
+    for (const { name, address } of contracts)
+      console.log(`  ${name}  ${address}`);
     console.log(`Sepolia pool ${config.pool}`);
   }
 } catch (error) {
