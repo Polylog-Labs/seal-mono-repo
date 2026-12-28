@@ -7,30 +7,28 @@
 .market-swap-status .review-steps {
   margin: 0;
 }
-/* Each step owns its detail line even while waiting. Keep the track and
-   transaction link in the same place when the countdown becomes a fill. */
 section[tabindex="-1"]:has(> .market-order-status) {
   border-radius: 14px;
   outline-offset: 4px;
 }
 .market-order-status {
-  container-type: inline-size;
   font-variant-numeric: tabular-nums;
 }
 .market-order-status .review-steps {
-  padding: 14px 16px;
-  gap: 9px;
+  padding: 10px 16px;
+  gap: 4px;
   background: var(--surface-soft);
 }
 .market-order-status .review-steps li {
   position: relative;
-  min-height: 42px;
+  align-items: center;
+  min-height: 40px;
   gap: 12px;
 }
 .market-order-status .review-steps li:not(:last-child)::after {
   content: "";
   position: absolute;
-  inset: 26px auto -5px 10px;
+  inset: calc(50% + 14px) auto -10px 10px;
   width: 2px;
   background: var(--border);
 }
@@ -40,43 +38,42 @@ section[tabindex="-1"]:has(> .market-order-status) {
 .market-order-status .review-steps li[data-state="running"] strong {
   color: var(--blue-strong);
 }
+/* Short details share the title line. Longer ones can wrap without
+   reserving an empty line for every future step. */
 .market-order-status .review-step-text {
-  grid-template-rows: minmax(18px, auto) minmax(18px, auto);
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 10px;
+  padding-top: 0;
   overflow-wrap: anywhere;
 }
 .market-order-status .review-step-text small {
   line-height: 1.5;
 }
-.market-order-update {
-  display: grid;
-  align-content: center;
-  min-height: 26px;
-}
-.market-order-update > :is(.market-swap-transaction, .market-swap-note) {
+.market-order-status > :is(.market-swap-transaction, .market-swap-note) {
+  display: flex;
+  align-items: center;
+  min-height: 22px;
   margin: 0 8px;
   font-size: 12px;
   line-height: 1.45;
 }
-.market-order-update .market-swap-transaction {
-  display: flex;
-  align-items: center;
+.market-order-status .market-swap-transaction {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 2px 10px;
 }
-.market-order-update .market-swap-transaction a {
+.market-order-status .market-swap-transaction a {
   color: var(--blue-strong);
-}
-@container (max-width: 290px) {
-  .market-order-status .review-steps li:not(:first-child) {
-    min-height: 60px;
-  }
-  .market-order-update {
-    min-height: 42px;
-  }
 }
 .market-swap-status .seal-progress-track {
   margin-block: 12px 10px;
+}
+.market-order-status .proof-progress-track.seal-progress-track {
+  margin-block: 10px 6px;
 }
 .market-swap-status[data-failed] .proof-swimmer {
   animation: none;
@@ -114,10 +111,6 @@ section[tabindex="-1"]:has(> .market-order-status) {
 }
 .market-swap-status .proof-thread-note {
   margin: 0 14px 10px;
-}
-.market-order-action-space {
-  height: 60px;
-  flex: none;
 }
 .market-swap-actions > .button {
   min-height: 44px;
