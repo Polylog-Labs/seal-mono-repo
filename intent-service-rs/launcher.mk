@@ -1,6 +1,11 @@
 .PHONY: setup init run run-testnet run-all check-all reset seal-cli seal-stark check-config delivery-migrate intent-build intent-toolchain intent-host postgres owned-postgres site mirror
 .DEFAULT_GOAL := intent-build
 
+# Only the mainnet launcher reads DEPLOYER_KEY. Keep .env out of Make and the shell.
+.PHONY: deploy-ethereum deploy-base preflight-ethereum preflight-base
+deploy-ethereum deploy-base preflight-ethereum preflight-base:
+	@node --experimental-strip-types scripts/deploy/mainnet.ts $@
+
 .PHONY: demo
 demo:
 	scripts/hash-based/demo-batch.sh $(DEMO_ARGS)

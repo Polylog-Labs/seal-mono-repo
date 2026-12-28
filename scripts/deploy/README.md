@@ -15,6 +15,31 @@ Both profiles fix the [pool manager Safe](../../docs/operations/MULTISIGS.md) at
 
 The drivers write local records. They never publish a wallet or start a relayer. Wallet builds select one network at a time. Ethereum is the default. Use `--network base` with the Base records for a Base build. Each network needs its own reviewed wallet and exit path.
 
+## Deploy from a new laptop
+
+Use a full clone on a private machine with Git, Make, [Node.js](../../config/node-version) and npm, just 1.59.0, Python 3 and Forge 1.5.1. From the repository root, choose the network you intend to deploy.
+
+| Network     | Read-only check           | Live deployment or resume |
+| ----------- | ------------------------- | ------------------------- |
+| Ethereum L1 | `make preflight-ethereum` | `make deploy-ethereum`    |
+| Base        | `make preflight-base`     | `make deploy-base`        |
+
+For a live deployment, create a private `.env` in the repository root. Put the pinned deployer's hex private key after the equals sign. The `0x` prefix is optional.
+
+```dotenv
+DEPLOYER_KEY=
+```
+
+Keep the file out of Git and restrict it to your account with `chmod 600 .env`. Use a separate checkout from the relayer. The [launcher](mainnet.ts) reads the file as data and supplies the key to the signing command. The read-only checks need no key.
+
+**The deploy commands spend real ETH.** Enter the approved total budget in ETH when prompted. To skip the prompt, set `ETH_BUDGET_ETH` or `BASE_BUDGET_ETH` in `.env` for the selected network. A configured budget lets the command broadcast immediately after its checks. You can also set the primary RPC in `.env` using the variable in the table above.
+
+On first use, Make prepares the [reviewed commit](https://github.com/Polylog-Labs/seal-mono-repo/commit/4a4b590191cab4983f159ade130e464811d39dc5) in `.local/deploy-4a4b59019`, installs the locked dependencies and builds the contracts. The plan hashes are pinned to that commit. Your current branch stays in place.
+
+**Resume with the same command and the same private run directory.** The defaults are `~/.local/share/seal-mainnet/4a4b59019/ethereum` and `~/.local/share/seal-mainnet/4a4b59019/base`. If a run already started elsewhere, restore the entire original directory including `deployment-journal.json` before continuing. For a custom path, export `ETH_RUN` or `BASE_RUN` in your shell. Never start a new journal for a partial deployment.
+
+Deposits stay closed. Keep `deployment-candidate.json` and `safe-launch.json` in the run directory. Before the Safe signs anything, export that directory as `ETH_RUN` or `BASE_RUN` and follow the [verification procedure](#verify-and-activate) from `.local/deploy-4a4b59019` with the signing key unset.
+
 ## Build and rehearse
 
 Follow the [repository setup](../../CONTRIBUTING.md). The deployment lock needs Python 3 and a local filesystem with advisory locks. Use archive RPCs for historical state. Run from the repository root.
@@ -31,7 +56,7 @@ The build check covers both chains' common creation pins. The last two commands 
 
 ## Check a live plan without signing
 
-Set the primary RPC for each chain to a trusted HTTPS endpoint. Base preflight can also use the public endpoint in its profile. Ethereum preflight needs a private endpoint, because the public one rate-limits the preflight reads. When an endpoint keeps rate-limiting, the driver stops with "RPC unavailable. Retry with the same deployment directory."
+The drivers default to the public endpoint in each profile. Use a trusted private HTTPS endpoint for deployment, especially on Ethereum where the public endpoint can rate-limit preflight reads. When an endpoint keeps rate-limiting, the driver stops with "RPC unavailable. Retry with the same deployment directory."
 
 ```sh
 node --experimental-strip-types scripts/deploy/base.ts
@@ -44,7 +69,7 @@ The default mode makes read-only calls. Compare the commit, chain, deployer, man
 
 Use a separate private directory for each network. Keep other transactions off the deployment account during the run. Matching CREATE addresses on both chains require the same starting nonce and creation order. Back up the directory securely. The journal contains signed transaction bytes. Keep the journal out of Git and away from public artifacts.
 
-For a separately approved broadcast, supply the account through `SEAL_DEPLOYER_PRIVATE_KEY` in the signing process environment. Use a clean checkout and the reviewed digest for **that network**. The examples use distinct run directories, ETH budgets and plan digests. Run only the approved command.
+When calling a driver directly for a separately approved broadcast, supply the account through `SEAL_DEPLOYER_PRIVATE_KEY` in the signing process environment. Use a clean checkout and the reviewed digest for **that network**. The examples use distinct run directories, ETH budgets and plan digests. Run only the approved command.
 
 ```sh
 node --experimental-strip-types scripts/deploy/base.ts \
