@@ -11,10 +11,13 @@ Trade, pay and earn from a private balance.
 
 </div>
 
-SEAL holds tokens in a shared pool on Ethereum. Your wallet tracks your share of that pool as private notes. You can pay another person, trade with a market maker inside SEAL or use a decentralized exchange on Ethereum.
+SEAL holds tokens in separate pools on Ethereum and Base. Your wallet tracks your share of each pool as private notes. You can pay another person, trade with a market maker inside SEAL or use a decentralized exchange on Ethereum.
 
 > [!NOTE]
-> SEAL runs on the Sepolia testnet. Mainnet is not deployed, and formal verification is ongoing. Try the [sandbox](https://app.sealpool.app/sandbox?network=ethereum) with simulated balances, or [get started on Sepolia](docs/guides/GETTING_STARTED.md).
+>
+> **The [Ethereum and Base contracts](docs/protocol/DEPLOYMENTS.md#mainnet) are deployed.** The multisigs registered [12 positions on Ethereum](https://etherscan.io/tx/0x176a13bee277fa922145b218039c5690e500cacc85717223b53e63e8fd809fe8) and [7 on Base](https://basescan.org/tx/0x3926214ec5db52f9fd1318ef5fa19275165f49661b0d79346a8ac912e2ba720a). Margin contracts are deployed on Base only.
+>
+> The [hosted wallet](https://app.sealpool.app) uses Sepolia test tokens. The [sandbox](https://app.sealpool.app/sandbox?network=ethereum) uses simulated balances. Never send funds directly to a pool contract. Formal verification is ongoing.
 
 ## What you can do
 

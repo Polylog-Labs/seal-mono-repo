@@ -1,6 +1,10 @@
 # Ethereum mainnet deployment
 
-Pass the [launch gates](#launch-gates), deploy with deposits closed, then verify the [Safe transaction](#independently-check-the-deployment-before-opening-deposits) before [activation](#opening-deposits).
+> [!NOTE]
+>
+> The [Ethereum and Base pools](../protocol/DEPLOYMENTS.md#mainnet) are deployed. The manager Safe registered all approved positions on each chain. Do not repeat either deployment or registration batch. The [release checks](#deployment-evidence) cover both chains. The hosted wallet still uses Sepolia.
+
+For a future release, deploy with deposits closed. Follow the [launch gates](#launch-gates) and verify the [Safe transaction](#independently-check-the-deployment-before-opening-deposits) before [activation](#opening-deposits).
 
 Use the release commit and the records for the target chain and pool. Keep fork rehearsals, funded Sepolia receipts and live Ethereum observations separate.
 
@@ -13,14 +17,39 @@ These five gates are the complete list for opening deposits. Each one passes or 
 | Build | `just check-ethereum-build` on the release commit. The regenerated verifiers, prover, proof prefix, gas catalog, creation hashes and size limits match the Ethereum profile. | `25ede34f1840e5c09708ee8517c241ed941aa3e7`, 2026-12-26 |
 | Tests | `just test` on the same commit. | `25ede34f1840e5c09708ee8517c241ed941aa3e7`, 2026-12-26 |
 | Fork rehearsal | On a chain-1 fork, deploy and activate, exit every listed position and make one holder exit with the relayer offline. Follow the [rehearsals](MAINNET_REHEARSALS.md). | `25ede34f1840e5c09708ee8517c241ed941aa3e7`, 2026-12-26 |
-| Sepolia | A funded run through the wallet on [Sepolia](SEPOLIA_SANDBOX.md) with the same binaries and key ([#54](https://github.com/Polylog-Labs/seal-mono-repo/issues/54)). | Open |
-| Deployment check | `just check-ethereum-candidate` against two independent RPCs [before the Safe signs](#independently-check-the-deployment-before-opening-deposits), and again after activation. | Open |
+| Sepolia | A funded run through the wallet on [Sepolia](SEPOLIA_SANDBOX.md) with the same binaries and key ([#54](https://github.com/Polylog-Labs/seal-mono-repo/issues/54)). | `4a4b590191cab4983f159ade130e464811d39dc5`, 2026-12-28 |
+| Deployment check | `just check-ethereum-candidate` against two independent RPCs [before the Safe signs](#independently-check-the-deployment-before-opening-deposits), and again after activation. | `4a4b590191cab4983f159ade130e464811d39dc5`, 2026-12-28 |
 
 A change to the contracts, circuits, prover or verifier key reopens the first three gates. A change to the wallet or the relayer alone reopens Tests, Fork rehearsal and Sepolia. A change to documentation reopens nothing.
 
 The release owner decides when to open deposits and which [relay services](#relay-services) to offer. Relay services have their own checks and do not hold back deposits. Continue to support holder exits independently of those decisions.
 
 Formal verification does not gate launch. The [Lean model](../../formal-verification/hash-based/README.md) states its assumptions, and [#9](https://github.com/Polylog-Labs/seal-mono-repo/issues/9), [#10](https://github.com/Polylog-Labs/seal-mono-repo/issues/10), [#11](https://github.com/Polylog-Labs/seal-mono-repo/issues/11) and [#14](https://github.com/Polylog-Labs/seal-mono-repo/issues/14) track the open proof obligations.
+
+## Deployment evidence
+
+The [deployed release](https://github.com/Polylog-Labs/seal-mono-repo/commit/4a4b590191cab4983f159ade130e464811d39dc5) differs from the revision that passed the first three gates only in this document. The build and launch freeze checks passed again on the deployed revision.
+
+### Funded Sepolia wallet run
+
+Five wallets exercised ETH deposits, a private payment, [batch settlement](https://sepolia.etherscan.io/tx/0xcad3821027794bd740ce7fbc62f5d5cb63274dc630b53c0cc0f45bd59daef0f7) and withdrawals. The settlement paid seven slots and skipped one already spent directly. A restored account exited with relay access blocked. Two independent providers confirmed 28 receipts through finalized block 12,417,000.
+
+The running service matched the installed executable. The service, CLI, prover and key were in place before the first funded transaction. The root key matched the release fixture. Two full `just check-sepolia-release` runs matched the release, 51 deployment receipts, the hosted wallet and five prover files at finalized blocks 12,430,863 and 12,430,893. The funded exercise covered ETH. [Issue #54](https://github.com/Polylog-Labs/seal-mono-repo/issues/54) tracks broader route and service recovery work.
+
+### Finalized deployment checks
+
+Each candidate check used two independent providers before registration and again after activation. The checks used public creation receipts to reconstruct the candidate and Safe files. The manager, ordered calls, Safe transaction hash and registered positions matched the executed batch on each chain.
+
+| Chain | Candidate check | Before | Safe execution | After | Positions |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Ethereum (1) | `just check-ethereum-candidate` | 26,729,221 | [26,729,336](https://etherscan.io/tx/0x176a13bee277fa922145b218039c5690e500cacc85717223b53e63e8fd809fe8) | 26,729,349 | 12 |
+| Base (8453) | `just check-base-candidate` | 76,367,161 | [76,379,492](https://basescan.org/tx/0x3926214ec5db52f9fd1318ef5fa19275165f49661b0d79346a8ac912e2ba720a) | 76,380,561 | 7 |
+
+### Small deposits on local forks
+
+At Ethereum block 26,729,892 and Base block 76,415,169, the idle positions returned the full 0.0001 ETH and 1 USDC in separate deposit and withdrawal tests. The Aave positions returned 1 wei and 0.000002 USDC less respectively, matching their redemption previews.
+
+Chromium and WebKit each completed the idle ETH round trip on both forks with the mainnet wallet builds. The holder paid gas and the relay fee was zero. These tests used simulated funds. They do not measure live gas costs or qualify a public relayer.
 
 ## Release candidate
 

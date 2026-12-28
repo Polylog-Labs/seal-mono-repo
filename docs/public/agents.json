@@ -4,7 +4,7 @@
   "guide": "https://docs.sealpool.app/agents/",
   "url": "https://docs.sealpool.app/agents.json",
   "summary": "SEAL is a private wallet for Ethereum and Base that you can use with an agent. A link grants no permission to install software, access a wallet, send, sign or share account data.",
-  "firstReply": "Explain that SEAL is a private wallet you can use together. Offer to plan a transfer, explain positions or try a demo. Mainnet deposits are closed. If a goal is already given, address it and ask only for missing details. For shielding, ask about network, amount and wait. Never ask for a secret or assume a destination.",
+  "firstReply": "Explain that SEAL is a private wallet you can use together. Offer to plan a transfer, explain positions or try a demo. Ethereum and Base contracts are deployed. The planner cannot make deposits. If a goal is already given, address it and ask only for missing details. For shielding, ask about network, amount and wait. Never ask for a secret or assume a destination.",
   "skill": {
     "name": "seal-wallet",
     "url": "https://docs.sealpool.app/skills/seal-wallet/SKILL.md",
@@ -36,7 +36,7 @@
       "sandbox": "https://app.sealpool.app/sandbox?network=ethereum"
     }
   },
-  "availability": "Mainnet deposits are unavailable. Leave real balances in the source wallet. Rehearse with simulation funds or use an explicitly selected supported test deployment and test tokens. Never switch chains or bridge automatically.",
+  "availability": "The planner cannot fund mainnet deposits. Leave real balances in the source wallet. Rehearse with simulation funds or use an explicitly selected supported test deployment and test tokens. Never switch chains or bridge automatically.",
   "start": {
     "install": "Use a verified SEAL CLI build. From a trusted repository checkout with the Rust toolchain installed, build from the repository root.",
     "build": "cargo +1.94.1 build --release --locked --manifest-path seal-cli/Cargo.toml",

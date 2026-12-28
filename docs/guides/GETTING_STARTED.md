@@ -5,7 +5,8 @@ the sandbox, which needs no wallet and no tokens.
 
 > [!NOTE]
 >
-> **SEAL runs on testnet only. Mainnet is not live.** The
+> **The hosted wallet uses Sepolia.** The [Ethereum and Base pools](../protocol/DEPLOYMENTS.md#mainnet)
+> are deployed separately. Keep real funds out of the hosted wallet and sandbox. The
 > [sandbox](https://app.sealpool.app/sandbox?network=ethereum) submits no blockchain transactions.
 > It uses demonstration balances and local proofs. Use [Sepolia](../operations/SEPOLIA_SANDBOX.md) for onchain testing.
 

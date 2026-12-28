@@ -100,7 +100,7 @@ seal --json outcome plan earn --network ethereum --asset USDC --amount 100 --wai
 seal --json outcome plan trade --network base --asset USDC --amount 100 --buy WETH
 ```
 
-Plans are offline. Mainnet deposits are closed. A successful response with
+Plans are offline. The planner cannot fund mainnet deposits. A successful response with
 `stage: "blocked"` means stop before funding. A planner never runs a timer,
 requests a maker quote or initiates a transfer. See the [CLI rollout](UX_PLAN.md),
 [UI coverage](UI_PARITY.md) and [merchant checkout proposal](PAYMENTS.md).
