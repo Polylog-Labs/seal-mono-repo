@@ -1,0 +1,61 @@
+{
+  "commit": "4a4b590191cab4983f159ade130e464811d39dc5",
+  "ethereum": {
+    "forkBlock": 26714957,
+    "core": {
+      "Poseidon1KB16": 3621095,
+      "TransactP100TData": 4917478,
+      "TransactVerifierP100T": 8948870,
+      "ConsolidateP100TData": 4561451,
+      "ConsolidateVerifierP100T": 8838112,
+      "RootTransact16P100Data0": 3555627,
+      "RootTransact16P100Data1": 3539403,
+      "RootTransact16P100Data2": 3368083,
+      "RootVerifierTransact16P100": 4676736,
+      "BatchSettlement": 826513,
+      "SealPool": 4316442,
+      "IntentAdapter": 1766987,
+      "RfqAdapter": 455517,
+      "DepositAdapter": 861758,
+      "CallAdapter": 775636,
+      "ConvertAdapter": 517111,
+      "SealRouteSolver": 1058697,
+      "SealDepositAddressFactory": 1680307
+    },
+    "margin": {
+      "MarginFees": 372909,
+      "SealPublicMarginAdapter": 7255220,
+      "SealPoolMarginAdapter": 6981468,
+      "SealMarginSponsor": 522777
+    }
+  },
+  "base": {
+    "forkBlock": 75514747,
+    "core": {
+      "Poseidon1KB16": 3621095,
+      "TransactP100TData": 4917478,
+      "TransactVerifierP100T": 8948870,
+      "ConsolidateP100TData": 4561451,
+      "ConsolidateVerifierP100T": 8838112,
+      "RootTransact16P100Data0": 3555627,
+      "RootTransact16P100Data1": 3539403,
+      "RootTransact16P100Data2": 3368083,
+      "RootVerifierTransact16P100": 4676736,
+      "BatchSettlement": 826513,
+      "SealPool": 4316226,
+      "IntentAdapter": 1766987,
+      "RfqAdapter": 455517,
+      "DepositAdapter": 861758,
+      "CallAdapter": 775636,
+      "ConvertAdapter": 517111,
+      "SealRouteSolver": 1058685,
+      "SealDepositAddressFactory": 1680307
+    },
+    "margin": {
+      "MarginFees": 372909,
+      "SealPublicMarginAdapter": 6973581,
+      "SealPoolMarginAdapter": 6699924,
+      "SealMarginSponsor": 522777
+    }
+  }
+}

@@ -9,7 +9,9 @@ export function installLauncher(root: string, launcher: string) {
     "Makefile",
     "config/production-toolchain.json",
     "scripts/deploy/check-deploy.ts",
+    "scripts/deploy/estimate.ts",
     "scripts/deploy/make-tools.ts",
+    "scripts/deploy/rehearsal-gas.json",
     "scripts/deploy/" + launcher,
   ])
     copyFileSync(

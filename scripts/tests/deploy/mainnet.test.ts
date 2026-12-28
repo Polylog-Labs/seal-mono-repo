@@ -75,8 +75,8 @@ ${body}
         console.error("Verified Contract" + n + " at 0x" + n.toString(16).padStart(40, "0")
           + " in block " + (1000 + n) + ". Spent 0.0" + n + " of 1.0 ETH.");
       }
-      process.exitCode = Number(process.env.DRIVER_STATUS ?? "0");
     }
+    process.exitCode = Number(process.env.DRIVER_STATUS ?? "0");
     console.log(JSON.stringify({
       driver: process.argv[1], args: process.argv.slice(2), signer: !!key,
       rpc: process.env.BASE_MAINNET_RPC ?? process.env.ETHEREUM_MAINNET_RPC,
@@ -213,6 +213,22 @@ test("preflight is read-only even with keys in the environment and .env", (t) =>
   });
   assert.equal(result.signer, false);
   assert.deepEqual(result.args, []);
+});
+
+test("unavailable fee data preserves the plan, and a failed preflight never gets a quote", (t) => {
+  const f = fixture(t);
+  // The offline driver has no fee oracle or release libraries.
+  const result = f.make("preflight-base");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /ETH estimate unavailable/);
+  assert.doesNotMatch(result.stderr, /MODULE_NOT_FOUND|Estimated spend/);
+  assert.equal(
+    JSON.parse(result.stdout.trim().split("\n").at(-1)!).signer,
+    false,
+  );
+  const failed = f.make("preflight-ethereum", { DRIVER_STATUS: "1" });
+  assert.notEqual(failed.status, 0);
+  assert.doesNotMatch(failed.stderr, /ETH estimate|Estimated spend/);
 });
 
 test("invalid keys and missing or invalid budgets fail before any build or signing", (t) => {
