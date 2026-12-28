@@ -10,6 +10,10 @@ deploy-ethereum deploy-base preflight-ethereum preflight-base:
 demo:
 	scripts/hash-based/demo-batch.sh $(DEMO_ARGS)
 
+.PHONY: deploy-sepolia preflight-sepolia
+deploy-sepolia preflight-sepolia:
+	@node --experimental-strip-types scripts/deploy/sepolia-make.ts $@
+
 # The Rust release CI tests and the release binaries are built with. `intent-toolchain` installs it
 # through rustup when missing, so `make run` stays one command.
 RELAYER_RUST_VERSION := 1.94.1
