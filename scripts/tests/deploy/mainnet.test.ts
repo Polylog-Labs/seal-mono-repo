@@ -67,13 +67,24 @@ ${body}
   writeFileSync(
     path("driver.ts"),
     `
-    import { existsSync, writeFileSync } from "node:fs";
+    import { existsSync, readFileSync, writeFileSync } from "node:fs";
     const { SEAL_DEPLOYER_PRIVATE_KEY: key, DEPLOYER_KEY, UNRELATED } = process.env;
     if (DEPLOYER_KEY || process.env.SEAL_TESTNET_PRIVATE_KEY || UNRELATED || (key && key !== "0x" + "12".repeat(32))) process.exit(14);
     if (process.env.FAILURE && (!existsSync("tried") || process.env.REPEAT)) {
       writeFileSync("tried", "yes");
       console.error(process.env.FAILURE);
       process.exit(1);
+    }
+    if (process.argv.includes("--site")) {
+      const site = process.argv[process.argv.indexOf("--site") + 1];
+      const core = process.argv[process.argv.indexOf("--directory") + 1];
+      const args = process.argv.slice(2);
+      const config = readFileSync(site, "utf8");
+      if (key || args.includes("--broadcast") || args.includes("--margin")) process.exit(15);
+      writeFileSync(core + "/finalizer.json", JSON.stringify({ site, args }));
+      if (process.env.FINALIZER_FAIL) process.exit(1);
+      if (!process.env.NO_WALLET)
+        writeFileSync(core + "/mainnet-config.json", config, { flag: "wx" });
     }
     if (process.env.PROGRESS) {
       console.error("Waiting for gas.");
@@ -320,6 +331,82 @@ test("a prior run directory is honored and a dirty or inconsistent release stops
   rmSync(join(f.checkout, "dirty"));
   writeFileSync(join(f.checkout, ".git/HEAD"), "other commit");
   assert.match(f.make("deploy-base", overrides).stderr, /clean checkout/);
+});
+
+test("margin preflight prepares a missing wallet with the keyless pinned finalizer once", (t) => {
+  const f = fixture(t);
+  for (const name of ["base", "ethereum"]) {
+    const core = join(f.root, "run for " + name);
+    const target = "preflight-" + name + "-margin";
+    const privateRpc = "https://private.example/operator";
+    const env = {
+      [name === "base" ? "BASE_RUN" : "ETH_RUN"]: core,
+      SEAL_DEPLOYER_PRIVATE_KEY: dummy,
+    };
+    f.setFile(
+      "DEPLOYER_KEY=" +
+        dummy +
+        "\n" +
+        name.toUpperCase() +
+        "_MAINNET_RPC=" +
+        privateRpc,
+    );
+    mkdirSync(core);
+    for (const file of ["deployment-candidate.json", "safe-launch.json"]) {
+      assert.match(f.make(target, env).stderr, new RegExp(file));
+      writeFileSync(join(core, file), "{}");
+    }
+    const run = f.success(target, env);
+    const wallet = join(core, "mainnet-config.json");
+    const { site, args } = JSON.parse(
+      readFileSync(join(core, "finalizer.json"), "utf8"),
+    );
+    assert.deepEqual(args, [
+      "--directory",
+      core,
+      "--finalize",
+      "--nonce",
+      "0",
+      "--site",
+      site,
+    ]);
+    assert.ok(!existsSync(site));
+    assert.deepEqual(JSON.parse(readFileSync(wallet, "utf8")), {
+      rpcUrl: "https://" + name + "-rpc.publicnode.com",
+      relayerUrl: "https://intent.sealpool.app",
+    });
+    assert.equal(run.rpc, privateRpc);
+    assert.equal(run.signer, false);
+    assert.deepEqual(run.args, [
+      "--margin",
+      wallet,
+      "--directory",
+      core + "-margin",
+    ]);
+    assert.deepEqual(f.success(target, { ...env, FINALIZER_FAIL: "1" }), run);
+  }
+});
+
+test("a failed or incomplete core finalization cannot produce a margin plan", (t) => {
+  const f = fixture(t);
+  const core = join(f.root, "saved core");
+  mkdirSync(core);
+  for (const file of ["deployment-candidate.json", "safe-launch.json"])
+    writeFileSync(join(core, file), "{}");
+  for (const flag of ["FINALIZER_FAIL", "NO_WALLET"]) {
+    const result = f.make("preflight-base-margin", {
+      BASE_RUN: core,
+      [flag]: "1",
+    });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Core finalization failed/);
+    assert.doesNotMatch(result.stdout, /--margin/);
+    assert.ok(!existsSync(join(core, "mainnet-config.json")));
+    const { site } = JSON.parse(
+      readFileSync(join(core, "finalizer.json"), "utf8"),
+    );
+    assert.ok(!existsSync(site));
+  }
 });
 
 test("each margin stage uses the finalized wallet, its own plan, budget and reusable directory", (t) => {

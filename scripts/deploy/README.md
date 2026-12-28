@@ -58,7 +58,7 @@ With a saved journal, Make retries RPC outages and failed calls during gas estim
 
 Deposits stay closed. Keep `deployment-candidate.json` and `safe-launch.json` in the run directory. Before the Safe signs anything, export that directory as `ETH_RUN` or `BASE_RUN` and follow the [verification procedure](#verify-and-activate) from `.local/deploy-4a4b59019` with the signing key unset.
 
-For a launch with margin, return to the original checkout after the Safe activates the pool and the core driver finalizes its records. Complete the [margin deployment](#deploy-margin-with-make) before publishing the wallet.
+For a launch with margin, return to the original checkout once the Safe activation has finalized. Complete the [margin deployment](#deploy-margin-with-make) before publishing the wallet.
 
 ## Build and rehearse
 
@@ -161,6 +161,10 @@ Run one column in order from the checkout with `make check-deploy`. Use the same
 | Deploy or resume          | `make deploy-ethereum-margin`    | `make deploy-base-margin`    |
 | Verify after finality     | `make verify-ethereum-margin`    | `make verify-base-margin`    |
 | Write the extended wallet | `make finalize-ethereum-margin`  | `make finalize-base-margin`  |
+
+Run the margin preflight after the Safe execution finalizes. If the original core directory has no `mainnet-config.json`, the preflight runs the pinned core finalizer with `deployment-candidate.json`, `safe-launch.json` and the reviewed nonce `0` for this release. It checks the receipts, execution and positions at a finalized block before writing the three local core records. If finality is pending, retry the same preflight. An existing wallet stays unchanged.
+
+The generated wallet uses the network’s public PublicNode RPC and `https://intent.sealpool.app`. Private RPC settings stay out of the wallet. Preparing the files requires no running relayer and publishes nothing. Before publishing a wallet, check that its relayer serves the correct chain and pool. For custom site settings or another activation nonce, [finalize the core manually](#verify-and-activate) first.
 
 Each margin preflight estimates the cost of its four creations separately, using the finalized pool configuration.
 
