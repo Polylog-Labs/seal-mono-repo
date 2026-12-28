@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { pathToFileURL } from "node:url";
 import { productionProfile } from "../../lib/production-profile.ts";
 import { installCachedForge, installLauncher } from "./make-fixture.ts";
 
@@ -65,8 +66,14 @@ ${body}
   writeFileSync(
     path("driver.ts"),
     `
+    import { existsSync, writeFileSync } from "node:fs";
     const { SEAL_DEPLOYER_PRIVATE_KEY: key, DEPLOYER_KEY, UNRELATED } = process.env;
     if (DEPLOYER_KEY || process.env.SEAL_TESTNET_PRIVATE_KEY || UNRELATED || (key && key !== "0x" + "12".repeat(32))) process.exit(14);
+    if (process.env.FAILURE && (!existsSync("tried") || process.env.REPEAT)) {
+      writeFileSync("tried", "yes");
+      console.error(process.env.FAILURE);
+      process.exit(1);
+    }
     if (process.env.PROGRESS) {
       console.error("Waiting for gas.");
       const count = process.argv.includes("--margin") ? 4 : 18;
@@ -76,6 +83,7 @@ ${body}
           + " in block " + (1000 + n) + ". Spent 0.0" + n + " of 1.0 ETH.");
       }
     }
+    if (process.env.PAUSE) await new Promise(resolve => setTimeout(resolve, 80));
     process.exitCode = Number(process.env.DRIVER_STATUS ?? "0");
     console.log(JSON.stringify({
       driver: process.argv[1], args: process.argv.slice(2), signer: !!key,
@@ -369,6 +377,12 @@ test("Make streams verified costs and addresses, counts replays and only reports
     assert.match(r.stderr, /Waiting for gas/);
     assert.ok(r.stderr.includes(`[1/${count}] Verified Contract1`));
     assert.ok(r.stderr.includes(`[2/${count}] Submitted Contract2`));
+    assert.match(
+      r.stderr,
+      count === 18
+        ? /listing events.*safe-launch.json/
+        : /saving margin-receipts.json/,
+    );
     assert.ok(
       r.stderr.includes(
         `${count} creation transactions verified. Spent 0.0${count} of 1.0 ETH.`,
@@ -380,4 +394,80 @@ test("Make streams verified costs and addresses, counts replays and only reports
   assert.notEqual(failed.status, 0);
   assert.doesNotMatch(failed.stderr, /Deployment complete/);
   assert.match(failed.stderr, /original run directory/);
+});
+
+test("Make retries only recoverable failures with an unchanged journal and shows progress after 18/18", (t) => {
+  const f = fixture(t);
+  f.setFile(`DEPLOYER_KEY=${dummy}\nETH_BUDGET_ETH=0.01`);
+  const run = join(f.root, "run");
+  mkdirSync(run);
+  const journal = join(run, "deployment-journal.json");
+  // Accelerate timers only in the disposable launcher, without a live CLI flag.
+  const clock = join(f.root, "clock.mjs");
+  writeFileSync(
+    clock,
+    `
+    import timers from "node:timers/promises";
+    import { syncBuiltinESMExports } from "node:module";
+    import { writeFileSync } from "node:fs";
+    if (process.argv[1].endsWith("/mainnet.ts")) {
+      const interval = global.setInterval;
+      global.setInterval = fn => interval(fn, 10);
+      timers.setTimeout = async () => {
+        if (process.env.CHANGE) writeFileSync(process.env.CHANGE, "changed");
+        if (process.env.CANCEL) process.emit("SIGINT", "SIGINT");
+      };
+      syncBuiltinESMExports();
+    }
+  `,
+  );
+  const attempt = (reason: string, options: Record<string, string> = {}) =>
+    f.make("deploy-ethereum", {
+      ETH_RUN: run,
+      NODE_OPTIONS: "--import=" + pathToFileURL(clock).href,
+      FAILURE: "ethereum deployment stopped while " + reason,
+      ...options,
+    });
+  const estimate =
+    "signing or confirming ConvertAdapter. Contract call or gas estimate reverted.";
+  const preSend =
+    "rechecking gas, budget and account state for DepositAdapter. Contract call or gas estimate reverted.";
+  const rpc =
+    "confirming the full deployment and listing state. RPC unavailable. Retry with the same deployment directory.";
+  const missing = attempt(estimate);
+  assert.notEqual(missing.status, 0);
+  assert.doesNotMatch(missing.stderr, /Retry 1/);
+  writeFileSync(journal, "original");
+  rmSync(join(f.checkout, "tried"));
+  const ok = attempt(preSend, { PROGRESS: "1", PAUSE: "1" });
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stderr, /Retry 1\/3 in 15s/);
+  assert.match(ok.stderr, /18\/18 verified, \d+s elapsed.*Rechecking receipts/);
+  assert.match(ok.stderr, /Deployment complete/);
+  assert.ok(ok.stdout.includes(run));
+  for (const failure of [estimate, rpc]) {
+    const result = attempt(failure, { REPEAT: "1" });
+    assert.notEqual(result.status, 0);
+    assert.deepEqual(
+      [...result.stderr.matchAll(/Retry \d\/3 in (\d+)s/g)].map((m) => m[1]),
+      ["15", "30", "60"],
+    );
+  }
+  for (const failure of [
+    "signing or confirming SealPool: SealPool reverted (0x123)",
+    "submitting SealPool. Contract call or gas estimate reverted.",
+    "signing or confirming SealPool: Unexpected deployer nonce.",
+    "signing or confirming SealPool: Step exceeds the cumulative deployment budget: SealPool",
+  ]) {
+    const result = attempt(failure, { REPEAT: "1" });
+    assert.notEqual(result.status, 0);
+    assert.doesNotMatch(result.stderr, /Retry 1/);
+  }
+  const cancel = attempt(rpc, { REPEAT: "1", CANCEL: "1" });
+  assert.notEqual(cancel.status, 0);
+  assert.doesNotMatch(cancel.stderr, /Retry 2/);
+  const changed = attempt(estimate, { REPEAT: "1", CHANGE: journal });
+  assert.notEqual(changed.status, 0);
+  assert.match(changed.stderr, /journal changed/);
+  assert.doesNotMatch(changed.stderr, /Retry 2/);
 });

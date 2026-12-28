@@ -1,9 +1,11 @@
 /** Run the reviewed core and margin drivers from a newer checkout. */
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { parseEnv } from "node:util";
 import {
@@ -37,15 +39,19 @@ function run(
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
 
+function checkRelease() {
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: checkout, encoding: "utf8" }).trim();
+  if (git("rev-parse", "HEAD") !== commit || git("status", "--porcelain"))
+    stop(`Expected a clean checkout of ${commit} in ${checkout}.`);
+}
+
 function prepare() {
   if (!existsSync(join(checkout, ".git"))) {
     console.log(`Preparing the reviewed release ${release} in ${checkout}`);
     run("git", ["worktree", "add", "--detach", checkout, commit], root);
   }
-  const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd: checkout, encoding: "utf8" }).trim();
-  if (git("rev-parse", "HEAD") !== commit || git("status", "--porcelain"))
-    stop(`Expected a clean checkout of ${commit} in ${checkout}.`);
+  checkRelease();
   run("just", ["check-launch-freeze"]);
   if (!existsSync(join(checkout, "node_modules/.package-lock.json")))
     run("just", ["install", "--ignore-scripts", "--no-audit", "--no-fund"]);
@@ -80,28 +86,61 @@ async function approval(name: string, prompt: string) {
   }
 }
 
-// Presentation only. Keep the pinned driver's JSON on stdout and its exact
-// cumulative costs, including Base data and operator fees. A retry rechecks
-// receipts from the start, so never add a previous run's spend to these totals.
-async function showDeployment(
+// Match only the pinned driver's sanitized errors. A failed estimate or
+// read can be temporary. A mined revert, budget or nonce failure must stop.
+function canRetry(line: string) {
+  const prefix = network + " deployment stopped while ";
+  if (!line.startsWith(prefix)) return false;
+  const stage = line.slice(prefix.length);
+  return (
+    /^(?:signing or confirming \w+|rechecking gas, budget and account state for \w+)\. Contract call or gas estimate reverted\.$/.test(
+      stage,
+    ) ||
+    /^[\w ,']+\. RPC unavailable\. Retry with the same deployment directory\.$/.test(
+      stage,
+    )
+  );
+}
+
+function journalDigest() {
+  try {
+    const bytes = readFileSync(join(directory, "deployment-journal.json"));
+    if (bytes.length) return createHash("sha256").update(bytes).digest("hex");
+  } catch {
+    // Never start a fresh journal during an automatic retry.
+  }
+}
+
+// Keep each attempt's counters separate. The pinned driver replays receipts
+// from the start and reports cumulative spending, including Base fees.
+async function attempt(
   args: string[],
   env: NodeJS.ProcessEnv,
   total: number,
+  signal: AbortSignal,
 ) {
   const child = spawn(process.execPath, args, {
     cwd: checkout,
     env,
     stdio: ["inherit", "inherit", "pipe"],
   });
-  // A stop sent to Make can reach only the launcher. Do not orphan a signer.
-  const forward = (signal: NodeJS.Signals) => child.kill(signal);
-  process.once("SIGINT", forward);
-  process.once("SIGTERM", forward);
-  process.once("SIGHUP", forward);
+  const forward = () => child.kill(signal.reason);
+  signal.addEventListener("abort", forward, { once: true });
   const addresses = new Map<string, string>();
   let cost = "";
+  let failure = "";
+  let phase = "Checking the network, Safe, journal and first creation.";
+  const start = Date.now();
+  console.error(phase);
+  const heartbeat = setInterval(() => {
+    const elapsed = Math.floor((Date.now() - start) / 1000);
+    console.error(
+      `[${addresses.size}/${total} verified, ${elapsed}s elapsed] ${phase}`,
+    );
+  }, 30_000);
   const lines = createInterface({ input: child.stderr, crlfDelay: Infinity });
   lines.on("line", (line) => {
+    if (line.trim()) failure = line;
     const verified =
       /^Verified (\w+) at (0x[\da-fA-F]{40}) in block \d+\. (Spent [\d.]+ of [\d.]+ ETH\.)$/.exec(
         line,
@@ -110,28 +149,82 @@ async function showDeployment(
       addresses.set(verified[1], verified[2]);
       cost = verified[3];
       console.error(`[${addresses.size}/${total}] ${line}`);
+      phase = "Checking the next creation, gas and account state.";
+      if (addresses.size === total) {
+        phase = margin
+          ? "Rechecking receipts and saving margin-receipts.json."
+          : "Rechecking receipts, contracts, the Safe and listing events before saving deployment-candidate.json and safe-launch.json.";
+        console.error(`${phase} Wait for the final summary before exiting.`);
+      }
     } else if (line.startsWith("Submitted ")) {
       console.error(`[${addresses.size + 1}/${total}] ${line}`);
-    } else console.error(line);
+      phase = `Waiting for the receipt and confirmations for ${line.split(" ")[1]}.`;
+    } else {
+      if (line.startsWith("Waiting for gas"))
+        phase = "Waiting for gas below the fee limit.";
+      console.error(line);
+    }
   });
   const status = await new Promise<number>((done) => {
     child.once("error", () => stop("Cannot start the deployment driver."));
     child.once("close", (code) => done(code ?? 1));
   });
-  process.off("SIGINT", forward);
-  process.off("SIGTERM", forward);
-  process.off("SIGHUP", forward);
-  if (status !== 0) {
-    console.error("Keep the original run directory and journal for a retry.");
-    process.exit(status);
-  }
-  if (addresses.size === total) {
+  clearInterval(heartbeat);
+  signal.removeEventListener("abort", forward);
+  if (status === 0 && addresses.size === total && !signal.aborted) {
     console.error(
       `Deployment complete. ${total} creation transactions verified. ${cost}`,
     );
     for (const [name, address] of addresses)
       console.error(`  ${name}  ${address}`);
   }
+  return { status, failure };
+}
+
+async function showDeployment(
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  total: number,
+) {
+  // A signal to Make must stop both the child and any pending restart.
+  const controller = new AbortController();
+  const cancel = (signal: NodeJS.Signals) => controller.abort(signal);
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+  for (const s of signals) process.on(s, cancel);
+  try {
+    const { signal } = controller;
+    const waits = [15, 30, 60];
+    for (let i = 0; ; i++) {
+      const { status, failure } = await attempt(args, env, total, signal);
+      if (status === 0 && !signal.aborted) return;
+      if (
+        signal.aborted ||
+        status !== 1 ||
+        !canRetry(failure) ||
+        i >= waits.length
+      )
+        break;
+      const digest = journalDigest();
+      if (!digest) break;
+      console.error(
+        `Retry ${i + 1}/${waits.length} in ${waits[i]}s with the same journal and total budget. Confirmed steps will be rechecked. Ctrl+C cancels.`,
+      );
+      await delay(waits[i] * 1000, undefined, { signal }).catch((error) => {
+        if (!signal.aborted) throw error;
+      });
+      if (signal.aborted) break;
+      checkRelease();
+      if (journalDigest() !== digest) {
+        console.error(
+          "The journal changed during the wait. Check the run directory before resuming.",
+        );
+        break;
+      }
+    }
+  } finally {
+    for (const s of signals) process.off(s, cancel);
+  }
+  stop("Keep the original run directory and journal for a retry.");
 }
 
 process.umask(0o077);
