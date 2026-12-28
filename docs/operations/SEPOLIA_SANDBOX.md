@@ -169,6 +169,11 @@ test positions. It leaves the hosted wallet and relayer unchanged.
 make deploy-sepolia
 ```
 
+The terminal shows the transaction count, hashes, deployment addresses and
+cumulative Sepolia ETH spent. The total includes fees and the ETH wrapped into
+WETH, shown separately. A restart rechecks earlier receipts and includes them
+once in the total. The final summary lists all contract addresses.
+
 To resume, rerun the same command with the same build, key and private
 directory. The default is `.local/sepolia-release`. For an existing run
 elsewhere, export `SEPOLIA_RUN` with its original directory before starting.

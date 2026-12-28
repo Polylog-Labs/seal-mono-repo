@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -65,7 +66,17 @@ ${body}
     path("driver.ts"),
     `
     const { SEAL_DEPLOYER_PRIVATE_KEY: key, DEPLOYER_KEY, UNRELATED } = process.env;
-    if (DEPLOYER_KEY || UNRELATED || (key && key !== "0x" + "12".repeat(32))) process.exit(14);
+    if (DEPLOYER_KEY || process.env.SEAL_TESTNET_PRIVATE_KEY || UNRELATED || (key && key !== "0x" + "12".repeat(32))) process.exit(14);
+    if (process.env.PROGRESS) {
+      console.error("Waiting for gas.");
+      const count = process.argv.includes("--margin") ? 4 : 18;
+      for (let n = 1; n <= count; n++) {
+        if (n > 1) console.error("Submitted Contract" + n + " 0x" + "e".repeat(64));
+        console.error("Verified Contract" + n + " at 0x" + n.toString(16).padStart(40, "0")
+          + " in block " + (1000 + n) + ". Spent 0.0" + n + " of 1.0 ETH.");
+      }
+      process.exitCode = Number(process.env.DRIVER_STATUS ?? "0");
+    }
     console.log(JSON.stringify({
       driver: process.argv[1], args: process.argv.slice(2), signer: !!key,
       rpc: process.env.BASE_MAINNET_RPC ?? process.env.ETHEREUM_MAINNET_RPC,
@@ -238,4 +249,119 @@ test("a prior run directory is honored and a dirty or inconsistent release stops
   rmSync(join(f.checkout, "dirty"));
   writeFileSync(join(f.checkout, ".git/HEAD"), "other commit");
   assert.match(f.make("deploy-base", overrides).stderr, /clean checkout/);
+});
+
+test("each margin stage uses the finalized wallet, its own plan, budget and reusable directory", (t) => {
+  const f = fixture(t);
+  for (const name of ["ethereum", "base"] as const) {
+    const prefix = name === "ethereum" ? "ETH" : "BASE";
+    const core = join(f.root, ".local/share/seal-mainnet/4a4b59019", name);
+    const wallet = join(core, "mainnet-config.json");
+    const dir = core + "-margin";
+    mkdirSync(core, { recursive: true });
+    writeFileSync(wallet, "finalized input");
+    const plan = (name === "ethereum" ? "ab" : "cd").repeat(32);
+    f.setFile(
+      `DEPLOYER_KEY=${dummy}\n${prefix}_BUDGET_ETH=2\n${prefix}_MARGIN_BUDGET_ETH=0.003\n${prefix}_MARGIN_PLAN=${plan}\n`,
+    );
+    const run = (action: string) =>
+      f.success(`${action}-${name}-margin`, {
+        SEAL_TESTNET_PRIVATE_KEY: dummy,
+        SEAL_DEPLOYER_PRIVATE_KEY: dummy,
+      });
+    const preflight = run("preflight");
+    assert.deepEqual(preflight.args, ["--margin", wallet, "--directory", dir]);
+    assert.equal(preflight.signer, false);
+    const deployment = run("deploy");
+    assert.deepEqual(deployment.args, [
+      ...preflight.args,
+      "--broadcast",
+      "--plan-sha256",
+      plan,
+      "--budget",
+      "0.003",
+    ]);
+    assert.equal(deployment.signer, true);
+    assert.deepEqual(run("deploy"), deployment);
+    mkdirSync(dir);
+    writeFileSync(join(dir, "margin-receipts.json"), "{}");
+    for (const action of ["verify", "finalize"]) {
+      const check = run(action);
+      assert.equal(check.signer, false);
+      assert.deepEqual(check.args, [
+        "--margin",
+        wallet,
+        "--" + action,
+        "--directory",
+        dir,
+      ]);
+    }
+    assert.equal(readFileSync(wallet, "utf8"), "finalized input");
+  }
+});
+
+test("margin rejects missing inputs, core directory aliases and missing independent approvals", (t) => {
+  const f = fixture(t);
+  f.setFile(`DEPLOYER_KEY=${dummy}\nBASE_BUDGET_ETH=1`);
+  const core = join(f.root, "custom core");
+  const alias = join(f.root, "same core");
+  const env = {
+    BASE_RUN: core,
+    BASE_MARGIN_RUN: join(f.root, "existing margin"),
+  };
+  const deploy = (overrides = {}) =>
+    f.make("deploy-base-margin", { ...env, ...overrides });
+  assert.match(deploy().stderr, /finalize the core first/);
+  mkdirSync(core);
+  writeFileSync(join(core, "mainnet-config.json"), "{}");
+  symlinkSync(core, alias, "dir");
+  for (const path of [core, alias])
+    assert.match(
+      deploy({ BASE_MARGIN_RUN: path }).stderr,
+      /separate BASE_MARGIN_RUN/,
+    );
+  assert.match(f.make("finalize-base-margin", env).stderr, /margin-receipts/);
+  assert.match(deploy().stderr, /BASE_MARGIN_PLAN/);
+  assert.match(deploy({ BASE_MARGIN_PLAN: "wrong" }).stderr, /planSha256/);
+  const plan = { BASE_MARGIN_PLAN: "cc".repeat(32) };
+  assert.match(deploy(plan).stderr, /BASE_MARGIN_BUDGET_ETH/);
+  assert(!existsSync(f.trace));
+  const result = f.success("deploy-base-margin", {
+    ...env,
+    ...plan,
+    BASE_MARGIN_BUDGET_ETH: "0.1",
+  });
+  assert.equal(result.args[1], join(core, "mainnet-config.json"));
+  assert.equal(result.args[3], env.BASE_MARGIN_RUN);
+});
+
+test("Make streams verified costs and addresses, counts replays and only reports success on a clean exit", (t) => {
+  const f = fixture(t);
+  const core = join(f.root, "pool");
+  mkdirSync(core);
+  writeFileSync(join(core, "mainnet-config.json"), "{}");
+  f.setFile(
+    `DEPLOYER_KEY=${dummy}\nETH_BUDGET_ETH=1\nETH_MARGIN_BUDGET_ETH=1\nETH_MARGIN_PLAN=${"ab".repeat(32)}`,
+  );
+  const env = { ETH_RUN: core, PROGRESS: "1" };
+  for (const [target, count] of [
+    ["deploy-ethereum", 18],
+    ["deploy-ethereum-margin", 4],
+  ] as const) {
+    const r = f.make(target, env);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /Waiting for gas/);
+    assert.ok(r.stderr.includes(`[1/${count}] Verified Contract1`));
+    assert.ok(r.stderr.includes(`[2/${count}] Submitted Contract2`));
+    assert.ok(
+      r.stderr.includes(
+        `${count} creation transactions verified. Spent 0.0${count} of 1.0 ETH.`,
+      ),
+    );
+    assert.ok(r.stderr.includes("Contract1  0x" + "0".repeat(39) + "1"));
+  }
+  const failed = f.make("deploy-ethereum", { ...env, DRIVER_STATUS: "1" });
+  assert.notEqual(failed.status, 0);
+  assert.doesNotMatch(failed.stderr, /Deployment complete/);
+  assert.match(failed.stderr, /original run directory/);
 });

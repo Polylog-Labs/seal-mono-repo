@@ -28,6 +28,7 @@ import {
   Wallet,
   ZeroAddress,
   dataSlice,
+  formatEther,
   formatUnits,
   parseEther,
   parseUnits,
@@ -175,7 +176,8 @@ try {
 
   console.log("\n== deploy: scripts/deploy/sepolia.ts --broadcast --rehearse");
   await rm(run, { recursive: true, force: true });
-  const deploy = () => {
+  const startingBalance = await rpc.getBalance(deployer);
+  const deploy = async () => {
     const deployed = spawnSync(
       process.execPath,
       [
@@ -187,7 +189,8 @@ try {
         run,
       ],
       {
-        stdio: "inherit",
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "inherit"],
         env: {
           ...process.env,
           SEAL_SEPOLIA_RPC_URL: anvil.url,
@@ -195,7 +198,22 @@ try {
         },
       },
     );
+    process.stdout.write(deployed.stdout);
     assert.equal(deployed.status, 0, "The Sepolia deployment failed");
+    const { transactions, contracts } = JSON.parse(
+      await readFile(join(run, "deployment-receipts.json"), "utf8"),
+    );
+    const count = transactions.length;
+    const spent = startingBalance - (await rpc.getBalance(deployer));
+    assert.ok(
+      deployed.stdout.includes(
+        `Sepolia deployment complete. ${count}/${count} transactions. Spent ${formatEther(spent)} of`,
+      ),
+      "The reported spend must match the deployer's balance change, including wrapped ETH",
+    );
+    assert.ok(deployed.stdout.includes("0.006 wrapped"));
+    for (const { name, address } of contracts)
+      assert.ok(deployed.stdout.includes(`${name}  ${address}`));
   };
   const snapshot = await rpc.send("evm_snapshot", []);
   const nonce = () => rpc.getTransactionCount(deployer, "pending");
@@ -208,7 +226,7 @@ try {
         "relayer-pins.json",
       ].map((file) => readFile(join(run, file), "utf8")),
     );
-  deploy();
+  await deploy();
   const first = await records();
   const receipts = (
     json: string,
@@ -223,7 +241,7 @@ try {
   assert.equal(await nonce(), end);
 
   // A healthy restart must reuse all receipts, including the separate RFQ deployment.
-  deploy();
+  await deploy();
   assert.equal(await nonce(), end, "Restart consumed another deployer nonce");
   assert.deepEqual(
     await records(),
@@ -236,7 +254,7 @@ try {
   assert.equal(await rpc.send("evm_revert", [snapshot]), true);
   assert.equal(await nonce(), start);
   await rpc.send("evm_increaseTime", [120]);
-  deploy();
+  await deploy();
   const recovered = receipts((await records())[0]);
   assert.equal(await nonce(), end);
   assert.equal(recovered.length, steps.length);

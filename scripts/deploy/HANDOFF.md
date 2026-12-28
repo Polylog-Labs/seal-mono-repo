@@ -6,6 +6,8 @@ Use commit [`4a4b590191cab4983f159ade130e464811d39dc5`](https://github.com/Polyl
 
 ## Prepare without a signing key
 
+On a new laptop, start with [`make check-deploy` and the network preflight](README.md#deploy-from-a-new-laptop) from `main`. The Make commands prepare the reviewed release in `.local/deploy-4a4b59019`. Use that release checkout for the direct commands below.
+
 Follow the [repository setup](../../CONTRIBUTING.md). From the release checkout, use `just install`, `just build-sdk` and `just build-contracts` for a fresh build. Set two independently operated HTTPS archive RPCs per chain. Use a private primary endpoint for Ethereum.
 
 | Input                       | Ethereum L1              | Base                 |
@@ -111,3 +113,7 @@ Check the [Ethereum profile](../../seal-pool/packages/contracts/deployments/prof
 Give the release owner the inactive candidate, unsigned batch and verification report. Before signing, check the [launch gates](../../docs/operations/MAINNET_RELEASE.md#launch-gates) and obtain separate activation approval for that chain.
 
 After the authorized batch executes and finalizes, repeat the two-provider check with the original files, `--activated` and the reviewed `--nonce`. Compare the hashes, execution receipt and ordered registrations. Follow the [Ethereum steps](../../docs/operations/MAINNET_RELEASE.md#independently-check-the-deployment-before-opening-deposits) or [Base steps](README.md#verify-and-activate) to finalize the wallet and relay records before publication.
+
+## Deploy the margin adapters
+
+For a launch with margin, return to the checkout on `main` after core finalization. Run `make preflight-ethereum-margin` or `make preflight-base-margin` with the matching core run directory. Review the new digest and budget, then [deploy, verify and finalize margin](README.md#deploy-margin-with-make). Each chain adds four creation transactions in a separate journal. Keep the original core records and use the extended wallet file for publication. No additional Safe batch is required.

@@ -11,8 +11,11 @@ check-deploy:
 	fi; \
 	exec node --experimental-strip-types scripts/deploy/check-deploy.ts
 
-.PHONY: deploy-ethereum deploy-base preflight-ethereum preflight-base
-deploy-ethereum deploy-base preflight-ethereum preflight-base:
+mainnet_targets := deploy-ethereum deploy-base preflight-ethereum preflight-base \
+	preflight-ethereum-margin deploy-ethereum-margin verify-ethereum-margin finalize-ethereum-margin \
+	preflight-base-margin deploy-base-margin verify-base-margin finalize-base-margin
+.PHONY: $(mainnet_targets)
+$(mainnet_targets):
 	@node --experimental-strip-types scripts/deploy/mainnet.ts $@
 
 .PHONY: demo
