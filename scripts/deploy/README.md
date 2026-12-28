@@ -50,6 +50,10 @@ On first use, Make prepares the [reviewed commit](https://github.com/Polylog-Lab
 
 Watch the terminal for gas waits, transaction hashes and verified creations. Each verified line shows the contract address, block and cumulative ETH spent against the approved budget. Base includes data and operator fees on the live network. A restart counts each confirmed creation once. The completion summary lists the directly deployed contracts. The receipt records also cover contracts created by constructors.
 
+During deployment, Make reports the current step every 30 seconds. At `18/18` the core creations are confirmed. Keep the process running while it rechecks receipts, contracts, the Safe and listing events and writes `deployment-candidate.json` and `safe-launch.json`. Wait for `Deployment complete`. A slow RPC can take several minutes. If needed, stop with Ctrl+C, wait for the process to exit and resume with a reliable RPC for the same chain.
+
+With a saved journal, Make retries RPC outages and failed calls during gas estimation or pre-send checks after 15, 30 and 60 seconds. Each retry uses the same plan, directory and total budget. Ctrl+C cancels the wait. A changed journal, confirmed revert, nonce conflict or budget failure stops the command. Investigate repeated failures before resuming.
+
 **Resume with the same command and the same private run directory.** Keep the same deployer and enter the approved total budget for the entire run, including ETH already spent. The defaults are `~/.local/share/seal-mainnet/4a4b59019/ethereum` and `~/.local/share/seal-mainnet/4a4b59019/base`. If a run already started elsewhere, restore the entire original directory including `deployment-journal.json` before continuing. For a custom path, export `ETH_RUN` or `BASE_RUN` in your shell. Never start a new journal for a partial deployment.
 
 Deposits stay closed. Keep `deployment-candidate.json` and `safe-launch.json` in the run directory. Before the Safe signs anything, export that directory as `ETH_RUN` or `BASE_RUN` and follow the [verification procedure](#verify-and-activate) from `.local/deploy-4a4b59019` with the signing key unset.
