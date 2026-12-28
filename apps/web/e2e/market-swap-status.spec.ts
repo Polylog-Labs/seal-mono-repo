@@ -27,6 +27,26 @@ const progress = (page: Page) =>
   panel(page).getByRole("progressbar", { name: "Transaction progress" });
 /** Its buttons, under the terms once it is over. */
 const actions = (page: Page) => page.locator(".market-swap-actions");
+/** The card ends at the order terms until there are real actions below them. */
+async function expectContentFit(page: Page) {
+  await expect
+    .poll(() =>
+      page.locator(".modal.swap-status-panel").evaluate((modal) => {
+        const style = getComputedStyle(modal);
+        const last =
+          modal.querySelector(".market-swap-actions") ??
+          modal.querySelector(".action-review")!;
+        return Math.abs(
+          modal.getBoundingClientRect().bottom -
+            parseFloat(style.paddingBottom) -
+            parseFloat(style.borderBottomWidth) -
+            last.getBoundingClientRect().bottom,
+        );
+      }),
+    )
+    .toBeLessThanOrEqual(1);
+}
+
 /** Each step as "title|state|detail". */
 const steps = (page: Page) =>
   panel(page)
@@ -103,6 +123,11 @@ test("before it is published, the proof step says what it does and the bar moves
     "aria-valuetext",
     "Generating proof",
   );
+  // While proving there is no closing hint or transaction below the bar.
+  await expect(
+    panel(page).locator(".seal-progress-track:last-child"),
+  ).toBeVisible();
+  await expectContentFit(page);
   // Preparing moves the bar's first 5% by time, and never fills it.
   await page.clock.runFor(1_000);
   await expect
@@ -218,6 +243,7 @@ for (const [name, viewport] of [
     ).toHaveCount(0);
     // Nothing to press while it runs: it keeps going on its own.
     await expect(actions(page)).toHaveCount(0);
+    await expectContentFit(page);
     // The relayer's order book lists it.
     await page.evaluate(() => window.__chain.list());
     await expect(step(page, "Published to solvers")).toContainText(
@@ -251,6 +277,7 @@ for (const [name, viewport] of [
       "Waiting for a solver · expires in 3:48",
     );
     expect(await geometry()).toEqual(initial);
+    await expectContentFit(page);
     await shot(page, `waiting-${name}`);
 
     // A solver fills it: the adapter's events say so, then the sync reads the fill.
@@ -283,24 +310,8 @@ for (const [name, viewport] of [
     await expect(panel(page)).not.toContainText("Closing this");
     expect(await geometry()).toEqual(initial);
     await shot(page, `filled-${name}`);
-    // The status panel: a plain edge, not the pointer-lit outline, and as tall as what it shows.
-    const fit = await page
-      .locator(".modal.swap-status-panel")
-      .evaluate((modal) => {
-        const style = getComputedStyle(modal);
-        const actionsBox = modal
-          .querySelector(".market-swap-actions")!
-          .getBoundingClientRect();
-        return {
-          edge: style.backgroundImage,
-          below:
-            modal.getBoundingClientRect().bottom -
-            actionsBox.bottom -
-            parseFloat(style.paddingBottom),
-        };
-      });
-    expect(fit.edge).not.toContain("conic-gradient");
-    expect(fit.below).toBeLessThanOrEqual(4);
+    await expect(statusPanel).toHaveCSS("background-image", "none");
+    await expectContentFit(page);
     // Inside the page: nothing runs past the screen's edge.
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - window.innerWidth,
@@ -344,6 +355,7 @@ for (const [name, viewport] of [
       "No solver filled it at your minimum before it expired.",
     );
     await expect(balance).toContainText("5,000");
+    await expectContentFit(page);
     await shot(page, `expired-${name}`);
     // Its buttons, under the terms (the panel scrolls on a phone).
     await actions(page).scrollIntoViewIfNeeded();
