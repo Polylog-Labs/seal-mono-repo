@@ -270,6 +270,9 @@ checks from the [launch table](#launch-gates).
 
 ### Ethereum and Base
 
+The [deployment handoff](../../scripts/deploy/HANDOFF.md) lists the plan digests,
+commands and ordered Safe calls for release `4a4b59019`.
+
 Keep separate run directories, budgets, RPC pairs, manifests and Safe
 transactions. The [deployment guide](../../scripts/deploy/README.md) covers
 plan hashes, fee limits, signing and restart. Live deployment and Safe
