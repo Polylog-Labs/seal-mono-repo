@@ -9,7 +9,11 @@ import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { verifyMainnetDeployment } from "./mainnet-deployment.ts";
 import { ethereumForkManifest, forkSource } from "../release/ethereum-fork.ts";
-import { walletBuildRecord, walletInputs } from "../lib/wallet-inputs.ts";
+import {
+  walletBuildRecord,
+  walletHostingConfig,
+  walletInputs,
+} from "../lib/wallet-inputs.ts";
 import { cleanHostedOutput } from "./clean-hosted-output.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -214,7 +218,7 @@ if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
     await readFile(resolve(output, "security-headers.json"), "utf8"),
   );
   const { headers }: typeof import("../../apps/web/vercel.json") = JSON.parse(
-    await readFile(resolve(root, "apps/web/vercel.json"), "utf8"),
+    await readFile(resolve(root, walletHostingConfig(target, network)), "utf8"),
   );
   const policies = new Map(
     headers.map((route) => [

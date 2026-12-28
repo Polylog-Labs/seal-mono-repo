@@ -36,7 +36,8 @@ async function fixture(t: TestContext, nodeVersion = node, sepolia?: string) {
   const inputs = {
     "config/npm/package-lock.json": "lock",
     "config/node-version": nodeVersion + "\n",
-    "apps/web/vercel.json": "policy",
+    [sepolia ? "apps/web/vercel.json" : "apps/web/vercel.ethereum.json"]:
+      "policy",
     "releases/prover/seal-wasm/manifest.json": "pins",
     [`config/${network}/${filename}`]: sepolia ?? hosted,
     [`config/${network}/relayer-pins.json`]: "relayer",

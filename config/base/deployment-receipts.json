@@ -1,0 +1,426 @@
+{
+  "chainId": 8453,
+  "deployer": "0xDa498a7B790a01628C6b61401118FF25F92Aa1e8",
+  "pool": "0x98F828439CeFe5c808a388300Cbd5a07d35Aa8C3",
+  "contracts": [
+    {
+      "name": "Poseidon1KB16",
+      "address": "0xFCdedf7127540cb4C4D2e721eB188cc45Fa31db8",
+      "hash": "0x4d42683b5476e71b138bd991df5c9e75fd9ac1635cedbdd4d56b04a4e533bc40",
+      "gas": "3621095",
+      "block": 76363671,
+      "runtimeBytes": 16822,
+      "initcodeBytes": 16850,
+      "codeHash": "0x92514c655ad9f2d6f03bc8062da399baff7fa354605597c2078c6a53696fe8b0"
+    },
+    {
+      "name": "TransactP100TData",
+      "address": "0x076B8cCe92B8c4B66e9394Cc075426606091C237",
+      "hash": "0x47efba261ddb54e87d5ea21d9cd1934cf2ec72fb2356b2cc75b7c012685990b2",
+      "gas": "4917478",
+      "block": 76363729,
+      "runtimeBytes": 22257,
+      "initcodeBytes": 26635,
+      "codeHash": "0x5a0e5ac3cec7a28b7ce8f4713363940c0ae69fbcfbc10a161a8e46ce767d6e73"
+    },
+    {
+      "name": "TransactVerifierP100T",
+      "address": "0x2b88d243029E59B0E479E1cb8355358B604b0288",
+      "hash": "0xacccf5bfe1c2654b5b80bb9bccfb34d155c5b059ff75d513027e2bcf8c9799db",
+      "gas": "8948870",
+      "block": 76363787,
+      "runtimeBytes": 18115,
+      "initcodeBytes": 41457,
+      "codeHash": "0xbd64469ab08e04975212a49a51a3d7d3148310c68d729bcb7d2551e3b6e7c313"
+    },
+    {
+      "name": "TransactConstraintsP100T",
+      "address": "0xF2fFcAB90d4Fb413A3D06DCA426Ca21482a8f1B7",
+      "hash": "0xacccf5bfe1c2654b5b80bb9bccfb34d155c5b059ff75d513027e2bcf8c9799db",
+      "gas": null,
+      "block": 76363787,
+      "createdBy": "TransactVerifierP100T",
+      "runtimeBytes": 22896,
+      "codeHash": "0x74cab79c6f2d56fd4f73caec9b6ccef5a2a0bc794502645269e6c722e2aa2e5c"
+    },
+    {
+      "name": "ConsolidateP100TData",
+      "address": "0x7A0CcaA2Cfa88fc20ab026c7d2139F3713602c0F",
+      "hash": "0x1f0e5d7a46003d23b33043824c5002c28fb388d3027ce0a0f7369142fb9b1677",
+      "gas": "4561451",
+      "block": 76363818,
+      "runtimeBytes": 20653,
+      "initcodeBytes": 24543,
+      "codeHash": "0xea8455b11da50019056858a728107ea4eb4c2b9e60233a093d17351b5d906a5d"
+    },
+    {
+      "name": "ConsolidateVerifierP100T",
+      "address": "0xD1FE98755a0D7b32b8110f95c8B39E4f34D6b172",
+      "hash": "0xdf928dc8c830c31e9c5f8c05e73ee3f80bafb9ee201c400340c0112fba271127",
+      "gas": "8838112",
+      "block": 76363882,
+      "runtimeBytes": 18427,
+      "initcodeBytes": 40945,
+      "codeHash": "0x31faae6d71e58054e36ac73155c23edecdf1ddf698aa9d62263a9dcd6e56d002"
+    },
+    {
+      "name": "ConsolidateConstraintsP100T",
+      "address": "0x65506d6b009218159eC849A82CfDCc8d8564A68C",
+      "hash": "0xdf928dc8c830c31e9c5f8c05e73ee3f80bafb9ee201c400340c0112fba271127",
+      "gas": null,
+      "block": 76363882,
+      "createdBy": "ConsolidateVerifierP100T",
+      "runtimeBytes": 22072,
+      "codeHash": "0x050d58595d4d8462407c3d5dd59efa32ebad71cb5f544f596434c786a8a53188"
+    },
+    {
+      "name": "RootTransact16P100Data0",
+      "address": "0x328D9297FDcCf438Bd1f785bE89509A3D818CEC2",
+      "hash": "0x6cfe544d0705750c6d2e35b6833ed2572f2c77f81440c8f9eae2b354bf82e58c",
+      "gas": "3555627",
+      "block": 76363944,
+      "runtimeBytes": 16385,
+      "initcodeBytes": 16441,
+      "codeHash": "0x722a0d351958ceba5a4972360383d992ad386228d0f04f50c1a431ddd7ce9028"
+    },
+    {
+      "name": "RootTransact16P100Data1",
+      "address": "0x06a4fE8DF14f19246F44f37F9C166ae8D89b2de1",
+      "hash": "0x5b35d224c8d687d5cf45469b4c3f34fb47382e498ed4f816cdd6d018b2845feb",
+      "gas": "3539403",
+      "block": 76364022,
+      "runtimeBytes": 16385,
+      "initcodeBytes": 16441,
+      "codeHash": "0x6849bd3cae9f443155b9958cb16a99827378d3ab69d2a4e38233d390c86118a1"
+    },
+    {
+      "name": "RootTransact16P100Data2",
+      "address": "0xECa57d521a1C638A015E83Cf47Be5E18DdD4C503",
+      "hash": "0x8fc9eae36962c8ac76eb00ca3fa40680ddb26955d750a872f37e488dad9e2503",
+      "gas": "3368083",
+      "block": 76364075,
+      "runtimeBytes": 15553,
+      "initcodeBytes": 15609,
+      "codeHash": "0x2d8686aa3c187156b61847e215b3914c141350de5ce469ac1c65c02735f3314a"
+    },
+    {
+      "name": "RootVerifierTransact16P100",
+      "address": "0xA66D349807584a01fcF7e21Bc1d7797eA466d5aF",
+      "hash": "0x020b45d434b4bf6de6184a8f910288c420fada52044dee9eec6e45e491fd70bf",
+      "gas": "4676736",
+      "block": 76364131,
+      "runtimeBytes": 21524,
+      "initcodeBytes": 21833,
+      "codeHash": "0x7c8f15e55aa02aa315cb0bfb1c7e56b3b95d62e98e0de9a221886de2c762d239"
+    },
+    {
+      "name": "BatchSettlement",
+      "address": "0xFE08400831e5883BAe9697C77Ac08f371c29969B",
+      "hash": "0x2a3feb1a98e25f15bc982d033a26ffcb838b2903836e5468d253cfc521affa43",
+      "gas": "826513",
+      "block": 76364182,
+      "runtimeBytes": 3576,
+      "initcodeBytes": 3782,
+      "codeHash": "0xd4b0f0d4d094fb2545eff64b2b76751e6feec21ebab07b762e39dee6963bc73e"
+    },
+    {
+      "name": "SealPool",
+      "address": "0x98F828439CeFe5c808a388300Cbd5a07d35Aa8C3",
+      "hash": "0x963b6186066ef12e966fb2928a99de20e854ddba3eecc3b10d0325d870e25b34",
+      "gas": "4316226",
+      "block": 76364264,
+      "runtimeBytes": 19214,
+      "initcodeBytes": 23319,
+      "codeHash": "0x5a885251d4804d77782480d1b4aedeb3f964b08528e0c35b62fb9aec1ffac63f"
+    },
+    {
+      "name": "IntentAdapter",
+      "address": "0x32fBDad836D02A8271F06A2F01875207F67b1d30",
+      "hash": "0x25e57e34828362db9d9372548a763d9f221034bbd3ed068cda3d82f68deff838",
+      "gas": "1766987",
+      "block": 76364290,
+      "runtimeBytes": 7883,
+      "initcodeBytes": 8253,
+      "codeHash": "0xe6d5fa81598855eb4d2280e45e001d4ff31c9dc580d4038b20432b70514f779c"
+    },
+    {
+      "name": "RfqAdapter",
+      "address": "0xa369E82e7fAc365051B57a32a4a13f6B960A6CD0",
+      "hash": "0x1de4489fc7f2a3a9fd9eeb29f5d2473ec73d86b975cadbcaa380c358d3610777",
+      "gas": "455517",
+      "block": 76364355,
+      "runtimeBytes": 1841,
+      "initcodeBytes": 2040,
+      "codeHash": "0x2580e60fc2d99720eb73d9cea4b47a2528819e2b041a9c42ceb99803fefc0732"
+    },
+    {
+      "name": "DepositAdapter",
+      "address": "0x6B972271B7A541252136dBC0243f35d8DeC214A9",
+      "hash": "0x673d35cb064a6e3faea5dddc39679f3777c48ef6ec937f7a41d4cd2d8d964f16",
+      "gas": "861758",
+      "block": 76365201,
+      "runtimeBytes": 3707,
+      "initcodeBytes": 4087,
+      "codeHash": "0x7b5f15db3a513e9e9136fd323f175ccbf29f8ad9527707b90969fb929967d3c1"
+    },
+    {
+      "name": "CallAdapter",
+      "address": "0xe01a04F193dE0581Ee1F439BfdF3C9e5997Bb72B",
+      "hash": "0x76ac8e0ce0c1001d96e6b1b0efb2f5db07fdd3905126b03c593d2265d42ff60f",
+      "gas": "775636",
+      "block": 76365249,
+      "runtimeBytes": 3333,
+      "initcodeBytes": 3572,
+      "codeHash": "0xea246b0098d4403ea8c60242fb156f1d1df7f89f878e5a9c42cf2defbd73c530"
+    },
+    {
+      "name": "ConvertAdapter",
+      "address": "0xcb1c08F2828f145E5484F75746538f5ccf0183F6",
+      "hash": "0x26ec10f470ca8c0e0378556b26a3f4c711cab333d127e971f192fa40a0868294",
+      "gas": "517111",
+      "block": 76365624,
+      "runtimeBytes": 2126,
+      "initcodeBytes": 2324,
+      "codeHash": "0x8d13999167dbc16d01cc97b67c3b774c327dc08b84d8a93e9851dcf8ea67e992"
+    },
+    {
+      "name": "SealRouteSolver",
+      "address": "0xE8B22DBf3A6118f9b611948720cFea2aa6De2f3C",
+      "hash": "0x419ae00257c6b5cba5a3257102f211e2ed9d49801344d1bab73dae5b05d162c7",
+      "gas": "1058697",
+      "block": 76365688,
+      "runtimeBytes": 4632,
+      "initcodeBytes": 4831,
+      "codeHash": "0x5f625452c8e3fad2d686e577c5264b9f7cff5a86a36b7691a747393a2da20b3b"
+    },
+    {
+      "name": "SealDepositAddressFactory",
+      "address": "0x99583516D561124b352C9dc91B6b27305684C865",
+      "hash": "0xcbaaf8e53bde15b021697786ee3725cbb4522139841cc0117e7b1f0036658e1e",
+      "gas": "1680307",
+      "block": 76365769,
+      "runtimeBytes": 3003,
+      "initcodeBytes": 7874,
+      "codeHash": "0xf3b6e471cea531b62d10a5846f074107ec2453e9f3bfdbada9be62f59b94f3c0"
+    },
+    {
+      "name": "SealDepositAddress",
+      "address": "0xBa6Ad1787295c7D1884db2603fEE7cD852ec52D5",
+      "hash": "0xcbaaf8e53bde15b021697786ee3725cbb4522139841cc0117e7b1f0036658e1e",
+      "gas": null,
+      "block": 76365769,
+      "createdBy": "SealDepositAddressFactory",
+      "runtimeBytes": 4355,
+      "codeHash": "0xc5534bb8e87a86508b250818ed03921be1a4baaa8f7f96abd0e82570d5d5dddb"
+    }
+  ],
+  "transactions": [
+    {
+      "step": "Poseidon1KB16",
+      "address": "0xFCdedf7127540cb4C4D2e721eB188cc45Fa31db8",
+      "block": 76363671,
+      "blockHash": "0x63507b06aeac1a68f21e8ff2a14137778ab076638eabb7a8989bbe587c6ac73a",
+      "hash": "0x4d42683b5476e71b138bd991df5c9e75fd9ac1635cedbdd4d56b04a4e533bc40",
+      "gasUsed": "3621095"
+    },
+    {
+      "step": "TransactP100TData",
+      "address": "0x076B8cCe92B8c4B66e9394Cc075426606091C237",
+      "block": 76363729,
+      "blockHash": "0x1962da7f0906d8d4b84ec96e1251ae0b37aded59cf1481557d1445707615a9f0",
+      "hash": "0x47efba261ddb54e87d5ea21d9cd1934cf2ec72fb2356b2cc75b7c012685990b2",
+      "gasUsed": "4917478"
+    },
+    {
+      "step": "TransactVerifierP100T",
+      "address": "0x2b88d243029E59B0E479E1cb8355358B604b0288",
+      "block": 76363787,
+      "blockHash": "0xf26e01239bfbf0097e3dba50d45382e259324478b34e3ab311221c10709d8bdb",
+      "hash": "0xacccf5bfe1c2654b5b80bb9bccfb34d155c5b059ff75d513027e2bcf8c9799db",
+      "gasUsed": "8948870"
+    },
+    {
+      "step": "ConsolidateP100TData",
+      "address": "0x7A0CcaA2Cfa88fc20ab026c7d2139F3713602c0F",
+      "block": 76363818,
+      "blockHash": "0xc09ed32cae3345cd7893127fd76e87505e623ea133c494b69af13612c0e4ff31",
+      "hash": "0x1f0e5d7a46003d23b33043824c5002c28fb388d3027ce0a0f7369142fb9b1677",
+      "gasUsed": "4561451"
+    },
+    {
+      "step": "ConsolidateVerifierP100T",
+      "address": "0xD1FE98755a0D7b32b8110f95c8B39E4f34D6b172",
+      "block": 76363882,
+      "blockHash": "0xea6a73894ee86e0bf74343d180877c927fb6de93ca53020644a5ff8612c699eb",
+      "hash": "0xdf928dc8c830c31e9c5f8c05e73ee3f80bafb9ee201c400340c0112fba271127",
+      "gasUsed": "8838112"
+    },
+    {
+      "step": "RootTransact16P100Data0",
+      "address": "0x328D9297FDcCf438Bd1f785bE89509A3D818CEC2",
+      "block": 76363944,
+      "blockHash": "0x29021c9359a92547fed2f051de02c817a11395da2c2cf1e393aae967f0b19976",
+      "hash": "0x6cfe544d0705750c6d2e35b6833ed2572f2c77f81440c8f9eae2b354bf82e58c",
+      "gasUsed": "3555627"
+    },
+    {
+      "step": "RootTransact16P100Data1",
+      "address": "0x06a4fE8DF14f19246F44f37F9C166ae8D89b2de1",
+      "block": 76364022,
+      "blockHash": "0x96268927ffe69727c3f0d98d6e72387e61343c29b95eccf9ac68511ceecc2d54",
+      "hash": "0x5b35d224c8d687d5cf45469b4c3f34fb47382e498ed4f816cdd6d018b2845feb",
+      "gasUsed": "3539403"
+    },
+    {
+      "step": "RootTransact16P100Data2",
+      "address": "0xECa57d521a1C638A015E83Cf47Be5E18DdD4C503",
+      "block": 76364075,
+      "blockHash": "0x332a91d94b4c4c97d778e09fe8773eeb776f4908d17c058674cac43fd9081a39",
+      "hash": "0x8fc9eae36962c8ac76eb00ca3fa40680ddb26955d750a872f37e488dad9e2503",
+      "gasUsed": "3368083"
+    },
+    {
+      "step": "RootVerifierTransact16P100",
+      "address": "0xA66D349807584a01fcF7e21Bc1d7797eA466d5aF",
+      "block": 76364131,
+      "blockHash": "0x196afe35f6347ab93681dddcecc5ac5a57996ddea38798fd6fed80ae25d778a6",
+      "hash": "0x020b45d434b4bf6de6184a8f910288c420fada52044dee9eec6e45e491fd70bf",
+      "gasUsed": "4676736"
+    },
+    {
+      "step": "BatchSettlement",
+      "address": "0xFE08400831e5883BAe9697C77Ac08f371c29969B",
+      "block": 76364182,
+      "blockHash": "0xee70dced6c5f6d6c65bc697308c39ef941185a5bb9da2feebd8dee7321785417",
+      "hash": "0x2a3feb1a98e25f15bc982d033a26ffcb838b2903836e5468d253cfc521affa43",
+      "gasUsed": "826513"
+    },
+    {
+      "step": "SealPool",
+      "address": "0x98F828439CeFe5c808a388300Cbd5a07d35Aa8C3",
+      "block": 76364264,
+      "blockHash": "0xaa01ca7d24efc7f4b5057898f3276559bf8660671ab86369b1ceef59e4d9f655",
+      "hash": "0x963b6186066ef12e966fb2928a99de20e854ddba3eecc3b10d0325d870e25b34",
+      "gasUsed": "4316226"
+    },
+    {
+      "step": "IntentAdapter",
+      "address": "0x32fBDad836D02A8271F06A2F01875207F67b1d30",
+      "block": 76364290,
+      "blockHash": "0x2ba85a663d6730beca03c51e2c9b630bf81b03cb71f87c0774393dac9207efcd",
+      "hash": "0x25e57e34828362db9d9372548a763d9f221034bbd3ed068cda3d82f68deff838",
+      "gasUsed": "1766987"
+    },
+    {
+      "step": "RfqAdapter",
+      "address": "0xa369E82e7fAc365051B57a32a4a13f6B960A6CD0",
+      "block": 76364355,
+      "blockHash": "0x8eafbcffea879817d7dfdd3619a717ba554e2b9f5a4c6a9e041d9fa87b2c2350",
+      "hash": "0x1de4489fc7f2a3a9fd9eeb29f5d2473ec73d86b975cadbcaa380c358d3610777",
+      "gasUsed": "455517"
+    },
+    {
+      "step": "DepositAdapter",
+      "address": "0x6B972271B7A541252136dBC0243f35d8DeC214A9",
+      "block": 76365201,
+      "blockHash": "0x14b736886c2949b46a397afc62cd729dc6930ede6e1250c69a899935641e6464",
+      "hash": "0x673d35cb064a6e3faea5dddc39679f3777c48ef6ec937f7a41d4cd2d8d964f16",
+      "gasUsed": "861758"
+    },
+    {
+      "step": "CallAdapter",
+      "address": "0xe01a04F193dE0581Ee1F439BfdF3C9e5997Bb72B",
+      "block": 76365249,
+      "blockHash": "0x182cfcf3794bf704e95fd8fc1091e5ffb71e7e08cea1f804a5fda4817adc17fb",
+      "hash": "0x76ac8e0ce0c1001d96e6b1b0efb2f5db07fdd3905126b03c593d2265d42ff60f",
+      "gasUsed": "775636"
+    },
+    {
+      "step": "ConvertAdapter",
+      "address": "0xcb1c08F2828f145E5484F75746538f5ccf0183F6",
+      "block": 76365624,
+      "blockHash": "0x9918326319b13d8395ee21340fd6b84b8a58dd7790bf95ccf1bedad1a7470da3",
+      "hash": "0x26ec10f470ca8c0e0378556b26a3f4c711cab333d127e971f192fa40a0868294",
+      "gasUsed": "517111"
+    },
+    {
+      "step": "SealRouteSolver",
+      "address": "0xE8B22DBf3A6118f9b611948720cFea2aa6De2f3C",
+      "block": 76365688,
+      "blockHash": "0x359734dd6539d009424006e78dc7305ea1f2e28a17ce7510c4c1507247dbb396",
+      "hash": "0x419ae00257c6b5cba5a3257102f211e2ed9d49801344d1bab73dae5b05d162c7",
+      "gasUsed": "1058697"
+    },
+    {
+      "step": "SealDepositAddressFactory",
+      "address": "0x99583516D561124b352C9dc91B6b27305684C865",
+      "block": 76365769,
+      "blockHash": "0xf090b413348650d7067801ceeacf78b8e8b7285d06d29573c3e356f15698e5e1",
+      "hash": "0xcbaaf8e53bde15b021697786ee3725cbb4522139841cc0117e7b1f0036658e1e",
+      "gasUsed": "1680307"
+    }
+  ],
+  "release": {
+    "commit": "4a4b590191cab4983f159ade130e464811d39dc5",
+    "planSha256": "ae77b2c47a52b79b2e03af831dd51e0ab70ebca90714f4f5d177798f289f4930",
+    "target": "base",
+    "chainId": 8453,
+    "poolManager": "0x60e30eB6b7144e04C8D1636790f087D6f9Aa108f",
+    "deployer": "0xDa498a7B790a01628C6b61401118FF25F92Aa1e8",
+    "dependencyCount": 8,
+    "creationCount": 18,
+    "positions": 7,
+    "launchPositions": [
+      {
+        "id": "0x0000000000000000000000000000000000000000000000000000000000000000",
+        "token": "0x0000000000000000000000000000000000000000",
+        "symbol": "ETH",
+        "decimals": 18,
+        "mode": "idle"
+      },
+      {
+        "id": "0x0000000000000000000000010000000000000000000000000000000000000000",
+        "token": "0x0000000000000000000000000000000000000000",
+        "symbol": "ETH",
+        "decimals": 18,
+        "mode": "aave"
+      },
+      {
+        "id": "0x000000000000000000000000833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "symbol": "USDC",
+        "decimals": 6,
+        "mode": "idle"
+      },
+      {
+        "id": "0x000000000000000000000001833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+        "token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+        "symbol": "USDC",
+        "decimals": 6,
+        "mode": "aave"
+      },
+      {
+        "id": "0x0000000000000000000000004200000000000000000000000000000000000006",
+        "token": "0x4200000000000000000000000000000000000006",
+        "symbol": "WETH",
+        "decimals": 18,
+        "mode": "idle"
+      },
+      {
+        "id": "0x000000000000000000000000c1cba3fcea344f92d9239c08c0568f6f2f0ee452",
+        "token": "0xc1CBa3fCea344f92D9239c08C0568f6F2F0ee452",
+        "symbol": "wstETH",
+        "decimals": 18,
+        "mode": "idle"
+      },
+      {
+        "id": "0x000000000000000000000001c1cba3fcea344f92d9239c08c0568f6f2f0ee452",
+        "token": "0xc1CBa3fCea344f92D9239c08C0568f6F2F0ee452",
+        "symbol": "wstETH",
+        "decimals": 18,
+        "mode": "aave"
+      }
+    ],
+    "intentFillFeeBps": 0
+  }
+}

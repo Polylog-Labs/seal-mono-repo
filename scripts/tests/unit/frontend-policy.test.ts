@@ -14,6 +14,48 @@ import {
   isWorkerPath,
 } from "../../lib/frontend-policy.ts";
 import { checkedStarkProver } from "../../build/release-stark-prover.ts";
+import { walletHostingConfig, walletInputs } from "../../lib/wallet-inputs.ts";
+
+for (const network of ["ethereum", "base"] as const) {
+  test(`${network} wallet uses its pinned hosts and preserves the shared security headers`, async () => {
+    const root = fileURLToPath(new URL("../../../", import.meta.url));
+    const file = walletHostingConfig("mainnet", network);
+    assert.equal(file, `apps/web/vercel.${network}.json`);
+    assert.ok(walletInputs("mainnet", network).includes(file));
+    const shared = JSON.parse(
+      await readFile(join(root, "apps/web/vercel.json"), "utf8"),
+    );
+    const config = JSON.parse(await readFile(join(root, file), "utf8"));
+    const plugin = frontendPolicyPlugin({
+      appRoot: join(root, "apps/web"),
+      env: { VITE_CONFIG_URL: "/mainnet-config.json" },
+      development: false,
+      testnetConfig: join(root, "config", network, "mainnet-config.json"),
+    });
+    await plugin.configResolved();
+    const meta = plugin.transformIndexHtml()[0].attrs.content;
+    const hosts = meta.split("connect-src ")[1].split(";")[0].split(" ");
+    assert.ok(hosts.includes(`https://intent-${network}.sealpool.app`));
+    assert.ok(!hosts.includes("https://intent.sealpool.app"));
+    assert.ok(
+      hosts.every(
+        (host) => host === "'self'" || /^https:\/\/[a-z0-9.-]+$/.test(host),
+      ),
+    );
+    // Hosting must use the same policy as the actual production bundle.
+    // Only the build target and the document policy differ from Sepolia.
+    shared.buildCommand = shared.buildCommand.replace(
+      "--target testnet",
+      `--target mainnet --network ${network}`,
+    );
+    shared.headers
+      .find((route) => route.source === "/(.*)")
+      .headers.find(
+        (header) => header.key === "Content-Security-Policy",
+      ).value = meta + "; frame-ancestors 'none'";
+    assert.deepEqual(config, shared);
+  });
+}
 
 test("custom RPC access allows HTTPS and loopback transport while keeping scripts and proof workers confined", () => {
   const policy = frontendPolicy([{ rpcUrl: "https://rpc.example" }], {
