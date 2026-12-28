@@ -64,4 +64,50 @@ Run `just dev-fork` to deploy SealPool on a local Ethereum mainnet fork. The lau
 
 ## Mainnet
 
-This release connects to Sepolia. The [Ethereum profile](../operations/MAINNET_RELEASE.md#v1-asset-target) describes the planned positions. Confirm live availability from the [verified deployment records](../operations/MAINNET_RELEASE.md#independently-check-the-deployment-before-opening-deposits). The Base sandbox uses a separate preview configuration.
+Ethereum (chain ID 1) and Base (chain ID 8453) use the same 21 core addresses from [release `4a4b59019`](https://github.com/Polylog-Labs/seal-mono-repo/commit/4a4b590191cab4983f159ade130e464811d39dc5). Check the chain ID before using an address. Each chain has its own balances, notes and registered positions.
+
+| Network | Pool deployment | Position registration | Idle assets | Aave assets |
+| --- | --- | --- | --- | --- |
+| Ethereum | [Block 26,729,184](https://etherscan.io/block/26729184) | [12 positions](https://etherscan.io/tx/0x176a13bee277fa922145b218039c5690e500cacc85717223b53e63e8fd809fe8) | ETH, USDC, USDT, WETH, WBTC, wstETH, EURC | ETH, USDC, USDT, wstETH, EURC |
+| Base | [Block 76,364,264](https://basescan.org/block/76364264) | [7 positions](https://basescan.org/tx/0x3926214ec5db52f9fd1318ef5fa19275165f49661b0d79346a8ac912e2ba720a) | ETH, USDC, WETH, wstETH | ETH, USDC, wstETH |
+
+The pool manager is a separate 3-of-6 Safe on each chain at `0x60e30eB6b7144e04C8D1636790f087D6f9Aa108f`. The registrations are live on-chain. Wallet and relayer availability are tracked separately in the [release process](../operations/MAINNET_RELEASE.md#launch-gates).
+
+### Core contracts on both networks
+
+| Ethereum and Base contract | Address | Explorer |
+| --- | --- | --- |
+| `SealPool` | `0x98F828439CeFe5c808a388300Cbd5a07d35Aa8C3` | [Ethereum](https://etherscan.io/address/0x98F828439CeFe5c808a388300Cbd5a07d35Aa8C3#code) · [Base](https://basescan.org/address/0x98F828439CeFe5c808a388300Cbd5a07d35Aa8C3#code) |
+| `IntentAdapter` | `0x32fBDad836D02A8271F06A2F01875207F67b1d30` | [Ethereum](https://etherscan.io/address/0x32fBDad836D02A8271F06A2F01875207F67b1d30#code) · [Base](https://basescan.org/address/0x32fBDad836D02A8271F06A2F01875207F67b1d30#code) |
+| `RfqAdapter` | `0xa369E82e7fAc365051B57a32a4a13f6B960A6CD0` | [Ethereum](https://etherscan.io/address/0xa369E82e7fAc365051B57a32a4a13f6B960A6CD0#code) · [Base](https://basescan.org/address/0xa369E82e7fAc365051B57a32a4a13f6B960A6CD0#code) |
+| `DepositAdapter` | `0x6B972271B7A541252136dBC0243f35d8DeC214A9` | [Ethereum](https://etherscan.io/address/0x6B972271B7A541252136dBC0243f35d8DeC214A9#code) · [Base](https://basescan.org/address/0x6B972271B7A541252136dBC0243f35d8DeC214A9#code) |
+| `CallAdapter` | `0xe01a04F193dE0581Ee1F439BfdF3C9e5997Bb72B` | [Ethereum](https://etherscan.io/address/0xe01a04F193dE0581Ee1F439BfdF3C9e5997Bb72B#code) · [Base](https://basescan.org/address/0xe01a04F193dE0581Ee1F439BfdF3C9e5997Bb72B#code) |
+| `ConvertAdapter` | `0xcb1c08F2828f145E5484F75746538f5ccf0183F6` | [Ethereum](https://etherscan.io/address/0xcb1c08F2828f145E5484F75746538f5ccf0183F6#code) · [Base](https://basescan.org/address/0xcb1c08F2828f145E5484F75746538f5ccf0183F6#code) |
+| `SealRouteSolver` | `0xE8B22DBf3A6118f9b611948720cFea2aa6De2f3C` | [Ethereum](https://etherscan.io/address/0xE8B22DBf3A6118f9b611948720cFea2aa6De2f3C#code) · [Base](https://basescan.org/address/0xE8B22DBf3A6118f9b611948720cFea2aa6De2f3C#code) |
+| `SealDepositAddressFactory` | `0x99583516D561124b352C9dc91B6b27305684C865` | [Ethereum](https://etherscan.io/address/0x99583516D561124b352C9dc91B6b27305684C865#code) · [Base](https://basescan.org/address/0x99583516D561124b352C9dc91B6b27305684C865#code) |
+| `SealDepositAddress` | `0xBa6Ad1787295c7D1884db2603fEE7cD852ec52D5` | [Ethereum](https://etherscan.io/address/0xBa6Ad1787295c7D1884db2603fEE7cD852ec52D5#code) · [Base](https://basescan.org/address/0xBa6Ad1787295c7D1884db2603fEE7cD852ec52D5#code) |
+| `BatchSettlement` | `0xFE08400831e5883BAe9697C77Ac08f371c29969B` | [Ethereum](https://etherscan.io/address/0xFE08400831e5883BAe9697C77Ac08f371c29969B#code) · [Base](https://basescan.org/address/0xFE08400831e5883BAe9697C77Ac08f371c29969B#code) |
+| `Poseidon1KB16` | `0xFCdedf7127540cb4C4D2e721eB188cc45Fa31db8` | [Ethereum](https://etherscan.io/address/0xFCdedf7127540cb4C4D2e721eB188cc45Fa31db8#code) · [Base](https://basescan.org/address/0xFCdedf7127540cb4C4D2e721eB188cc45Fa31db8#code) |
+| `TransactVerifierP100T` | `0x2b88d243029E59B0E479E1cb8355358B604b0288` | [Ethereum](https://etherscan.io/address/0x2b88d243029E59B0E479E1cb8355358B604b0288#code) · [Base](https://basescan.org/address/0x2b88d243029E59B0E479E1cb8355358B604b0288#code) |
+| `TransactConstraintsP100T` | `0xF2fFcAB90d4Fb413A3D06DCA426Ca21482a8f1B7` | [Ethereum](https://etherscan.io/address/0xF2fFcAB90d4Fb413A3D06DCA426Ca21482a8f1B7#code) · [Base](https://basescan.org/address/0xF2fFcAB90d4Fb413A3D06DCA426Ca21482a8f1B7#code) |
+| `ConsolidateVerifierP100T` | `0xD1FE98755a0D7b32b8110f95c8B39E4f34D6b172` | [Ethereum](https://etherscan.io/address/0xD1FE98755a0D7b32b8110f95c8B39E4f34D6b172#code) · [Base](https://basescan.org/address/0xD1FE98755a0D7b32b8110f95c8B39E4f34D6b172#code) |
+| `ConsolidateConstraintsP100T` | `0x65506d6b009218159eC849A82CfDCc8d8564A68C` | [Ethereum](https://etherscan.io/address/0x65506d6b009218159eC849A82CfDCc8d8564A68C#code) · [Base](https://basescan.org/address/0x65506d6b009218159eC849A82CfDCc8d8564A68C#code) |
+| `RootVerifierTransact16P100` | `0xA66D349807584a01fcF7e21Bc1d7797eA466d5aF` | [Ethereum](https://etherscan.io/address/0xA66D349807584a01fcF7e21Bc1d7797eA466d5aF#code) · [Base](https://basescan.org/address/0xA66D349807584a01fcF7e21Bc1d7797eA466d5aF#code) |
+| [`TransactP100TData`](https://github.com/Polylog-Labs/seal-mono-repo/blob/4a4b590191cab4983f159ade130e464811d39dc5/seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/TransactP100TData.sol) | `0x076B8cCe92B8c4B66e9394Cc075426606091C237` | [Ethereum](https://etherscan.io/address/0x076B8cCe92B8c4B66e9394Cc075426606091C237#code) · [Base](https://basescan.org/address/0x076B8cCe92B8c4B66e9394Cc075426606091C237#code) |
+| [`ConsolidateP100TData`](https://github.com/Polylog-Labs/seal-mono-repo/blob/4a4b590191cab4983f159ade130e464811d39dc5/seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/ConsolidateP100TData.sol) | `0x7A0CcaA2Cfa88fc20ab026c7d2139F3713602c0F` | [Ethereum](https://etherscan.io/address/0x7A0CcaA2Cfa88fc20ab026c7d2139F3713602c0F#code) · [Base](https://basescan.org/address/0x7A0CcaA2Cfa88fc20ab026c7d2139F3713602c0F#code) |
+| [`RootTransact16P100Data0`](https://github.com/Polylog-Labs/seal-mono-repo/blob/4a4b590191cab4983f159ade130e464811d39dc5/seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/RootTransact16P100Data.sol) | `0x328D9297FDcCf438Bd1f785bE89509A3D818CEC2` | [Ethereum](https://etherscan.io/address/0x328D9297FDcCf438Bd1f785bE89509A3D818CEC2#code) · [Base](https://basescan.org/address/0x328D9297FDcCf438Bd1f785bE89509A3D818CEC2#code) |
+| [`RootTransact16P100Data1`](https://github.com/Polylog-Labs/seal-mono-repo/blob/4a4b590191cab4983f159ade130e464811d39dc5/seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/RootTransact16P100Data.sol) | `0x06a4fE8DF14f19246F44f37F9C166ae8D89b2de1` | [Ethereum](https://etherscan.io/address/0x06a4fE8DF14f19246F44f37F9C166ae8D89b2de1#code) · [Base](https://basescan.org/address/0x06a4fE8DF14f19246F44f37F9C166ae8D89b2de1#code) |
+| [`RootTransact16P100Data2`](https://github.com/Polylog-Labs/seal-mono-repo/blob/4a4b590191cab4983f159ade130e464811d39dc5/seal-pool/packages/contracts/src/contracts/seal/verifiers/generated/RootTransact16P100Data.sol) | `0xECa57d521a1C638A015E83Cf47Be5E18DdD4C503` | [Ethereum](https://etherscan.io/address/0xECa57d521a1C638A015E83Cf47Be5E18DdD4C503#code) · [Base](https://basescan.org/address/0xECa57d521a1C638A015E83Cf47Be5E18DdD4C503#code) |
+
+The last five contracts store verifier tables. Their constructors return a `STOP` byte followed by the table data. The explorers could not match these bytes to the compiler’s runtime template. The contract names link to the exact constructor sources.
+
+### Base margin contracts
+
+| Base margin contract | Address |
+| --- | --- |
+| `MarginFees` | [`0x54a0589bA18747CB517B400CeC5908615b1441B3`](https://basescan.org/address/0x54a0589bA18747CB517B400CeC5908615b1441B3#code) |
+| `SealPublicMarginAdapter` | [`0x6DE85cD13e9CF700e60b324776Ee79785d3c738a`](https://basescan.org/address/0x6DE85cD13e9CF700e60b324776Ee79785d3c738a#code) |
+| `SealMarginAccount` for `SealPublicMarginAdapter` | [`0xD63610c517680aA259d7dB6F67b1ba7e88c1D71C`](https://basescan.org/address/0xD63610c517680aA259d7dB6F67b1ba7e88c1D71C#code) |
+| `SealPoolMarginAdapter` | [`0x857f12d61999bc6DB8981d6B3650835F3A42Ea43`](https://basescan.org/address/0x857f12d61999bc6DB8981d6B3650835F3A42Ea43#code) |
+| `SealMarginAccount` for `SealPoolMarginAdapter` | [`0xA497FE3D5B152Bdc319146F7726eD77cD4c335c8`](https://basescan.org/address/0xA497FE3D5B152Bdc319146F7726eD77cD4c335c8#code) |
+| `SealMarginSponsor` | [`0x742715E0CACaf5F2e25DeB625950ecEb27e0Cc69`](https://basescan.org/address/0x742715E0CACaf5F2e25DeB625950ecEb27e0Cc69#code) |
