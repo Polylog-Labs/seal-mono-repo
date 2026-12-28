@@ -136,6 +136,44 @@ files together and verify withdrawals against the original pool. Preserve
 the candidate journals and withdrawal access for any notes already created
 there. Changing the wallet configuration cannot move notes between pools.
 
+## Deploy with Make
+
+Use a full clone on a private machine with Git, Make, [Node.js](../../config/node-version)
+and npm, just 1.59.0, Python 3 and Forge 1.5.1. From the repository root, start
+with a read-only check. It needs no key and reports the deployer's balance and
+the maximum spend in Sepolia ETH.
+
+```sh
+make preflight-sepolia
+```
+
+For a live testnet deployment, put the Sepolia deployer's hex private key in
+the ignored root `.env`. Use a separate checkout from the relayer and mainnet.
+Restrict the file to your account with `chmod 600 .env`.
+
+```dotenv
+DEPLOYER_KEY=
+```
+
+The key must belong to `0x04E7aD617B38D9FCd9A65C8A1b30255350faC8C6`.
+The `0x` prefix is optional. To use your own HTTPS endpoint, set
+`SEAL_SEPOLIA_RPC_URL` in the same file. Both targets check the launch
+freeze and prover, install missing dependencies and build the contracts.
+
+**This command spends Sepolia ETH immediately after its checks.** The
+Sepolia driver calculates its own spending cap and registers all twelve
+test positions. It leaves the hosted wallet and relayer unchanged.
+
+```sh
+make deploy-sepolia
+```
+
+To resume, rerun the same command with the same build, key and private
+directory. The default is `.local/sepolia-release`. For an existing run
+elsewhere, export `SEPOLIA_RUN` with its original directory before starting.
+If you change machines, restore the entire directory including the
+`rfq-calldata` subdirectory. Keep both signed journals private.
+
 ## Deployment
 
 Compare the existing release with the proposed build before scheduling a new

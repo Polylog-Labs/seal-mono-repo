@@ -88,6 +88,8 @@ Open `http://127.0.0.1:4173/`. To restart, run the last command again. Keep the 
 
 To move between `app.sealpool.app` and localhost, choose **Restore with recovery words** and open your recovery file. SEAL looks for encrypted backups using those words. For a manual transfer, download the encrypted account file from **Settings → Account and backup** on the original wallet and add it during restore. Each URL keeps its own browser copy. Select the same network and pool to access the same funds. [Backup and recovery](docs/guides/RECOVERY.md)
 
+To check a new Sepolia deployment without signing, run `make preflight-sepolia`. See [Deploy with Make](docs/operations/SEPOLIA_SANDBOX.md#deploy-with-make) for the testnet signer, `make deploy-sepolia` and how to resume.
+
 ## Run a service or build an integration
 
 Run `make init` followed by `make run` to start a relayer. A relayer can host a quote maker: set `SEAL_MAKER_CONFIG` to its configuration before `make run`. [Relayer setup](docs/operations/SIMPLE_RELAYER.md) · [Maker setup](docs/guides/MAKER.md) · [SDK and integration guide](docs/INTEGRATION.md)
