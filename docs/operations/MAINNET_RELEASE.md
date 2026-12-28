@@ -51,6 +51,24 @@ At Ethereum block 26,729,892 and Base block 76,415,169, the idle positions retur
 
 Chromium and WebKit each completed the idle ETH round trip on both forks with the mainnet wallet builds. The holder paid gas and the relay fee was zero. These tests used simulated funds. They do not measure live gas costs or qualify a public relayer.
 
+## Limited wallet test with real funds
+
+The release owner can test the deployed pools locally without publishing the site or starting a relayer. Use the [launch gates](#launch-gates) for the selected wallet revision. On a clean checkout with [Node.js](../../config/node-version), Make and just 1.59.0, run one command from the repository root.
+
+| Network | Command | Chain ID | Local address |
+| --- | --- | --- | --- |
+| Base | `make wallet-base` | 8453 | `http://127.0.0.1:48153` |
+| Ethereum | `make wallet-ethereum` | 1 | `http://127.0.0.1:48101` |
+
+Each command checks the deployment at finality and at the head before serving the wallet on this computer. It needs no deployer key or Safe signature. The two local addresses have separate browser storage. Keep the [recovery words and latest account file](../guides/RECOVERY.md) for each browser you use.
+
+1. Confirm the selected network in SEAL and your connected wallet. Create or restore your account and check the recovery backup. Leave ETH for both transactions. The withdrawal alone used about 5.5 million gas on the forks. Review live fees before signing.
+2. Choose **Shield → Wallet**. Under **Advanced → Shield into**, select **Idle**. Try 0.0001 ETH or 1 USDC. For USDC, also check the approval amount and spender. Never send a plain transfer to the pool.
+3. Wait for the receipt and check the private balance. Choose **Unshield**, enter the full idle balance, select your own address and pay gas with **My wallet**. Direct submission publicly links the gas payer to the exit.
+4. Check the payout, wallet balance after gas and remaining private balance before testing the other chain. If a transaction is unclear, keep your backup and check the receipt before retrying. Stop the preview with Ctrl-C.
+
+These are suggested test amounts. The contracts impose no test cap. This exercise covers wallet-paid deposits and exits. It leaves swaps, borrowing, yield and relayed transactions for separate tests.
+
 ## Release candidate
 
 Follow the [0.5.0-rc-0 rollout plan](#pool-rollout) for Sepolia, Ethereum and Base.

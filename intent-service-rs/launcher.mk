@@ -1,6 +1,12 @@
 .PHONY: setup init run run-testnet run-all check-all reset seal-cli seal-stark check-config delivery-migrate intent-build intent-toolchain intent-host postgres owned-postgres site mirror
 .DEFAULT_GOAL := intent-build
 
+# Serve one verified wallet on this computer. Keep signing keys out of the build.
+.PHONY: wallet-base wallet-ethereum
+wallet-base wallet-ethereum:
+	@env -i HOME="$$HOME" PATH="$$PATH" TMPDIR="$${TMPDIR:-/tmp}" \
+		sh scripts/build/preview-mainnet.sh "$(@:wallet-%=%)"
+
 # Keep .env out of Make and the shell. The laptop check needs no signing key.
 .PHONY: check-deploy
 check-deploy:
