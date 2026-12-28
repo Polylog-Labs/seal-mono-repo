@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
+import ethereumRecord from "../../../config/ethereum/mainnet-config.json";
+import baseRecord from "../../../config/base/mainnet-config.json";
+import sepoliaRecord from "../../../config/sepolia/testnet-config.json";
+import { validateConfig } from "./config";
 import { createRootPhrase, deriveRootKeys } from "./account-root";
 import {
   emptyPositionWalletState,
@@ -1216,6 +1220,208 @@ it("rejects account files outside the supported proof stack", async () => {
   );
   track(session);
   expect(skipped).toBe(1);
+});
+
+describe("one account at the same pool address on Ethereum and Base", () => {
+  const ethereum = validateConfig(ethereumRecord);
+  const base = validateConfig(baseRecord);
+  const sepolia = validateConfig(sepoliaRecord);
+  const note = received(0x66);
+  const pending = inFlightRecord(0x60, "submitted");
+
+  async function close(session: Session) {
+    session.releaseLock?.();
+    await accountLockReleased(session.storageKey);
+  }
+
+  async function open(network: Config, id: string) {
+    const { session } = await unlockPrivateAccount(network, id, { password });
+    return track(session);
+  }
+
+  async function restore(network: Config, phrase: string, chosenFile: string) {
+    await freshDevice();
+    const { session, skipped } = await restorePrivateAccount(
+      network,
+      phrase,
+      password,
+      {
+        cost,
+        chosenFile,
+      },
+    );
+    expect(skipped).toBe(0);
+    return track(session);
+  }
+
+  // Use an identical commitment and position on the two chains. Only the
+  // Ethereum note is reserved by a pending spend. Each also has a unique note.
+  async function bothChains() {
+    expect(ethereum.pool).toBe(base.pool);
+    const phrase = createRootPhrase();
+    const first = await prepareNewAccount(ethereum, password, { cost, phrase });
+    const id = first.id;
+    const eth = track(await finishNewAccount(first));
+    eth.vault.sealWallet!.notes.push(note, received(0x11));
+    eth.vault.sealWallet!.inFlight.push(pending);
+    await saveVault(eth);
+    const early = await exportAccountFile(eth);
+    await close(eth);
+
+    const second = await open(base, id);
+    expect(second.storageKey).not.toBe(eth.storageKey);
+    expect(second.vault.sealWallet).toEqual(
+      emptyPositionWalletState(8453n, base.pool),
+    );
+    second.vault.sealWallet!.notes.push(note, received(0x22));
+    await saveVault(second);
+    const file = await exportAccountFile(second);
+    await close(second);
+    return { id, phrase, file: file.text, early: early.text };
+  }
+
+  function check(session: Session, network: Config) {
+    const state = session.vault.sealWallet!;
+    expect(state.chainId).toBe(String(network.chainId));
+    expect(state.pool).toBe(network.pool.toLowerCase());
+    const eth = network.chainId === 1;
+    expect(state.notes).toHaveLength(2);
+    expect(state.notes).toEqual(
+      expect.arrayContaining([note, received(eth ? 0x11 : 0x22)]),
+    );
+    expect(state.inFlight).toEqual(eth ? [pending] : []);
+    expect(
+      reservedByInFlight(state.inFlight, pending.deadline).has(note.cm),
+    ).toBe(eth);
+  }
+
+  for (const [first, second] of [
+    [ethereum, base],
+    [base, ethereum],
+  ]) {
+    it(`restores on ${first.chainName} and preserves the unopened network on re-export`, async () => {
+      const { phrase, file, id } = await bothChains();
+      const restored = await restore(first, phrase, file);
+      check(restored, first);
+      const copy = await exportAccountFile(restored);
+      expect(
+        (await readAccountFile(copy.text, restored.encryptionKey)).document
+          .pools,
+      ).toHaveLength(2);
+
+      // Move to a fresh device again, before the other network has ever opened.
+      const other = await restore(second, phrase, copy.text);
+      check(other, second);
+      await close(other);
+      check(await open(first, id), first);
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it(`merges older and duplicate backups on ${first.chainName} without crossing chains`, async () => {
+      const { phrase, early, file, id } = await bothChains();
+      await freshDevice();
+      const restored = await restorePrivateAccount(first, phrase, password, {
+        cost,
+        files: [file, early, file],
+        chosenFile: early,
+      });
+      expect(restored.skipped).toBe(0);
+      check(track(restored.session), first);
+      await close(restored.session);
+      const other = await open(second, id);
+      check(other, second);
+      await saveVault(other);
+      await close(other);
+      check(await open(first, id), first);
+    });
+  }
+
+  it("starts Base empty with an Ethereum-only backup and preserves the Ethereum spend when adding Base", async () => {
+    const { phrase, early, id } = await bothChains();
+    const added = await restore(base, phrase, early);
+    expect(added.vault.sealWallet).toEqual(
+      emptyPositionWalletState(8453n, base.pool),
+    );
+    added.vault.sealWallet!.notes.push(received(0x44));
+    await saveVault(added);
+    const updated = await exportAccountFile(added);
+    const original = await restore(ethereum, phrase, updated.text);
+    check(original, ethereum);
+    await close(original);
+    const again = await open(base, id);
+    expect(again.vault.sealWallet!.notes).toEqual([received(0x44)]);
+    expect(again.vault.sealWallet!.inFlight).toEqual([]);
+  });
+
+  it("combines separate Ethereum and Base exports restored one at a time", async () => {
+    const { phrase, early, id } = await bothChains();
+    await freshDevice();
+    const isolated = track(
+      (await restorePrivateAccount(base, phrase, password, { cost })).session,
+    );
+    isolated.vault.sealWallet!.notes.push(note, received(0x22));
+    await saveVault(isolated);
+    const single = await exportAccountFile(isolated);
+    expect(
+      (await readAccountFile(single.text, isolated.encryptionKey)).document
+        .pools,
+    ).toHaveLength(1);
+
+    const first = await restore(ethereum, phrase, early);
+    check(first, ethereum);
+    await close(first);
+    const merged = track(
+      (
+        await restorePrivateAccount(ethereum, phrase, password, {
+          cost,
+          chosenFile: single.text,
+        })
+      ).session,
+    );
+    check(merged, ethereum);
+    const joined = await exportAccountFile(merged);
+    const second = await restore(base, phrase, joined.text);
+    check(second, base);
+    await close(second);
+    check(await open(ethereum, id), ethereum);
+  });
+
+  it("keeps both mainnet entries when the first restore is on Sepolia", async () => {
+    const { phrase, file, id } = await bothChains();
+    const testnet = await restore(sepolia, phrase, file);
+    expect(testnet.vault.sealWallet).toEqual(
+      emptyPositionWalletState(11155111n, sepolia.pool),
+    );
+    testnet.vault.sealWallet!.notes.push(received(0x33));
+    const backup = await exportAccountFile(testnet, { relayer: true });
+    const { document } = await readAccountFile(
+      backup.text,
+      testnet.encryptionKey,
+    );
+    expect(document.pools.map((p) => p.chainId).sort()).toEqual([
+      "1",
+      "11155111",
+      "8453",
+    ]);
+
+    await freshDevice();
+    const first = track(
+      (
+        await restorePrivateAccount(base, phrase, password, {
+          cost,
+          files: [backup.text],
+        })
+      ).session,
+    );
+    check(first, base);
+    await close(first);
+    const other = await open(ethereum, id);
+    check(other, ethereum);
+    await close(other);
+    expect((await open(sepolia, id)).vault.sealWallet!.notes).toEqual([
+      received(0x33),
+    ]);
+  });
 });
 
 describe("an account on two deployments", () => {
