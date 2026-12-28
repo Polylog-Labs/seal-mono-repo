@@ -10,7 +10,7 @@ link into a chat with an agent that can open links. No skill is required.
 > fresh address I control. Show me what becomes public and where I'll
 > need to approve. Plan only.
 
-**Mainnet deposits are closed.** Keep real funds in your wallet. The planner
+**The Ethereum and Base contracts are deployed. The planner cannot make deposits.** Keep real funds in your wallet. The planner
 works offline. Try [Base](https://app.sealpool.app/sandbox?network=base) or
 [Ethereum](https://app.sealpool.app/sandbox?network=ethereum) with demonstration
 funds, or follow the test-token instructions below.

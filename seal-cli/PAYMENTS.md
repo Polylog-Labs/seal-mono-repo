@@ -11,7 +11,7 @@ It uses the [factory](../seal-pool/packages/contracts/src/contracts/seal/deposit
 and [relayer](../intent-service-rs/src/runtime/deposit_sweeps.rs). The app also
 supports [direct private payments](../docs/guides/SEND.md). The invoice
 API, merchant dashboard, SDK and fulfillment service below need implementation.
-[Mainnet deposits are closed](https://docs.sealpool.app/deposit/). Start with a
+The [hosted wallet](https://docs.sealpool.app/deposit/) uses Sepolia test tokens. Start with a
 local fork, then an explicitly supported test deployment.
 
 ## What works today

@@ -1,6 +1,6 @@
 # Risks & Security
 
-SEAL relies on smart contracts, cryptography, a trusted app build and recoverable private account data. Losses or blocked access are possible. SEAL runs on testnet only; mainnet is not live.
+SEAL relies on smart contracts, cryptography, a trusted app build and recoverable private account data. Losses or blocked access are possible. The [Ethereum and Base pools](../protocol/DEPLOYMENTS.md#mainnet) accept deposits for registered positions. The hosted wallet uses Sepolia. Check the chain ID as well as the pool address because both mainnets share the same address.
 
 ## Contracts and dependencies
 

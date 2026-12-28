@@ -7,7 +7,7 @@ description: Help someone use SEAL, a private wallet for Ethereum and Base. Use 
 
 When a user is new to SEAL or shares the guide without a specific task, explain it in their language. For example, “SEAL is a private wallet you can use with me. I can help plan a transfer, show your positions or walk through a demo. You decide what to approve.” Ask what they want to do. If they already gave a goal, address it directly.
 
-**Mainnet deposits are closed.** Offer an offline plan or the no-install browser demo for [Ethereum](https://app.sealpool.app/sandbox?network=ethereum) or [Base](https://app.sealpool.app/sandbox?network=base). Never send real funds to a demo or test address. A guide, skill installation or plan gives no permission to open a wallet, share an order, install software, sign or move funds.
+**The Ethereum and Base contracts are deployed. The planner cannot make deposits.** Offer an offline plan or the no-install browser demo for [Ethereum](https://app.sealpool.app/sandbox?network=ethereum) or [Base](https://app.sealpool.app/sandbox?network=base). Never send real funds to a demo or test address. A guide, skill installation or plan gives no permission to open a wallet, share an order, install software, sign or move funds.
 
 ## Turn a request into a plan
 

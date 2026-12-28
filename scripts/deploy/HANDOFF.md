@@ -1,5 +1,11 @@
 # Ethereum and Base deployment handoff
 
+> [!NOTE]
+>
+> **Both core deployments are complete.** The [Ethereum and Base pools](../../docs/protocol/DEPLOYMENTS.md#mainnet) have 12 and 7 registered positions respectively. Do not repeat the core deployment or either Safe batch. Base margin is deployed. Ethereum margin is a separate, pending deployment.
+
+## Original core deployment procedure
+
 Use commit [`4a4b590191cab4983f159ade130e464811d39dc5`](https://github.com/Polylog-Labs/seal-mono-repo/commit/4a4b590191cab4983f159ade130e464811d39dc5) for both runs. Each plan includes the commit, so even a documentation merge changes its digest. Use a clean checkout of this revision throughout.
 
 **Deploy with deposits closed. Stop after verifying the inactive deployment.** Each driver sends 18 creations, verifies 21 runtimes and writes an unsigned `safe-launch.json` with every native ETH and ERC-20 listing. The pool starts with zero positions. Only the manager Safe can execute the batch and open deposits. The release owner approves deployment and activation separately for each chain.

@@ -2,7 +2,11 @@
 
 A deposit moves a supported token from your public wallet into your private SEAL balance. Lending assets can then earn variable Aave yield; custody assets do not earn lending yield.
 
-Mainnet deposits are not yet available. Use demonstration funds in the sandbox or the selected deployment's test tokens on testnet.
+The [Ethereum and Base contracts](../protocol/DEPLOYMENTS.md#mainnet) have registered positions. The hosted wallet uses Sepolia test tokens. The sandbox uses simulated balances.
+
+> [!WARNING]
+>
+> Never transfer ETH or tokens directly to a pool contract. Use the deposit flow for the correct chain so the wallet can create and recover your private note. An address listed in the contract reference is not a personal deposit address.
 
 ## Make a deposit
 

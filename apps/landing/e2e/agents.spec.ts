@@ -95,7 +95,7 @@ test("the guide and outcome examples work without JavaScript", async ({
     await expect(section.locator("button")).toBeHidden();
     await expect(section.getByText("SEAL is a private wallet")).toBeVisible();
     await expect(
-      section.getByText("Mainnet deposits are closed"),
+      section.getByText("Contracts are deployed on Ethereum and Base"),
     ).toBeVisible();
     await expect(section.getByText("shield ETH and withdraw")).toBeVisible();
     await section.getByRole("radio", { name: "Earn" }).check();
@@ -108,7 +108,7 @@ test("the guide and outcome examples work without JavaScript", async ({
     expect(response.status()).toBe(200);
     expect(response.headers()["content-type"]).toMatch(/^text\/markdown/);
     const guide = await response.text();
-    expect(guide).toContain("Mainnet deposits are closed");
+    expect(guide).toContain("The planner cannot make deposits.");
     expect(guide).toContain("seal --json outcome plan privacy");
     expect(guide).toContain("seal skill show");
   } finally {

@@ -59,7 +59,7 @@ test("landing scrolls through the account, trading, privacy and recovery guides 
   await expect(recovery).toContainText(/encrypted/i);
   await expect(page.locator('meta[name="description"]')).toHaveAttribute(
     "content",
-    /Testnet only; mainnet is not live\./,
+    /deployed on Ethereum and Base\. The hosted wallet uses Sepolia test tokens\./,
   );
   // Some sections span several screens. Reveal each lazy image as a visitor scrolls.
   for (const image of await page.locator('img[loading="lazy"]').all()) {

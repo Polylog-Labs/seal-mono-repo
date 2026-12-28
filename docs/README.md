@@ -14,10 +14,10 @@ Section 9 describes the hosted frontend at the time of submission. For the curre
 
 > [!NOTE]
 >
-> **SEAL runs on testnet only. Mainnet is not live.** The
-> [sandbox](https://app.sealpool.app/sandbox?network=ethereum) needs no wallet and submits no
-> blockchain transactions: it uses demonstration balances and real local privacy proofs. Testnet
-> accounts use test tokens and separate contracts, not real mainnet assets.
+> **The [Ethereum and Base contracts](protocol/DEPLOYMENTS.md#mainnet) are deployed.**
+> The pools have 12 registered positions on Ethereum and 7 on Base. Only Base has margin contracts.
+> The hosted wallet uses Sepolia test tokens. The [sandbox](https://app.sealpool.app/sandbox?network=ethereum)
+> uses demonstration balances and local proofs without submitting transactions.
 
 Using a wallet agent? [SEAL for agents](guides/AGENT_CLI.md) has a link to copy,
 CLI examples and the checks to make before approving a transfer.

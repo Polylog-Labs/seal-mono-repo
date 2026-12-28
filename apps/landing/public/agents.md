@@ -6,7 +6,7 @@ maker. Deposits and withdrawals are public. A private balance hides the
 direct link between them. Matching amounts, addresses and timing can
 still reveal patterns. A fresh address and a delay cannot guarantee anonymity.
 
-**Mainnet deposits are closed.** Keep real funds in your existing wallet.
+**The Ethereum and Base contracts are deployed. The planner cannot make deposits.** Keep real funds in your existing wallet.
 You can plan offline or try a demo with simulated funds on
 [Ethereum](https://app.sealpool.app/sandbox?network=ethereum) or
 [Base](https://app.sealpool.app/sandbox?network=base).
