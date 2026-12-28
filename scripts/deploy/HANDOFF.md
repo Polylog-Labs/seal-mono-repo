@@ -8,6 +8,8 @@ Use commit [`4a4b590191cab4983f159ade130e464811d39dc5`](https://github.com/Polyl
 
 On a new laptop, start with [`make check-deploy` and the network preflight](README.md#deploy-from-a-new-laptop) from `main`. The Make commands prepare the reviewed release in `.local/deploy-4a4b59019`. Use that release checkout for the direct commands below.
 
+`make preflight-ethereum` and `make preflight-base` show the estimated ETH cost of all 18 core creations at current fees, the modeled reserve and the deployer's balance. Safe activation and margin are separate. On a retry, keep the approved total budget including confirmed spending.
+
 Follow the [repository setup](../../CONTRIBUTING.md). From the release checkout, use `just install`, `just build-sdk` and `just build-contracts` for a fresh build. Set two independently operated HTTPS archive RPCs per chain. Use a private primary endpoint for Ethereum.
 
 | Input                       | Ethereum L1              | Base                 |

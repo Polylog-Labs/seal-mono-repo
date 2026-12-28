@@ -32,6 +32,10 @@ Next, run the preflight for the network you intend to deploy. This checks the co
 | Ethereum L1 | `make preflight-ethereum` | `make deploy-ethereum`    |
 | Base        | `make preflight-base`     | `make deploy-base`        |
 
+Each Make preflight estimates the cost of a **full run**, even after an interruption. It prices [gas measured in the release rehearsals](rehearsal-gas.json) at the [current base fee plus the driver's priority fee](https://ethereum.org/developers/docs/gas/). On [Base](https://docs.base.org/specifications/transactions/network-fees) it also queries the gas oracle for each unsigned transaction's L1 data and operator fees. The core estimate covers 18 creations and excludes Safe activation and margin.
+
+Compare the estimate with the deployer's balance and the modeled reserve. The reserve sums the padded gas limits at the driver's fee ceiling and adds headroom for Base fees. Actual costs can change. The estimate sets no budget. If fee data is unavailable, the preflight prints a warning and keeps the plan intact. Retry before choosing a budget.
+
 For a live deployment, create a private `.env` in the repository root. Put the pinned deployer's hex private key after the equals sign. The `0x` prefix is optional.
 
 ```dotenv
@@ -46,7 +50,7 @@ On first use, Make prepares the [reviewed commit](https://github.com/Polylog-Lab
 
 Watch the terminal for gas waits, transaction hashes and verified creations. Each verified line shows the contract address, block and cumulative ETH spent against the approved budget. Base includes data and operator fees on the live network. A restart counts each confirmed creation once. The completion summary lists the directly deployed contracts. The receipt records also cover contracts created by constructors.
 
-**Resume with the same command and the same private run directory.** The defaults are `~/.local/share/seal-mainnet/4a4b59019/ethereum` and `~/.local/share/seal-mainnet/4a4b59019/base`. If a run already started elsewhere, restore the entire original directory including `deployment-journal.json` before continuing. For a custom path, export `ETH_RUN` or `BASE_RUN` in your shell. Never start a new journal for a partial deployment.
+**Resume with the same command and the same private run directory.** Keep the same deployer and enter the approved total budget for the entire run, including ETH already spent. The defaults are `~/.local/share/seal-mainnet/4a4b59019/ethereum` and `~/.local/share/seal-mainnet/4a4b59019/base`. If a run already started elsewhere, restore the entire original directory including `deployment-journal.json` before continuing. For a custom path, export `ETH_RUN` or `BASE_RUN` in your shell. Never start a new journal for a partial deployment.
 
 Deposits stay closed. Keep `deployment-candidate.json` and `safe-launch.json` in the run directory. Before the Safe signs anything, export that directory as `ETH_RUN` or `BASE_RUN` and follow the [verification procedure](#verify-and-activate) from `.local/deploy-4a4b59019` with the signing key unset.
 
@@ -142,6 +146,8 @@ Run one column in order from the checkout with `make check-deploy`. Use the same
 | Deploy or resume          | `make deploy-ethereum-margin`    | `make deploy-base-margin`    |
 | Verify after finality     | `make verify-ethereum-margin`    | `make verify-base-margin`    |
 | Write the extended wallet | `make finalize-ethereum-margin`  | `make finalize-base-margin`  |
+
+Each margin preflight estimates the cost of its four creations separately, using the finalized pool configuration.
 
 Check the preflight's chain, pool address, deployer, four creations and `planSha256`. The digest depends on the exact `mainnet-config.json` from core finalization. Enter the independently approved digest and total margin budget in ETH at the prompts. For noninteractive operation, set `ETH_MARGIN_PLAN` and `ETH_MARGIN_BUDGET_ETH` or `BASE_MARGIN_PLAN` and `BASE_MARGIN_BUDGET_ETH`. With both set, the deploy step can broadcast immediately after its checks.
 

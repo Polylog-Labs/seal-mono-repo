@@ -227,3 +227,23 @@ prepare();
 const driverEnv = { ...process.env, ...env };
 if (action === "deploy") await showDeployment(args, driverEnv, creations);
 else run(process.execPath, args, checkout, driverEnv);
+
+// Only a successful, keyless preflight gets a quote. Keep the plan on stdout.
+if (action === "preflight") {
+  try {
+    const { estimateSpend } = await import("./estimate.ts");
+    console.error(
+      await estimateSpend(
+        checkout,
+        network,
+        endpoint,
+        margin ? join(core, "mainnet-config.json") : undefined,
+      ),
+    );
+  } catch {
+    // RPC errors can include the operator's endpoint and request data.
+    console.error(
+      "ETH estimate unavailable. Retry the preflight with a working RPC before choosing a budget.",
+    );
+  }
+}
