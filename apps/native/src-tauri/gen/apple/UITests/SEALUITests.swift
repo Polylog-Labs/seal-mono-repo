@@ -60,9 +60,7 @@ final class SEALUITests: XCTestCase {
   #if SEAL_NETWORK_TEST && targetEnvironment(simulator)
     @MainActor
     func testNetworkSwitch() {
-      let (app, page, _) = launchAtWelcome()
-      defer { app.terminate() }
-      func switchTo(_ next: String, from current: String) {
+      func switchTo(_ next: String, from current: String, on page: XCUIElement) {
         let picker = page.buttons["Network: " + current].firstMatch
         checkTarget(picker, current)
         picker.tap()
@@ -74,11 +72,16 @@ final class SEALUITests: XCTestCase {
         item.tap()
         checkTarget(page.buttons["Network: " + next].firstMatch, next)
       }
-      switchTo("Ethereum", from: "Sepolia")
-      switchTo("Base", from: "Ethereum")
+      let (app, page, _) = launchAtWelcome()
+      switchTo("Ethereum", from: "Sepolia", on: page)
+      switchTo("Base", from: "Ethereum", on: page)
       app.terminate()
-      app.launch()
-      switchTo("Sepolia", from: "Base")
+      // Wait for the new WebView and the welcome screen before checking
+      // the saved selection, just as on the first launch.
+      let (reopened, restored, _) = launchAtWelcome()
+      defer { reopened.terminate() }
+      capture("Base after relaunch")
+      switchTo("Sepolia", from: "Base", on: restored)
     }
   #endif
 
