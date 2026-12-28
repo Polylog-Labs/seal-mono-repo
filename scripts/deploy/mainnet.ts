@@ -1,7 +1,15 @@
 /** Run the reviewed core and margin drivers from a newer checkout. */
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -227,6 +235,58 @@ async function showDeployment(
   stop("Keep the original run directory and journal for a retry.");
 }
 
+// Only a margin preflight may prepare a missing wallet. Run the original
+// finalizer against the saved files, with the reviewed activation nonce.
+// Never put an operator's private RPC URL in a wallet record.
+async function prepareWallet(env: NodeJS.ProcessEnv) {
+  const temp = mkdtempSync(join(tmpdir(), "seal-margin-"));
+  const site = join(temp, "site.json");
+  const phase =
+    "Checking finalized " +
+    network +
+    " receipts, Safe execution and positions before preparing mainnet-config.json.";
+  console.error(phase);
+  const heartbeat = setInterval(() => console.error(phase), 30_000);
+  let ok = false;
+  try {
+    writeFileSync(
+      site,
+      JSON.stringify({
+        rpcUrl: publicRpc,
+        relayerUrl: "https://intent.sealpool.app",
+      }),
+    );
+    ok = await new Promise<boolean>((done) => {
+      const child = spawn(
+        process.execPath,
+        [
+          ...driver,
+          "--directory",
+          core,
+          "--finalize",
+          "--nonce",
+          "0",
+          "--site",
+          site,
+        ],
+        { cwd: checkout, env, stdio: ["ignore", "ignore", "inherit"] },
+      );
+      child.once("error", () => done(false));
+      child.once("close", (code) => done(code === 0));
+    });
+  } finally {
+    clearInterval(heartbeat);
+    rmSync(temp, { recursive: true, force: true });
+  }
+  if (!ok || !existsSync(wallet))
+    stop(
+      "Core finalization failed. Check that Safe activation is finalized and retry the same margin preflight.",
+    );
+  console.error(
+    "Saved local core records. Check the wallet endpoints separately before publication.",
+  );
+}
+
 process.umask(0o077);
 clearSigningKeys();
 const [action, network, extension] = (process.argv[2] ?? "").split("-");
@@ -246,9 +306,12 @@ const creations = margin ? 4 : 18;
 const prefix = network === "ethereum" ? "ETH" : "BASE";
 const rpc =
   network === "ethereum" ? "ETHEREUM_MAINNET_RPC" : "BASE_MAINNET_RPC";
-const args = ["--experimental-strip-types", `scripts/deploy/${network}.ts`];
+const driver = ["--experimental-strip-types", `scripts/deploy/${network}.ts`];
+const args = [...driver];
 const env: NodeJS.ProcessEnv = {};
-const endpoint = file[rpc] || process.env[rpc];
+const publicRpc = "https://" + network + "-rpc.publicnode.com";
+const endpoint =
+  file[rpc] || process.env[rpc] || (margin ? publicRpc : undefined);
 delete process.env.ETHEREUM_MAINNET_RPC;
 delete process.env.BASE_MAINNET_RPC;
 if (endpoint) env[rpc] = endpoint;
@@ -258,11 +321,20 @@ const runPrefix = margin ? prefix + "_MARGIN" : prefix;
 const directory = margin
   ? resolve(process.env[runPrefix + "_RUN"] || core + "-margin")
   : core;
+const wallet = join(core, "mainnet-config.json");
+const needsWallet = margin && action === "preflight" && !existsSync(wallet);
 if (margin) {
-  const wallet = join(core, "mainnet-config.json");
-  if (!existsSync(wallet))
+  if (needsWallet) {
+    for (const name of ["deployment-candidate.json", "safe-launch.json"])
+      if (!existsSync(join(core, name)))
+        stop(
+          "Missing " +
+            join(core, name) +
+            ". Use the original core run directory.",
+        );
+  } else if (!existsSync(wallet))
     stop(
-      `Missing ${wallet}. Verify the core, complete Safe activation and finalize the core first. Set ${prefix}_RUN if it is elsewhere.`,
+      `Missing ${wallet}. Run make preflight-${network}-margin to finalize the core first. Set ${prefix}_RUN if it is elsewhere.`,
     );
   if (
     (existsSync(directory) && realpathSync(directory) === realpathSync(core)) ||
@@ -315,6 +387,7 @@ if (action === "deploy") {
 selectForge();
 prepare();
 const driverEnv = { ...process.env, ...env };
+if (needsWallet) await prepareWallet(driverEnv);
 if (action === "deploy") await showDeployment(args, driverEnv, creations);
 else run(process.execPath, args, checkout, driverEnv);
 
@@ -327,7 +400,7 @@ if (action === "preflight") {
         checkout,
         network,
         endpoint,
-        margin ? join(core, "mainnet-config.json") : undefined,
+        margin ? wallet : undefined,
       ),
     );
   } catch {
