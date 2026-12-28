@@ -107,6 +107,17 @@ For a manually managed local rehearsal, use a loopback Anvil fork with the match
 - Preflight refuses to start a run once the chain's headers carry Amsterdam (Glamsterdam) fields, because the largest creations no longer fit under [EIP-8037](https://eips.ethereum.org/EIPS/eip-8037). Finish and finalize the Ethereum run before Glamsterdam activates. Base's block gas limit is 40 million, so a Base upgrade that adopts EIP-8037 would block the same creations. A run whose journal has recorded a step is not refused, but it stops at the first creation that no longer fits. See [Deploy with deposits closed](../../docs/operations/MAINNET_RELEASE.md#deploy-with-deposits-closed).
 - After interruption, run the **same command in the same directory**. A known transaction is awaited. A dropped transaction can be sent again with identical bytes, nonce and hash. A lower price limit cannot reprice a pending signature. If confirmation times out, inspect the saved hash and nonce before resuming. A revert, mismatched code, unrelated pending nonce or changed chain requires investigation. Never clear the journal to get past a failed check.
 
+## Print the unsigned Safe batch
+
+After `Deployment complete`, run one command from the repo root on the deployment laptop.
+
+```sh
+make output-l1-json
+make output-base-json
+```
+
+Each command prints only that network’s original `safe-launch.json`. It uses the same run directory as deployment, including `ETH_RUN` or `BASE_RUN` overrides. No key, network or push is needed. To save an import file, use `make output-l1-json > ethereum-safe.json` or `make output-base-json > base-safe.json` outside the private run directory. Complete the checks below before signing.
+
 ## Verify and activate
 
 Wait for finality. Unset the deployer key. `--verify` checks the original inactive candidate and unsigned batch against the primary RPC, including the Safe hash and nonce. The release comparison uses two independently operated HTTPS archive providers. Set both RPC variables from the table. A source freeze mismatch stops the release comparison and requires reconciliation before signing.

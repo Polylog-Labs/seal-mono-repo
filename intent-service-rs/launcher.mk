@@ -18,6 +18,10 @@ mainnet_targets := deploy-ethereum deploy-base preflight-ethereum preflight-base
 $(mainnet_targets):
 	@node --experimental-strip-types scripts/deploy/mainnet.ts $@
 
+.PHONY: output-l1-json output-base-json
+output-l1-json output-base-json:
+	@node --experimental-strip-types scripts/deploy/output-safe-json.ts $@
+
 .PHONY: demo
 demo:
 	scripts/hash-based/demo-batch.sh $(DEMO_ARGS)
