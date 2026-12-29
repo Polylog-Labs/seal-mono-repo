@@ -112,7 +112,9 @@ The package and primary executable are named `seal-intent-service`. Use `intent-
 To run Ethereum, Base and Sepolia concurrently, follow the
 [three-network setup](SETUP.md#run-ethereum-base-and-sepolia-together).
 Use `make check-all INTENT_NETWORKS_DIR=/absolute/private/directory` for a local
-configuration check. With no directory selected, these commands run one network.
+configuration check. With the three workers stopped, [`make simplify-env`](SETUP.md#short-network-files)
+separates the settings you edit from each worker's private keys and database credentials.
+With no directory selected, `make run` starts one network.
 
 ```sh
 cd intent-service-rs

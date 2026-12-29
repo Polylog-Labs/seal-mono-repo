@@ -2,7 +2,7 @@
 # Run the supervisor as the account that owns all three environments. Root only installs
 # checkout artifacts. Each worker loads its own deployment and private state as that account.
 set -eu
-case "$1" in check-all|run-all) ;; *) exit 2 ;; esac
+case "$1" in check-all|run-all|simplify-env) ;; *) exit 2 ;; esac
 action=$1
 directory=$2
 shift 2
