@@ -29,16 +29,18 @@ use std::{
     net::SocketAddr,
     os::unix::{
         fs as unix_fs,
-        fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+        fs::{MetadataExt, OpenOptionsExt},
     },
     path::{Path, PathBuf},
-    result::Result as StdResult,
     sync::{Arc, OnceLock},
     time::Duration,
 };
 use tokio::{net::TcpListener, process::Command, sync::watch, time};
 use zeroize::Zeroizing;
 
+mod environment;
+pub(super) use environment::{Simplification, managed_path, snapshot};
+pub use environment::{load_env, private_env};
 mod handover;
 pub use handover::check_handover;
 
@@ -52,21 +54,6 @@ impl Display for StartupFailure {
 }
 impl Error for StartupFailure {}
 
-pub fn private_env(path: &Path) -> Result<BTreeMap<String, String>> {
-    let info = fs::symlink_metadata(path).context(StartupFailure(
-        "Cannot read the environment file. Restore the existing .env or set INTENT_ENV_FILE to its private path.",
-    ))?;
-    ensure!(
-        info.is_file() && info.permissions().mode() & 0o077 == 0,
-        StartupFailure("Environment file must be a regular private file (chmod 600).")
-    );
-    let parse = || -> Result<BTreeMap<String, String>> {
-        Ok(dotenvy::from_path_iter(path)?.collect::<StdResult<_, _>>()?)
-    };
-    parse().context(StartupFailure(
-        "Environment file has invalid syntax. Check its KEY=value entries.",
-    ))
-}
 pub fn requested_subsidy(cli: bool, inherited: Option<&OsStr>) -> Result<bool> {
     match inherited.map(OsStr::to_str) {
         None | Some(Some("0")) => Ok(cli),
@@ -753,12 +740,7 @@ fn solver_key(env_file: &Path, config: &Config) -> Result<Option<String>> {
     }
     let key = format!("0x{}", hex::encode(crypto::random_key()));
     let filler = key.parse::<Secp256k1Signer>()?.address();
-    let mut text = fs::read(env_file)?;
-    if !text.is_empty() && !text.ends_with(b"\n") {
-        text.push(b'\n');
-    }
-    text.extend_from_slice(format!("{}={key}\n", super::solver::KEY).as_bytes());
-    replace_private(env_file, &text).context(StartupFailure(
+    environment::save_key(env_file, super::solver::KEY, &key).context(StartupFailure(
         "Cannot save the new solver key in the private environment file.",
     ))?;
     direct::log("solver key created", json!({ "filler": filler }));
@@ -779,12 +761,7 @@ fn reserve_key(env_file: &Path, config: &Config) -> Result<Option<String>> {
     }
     let key = format!("0x{}", hex::encode(crypto::random_key()));
     let reserve = key.parse::<Secp256k1Signer>()?.address();
-    let mut text = fs::read(env_file)?;
-    if !text.is_empty() && !text.ends_with(b"\n") {
-        text.push(b'\n');
-    }
-    text.extend_from_slice(format!("{}={key}\n", super::treasury::KEY).as_bytes());
-    replace_private(env_file, &text).context(StartupFailure(
+    environment::save_key(env_file, super::treasury::KEY, &key).context(StartupFailure(
         "Cannot save the new reserve key in the private environment file.",
     ))?;
     direct::log(
@@ -857,6 +834,8 @@ fn start_treasury(
 /// the private environment file. Running this again changes nothing.
 pub async fn provision_postgres(env_file: &Path) -> Result<()> {
     ensure_no_pending_reset()?;
+    let file = managed_path(env_file)?;
+    let env_file = file.as_path();
     let mut keys = private_env(env_file)?;
     require_keys(&SEEDS, |name| keys.contains_key(name))?;
     let configured = keys
@@ -2016,6 +1995,7 @@ fn initialize_at(root: &Path, env_file: &Path, resume: bool) -> Result<()> {
         println!("Existing executor, policy and recovery state preserved.");
         return Ok(());
     }
+    environment::require_unsplit(env_file)?;
     let instance = root.join(".local/testnet-v1/relayer").join(format!(
         "wallet-{}-{}",
         rpc::now(),
@@ -2308,8 +2288,7 @@ pub async fn setup(root: &Path, env_file: &Path, execute: bool) -> Result<()> {
         root.join(env_file)
     };
     if env_file.exists() {
-        private_env(&env_file)?;
-        dotenvy::from_path_override(&env_file)?;
+        load_env(&env_file)?;
     }
     ensure!(
         !env::var("SEAL_DATABASE_URL").unwrap_or_default().is_empty(),
@@ -2320,7 +2299,7 @@ pub async fn setup(root: &Path, env_file: &Path, execute: bool) -> Result<()> {
         initialize_at(root, &env_file, true),
         "check the selected deployment files and private environment; existing keys are preserved",
     )?;
-    dotenvy::from_path_override(&env_file)?;
+    load_env(&env_file)?;
     let mut config = setup_step(
         load_selected_config(root),
         "check SEAL_RELAYER_CONFIG and its deployment settings",
@@ -2397,7 +2376,7 @@ mod tests {
     use super::super::super::tests::support;
     use super::{requested_subsidy, *};
     use alloy::primitives::{Address, B256};
-    use std::{env, ffi::OsStr};
+    use std::{env, ffi::OsStr, os::unix::fs::PermissionsExt};
 
     #[test]
     fn main_workers_disable_rfq_and_use_pinned_profitable_intent_routes() -> Result<()> {

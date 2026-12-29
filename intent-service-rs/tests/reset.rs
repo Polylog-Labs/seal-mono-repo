@@ -1114,3 +1114,43 @@ fn handover_requires_the_old_private_environment_stopped_writer_and_recoverable_
         .unwrap();
     assert!(message(missing).contains("complete original"));
 }
+
+#[test]
+fn a_split_worker_preserves_its_settings_and_backs_up_a_complete_environment() {
+    let instance = Instance::create();
+    let original = instance.values();
+    let read = |path: PathBuf| {
+        dotenvy::from_path_iter(path)
+            .unwrap()
+            .map(Result::unwrap)
+            .collect::<BTreeMap<_, _>>()
+    };
+    let mut short = String::from("SEAL_PRIVATE_FILE=sepolia.private.env\n");
+    let mut private = String::new();
+    for (name, value) in &original {
+        let text = if matches!(
+            name.as_str(),
+            "SEAL_BIND" | "SEAL_RPC_URL" | "SEAL_DEPLOYMENT_RUN" | "SEAL_RELAYER_ORIGIN"
+        ) {
+            &mut short
+        } else {
+            &mut private
+        };
+        text.push_str(&format!("{name}='{value}'\n"));
+    }
+    for (name, text) in [("sepolia.env", &short), ("sepolia.private.env", &private)] {
+        let path = instance.root.join(name);
+        fs::write(&path, text).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    let result = instance
+        .command(&["--env", "sepolia.env", "reset", "--execute", "--pool", POOL])
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{}", text(&result));
+    assert!(fs::read_to_string(instance.root.join("sepolia.env")).unwrap() == short);
+    let after = read(instance.root.join("sepolia.private.env"));
+    assert!(after["SEAL_EXECUTOR_PRIVATE_KEY"] == original["SEAL_EXECUTOR_PRIVATE_KEY"]);
+    assert!(after["SEAL_SUBMISSION_SEED"] != original["SEAL_SUBMISSION_SEED"]);
+    assert!(read(instance.backup().unwrap().join("private.env")) == original);
+}

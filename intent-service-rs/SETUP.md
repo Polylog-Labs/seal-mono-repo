@@ -123,6 +123,42 @@ first run may add a solver or reserve key to its environment. That is accepted w
 worker restarts, provided no other network uses the key. Every JSON log line names its
 network in `chainId`.
 
+### Short network files
+
+To keep wallet keys and database passwords out of the files you edit, stop the three
+workers and back up the network directory and wallet state. With `INTENT_NETWORKS_DIR`
+already set, run this once from the checkout.
+
+```sh
+make simplify-env
+```
+
+The command checks all three workers locally, separates their settings and checks the
+saved files again. It leaves signing policy, addresses, journals and databases unchanged.
+It starts no services. If interrupted, rerun the same command. You can also keep using
+the original one-file layout.
+
+An example `ethereum.env` after conversion looks like this.
+
+```dotenv
+SEAL_BIND='127.0.0.1:8787'
+SEAL_DEPLOYMENT_RUN='/var/lib/seal/networks/runs/ethereum'
+SEAL_PRIVATE_FILE='ethereum.private.env'
+SEAL_RELAYER_ORIGIN='https://intent-ethereum.example.com'
+SEAL_RPC_URL='https://ethereum-rpc.example.com'
+SEAL_SOLVER_PRIVATE_RPC_URL='https://private-rpc.example.com'
+```
+
+Edit the network settings in `ethereum.env`, `base.env` or `sepolia.env`. Leave
+`SEAL_PRIVATE_FILE` pointing to the matching file beside it. The service keeps keys,
+database credentials, state paths and other options in each `*.private.env`. Use the
+short file for `--env` commands. Run `make check-all` after edits. The usual `make run`
+command reads both files.
+
+Keep **both files** private (mode `0600`, same owner) and back them up together.
+RPC URLs can contain credentials. Splitting the files preserves existing keys.
+Replace exposed credentials before funding or restarting a worker.
+
 ## Optional Sepolia payment dispenser
 
 On a supported Sepolia deployment, **`make run`** starts the public

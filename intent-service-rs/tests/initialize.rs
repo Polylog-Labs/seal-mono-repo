@@ -1,6 +1,10 @@
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap, env, fs, os::unix::fs::PermissionsExt, path::Path, process::Command,
+    collections::BTreeMap,
+    env, fs,
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    process::Command,
 };
 
 /// The six-decimal token of the fixture runs.
@@ -645,15 +649,13 @@ fn fresh_ethereum_uses_the_selected_wallet_pins_and_preserves_its_chain() {
     fs::remove_dir_all(root).unwrap();
 }
 
-#[test]
-fn three_network_preflight_is_local_and_rejects_shared_resources() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().canonicalize().unwrap();
-    let service = || {
-        let mut cmd = Command::new(env!("CARGO_BIN_EXE_seal-intent-service"));
-        cmd.env_clear().current_dir(&root).env("HOME", &root);
-        cmd
-    };
+fn service_at(root: &Path) -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_seal-intent-service"));
+    cmd.env_clear().current_dir(root).env("HOME", root);
+    cmd
+}
+
+fn initialize_networks(root: &Path) -> Vec<(PathBuf, BTreeMap<String, String>)> {
     let networks = [
         ("ethereum", 1, "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"),
         ("base", 8453, "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"),
@@ -682,7 +684,7 @@ fn three_network_preflight_is_local_and_rejects_shared_resources() {
             fs::write(dir.join("relayer-pins.json"), pins.to_string()).unwrap();
         }
         let path = root.join(format!("{name}.env"));
-        let output = service()
+        let output = service_at(root)
             .arg("--env")
             .arg(&path)
             .arg("init")
@@ -723,9 +725,17 @@ fn three_network_preflight_is_local_and_rejects_shared_resources() {
         }
         files.push((path, vars));
     }
+    files
+}
+
+#[test]
+fn three_network_preflight_is_local_and_rejects_shared_resources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let files = initialize_networks(&root);
     let check = || {
         // None of the caller's own settings may become worker settings.
-        let output = service()
+        let output = service_at(&root)
             .arg("check-all")
             .arg(&root)
             .arg("--testnet")
@@ -813,4 +823,204 @@ fn three_network_preflight_is_local_and_rejects_shared_resources() {
     fs::write(path, original).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(!check().0, "accepted world-readable environment");
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    // The same signing-mode requirements apply after moving the keys.
+    let simplified = service_at(&root)
+        .arg("simplify-env")
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(simplified.status.success());
+    assert!(check().0);
+}
+
+#[test]
+fn simplify_only_changes_the_layout_and_can_resume_after_the_first_write() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let mut files = initialize_networks(&root);
+    let (ethereum, values) = &mut files[0];
+    let key = alloy::signers::local::Secp256k1Signer::random();
+    let key = format!("0x{}", hex::encode(key.to_bytes()));
+    let mut original = fs::read_to_string(&*ethereum).unwrap();
+    original.push_str(&format!(
+        "# old password TEST_ONLY\nSEAL_SOLVER_PRIVATE_KEY={key}\nexport SEAL_SOLVER_PRIVATE_RPC_URL='https://relay.example.com/'\nSEAL_OTHER='TEST_ONLY'\n"
+    ));
+    fs::write(&*ethereum, &original).unwrap();
+    values.extend([
+        ("SEAL_SOLVER_PRIVATE_KEY".into(), key.clone()),
+        (
+            "SEAL_SOLVER_PRIVATE_RPC_URL".into(),
+            "https://relay.example.com/".into(),
+        ),
+        ("SEAL_OTHER".into(), "TEST_ONLY".into()),
+    ]);
+    let run = |action: &str| {
+        let output = service_at(&root).arg(action).arg(&root).output().unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!text.contains("TEST_ONLY") && !text.contains(&key));
+        for (_, vars) in &files {
+            assert!(!text.contains(&vars["SEAL_EXECUTOR_PRIVATE_KEY"]));
+            assert!(!Path::new(&vars["SEAL_JOURNAL_PATH"]).exists());
+        }
+        assert!(!root.join(".priority").exists());
+        (output.status.success(), text)
+    };
+    let (ok, text) = run("simplify-env");
+    assert!(ok && text.contains("No networks started"), "{text}");
+    let read = |file: &Path| {
+        dotenvy::from_path_iter(file)
+            .unwrap()
+            .map(Result::unwrap)
+            .collect::<BTreeMap<_, _>>()
+    };
+    let mut pairs = Vec::new();
+    for (path, before) in &files {
+        let wallet = path.with_extension("private.env");
+        let short = fs::read_to_string(path).unwrap();
+        let private = fs::read_to_string(&wallet).unwrap();
+        assert!(!short.contains("TEST_ONLY") && !short.contains(&key));
+        assert!(private.contains("TEST_ONLY"));
+        for file in [path, &wallet] {
+            assert_eq!(
+                fs::metadata(file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        let mut settings = read(path);
+        assert_eq!(
+            settings.remove("SEAL_PRIVATE_FILE").unwrap(),
+            wallet.file_name().unwrap().to_str().unwrap()
+        );
+        assert!(settings.keys().all(|k| matches!(
+            k.as_str(),
+            "SEAL_BIND"
+                | "SEAL_DEPLOYMENT_RUN"
+                | "SEAL_RELAYER_ORIGIN"
+                | "SEAL_RPC_URL"
+                | "SEAL_SOLVER_PRIVATE_RPC_URL"
+        )));
+        assert_eq!(
+            settings.len(),
+            if path.ends_with("ethereum.env") { 5 } else { 4 }
+        );
+        let hidden = read(&wallet);
+        assert!(hidden.keys().all(|k| !settings.contains_key(k)));
+        settings.extend(hidden);
+        assert!(&settings == before, "a saved value changed");
+        pairs.push((short, private));
+    }
+    let ethereum = &files[0].0;
+    // Reproduce a stop after saving the wallet but before replacing the long file.
+    fs::write(ethereum, original).unwrap();
+    for command in ["simplify-env", "simplify-env", "check-all"] {
+        let (ok, text) = run(command);
+        assert!(ok, "{text}");
+        for ((path, _), (short, private)) in files.iter().zip(&pairs) {
+            assert!(fs::read_to_string(path).unwrap() == *short);
+            assert!(fs::read_to_string(path.with_extension("private.env")).unwrap() == *private);
+        }
+    }
+}
+
+#[test]
+fn simplify_checks_all_networks_and_executor_locks_before_changing_any_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let files = initialize_networks(&root);
+    let before: Vec<_> = files
+        .iter()
+        .map(|(path, _)| fs::read(path).unwrap())
+        .collect();
+    let refused = || {
+        let result = service_at(&root)
+            .arg("simplify-env")
+            .arg(&root)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        for ((path, _), contents) in files.iter().zip(&before) {
+            assert!(fs::read(path).unwrap() == *contents);
+        }
+    };
+    // Reject a collision in the last worker before changing the first two files.
+    let conflict = root.join("sepolia.private.env");
+    fs::write(&conflict, "TEST_ONLY").unwrap();
+    fs::set_permissions(&conflict, fs::Permissions::from_mode(0o600)).unwrap();
+    refused();
+    assert_eq!(fs::read_to_string(&conflict).unwrap(), "TEST_ONLY");
+    assert!(!root.join("ethereum.private.env").exists());
+    fs::remove_file(conflict).unwrap();
+
+    let lock = fs::read_dir(root.join(".config/seal/locks"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let held = fs::OpenOptions::new().write(true).open(lock).unwrap();
+    held.try_lock().unwrap();
+    refused();
+    for (path, _) in files {
+        assert!(!path.with_extension("private.env").exists());
+    }
+}
+
+#[test]
+fn short_files_cannot_select_another_wallet_or_override_credentials() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let files = initialize_networks(&root);
+    let run = |action: &str| {
+        service_at(&root)
+            .arg(action)
+            .arg(&root)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    };
+    assert!(run("simplify-env"));
+    let ethereum = &files[0].0;
+    let key = &files[0].1["SEAL_EXECUTOR_PRIVATE_KEY"];
+    // The short file is authoritative. No key, wallet redirection or duplicate in the
+    // managed file is accepted, even if the value would have been the same.
+    let short = &fs::read_to_string(ethereum).unwrap();
+    for invalid in [
+        short.replace("127.0.0.1:8790", "127.0.0.1:8791"),
+        short.replace("ethereum.private.env", "base.private.env"),
+        short.replace("ethereum.private.env", "../ethereum.private.env"),
+        format!("{short}SEAL_SOLVER_PRIVATE_KEY={key}\n"),
+    ] {
+        fs::write(ethereum, invalid).unwrap();
+        assert!(!run("check-all"));
+    }
+    fs::write(ethereum, short).unwrap();
+    let wallet = ethereum.with_extension("private.env");
+    let private = fs::read_to_string(&wallet).unwrap();
+    fs::write(&wallet, format!("{private}SEAL_BIND=127.0.0.1:8790\n")).unwrap();
+    assert!(!run("check-all"));
+    fs::write(&wallet, &private).unwrap();
+    fs::set_permissions(&wallet, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(!run("check-all"));
+    fs::set_permissions(&wallet, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::remove_file(ethereum).unwrap();
+    let init = service_at(&root)
+        .arg("--env")
+        .arg(ethereum)
+        .arg("init")
+        .env("SEAL_DEPLOYMENT_RUN", &files[0].1["SEAL_DEPLOYMENT_RUN"])
+        .output()
+        .unwrap();
+    assert!(!init.status.success() && !ethereum.exists());
+    fs::write(ethereum, short).unwrap();
+    fs::set_permissions(ethereum, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::rename(&wallet, root.join("saved")).unwrap();
+    assert!(!run("check-all"));
+    std::os::unix::fs::symlink(root.join("saved"), &wallet).unwrap();
+    assert!(!run("check-all"));
 }

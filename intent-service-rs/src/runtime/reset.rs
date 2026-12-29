@@ -111,6 +111,7 @@ impl Keys {
 
 /// One service's state, and what `reset` writes into it.
 struct Instance {
+    env_source: PathBuf,
     env_file: PathBuf,
     config_file: PathBuf,
     /// The saved configuration with the new public keys.
@@ -144,7 +145,8 @@ impl Instance {
         let edited = with_public_keys(Config::read_file()?, &keys)?;
         let (saved, selected) = standalone::select_saved(root, Config::resolve(edited.clone())?)?;
         Ok(Self {
-            env_file: env_file.to_path_buf(),
+            env_source: env_file.to_path_buf(),
+            env_file: standalone::managed_path(env_file)?,
             config_file,
             edited,
             saved,
@@ -542,8 +544,15 @@ impl Instance {
 
         private_dir(&backup)?;
         let ledger = journal::fee_ledger(&self.journal);
+        // Preserve a self-contained backup of both files before rotating any keys.
+        let private = backup.join("private.env");
+        if !private.exists() {
+            standalone::replace_private(
+                &private,
+                standalone::snapshot(&self.env_source)?.as_bytes(),
+            )?;
+        }
         for (from, name) in [
-            (&self.env_file, "private.env"),
             (&self.config_file, "config.json"),
             (&self.journal, "journal.bin"),
             (&ledger, "fee-notes.jsonl"),
@@ -1524,6 +1533,7 @@ mod tests {
         let (saved, selected) =
             standalone::select_saved(&root, config::policy::effective(&edited).unwrap()).unwrap();
         let instance = Instance {
+            env_source: root.join(".env"),
             env_file: root.join(".env"),
             config_file: root.join("config.json"),
             edited,

@@ -40,6 +40,12 @@ apps/web/public/testnet-config.json
 
 # Machine-local intent service launcher settings.
 /intent-service-rs/.runtime.mk
+ethereum.env
+base.env
+sepolia.env
+ethereum.private.env
+base.private.env
+sepolia.private.env
 
 # Generated from apps/web/workers by npm install, dev, build, and test.
 /apps/web/public/prover.js

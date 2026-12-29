@@ -24,8 +24,10 @@ use tokio::{
 };
 
 const NETWORKS: [(&str, u64); 3] = [("ethereum", 1), ("base", 8453), ("sepolia", 11155111)];
+const START: [u8; 1] = [1];
+const SAVE_ENV: [u8; 1] = [2];
 const USAGE: StartupFailure = StartupFailure(
-    "Use check-all DIRECTORY or run-all DIRECTORY [--testnet|--testnet-if-supported] [--subsidize]. Supply ethereum.env, base.env and sepolia.env in DIRECTORY.",
+    "Use check-all DIRECTORY, simplify-env DIRECTORY or run-all DIRECTORY [--testnet|--testnet-if-supported] [--subsidize]. Supply ethereum.env, base.env and sepolia.env in DIRECTORY.",
 );
 
 /// Only local resource identities cross the socket. No RPC endpoint, key or connection string
@@ -198,6 +200,7 @@ fn readmit(workers: &Mutex<BTreeMap<u64, Resources>>, next: &Resources) -> bool 
 
 pub(crate) struct Worker {
     pub chain: u64,
+    pub simplify: bool,
     /// Holds the supervisor's socket until this worker has connected.
     pub directory: PathBuf,
 }
@@ -214,14 +217,24 @@ impl Worker {
         let resources = Resources::current(config).context(StartupFailure(
             "Check this worker's SEAL_BIND, database URLs, state directory and public origin.",
         ))?;
+        // Prepare in the worker. The supervisor never handles the contents of a wallet.
+        let change = self
+            .simplify
+            .then(|| super::standalone::Simplification::prepare(env_file, config))
+            .transpose()?;
         let mut control = UnixStream::connect(self.directory.join(self.chain.to_string())).await?;
         control.write_all(&serde_json::to_vec(&resources)?).await?;
         control.shutdown().await?;
-        let mut start = [0u8; 1];
-        if control.read(&mut start).await? == 0 {
+        let mut action = [0u8; 1];
+        if control.read(&mut action).await? == 0 {
             return Ok(None); // check-all or a sibling's failed preflight
         }
-        ensure!(start == [1], "Invalid supervisor command");
+        if let Some(change) = change {
+            ensure!(action == SAVE_ENV, "Invalid environment command");
+            change.save()?;
+            return Ok(None);
+        }
+        ensure!(action == START, "Invalid supervisor command");
         // After the barrier, so check-all leaves the directory as it found it.
         priority::join(env_file.with_file_name(priority::FILE), self.chain).context(
             StartupFailure("Cannot open .priority in the networks directory. Check its owner."),
@@ -243,6 +256,7 @@ pub(super) async fn stopped(control: Option<UnixStream>) {
 struct Launch {
     executable: PathBuf,
     env_file: PathBuf,
+    simplify: bool,
     chain: u64,
     flags: Vec<String>,
 }
@@ -279,7 +293,11 @@ impl Launch {
         command
             .arg("--env")
             .arg(&self.env_file)
-            .arg("network-worker")
+            .arg(if self.simplify {
+                "simplify-worker"
+            } else {
+                "network-worker"
+            })
             .arg(self.chain.to_string())
             .arg(runtime);
         if self.chain == 11155111 {
@@ -328,7 +346,7 @@ impl Service {
     }
 }
 
-pub(crate) async fn supervise(mut args: impl Iterator<Item = String>, check: bool) -> Result<()> {
+pub(crate) async fn supervise(mut args: impl Iterator<Item = String>, command: &str) -> Result<()> {
     let directory = PathBuf::from(args.next().context(USAGE)?);
     let flags = args.collect::<Vec<_>>();
     super::standalone::RunOptions::parse(flags.iter().cloned(), None)?;
@@ -337,6 +355,7 @@ pub(crate) async fn supervise(mut args: impl Iterator<Item = String>, check: boo
         let launch = Launch {
             executable: env::current_exe()?,
             env_file: directory.join(format!("{name}.env")),
+            simplify: command == "simplify-env",
             chain,
             flags: flags.clone(),
         };
@@ -348,13 +367,40 @@ pub(crate) async fn supervise(mut args: impl Iterator<Item = String>, check: boo
         eprintln!("{name} chain {chain} on {}", service.resources.bind);
         workers.push((launch, service));
     }
-    if check {
+    if command == "simplify-env" {
+        // All three have passed the normal checks and hold their executor locks. Never send
+        // the start byte. Read each saved pair back through an ordinary check-only worker.
+        for (mut launch, mut worker) in workers {
+            worker.control.write_all(&SAVE_ENV).await?;
+            ensure!(
+                worker.child.wait().await?.success(),
+                StartupFailure(
+                    "Could not save all environments. Fix the error and rerun simplify-env."
+                )
+            );
+            launch.simplify = false;
+            let saved = launch.prepare().await?;
+            ensure!(
+                saved.resources == worker.resources,
+                StartupFailure(
+                    "Worker resources changed. Check the private files before starting."
+                )
+            );
+            saved.drain().await;
+        }
+        println!(
+            "Edit ethereum.env, base.env or sepolia.env. Back up each file and its .private.env companion. Keys unchanged. No networks started."
+        );
+        return Ok(());
+    }
+    if command == "check-all" {
         for (_, worker) in workers {
             worker.drain().await;
         }
         println!("All three local configurations passed. No networks started.");
         return Ok(());
     }
+    ensure!(command == "run-all", USAGE);
     // A failed Sepolia RPC must not take the two production workers down. Recheck an exited
     // worker before restarting it, requiring the same resources selected at startup.
     let resources = Arc::new(Mutex::new(
@@ -371,7 +417,7 @@ pub(crate) async fn supervise(mut args: impl Iterator<Item = String>, check: boo
         tasks.spawn(async move {
             let mut delay = 1;
             loop {
-                if worker.control.write_all(&[1]).await.is_ok() {
+                if worker.control.write_all(&START).await.is_ok() {
                     let started = time::Instant::now();
                     tokio::select! {
                         _ = stopping.changed() => { worker.drain().await; return; }

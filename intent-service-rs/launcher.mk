@@ -1,4 +1,4 @@
-.PHONY: setup init run run-testnet run-all check-all reset seal-cli seal-stark check-config delivery-migrate intent-build intent-toolchain intent-host postgres owned-postgres site mirror
+.PHONY: setup init run run-testnet run-all check-all simplify-env reset seal-cli seal-stark check-config delivery-migrate intent-build intent-toolchain intent-host postgres owned-postgres site mirror
 .DEFAULT_GOAL := intent-build
 
 # Serve one verified wallet on this computer. Keep signing keys out of the build.
@@ -119,7 +119,7 @@ run-single run-testnet: intent-build seal-cli seal-stark
 
 # Provision the three private environments first. Only Sepolia receives these flags.
 run-all: seal-cli seal-stark
-run-all check-all: intent-build
+run-all check-all simplify-env: intent-build
 	@test -n "$(INTENT_NETWORKS_DIR)" || { echo "Set INTENT_NETWORKS_DIR to the private directory containing ethereum.env, base.env and sepolia.env."; exit 1; }
 	@sh intent-service-rs/networks.sh $@ "$(INTENT_NETWORKS_DIR)" $(INTENT_SUBSIDY_FLAG)
 

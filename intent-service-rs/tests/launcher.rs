@@ -214,6 +214,7 @@ fn network_launcher_preserves_separate_files_and_uses_the_env_owner() {
         ("run", "run-all", "1", "--testnet-if-supported\n"),
         ("run-all", "run-all", "0", ""),
         ("check-all", "check-all", "1", "--testnet-if-supported\n"),
+        ("simplify-env", "simplify-env", "0", ""),
     ] {
         let result = launch(target, "1234", dispenser);
         assert!(
