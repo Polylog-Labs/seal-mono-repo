@@ -46,6 +46,12 @@ Your backup is encrypted with your words and kept up to date automatically, so a
 
 A direct payment someone sent you is final. Your recovery words can't rebuild it on their own: it comes back from your backup, your account file, its encrypted message on a relayer, or the sender's payment file. See [Making sure a payment arrives](SEND.md#making-sure-a-payment-arrives).
 
+## One account on several networks
+
+You can use the same 24 words and encrypted account file on Ethereum, Base and Sepolia. The file includes records for every network saved in that copy of the app. Each balance and pending transaction belongs to one network, even when two pools have the same address. Switching networks does not transfer funds.
+
+After using another network, download a fresh account file from **Settings → Account and backup**. If you used separate browsers or apps, keep the latest file from each. Restore each file in turn with the same words to merge their records. Check the selected network before treating a zero balance as missing funds.
+
 ## Restore on a new device
 
 1. On the welcome screen, choose **Restore account**. If an account is already open, choose **Settings → Account and backup → Restore**.
