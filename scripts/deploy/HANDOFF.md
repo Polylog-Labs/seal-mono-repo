@@ -2,7 +2,7 @@
 
 > [!NOTE]
 >
-> **Both core deployments are complete.** The [Ethereum and Base pools](../../docs/protocol/DEPLOYMENTS.md#mainnet) have 12 and 7 registered positions respectively. Do not repeat the core deployment or either Safe batch. Base margin is deployed. Ethereum margin is a separate, pending deployment.
+> **Core and margin deployments are complete on both networks.** The [Ethereum and Base pools](../../docs/protocol/DEPLOYMENTS.md#mainnet) have 12 and 7 registered positions respectively. Do not repeat either deployment or either Safe batch.
 
 ## Original core deployment procedure
 
@@ -124,4 +124,6 @@ After the authorized batch executes and finalizes, repeat the two-provider check
 
 ## Deploy the margin adapters
 
-For a launch with margin, return to the checkout on `main` after core finalization. Run `make preflight-ethereum-margin` or `make preflight-base-margin` with the matching core run directory. Review the new digest and budget, then [deploy, verify and finalize margin](README.md#deploy-margin-with-make). Each chain adds four creation transactions in a separate journal. Keep the original core records and use the extended wallet file for publication. No additional Safe batch is required.
+The current [Ethereum](../../docs/protocol/DEPLOYMENTS.md#ethereum-margin-contracts) and [Base](../../docs/protocol/DEPLOYMENTS.md#base-margin-contracts) margin adapters are already deployed.
+
+For a new deployment, return to the checkout on `main` after core finalization. Run `make preflight-ethereum-margin` or `make preflight-base-margin` with the matching core run directory. Review the new digest and budget, then [deploy, verify and finalize margin](README.md#deploy-margin-with-make). Each chain adds four creation transactions in a separate journal. Keep the original core records and use the extended wallet file for publication. No additional Safe batch is required.
