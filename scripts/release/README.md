@@ -180,7 +180,14 @@ node --experimental-strip-types scripts/release/manifest.ts verify --manifest .l
   --policy signers.json
 ```
 
-For Ethereum, create and verify the site from a clean checkout of the wallet release
+Use `just build-networks` for the wallet with Ethereum, Base and Sepolia and
+`--site apps/web/dist` for its release manifest. The build verifies both mainnets.
+The release check rebuilds `networks-config.json` from the three committed wallet
+files, checks all nine deployment inputs and checks the original Sepolia file used
+by `just check-sepolia-release`. The combined wallet pins the allowed RPC and
+relayer origins. The separate Sepolia build still allows custom RPC origins.
+
+For Ethereum and the combined wallet, create and verify the site from a clean checkout of the wallet release
 commit. Keep the manifest, signatures and build outputs outside tracked source, for
 example in `.local/`. The wallet release can follow the deployment commit once the
 reviewed deployment records are checked in. The native build and wallet must share

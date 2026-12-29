@@ -22,7 +22,7 @@ export function GetPayment() {
         </p>
         <a
           className="button primary full"
-          href={"/#claim=" + state.payment.code}
+          href={"/?network=sepolia#claim=" + state.payment.code}
         >
           {t("Open in SEAL")} <ArrowRight size={18} />
         </a>

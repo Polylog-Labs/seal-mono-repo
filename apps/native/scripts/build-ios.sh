@@ -7,19 +7,22 @@ cd "$(dirname "$0")/.."
 action=build
 mode=${1:-}
 case "$mode" in
-  simulator|test|test-pin|screenshots)
+  simulator|test|test-pin|screenshots|networks|test-networks)
     target=aarch64-apple-ios-sim
     sdk=iphonesimulator
     # Xcode embeds a simulator-only app identifier for the real Keychain.
     signing=YES
     destination='generic/platform=iOS Simulator'
-    if [ "$mode" != simulator ]; then
+    if [ "$mode" != simulator ] && [ "$mode" != networks ]; then
       destination="platform=iOS Simulator,id=${2:?Pass a fresh iPhone simulator UDID}"
       action=test
     fi
     configuration=debug
     export CARGO_PROFILE_DEV_DEBUG=0
-    set -- --features smoke
+    case "$mode" in
+      networks|test-networks) set -- ;;
+      *) set -- --features smoke ;;
+    esac
     ;;
   device)
     target=aarch64-apple-ios
@@ -30,7 +33,7 @@ case "$mode" in
     set -- --release
     ;;
   *)
-    echo "Usage: sh scripts/build-ios.sh simulator|device|test|test-pin|screenshots SIMULATOR_UDID" >&2
+    echo "Usage: sh scripts/build-ios.sh simulator|networks|device|test|test-pin|test-networks|screenshots [SIMULATOR_UDID]" >&2
     exit 2
     ;;
 esac
@@ -39,7 +42,10 @@ export CARGO_TARGET_DIR="$PWD/target"
 cargo build --locked -p seal-app --lib --target "$target" --features tauri/custom-protocol "$@"
 derived="$CARGO_TARGET_DIR/xcode-$sdk"
 set --
-if [ "$mode" = test-pin ]; then
+if [ "$mode" = test-networks ]; then
+  set -- 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) SEAL_NETWORK_TEST' \
+    -only-testing:SEALUITests/SEALUITests/testNetworkSwitch
+elif [ "$mode" = test-pin ]; then
   set -- 'SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) SEAL_PIN_TEST' \
     -only-testing:SEALUITests/SEALUITests/testPinRoundTrip
 elif [ "$mode" = screenshots ]; then

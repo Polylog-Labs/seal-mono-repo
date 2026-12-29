@@ -17,7 +17,7 @@ import {
   selectAccountDeployment,
   discoverAccountRelayer,
 } from "./config";
-import { DeploymentContext } from "./deployment-context";
+import { DeploymentContext, NetworkSwitchBusy } from "./deployment-context";
 import type { Config, DeploymentCatalog } from "./types";
 import type { WalletLink } from "./wallet-connection";
 import { forgetWallet } from "./wallet-cache";
@@ -116,6 +116,13 @@ export function Bootstrap() {
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const disconnect = useRef<(() => Promise<void>) | undefined>(undefined);
+  const canLeave = useRef<(() => boolean) | undefined>(undefined);
+  const guardSwitch = useCallback((check: () => boolean) => {
+    canLeave.current = check;
+    return () => {
+      if (canLeave.current === check) canLeave.current = undefined;
+    };
+  }, []);
   const transition = useRef(0);
   const beforeSandbox = useCallback((handler: () => Promise<void>) => {
     disconnect.current = handler;
@@ -125,6 +132,18 @@ export function Bootstrap() {
   }, []);
   const navigate = useCallback(
     async (next: Config, push = true, wallet?: WalletLink) => {
+      if (canLeave.current && !canLeave.current()) {
+        if (push) throw new NetworkSwitchBusy();
+        // A browser history traversal already changed the address. Keep the
+        // account mounted and its network explicit while it finishes saving.
+        if (config)
+          history.pushState(
+            null,
+            "",
+            "/?deployment=" + encodeURIComponent(config.deploymentId),
+          );
+        return;
+      }
       const epoch = ++transition.current;
       const demo = Boolean(next.preview);
       if (demo) {
@@ -144,14 +163,16 @@ export function Bootstrap() {
       const path = demo
         ? sandboxPathForChain(1)
         : `/?deployment=${encodeURIComponent(next.deploymentId)}`;
-      // Sandbox tabs and payment links belong to the current mode. Switching
-      // modes starts at Overview. Back still restores the original URL.
-      if (push)
-        history.pushState(
-          null,
-          "",
-          demo === sandbox ? path + location.hash : path,
-        );
+      if (push) {
+        // Back to "/" must restore this entry, even after the user's saved
+        // preference changes. Never copy a payment or draft to another chain.
+        if (!sandbox && config && !config.preview)
+          history.replaceState(
+            { ...history.state, sealDeployment: config.deploymentId },
+            "",
+          );
+        history.pushState(null, "", path);
+      }
       setInitialWallet(demo ? undefined : wallet);
       setSandbox(demo);
       // A custom relayer never inherits the default relayer's pinned key.
@@ -168,7 +189,7 @@ export function Bootstrap() {
         );
       }
     },
-    [sandbox],
+    [sandbox, config],
   );
   useEffect(() => {
     const path = initialAppPath(
@@ -215,11 +236,12 @@ export function Bootstrap() {
               selected.preview ? import("./OverviewHome") : loadAccount()
             ).catch(() => {});
             const chosen = withCustomRelayer(selected);
-            // Installed apps can open their bundled UI and local accounts
-            // offline. Start unpinned discovery below, off the launch path.
-            // Never expose an existing key before the normal identity check.
+            // Keep the picker available even if the remembered network's
+            // relayer is down. As on Apple, discover the key in the background.
+            // An existing key still requires the normal identity check first.
             const ready =
-              appShell && !chosen.relayerSubmissionKey
+              (appShell || accounts.deployments.length > 1) &&
+              !chosen.relayerSubmissionKey
                 ? chosen
                 : await discoverAccountRelayer(chosen, controller.signal);
             if (!active) return accounts;
@@ -314,7 +336,12 @@ export function Bootstrap() {
           ? catalog.deployments.find(
               (entry) => entry.preview && entry.chainId === 1,
             )!
-          : selectAccountDeployment(accountCatalog.current!, location.search);
+          : history.state?.sealDeployment
+            ? selectDeployment(
+                accountCatalog.current!,
+                history.state.sealDeployment,
+              )
+            : selectAccountDeployment(accountCatalog.current!, location.search);
         if (
           next.deploymentId !== config?.deploymentId ||
           Boolean(next.preview) !== sandbox
@@ -359,6 +386,7 @@ export function Bootstrap() {
             ? {
                 catalog,
                 beforeSandbox,
+                guardSwitch,
                 select: async (id) => {
                   const next = selectDeployment(catalog, id);
                   if (

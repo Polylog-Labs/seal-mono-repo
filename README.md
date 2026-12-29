@@ -77,6 +77,19 @@ Ethereum accounts and signed authorizations for sponsored deposits still use ECD
 
 Token issuers and Aave keep their own powers over the assets they control. [Risks](docs/guides/RISKS_SECURITY.md)
 
+## Switch wallet networks
+
+With [Node.js](config/node-version) and just 1.59.0 installed, run these commands from the repository root.
+
+```sh
+just install
+just wallet-networks
+```
+
+Open `http://127.0.0.1:4173/`. Use the network button at the top of the welcome screen or in the wallet header. The web, [iOS and macOS release builds](apps/native/README.md#switch-wallet-networks) start on **Sepolia** and remember your last selection. **Ethereum** and **Base** use real assets. Sepolia uses test tokens. The sandbox uses demo balances.
+
+Each network has its own pool state, balances and activity. Switching networks moves no funds. The web wallet also accepts `/?network=ethereum`, `/?network=base` and `/?network=sepolia`. The combined build verifies both mainnets before it starts. It requires no deployer key.
+
 ## Run the Sepolia wallet locally
 
 Install just 1.59.0 and the [pinned Node.js version](config/node-version). From the repository root, build and serve the Sepolia deployment pinned in this checkout.

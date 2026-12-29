@@ -6,6 +6,8 @@ import {
   useSidebarLayout,
 } from "../../../shared/use-phone-layout";
 import { registerDock } from "../dock";
+import { useDeployments } from "../deployment-context";
+import { NetworkMenu } from "../NetworkMenu";
 import { modalActivity } from "../modal-state";
 import { FirstFrame } from "../platform/FirstFrame";
 import { iPhoneApp } from "../platform/shell";
@@ -91,6 +93,11 @@ export function AppShell({
 }) {
   const online = useOnlineStatus();
   const locked = accountScreen === "locked";
+  const catalog = useDeployments()?.catalog;
+  const chooseNetwork =
+    accountScreen === "signup" &&
+    catalog &&
+    catalog.deployments.filter((entry) => !entry.preview).length > 1;
   const mac = useMacApp();
   const desktop = !usePhonePage();
   const wide = useSidebarLayout();
@@ -187,6 +194,11 @@ export function AppShell({
         )}
         {!accountScreen && !noticeInPanel && accountNotice}
         <div className={accountScreen ? "signup-layout" : "app-body"}>
+          {chooseNetwork && (
+            <div className="signup-network" data-theme="blue">
+              <NetworkMenu config={config} />
+            </div>
+          )}
           {!accountScreen && page === "overview" && !asset && onRefresh && (
             <PullToRefresh onRefresh={onRefresh} />
           )}

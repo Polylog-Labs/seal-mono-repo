@@ -317,13 +317,16 @@ test("a production build allows only the screening flag and still requires a rev
   }
 });
 
-test("the hosted app builds the committed Sepolia deployment", () => {
+test("the hosted app builds the reviewed network catalog", () => {
   // The pre-push hook runs this command with VERCEL_ENV=production, which
   // refuses a build that names no target.
   const { buildCommand } = JSON.parse(
     readFileSync(resolve(root, "apps/web/vercel.json"), "utf8"),
   );
-  assert.match(buildCommand, /scripts\/build\/build-web\.ts --target testnet$/);
+  assert.match(
+    buildCommand,
+    /scripts\/build\/build-web\.ts --target networks$/,
+  );
 });
 
 test("the UI's gas budgets cover the hash-based pool's measured receipts", () => {

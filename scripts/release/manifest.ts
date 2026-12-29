@@ -20,7 +20,7 @@
  */
 import {
   checkEthereumWallet,
-  singleEthereumDeployment,
+  mainnetWalletInventory,
 } from "./ethereum-wallet.ts";
 import { walletBuildRecord } from "../lib/wallet-inputs.ts";
 import { verifyDeploymentRoles } from "../lib/deployment-roles.ts";
@@ -175,9 +175,11 @@ export async function catalogDeployments(value: any): Promise<Deployment[]> {
       const network =
         config.chainId === 1
           ? "ethereum"
-          : config.chainId === 11155111
-            ? "sepolia"
-            : null;
+          : config.chainId === 8453
+            ? "base"
+            : config.chainId === 11155111
+              ? "sepolia"
+              : null;
       assert.ok(
         network && config.local === false,
         "Select a public release deployment",
@@ -235,6 +237,12 @@ export async function catalogDeployments(value: any): Promise<Deployment[]> {
             "Wallet runtime differs from release records",
           );
       verifyDeploymentRoles(config.sealPool, contracts);
+      // Mainnet margin generations are pinned in the reviewed wallet file,
+      // separately from the original core receipts.
+      if (network !== "sepolia")
+        for (const generation of config.sealPool.marginAdapters ?? [])
+          for (const [address, hash] of Object.entries(generation.codeHashes))
+            add(address, hash);
       result.contracts = Array.from(contracts.values()).sort((a, b) =>
         a.address < b.address ? -1 : 1,
       );
@@ -320,10 +328,14 @@ async function siteInventory(site: string, files: Record<string, string>) {
       entry.deployments.some((deployment) => deployment.contracts.length > 0),
     ),
   );
-  if (ethereumRelease(deployments) || files["mainnet-config.json"]) {
+  if (
+    mainnetRelease(deployments) ||
+    files["mainnet-config.json"] ||
+    files["networks-config.json"]
+  ) {
     assert.ok(
-      singleEthereumDeployment(deployments),
-      "Expected one Ethereum deployment in mainnet-config.json",
+      mainnetWalletInventory(deployments, files),
+      "Expected one Ethereum deployment in mainnet-config.json or the complete network catalog",
     );
   }
   return { deployments, prover };
@@ -371,9 +383,11 @@ export async function pinnedToolchain(root = repository) {
   return { node, rust, nodeUsed: process.versions.node };
 }
 
-function ethereumRelease(deployments: ReleaseManifest["deployments"]) {
+function mainnetRelease(deployments: ReleaseManifest["deployments"]) {
   return deployments.some((entry) =>
-    entry.deployments.some((d) => d.chainId === 1 && d.contracts.length > 0),
+    entry.deployments.some(
+      (d) => (d.chainId === 1 || d.chainId === 8453) && d.contracts.length > 0,
+    ),
   );
 }
 
@@ -463,7 +477,7 @@ export async function createManifest(options: {
       ) ?? "x"
     ).length > 0;
   if (uncommittedSources) warnings.push("Built from uncommitted sources");
-  if (ethereumRelease(deployments)) {
+  if (mainnetRelease(deployments)) {
     assert.ok(
       options.native,
       "Ethereum releases require --native DIR with all three release binaries",
@@ -702,8 +716,9 @@ export async function verifyRelease(
     problems.push(
       "The digest is not the manifest's: the manifest changed after it was made",
     );
-  const ethereum =
-    ethereumRelease(manifest.deployments) ||
+  const mainnet =
+    mainnetRelease(manifest.deployments) ||
+    Object.hasOwn(manifest.site.files, "networks-config.json") ||
     Object.hasOwn(manifest.site.files, "mainnet-config.json");
   if (options.site) {
     const layout = await siteLayout(options.site);
@@ -733,7 +748,7 @@ export async function verifyRelease(
           problems.push("Site deployment inventory differs from the manifest");
         if (canonicalJson(prover) !== canonicalJson(manifest.prover))
           problems.push("Site prover inventory differs from the manifest");
-        if (ethereumRelease(deployments))
+        if (mainnetRelease(deployments))
           await checkEthereumWallet(
             repository,
             layout.site,
@@ -766,10 +781,9 @@ export async function verifyRelease(
     problems.push("Duplicate binary name and target");
   for (const listed of manifest.binaries)
     if (!inputs.has(id(listed))) problems.push("Missing binary " + id(listed));
-  if (ethereum) {
+  if (mainnet) {
     if (
-      !singleEthereumDeployment(manifest.deployments) ||
-      !manifest.site.files["mainnet-config.json"] ||
+      !mainnetWalletInventory(manifest.deployments, manifest.site.files) ||
       !manifest.site.files[walletBuildRecord]
     )
       problems.push("Incomplete Ethereum wallet inventory");

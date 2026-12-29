@@ -11,6 +11,7 @@ import { verifyMainnetDeployment } from "./mainnet-deployment.ts";
 import { ethereumForkManifest, forkSource } from "../release/ethereum-fork.ts";
 import {
   walletBuildRecord,
+  walletCatalog,
   walletHostingConfig,
   walletInputs,
 } from "../lib/wallet-inputs.ts";
@@ -43,16 +44,14 @@ assert.ok(
   network === "ethereum" || !values["fork-evidence"],
   "Fork evidence is specific to Ethereum",
 );
-const configUrl =
-  target === "mainnet"
-    ? "/mainnet-config.json"
-    : target === "testnet"
-      ? "/testnet-config.json"
-      : "/preview-config.json";
 assert.ok(
-  ["preview", "testnet", "mainnet"].includes(target),
-  "Select preview, testnet or mainnet.",
+  target === "preview" ||
+    target === "testnet" ||
+    target === "mainnet" ||
+    target === "networks",
+  "Select preview, testnet, mainnet or networks.",
 );
+const configUrl = "/" + target + "-config.json";
 if (values["app-distribution"])
   assert.ok(
     shell === "app" && target !== "preview" && !values.rehearsal,
@@ -60,13 +59,13 @@ if (values["app-distribution"])
   );
 const releaseApp =
   shell === "app" &&
+  target !== "preview" &&
   !values.rehearsal &&
-  (target === "mainnet" || values["app-distribution"]);
+  (target === "mainnet" || target === "networks" || values["app-distribution"]);
 if (releaseApp) {
-  const missing = walletInputs(
-    target === "testnet" ? "testnet" : "mainnet",
-    network,
-  ).filter((file) => !existsSync(resolve(root, file)));
+  const missing = walletInputs(target, network).filter(
+    (file) => !existsSync(resolve(root, file)),
+  );
   assert.ok(
     !missing.length,
     "Missing reviewed release inputs: " + missing.join(", "),
@@ -126,28 +125,37 @@ if (releaseApp)
     "Use a clean release checkout",
   );
 const source = values["fork-evidence"] ? forkSource(git) : null;
-const verified =
-  target === "mainnet"
-    ? await verifyMainnetDeployment(
-        process.env.SEAL_WALLET_REHEARSAL_RUN ??
-          resolve(root, "config", network),
-        undefined,
-        Boolean(values.rehearsal),
-        network,
-      )
-    : null;
-if (verified?.finalizedAt) {
-  // Leave chain observations in the build log, outside the reproducible site.
-  console.log(
-    JSON.stringify({
-      pool: verified.pool,
-      deploymentCommit: verified.commit,
-      checkpoint: verified.checkpoint,
-      finalized: verified.finalizedAt,
-      latest: verified.verifiedAt,
-    }),
-  );
-}
+const mainnets: ("ethereum" | "base")[] =
+  target === "networks"
+    ? ["ethereum", "base"]
+    : target === "mainnet"
+      ? [network]
+      : [];
+const verifiedDeployments = await Promise.all(
+  mainnets.map(async (name) => {
+    console.log("Verifying the " + name + " wallet deployment.");
+    const verified = await verifyMainnetDeployment(
+      process.env.SEAL_WALLET_REHEARSAL_RUN ?? resolve(root, "config", name),
+      undefined,
+      Boolean(values.rehearsal),
+      name,
+    );
+    // Leave chain observations in the build log, outside the reproducible site.
+    if (verified.finalizedAt)
+      console.log(
+        JSON.stringify({
+          network: name,
+          pool: verified.pool,
+          deploymentCommit: verified.commit,
+          checkpoint: verified.checkpoint,
+          finalized: verified.finalizedAt,
+          latest: verified.verifiedAt,
+        }),
+      );
+    return { name, verified };
+  }),
+);
+const verified = target === "mainnet" ? verifiedDeployments[0].verified : null;
 process.env.VITE_CONFIG_URL = configUrl;
 process.env.SEAL_WALLET_BUILD_NETWORK = network;
 
@@ -213,7 +221,7 @@ await writeFile(indexPath, html);
 
 // Vercel loads headers from the project configuration before it runs the build.
 // Compare those routes with the policy emitted by this exact wallet bundle.
-if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
+if (target !== "preview" && !values.rehearsal) {
   const { document, proofWorker } = JSON.parse(
     await readFile(resolve(output, "security-headers.json"), "utf8"),
   );
@@ -243,27 +251,40 @@ if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
       "Vercel must confine every wallet worker",
     );
   }
-}
-
-// Publish the exact source tree and independently checkable hashes of the inputs selected by the hosted build.
-if (target === "testnet" || (target === "mainnet" && !values.rehearsal)) {
+  // Publish the exact source tree and independently checkable input hashes.
   const inputs = walletInputs(target, network);
-  const hashes = Object.fromEntries(
+  const files = new Map(
     await Promise.all(
-      inputs.map(async (file) => [
-        file,
-        createHash("sha256")
-          .update(await readFile(resolve(root, file)))
-          .digest("hex"),
-      ]),
+      inputs.map(
+        async (file) => [file, await readFile(resolve(root, file))] as const,
+      ),
     ),
   );
-  if (verified) {
-    for (const [file, hash] of Object.entries(verified.records))
+  const hashes = Object.fromEntries(
+    Array.from(files, ([file, bytes]) => [
+      file,
+      createHash("sha256").update(bytes).digest("hex"),
+    ]),
+  );
+  for (const { name, verified: deployment } of verifiedDeployments) {
+    for (const [file, hash] of Object.entries(deployment.records))
       assert.equal(
-        hashes["config/" + network + "/" + file],
+        hashes["config/" + name + "/" + file],
         hash,
         "Deployment record changed during build: " + file,
+      );
+  }
+  if (target === "networks") {
+    const expected = walletCatalog((file) => files.get(file)!);
+    assert.ok(
+      expected.equals(await readFile(resolve(output, "networks-config.json"))),
+      "Built network catalog differs from the reviewed deployments",
+    );
+    // The Sepolia release audit and older open tabs read the original bytes.
+    if (shell === "web")
+      await writeFile(
+        resolve(output, "testnet-config.json"),
+        files.get("config/sepolia/testnet-config.json")!,
       );
   }
   // Match Vite's production mode, including the local .env files for self-hosted builds.

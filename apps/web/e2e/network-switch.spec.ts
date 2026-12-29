@@ -1,0 +1,145 @@
+import { readFileSync } from "node:fs";
+import { walletCatalog } from "../../../scripts/lib/wallet-inputs";
+import { mockAppleBridge } from "./fixtures/apple-bridge";
+import { accountCatalog } from "./fixtures/seal-pool";
+import { expect, test, type Page } from "./fixtures/test";
+
+const catalog = walletCatalog((file) =>
+  readFileSync(new URL("../../../" + file, import.meta.url)),
+);
+const trigger = (page: Page, name: string) =>
+  page.getByRole("button", { name: "Network: " + name, exact: true });
+const option = (page: Page, name: string) =>
+  page.getByRole("menuitemradio", { name: new RegExp("^" + name) });
+
+test.beforeEach(async ({ page, context }, info) => {
+  if (["macOS", "iPhone"].includes(info.project.name))
+    await mockAppleBridge(page);
+  // The dev servers use a single-network fixture. A prebuilt networks wallet
+  // loads its own networks-config.json, which this route does not match.
+  await page.route(accountCatalog, (route) =>
+    route.fulfill({ contentType: "application/json", body: catalog }),
+  );
+  await context.route(
+    (url) => url.protocol === "https:",
+    (route) =>
+      route.fulfill({
+        status: 503,
+        headers: { "access-control-allow-origin": "*" },
+        json: { error: "offline" },
+      }),
+  );
+  await page.addInitScript(() => {
+    const calls: string[] = [];
+    Object.assign(window, {
+      walletCalls: calls,
+      documentId: crypto.randomUUID(),
+      ethereum: {
+        request: ({ method }: { method: string }) => {
+          calls.push(method);
+          throw new Error("Network selection cannot authorize a wallet");
+        },
+      },
+    });
+  });
+});
+
+async function choose(page: Page, from: string, to: string) {
+  await trigger(page, from).click();
+  await expect(option(page, from)).toHaveAttribute("aria-checked", "true");
+  for (const name of ["Ethereum", "Base", "Sepolia", "Sandbox"])
+    await expect(option(page, name)).toBeEnabled();
+  await expect(option(page, "Sepolia")).toContainText("Test funds");
+  await option(page, to).click();
+  await expect(trigger(page, to)).toBeVisible();
+}
+
+test("the three wallet networks switch offline before signup and restore the right history entry", async ({
+  page,
+}) => {
+  const relayers = new Set<string>();
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === "/relay/info") relayers.add(url.hostname);
+  });
+  await page.goto("/");
+  await expect(trigger(page, "Sepolia")).toBeVisible();
+  await expect.poll(() => [...relayers]).toEqual(["intent.sealpool.app"]);
+  const documentId = () =>
+    page.evaluate(() => Reflect.get(window, "documentId"));
+  const first = await documentId();
+  await choose(page, "Sepolia", "Ethereum");
+  await expect
+    .poll(() => relayers.has("intent-ethereum.sealpool.app"))
+    .toBe(true);
+  await expect(page).toHaveURL(/\?deployment=ethereum-0x/);
+  await choose(page, "Ethereum", "Base");
+  await expect.poll(() => relayers.has("intent-base.sealpool.app")).toBe(true);
+  await expect(page).toHaveURL(/\?deployment=base-0x/);
+  await page.goBack();
+  await expect(trigger(page, "Ethereum")).toBeVisible();
+  await page.goBack();
+  await expect(trigger(page, "Sepolia")).toBeVisible();
+  await page.goForward();
+  await expect(trigger(page, "Ethereum")).toBeVisible();
+  await page.goForward();
+  await expect(trigger(page, "Base")).toBeVisible();
+  expect(await documentId()).toBe(first);
+  expect(await page.evaluate(() => Reflect.get(window, "walletCalls"))).toEqual(
+    [],
+  );
+  await page.goto("/");
+  await expect(trigger(page, "Base")).toBeVisible();
+  await page.goto("/?network=ethereum");
+  await choose(page, "Ethereum", "Sepolia");
+  await page.reload();
+  await expect(trigger(page, "Sepolia")).toBeVisible();
+});
+
+test("a slow Ethereum relay cannot delay the picker or replace a later Base choice", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const request = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url !== "https://intent-ethereum.sealpool.app/relay/info")
+        return request(input, init);
+      document.documentElement.dataset.discovery = "waiting";
+      await new Promise<void>((resolve) =>
+        window.addEventListener("finish-discovery", () => resolve(), {
+          once: true,
+        }),
+      );
+      document.documentElement.dataset.discovery = "done";
+      return new Response("Unavailable", { status: 503 });
+    };
+  });
+  await page.goto("/?network=ethereum#activity");
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-discovery", "waiting");
+  await choose(page, "Ethereum", "Base");
+  expect(new URL(page.url()).hash).toBe("");
+  await page.evaluate(() =>
+    window.dispatchEvent(new Event("finish-discovery")),
+  );
+  await expect(html).toHaveAttribute("data-discovery", "done");
+  await expect(trigger(page, "Base")).toBeVisible();
+  await page.reload();
+  await expect(trigger(page, "Base")).toBeVisible();
+});
+
+test("a sandbox visit keeps the chosen wallet and its demo balance separate", async ({
+  page,
+}) => {
+  await page.goto("/?network=base");
+  await choose(page, "Base", "Sandbox");
+  await expect(page.getByTestId("private-balance")).toContainText("$31,415.92");
+  await choose(page, "Sandbox", "Ethereum");
+  await expect(page.locator(".account-signup")).toBeVisible();
+  await expect(page.getByTestId("private-balance")).toHaveCount(0);
+  await expect(page.locator(".network-menu")).toHaveCount(0);
+  expect(await page.evaluate(() => Reflect.get(window, "walletCalls"))).toEqual(
+    [],
+  );
+});

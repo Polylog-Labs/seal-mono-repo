@@ -57,6 +57,34 @@ final class SEALUITests: XCTestCase {
     return (app, page, start)
   }
 
+  #if SEAL_NETWORK_TEST && targetEnvironment(simulator)
+    @MainActor
+    func testNetworkSwitch() {
+      func switchTo(_ next: String, from current: String, on page: XCUIElement) {
+        let picker = page.buttons["Network: " + current].firstMatch
+        checkTarget(picker, current)
+        picker.tap()
+        let options = page.descendants(matching: .any)
+        let item = options.matching(NSPredicate(format: "label BEGINSWITH %@", next)).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 10), next)
+        XCTAssertTrue(item.wait(for: \.isHittable, toEqual: true, timeout: 5), next)
+        capture("Choose " + next)
+        item.tap()
+        checkTarget(page.buttons["Network: " + next].firstMatch, next)
+      }
+      let (app, page, _) = launchAtWelcome()
+      switchTo("Ethereum", from: "Sepolia", on: page)
+      switchTo("Base", from: "Ethereum", on: page)
+      app.terminate()
+      // Wait for the new WebView and the welcome screen before checking
+      // the saved selection, just as on the first launch.
+      let (reopened, restored, _) = launchAtWelcome()
+      defer { reopened.terminate() }
+      capture("Base after relaunch")
+      switchTo("Sepolia", from: "Base", on: restored)
+    }
+  #endif
+
   // Capture only the built-in sandbox, with no account or recovery data.
   #if SEAL_STORE_SCREENSHOTS && targetEnvironment(simulator)
     @MainActor

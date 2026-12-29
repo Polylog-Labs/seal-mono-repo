@@ -37,6 +37,16 @@ build-web *args:
 build-testnet:
     {{node}} scripts/build/build-web.ts --target testnet
 
+# Verify both mainnets and build the web wallet with Ethereum, Base and Sepolia.
+[group('build')]
+build-networks:
+    {{node}} scripts/build/build-web.ts --target networks
+
+# Open the combined wallet locally without deploying it.
+[group('dev')]
+wallet-networks: build-networks
+    vite preview apps/web --host 127.0.0.1 --strictPort
+
 # Verify the Ethereum deployment at finality and at the head, then build its wallet.
 [group('build')]
 build-mainnet:

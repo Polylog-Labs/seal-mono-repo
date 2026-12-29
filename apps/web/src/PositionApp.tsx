@@ -721,7 +721,9 @@ export function PositionApp({
 }) {
   const positions = config.walletDeployment!.positions;
   const mockMarkets = config.walletDeployment!.mockMarkets;
-  const deployments = useDeployments()?.catalog.deployments ?? [];
+  const deploymentContext = useDeployments();
+  const deployments = deploymentContext?.catalog.deployments ?? [];
+  const guardSwitch = deploymentContext?.guardSwitch;
   const mintableSepolia =
     config.chainId === 11155111 && !config.local
       ? mockSepoliaDeployment(deployments)
@@ -5448,6 +5450,12 @@ export function PositionApp({
     else setAccountPanel("open");
   };
   const accountBusy = busy || syncing || access.state === "opening-local";
+  // Reuse the account handoff guard for a deployment change, including Back.
+  // Background reads can be dropped, proving, signing and vault saves cannot.
+  useEffect(
+    () => guardSwitch?.(() => !busy && !walletConnecting && access.canSwitch()),
+    [guardSwitch, busy, walletConnecting, access.canSwitch],
+  );
   const accountNeeded = (title: string, description: string) => (
     <section className="panel position-panel position-locked">
       <span className="action-icon">

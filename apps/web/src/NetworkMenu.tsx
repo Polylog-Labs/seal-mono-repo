@@ -15,7 +15,8 @@ import {
 } from "lucide-react";
 import { networkName, sandboxPathForChain } from "./network";
 import type { Config } from "./types";
-import { useDeployments } from "./deployment-context";
+import { NetworkSwitchBusy, useDeployments } from "./deployment-context";
+import { switchBusyMessage } from "./saved-accounts";
 import { mockSepoliaDeployment } from "./config";
 import { appShell } from "./platform/shell";
 import { Modal } from "./components/Modal";
@@ -33,7 +34,12 @@ function NetworkLogo({ chainId }: { chainId: number }) {
   if ([1, 31337, 11155111].includes(chainId))
     return (
       <svg className="network-logo" viewBox="0 0 32 32" aria-hidden="true">
-        <circle cx="16" cy="16" r="16" fill="#637cea" />
+        <circle
+          cx="16"
+          cy="16"
+          r="16"
+          fill={chainId === 11155111 ? "#9848c8" : "#637cea"}
+        />
         <path d="m16 4-7 12 7 4 7-4Z" fill="#fff" />
         <path d="m16 4 7 12-7 4Z" fill="#c4ceff" />
         <path d="m9 18 7 10 7-10-7 4Z" fill="#fff" />
@@ -48,7 +54,7 @@ export function NetworkMenu({
   onBack,
 }: {
   config: Config | null;
-  onBack: () => void;
+  onBack?: () => void;
 }) {
   const phone = usePhonePage();
   const deployments = useDeployments();
@@ -116,7 +122,9 @@ export function NetworkMenu({
     desktopSite &&
     ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
   const networks = [
-    ...(onLocalhost && !configured.some((entry) => entry.local && entry.fork)
+    ...(onLocalhost &&
+    import.meta.env.VITE_CONFIG_URL !== "/networks-config.json" &&
+    !configured.some((entry) => entry.local && entry.fork)
       ? [
           {
             id: 31337,
@@ -186,19 +194,25 @@ export function NetworkMenu({
       )
       .map((entry) => ({ ...entry, deploymentId: undefined })),
   ].sort((a, b) => {
-    const rank = (network: { id: number; testnet: boolean }) =>
-      network.testnet
-        ? 100
-        : network.id === 1
-          ? 0
-          : network.id === 8453
-            ? 1
-            : 2;
+    const rank = (network: {
+      id: number;
+      testnet: boolean;
+      sandbox?: boolean;
+    }) =>
+      network.sandbox
+        ? 2
+        : network.testnet
+          ? 100
+          : network.id === 1
+            ? 0
+            : network.id === 8453
+              ? 1
+              : 2;
     return rank(a) - rank(b);
   });
   function back() {
     setOpen(false);
-    if (phone) onBack();
+    if (phone) onBack?.();
     else trigger.current?.focus();
   }
   const options = open && (
@@ -238,8 +252,8 @@ export function NetworkMenu({
               className={`network-option ${current ? "selected" : ""}`}
               onClick={() => {
                 if (current) return back();
-                if (!phone) setOpen(false);
                 if (network.href) {
+                  setOpen(false);
                   location.assign(network.href);
                   return;
                 }
@@ -249,16 +263,19 @@ export function NetworkMenu({
                   void deployments
                     .select(network.deploymentId)
                     .then(() => setOpen(false))
-                    .catch(() =>
-                      setFailure(en("Couldn’t switch networks. Try again.")),
+                    .catch((error) =>
+                      setFailure(
+                        error instanceof NetworkSwitchBusy
+                          ? switchBusyMessage()
+                          : en("Couldn’t switch networks. Try again."),
+                      ),
                     )
                     .finally(() => setSwitching(false));
                 }
-                if (!phone) trigger.current?.focus();
               }}
               onKeyDown={moveFocus}
             >
-              {phone && "sandbox" in network && network.sandbox ? (
+              {"sandbox" in network && network.sandbox ? (
                 <FlaskConical
                   className="network-logo network-page-sandbox"
                   aria-hidden="true"
@@ -283,6 +300,7 @@ export function NetworkMenu({
           </Fragment>
         );
       })}
+      {failure && <p role="alert">{say(failure)}</p>}
     </div>
   );
   return (
@@ -354,12 +372,10 @@ export function NetworkMenu({
       {open && phone ? (
         <Modal title={t("Network")} compact locked={switching} close={back}>
           {options}
-          {failure && <p role="alert">{say(failure)}</p>}
         </Modal>
       ) : (
         options
       )}
-      {!phone && failure && <span role="alert">{say(failure)}</span>}
     </div>
   );
 }

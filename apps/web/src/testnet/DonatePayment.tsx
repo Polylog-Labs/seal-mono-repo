@@ -127,7 +127,7 @@ export function DonatePayment() {
       </p>
       <a
         className="test-payment-link"
-        href="/?page=notes&send=link"
+        href="/?network=sepolia&page=notes&send=link"
         target="_blank"
         rel="noopener noreferrer"
       >

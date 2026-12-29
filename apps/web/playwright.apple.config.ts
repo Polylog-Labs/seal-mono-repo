@@ -19,7 +19,7 @@ const hosts = ["web", "app"].map((shell, index) => {
 
 export default defineConfig({
   testDir: "./e2e",
-  testMatch: "apple-*.spec.ts",
+  testMatch: ["apple-*.spec.ts", "network-switch.spec.ts"],
   workers: 1,
   timeout: 90_000,
   expect: { timeout: 15_000 },
