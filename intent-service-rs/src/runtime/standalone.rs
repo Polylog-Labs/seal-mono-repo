@@ -119,7 +119,7 @@ impl RunOptions {
     }
 }
 
-pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
+pub async fn run(mut options: RunOptions, env_file: &Path) -> Result<()> {
     require_keys(&SEEDS, |name| {
         env::var(name).is_ok_and(|value| !value.is_empty())
     })?;
@@ -140,7 +140,7 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
         .worker
         .as_ref()
         .is_some_and(|worker| matches!(worker.chain, 1 | 8453));
-    let supervisor = if let Some(worker) = &options.worker {
+    let supervisor = if let Some(worker) = &mut options.worker {
         let run = Run::selected(&env::current_dir()?)?;
         ensure!(
             run.deployment["chainId"] == worker.chain && config.chain_id == worker.chain,
@@ -322,6 +322,10 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
         );
     }
     // The key that signs fills. The relayer keeps it funded once it runs.
+    let env_file = options
+        .worker
+        .as_ref()
+        .map_or(env_file, |worker| worker.environment());
     let solver_key = solver_key(env_file, &config)?;
     let reserve_key = reserve_key(env_file, &config)?;
     let journal_path = PathBuf::from(env::var("SEAL_JOURNAL_PATH")?);
@@ -2232,7 +2236,7 @@ pub(super) fn staged(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
     written.map(|()| temporary)
 }
 
-fn check_identity(keys: &BTreeMap<String, String>, config: &Config) -> Result<()> {
+pub(super) fn check_identity(keys: &BTreeMap<String, String>, config: &Config) -> Result<()> {
     let key = |name: &str| keys.get(name).context("Required private key missing");
     for name in ["SEAL_QUOTE_KEY", "SEAL_ADMISSION_KEY", "SEAL_JOURNAL_KEY"] {
         crypto::fixed::<32>(key(name)?)?;

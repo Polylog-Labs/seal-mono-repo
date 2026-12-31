@@ -282,6 +282,17 @@ fn network_launcher_preserves_separate_files_and_uses_the_env_owner() {
     fs::remove_file(env_dir.join("sepolia.env")).unwrap();
     assert!(!launch("check-all", "1234", "1").status.success());
 
+    // A brand new operator can get as far as the native preflight with
+    // just the checkout .env. A partial installation must never do so.
+    fs::rename(root.join("saved"), &repo).unwrap();
+    assert!(!launch("check-all", "1234", "1").status.success());
+    fs::rename(&env_dir, root.join("original")).unwrap();
+    let result = launch("check-all", "1234", "1");
+    assert!(result.status.success());
+    assert!(String::from_utf8_lossy(&result.stdout).contains("--mainnet-keys-stdin"));
+    assert!(!env_dir.exists());
+    assert!(!launch("simplify-env", "1234", "1").status.success());
+
     // Only explicit multi-network targets default to the installed directory.
     fs::remove_file(service.join(".runtime.mk")).unwrap();
     for target in ["check-all", "run-all", "run"] {

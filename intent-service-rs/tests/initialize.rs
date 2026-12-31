@@ -1199,3 +1199,127 @@ fn fresh_mainnet_workers_can_pin_the_same_external_executor_without_copying_its_
     }
     assert!(check("check-all", &executor));
 }
+
+fn shared_keys() -> (String, String, String) {
+    use alloy::signers::local::Secp256k1Signer;
+    let executor = Secp256k1Signer::random();
+    let solver = Secp256k1Signer::random();
+    (
+        format!(
+            "SEAL_MAINNET_EXECUTOR_PRIVATE_KEY=0x{}\nSEAL_MAINNET_SOLVER_PRIVATE_KEY=0x{}\n",
+            hex::encode(executor.to_bytes()),
+            hex::encode(solver.to_bytes())
+        ),
+        executor.address().to_string(),
+        solver.address().to_string(),
+    )
+}
+
+fn check_operator(root: &Path, networks: &Path, keys: &str) -> (bool, String) {
+    use std::{io::Write, process::Stdio};
+    let mut child = service_at(root)
+        .arg("check-all")
+        .arg(networks)
+        .arg("--mainnet-keys-stdin")
+        .arg("--testnet-if-supported")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(keys.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    for (_, value) in keys.lines().filter_map(|line| line.split_once('=')) {
+        assert!(!log.contains(value.trim_start_matches("0x")));
+    }
+    (out.status.success(), log)
+}
+
+#[test]
+fn shared_pair_supersedes_unused_generated_wallets_without_touching_them() {
+    use alloy::signers::local::Secp256k1Signer;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let files = initialize_networks(&root);
+    let mut snapshots = Vec::new();
+    for (i, (path, vars)) in files.iter().enumerate() {
+        let cfg = Path::new(&vars["SEAL_RELAYER_CONFIG"]);
+        if i < 2 {
+            let mut value: Value = serde_json::from_slice(&fs::read(cfg).unwrap()).unwrap();
+            value["mode"] = json!("profitable");
+            fs::write(cfg, value.to_string()).unwrap();
+            let solver = Secp256k1Signer::random();
+            let mut text = fs::read_to_string(path).unwrap();
+            text.push_str(&format!(
+                "SEAL_SOLVER_PRIVATE_KEY=0x{}\n",
+                hex::encode(solver.to_bytes())
+            ));
+            if i == 0 {
+                text.push_str("SEAL_SOLVER_PRIVATE_RPC_URL=https://private.example.com\n");
+            }
+            fs::write(path, text).unwrap();
+        }
+        for f in [path.as_path(), cfg] {
+            snapshots.push((f.to_owned(), fs::read(f).unwrap()));
+        }
+    }
+    let (keys, executor, solver) = shared_keys();
+    let (ok, log) = check_operator(&root, &root, &keys);
+    assert!(ok, "{log}");
+    for address in [executor, solver] {
+        assert_eq!(log.matches(&address).count(), 2);
+    }
+    assert!(log.contains("sepolia chain 11155111"));
+    assert!(!root.join("operators").exists());
+    assert!(!root.join(".priority").exists());
+    for (path, bytes) in &snapshots {
+        assert_eq!(fs::read(path).unwrap(), *bytes);
+    }
+    for (_, vars) in &files[..2] {
+        let path = Path::new(&vars["SEAL_JOURNAL_PATH"]);
+        fs::write(path, "existing state").unwrap();
+        let (ok, log) = check_operator(&root, &root, &keys);
+        assert!(!ok && log.contains("signer keys disagree"));
+        assert_eq!(fs::read_to_string(path).unwrap(), "existing state");
+        fs::remove_file(path).unwrap();
+    }
+    let collision = keys.replace(
+        keys.lines().nth(1).unwrap().split_once('=').unwrap().1,
+        &files[2].1["SEAL_EXECUTOR_PRIVATE_KEY"],
+    );
+    assert!(!check_operator(&root, &root, &collision).0);
+    // An operator may have lost the pointer to the new wallet. Never silently
+    // fall back to the original unused worker in that case.
+    fs::create_dir_all(root.join("operators/.wallet-ethereum-existing")).unwrap();
+    let (ok, log) = check_operator(&root, &root, &keys);
+    assert!(!ok && log.contains("Restore the missing operators environment"));
+}
+
+#[test]
+fn clean_checkout_previews_all_workers_from_two_keys_without_installing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let networks = root.join("my networks");
+    let (keys, executor, solver) = shared_keys();
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let (ok, log) = check_operator(checkout, &networks, &keys);
+    assert!(ok, "{log}");
+    assert_eq!(log.matches(&executor).count(), 2);
+    assert_eq!(log.matches(&solver).count(), 2);
+    assert!(log.contains("sepolia chain 11155111"));
+    assert!(!networks.exists());
+    assert!(!check_operator(checkout, &networks, keys.lines().next().unwrap()).0);
+    fs::create_dir(&networks).unwrap();
+    fs::write(networks.join("sepolia.env"), "").unwrap();
+    assert!(!check_operator(checkout, &networks, &keys).0);
+}

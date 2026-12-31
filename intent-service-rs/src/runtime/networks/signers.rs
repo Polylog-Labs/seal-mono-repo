@@ -1,7 +1,7 @@
 //! Only scoped production signers cross the launcher boundary. No key is a
 //! command argument, inherited environment variable or temporary worker file.
 use super::StartupFailure;
-use alloy::signers::local::Secp256k1Signer;
+use alloy::{primitives::Address, signers::local::Secp256k1Signer};
 use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeMap, fmt::Write, io::Read};
 use zeroize::Zeroizing;
@@ -57,28 +57,85 @@ pub(super) fn repository() -> Result<BTreeMap<u64, Zeroizing<String>>> {
     Ok(keys)
 }
 
-/// Load only this worker's signers. Allow an exact match while moving a key
-/// from its old location, but never silently override a saved signing identity.
-pub(super) fn apply(chain: u64, saved: &mut BTreeMap<String, String>) -> Result<()> {
-    let text = input()?;
-    if text.is_empty() {
-        return Ok(());
-    }
-    ensure!(matches!(chain, 1 | 8453), INVALID);
-    for entry in dotenvy::from_read_iter(text.as_bytes()) {
-        let (role, value) = entry.context(INVALID)?;
-        ensure!(ROLES.contains(&role.as_str()), INVALID);
-        let signer = value.parse::<Secp256k1Signer>().context(INVALID)?;
-        if let Some(old) = saved.get(&role) {
-            ensure!(
-                old.parse::<Secp256k1Signer>().context(INVALID)?.address() == signer.address(),
-                StartupFailure(
-                    "Repository and worker signer keys disagree. Preserve the existing identity and check the network files."
-                )
-            );
+/// A single worker receives only its own signers. Public addresses are enough
+/// to decide which configuration to use before loading any environment.
+pub(super) struct Keys {
+    text: Zeroizing<String>,
+    addresses: BTreeMap<String, Address>,
+}
+
+impl Keys {
+    pub fn read(chain: u64) -> Result<Self> {
+        let text = input()?;
+        ensure!(text.is_empty() || matches!(chain, 1 | 8453), INVALID);
+        let mut addresses = BTreeMap::new();
+        for entry in dotenvy::from_read_iter(text.as_bytes()) {
+            let (role, value) = entry.context(INVALID)?;
+            ensure!(ROLES.contains(&role.as_str()), INVALID);
+            let signer = value.parse::<Secp256k1Signer>().context(INVALID)?;
+            ensure!(addresses.insert(role, signer.address()).is_none(), INVALID);
         }
-        saved.insert(role, value);
+        Ok(Self { text, addresses })
     }
-    dotenvy::from_read_override(text.as_bytes()).context(INVALID)?;
-    Ok(())
+
+    pub fn pair(&self) -> Option<(Address, Address)> {
+        Some((
+            *self.addresses.get(ROLES[0])?,
+            *self.addresses.get(ROLES[1])?,
+        ))
+    }
+
+    pub fn reserve(&self) -> Option<Address> {
+        self.addresses.get(ROLES[2]).copied()
+    }
+
+    pub fn conflicts(&self, saved: &BTreeMap<String, String>) -> Result<bool> {
+        for role in &ROLES[..2] {
+            if let (Some(new), Some(old)) = (self.addresses.get(*role), saved.get(*role))
+                && old.parse::<Secp256k1Signer>().context(INVALID)?.address() != *new
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    pub fn apply(&self, saved: &mut BTreeMap<String, String>) -> Result<()> {
+        for (role, address) in ROLES.iter().zip([
+            "SEAL_EXECUTOR_ADDRESS",
+            "SEAL_SOLVER_ADDRESS",
+            "SEAL_RESERVE_ADDRESS",
+        ]) {
+            if let Some(expected) = saved.get(address) {
+                let actual = self.addresses.get(*role).copied().or_else(|| {
+                    saved
+                        .get(*role)?
+                        .parse::<Secp256k1Signer>()
+                        .ok()
+                        .map(|s| s.address())
+                });
+                ensure!(
+                    actual == Some(expected.parse::<Address>().context(INVALID)?),
+                    StartupFailure(
+                        "The worker needs its original signing keys. Check the operator .env and use a separate directory for a new identity."
+                    )
+                );
+            }
+        }
+        for entry in dotenvy::from_read_iter(self.text.as_bytes()) {
+            let (role, value) = entry.context(INVALID)?;
+            if let Some(old) = saved.get(&role) {
+                ensure!(
+                    old.parse::<Secp256k1Signer>().context(INVALID)?.address()
+                        == self.addresses[&role],
+                    StartupFailure(
+                        "Repository and worker signer keys disagree. Preserve the existing identity and check the network files."
+                    )
+                );
+            }
+            saved.insert(role, value);
+        }
+        dotenvy::from_read_override(self.text.as_bytes()).context(INVALID)?;
+        Ok(())
+    }
 }
