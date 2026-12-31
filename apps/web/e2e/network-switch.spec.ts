@@ -1,8 +1,12 @@
 import { readFileSync } from "node:fs";
 import { walletCatalog } from "../../../scripts/lib/wallet-inputs";
 import { mockAppleBridge } from "./fixtures/apple-bridge";
+import { createAccount, openPage } from "./fixtures/account-setup";
 import { accountCatalog } from "./fixtures/seal-pool";
 import { expect, test, type Page } from "./fixtures/test";
+
+// The account test downloads a recovery sheet. Keep it out of test artifacts.
+test.use({ trace: "off", screenshot: "off", video: "off" });
 
 const catalog = walletCatalog((file) =>
   readFileSync(new URL("../../../" + file, import.meta.url)),
@@ -53,6 +57,31 @@ async function choose(page: Page, from: string, to: string) {
   await option(page, to).click();
   await expect(trigger(page, to)).toBeVisible();
 }
+
+test("one PDF check covers Ethereum, Base and Sepolia", async ({
+  page,
+}, info) => {
+  test.skip(
+    ["macOS", "iPhone"].includes(info.project.name),
+    "The native app has a different backup flow.",
+  );
+  await page.goto("/?network=ethereum");
+  await createAccount(page);
+  for (const [from, to] of [
+    ["Ethereum", "Base"],
+    ["Base", "Sepolia"],
+    ["Sepolia", "Ethereum"],
+  ]) {
+    await choose(page, from, to);
+    await expect(page.getByTestId("private-balance")).toBeVisible();
+    await expect(page.locator(".recovery-notice")).toHaveCount(0);
+    await openPage(page, "Settings");
+    await expect(
+      page.getByRole("region", { name: "Account and backup" }),
+    ).toContainText(/Checked .*Your 24 words restore this account anywhere/);
+    await openPage(page, "Overview");
+  }
+});
 
 test("the three wallet networks switch offline before signup and restore the right history entry", async ({
   page,
