@@ -65,6 +65,13 @@ has separate keys and starts in simulation mode. The service listens on loopback
 ports 8787, 8788 and 8789 respectively. Configure your own HTTPS proxy and public
 origin to serve other users. Fund gas separately on each production chain.
 
+For the standard Ethereum deployment, a fresh worker uses the catalog's Tenderly
+gateway for public RPC calls. It serves logs from the pool's deployment block.
+Existing workers keep their saved RPC. If Ethereum history stays empty and the
+provider requires an archive token, set `SEAL_RPC_URL` in the active Ethereum
+worker file to an archive-capable endpoint and restart. Leave the private
+transaction endpoint and signer settings unchanged.
+
 An installed host uses `/var/lib/seal/networks`. A regular user without that directory
 gets `$HOME/.local/share/seal/networks`. Set `INTENT_NETWORKS_DIR` to choose another
 private directory. A fresh setup needs an empty or absent directory. Run as a
