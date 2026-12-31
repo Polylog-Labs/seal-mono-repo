@@ -65,12 +65,13 @@ has separate keys and starts in simulation mode. The service listens on loopback
 ports 8787, 8788 and 8789 respectively. Configure your own HTTPS proxy and public
 origin to serve other users. Fund gas separately on each production chain.
 
-For the standard Ethereum deployment, `make run-all` uses the Tenderly gateway
-for public reads when the saved RPC is the anonymous PublicNode default. That
-default requires a token for the pool's deployment logs. Existing workers,
-including those installed before the catalog listed fallback URLs, pick up the
-change on restart without rewriting their files. A custom `SEAL_RPC_URL` still
-takes precedence. The private transaction endpoint and signers stay unchanged.
+For the standard Ethereum and Base deployments, `make run-all` uses the Tenderly
+gateway when the saved RPC is the anonymous PublicNode default. The default can
+refuse historical logs on Ethereum or receipt checks for unmined transactions
+on Base. Existing workers pick up the change on restart, including installations
+whose catalogs predate `rpcFallbacks`. A custom `SEAL_RPC_URL` or an explicit
+fallback list that excludes the gateway takes precedence. The private solver
+endpoint, signers and saved files stay unchanged.
 
 An installed host uses `/var/lib/seal/networks`. A regular user without that directory
 gets `$HOME/.local/share/seal/networks`. Set `INTENT_NETWORKS_DIR` to choose another

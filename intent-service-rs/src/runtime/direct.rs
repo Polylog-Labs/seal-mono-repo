@@ -249,6 +249,19 @@ pub(crate) fn release(
     }
 }
 
+/// A Base receipt check reads the latest head and can announce another block to
+/// its own watcher. Coalesce these updates while a signed transaction is pending
+/// so recovery leaves RPC capacity for quotes. Only this select branch waits.
+async fn next_block(
+    blocks: &mut tokio::sync::watch::Receiver<u64>,
+    earliest: time::Instant,
+) -> bool {
+    if earliest > time::Instant::now() {
+        time::sleep_until(earliest).await;
+    }
+    blocks.changed().await.is_ok()
+}
+
 /// The deferred intents worth evaluating again at a new block, soonest deadline first, so a pair
 /// quote that settles within minutes never waits behind work that can wait. None while the
 /// executor has a transaction unmined: each would only defer again on its nonce.
@@ -474,6 +487,7 @@ impl Direct {
             // than at the next tick, one intent per turn so submissions are still served between.
             let mut blocks = engine.worker.rpc.blocks();
             let mut watching = true;
+            let mut next_check = time::Instant::now();
             let mut recheck = VecDeque::new();
             for (id, record) in engine
                 .journal
@@ -578,12 +592,16 @@ impl Direct {
                     _ = future::ready(()), if !waiting && deferred_scan.active() => {
                         deferred_scan.step(&mut engine).await;
                     }
-                    changed = blocks.changed(), if watching => {
+                    changed = next_block(&mut blocks, next_check), if watching => {
                         // The client outlives the engine, so this ends only with the service.
-                        watching = changed.is_ok();
+                        watching = changed;
                         if watching {
-                            blocks.borrow_and_update();
                             recheck = engine.on_block(&view).await;
+                            if engine.worker.config.chain_id == 8453
+                                && engine.journal.data.records.values().any(|r| r.signed.is_some())
+                            {
+                                next_check = time::Instant::now() + Duration::from_secs(2);
+                            }
                         }
                     }
                     _ = future::ready(()), if !waiting && !recheck.is_empty() => {
@@ -2426,6 +2444,30 @@ pub(crate) mod tests {
         assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 0);
         server.abort();
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn recovery_coalesces_new_heads_without_losing_the_last_notification() {
+        let (sender, mut blocks) = tokio::sync::watch::channel(100);
+        sender.send(101).unwrap();
+        let start = time::Instant::now();
+        assert!(next_block(&mut blocks, start).await);
+        assert_eq!(time::Instant::now(), start);
+        let earliest = start + Duration::from_secs(2);
+        sender.send(102).unwrap();
+        // A submission wins the select while the recovery branch is waiting.
+        assert!(
+            time::timeout(Duration::from_secs(1), next_block(&mut blocks, earliest))
+                .await
+                .is_err()
+        );
+        sender.send(103).unwrap();
+        assert!(next_block(&mut blocks, earliest).await);
+        assert_eq!(time::Instant::now(), earliest);
+        assert_eq!(*blocks.borrow(), 103);
+        assert!(!blocks.has_changed().unwrap());
+        drop(sender);
+        assert!(!next_block(&mut blocks, earliest).await);
     }
 
     #[tokio::test]
