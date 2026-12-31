@@ -11,6 +11,8 @@ use crate::{domain::relay::OPERATIONS, transport::rpc::now};
 
 const REASONS: &[&str] = &[
     "gas_price_limit",
+    "stale_signing_snapshot",
+    "admission_unavailable",
     "gas_limit",
     "executor_nonce_gap",
     "signing_paused",
