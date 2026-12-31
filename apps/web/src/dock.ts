@@ -69,8 +69,10 @@ export function usePageDock(keepHeight = false) {
     let floor = 0;
     const resize = new ResizeObserver(() => measure());
     function measure() {
+      // The editor and review share a dialog. Start measuring at review so
+      // the taller Shield form can't leave empty space under the action.
       const next = dock!.querySelector<HTMLElement>(
-        ":scope > .dock-panel:not([hidden]) > .modal",
+        ":scope > .dock-panel:not([hidden]) > .modal:not(.has-action-tabs)",
       );
       if (next !== panel) {
         if (panel) resize.unobserve(panel);
