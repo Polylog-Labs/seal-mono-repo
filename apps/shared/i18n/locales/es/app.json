@@ -1687,6 +1687,7 @@
   "How to place it": "Cómo colocarla",
   "How your swap adds up": "Cómo se calcula tu swap",
   "I already have an account": "Ya tengo una cuenta",
+  "I accept a fee of up to {fee}, more than 10% of this deposit.": "Acepto una comisión de hasta {fee}, superior al 10% de este depósito.",
   "I checked the whole address with the recipient": "Comprobé la dirección completa con el destinatario",
   "I checked the whole address with the recipient, and I understand what this can link": "Comprobé la dirección completa con el destinatario y entiendo qué puede vincular esto",
   "I have the recovery words or recovery file of every account here.": "Tengo las palabras de recuperación o el archivo de recuperación de cada cuenta de aquí.",

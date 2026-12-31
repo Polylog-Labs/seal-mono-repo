@@ -1737,6 +1737,7 @@
   "How to place it": "Как его разместить",
   "How your swap adds up": "Из чего складывается обмен",
   "I already have an account": "У меня уже есть аккаунт",
+  "I accept a fee of up to {fee}, more than 10% of this deposit.": "Я согласен на комиссию до {fee}, которая превышает 10% суммы этого депозита.",
   "I checked the whole address with the recipient": "Я сверил(а) весь адрес с получателем",
   "I checked the whole address with the recipient, and I understand what this can link": "Я сверил(а) весь адрес с получателем и понимаю, что это может связать",
   "I have the recovery words or recovery file of every account here.": "У меня есть слова восстановления или файл восстановления каждого аккаунта здесь.",

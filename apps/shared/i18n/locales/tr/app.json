@@ -1637,6 +1637,7 @@
   "How to place it": "Nasıl verilecek",
   "How your swap adds up": "Takasınızın hesabı",
   "I already have an account": "Zaten hesabım var",
+  "I accept a fee of up to {fee}, more than 10% of this deposit.": "Bu yatırma tutarının %10’unu aşan, en fazla {fee} tutarındaki ücreti kabul ediyorum.",
   "I checked the whole address with the recipient": "Adresin tamamını alıcıyla kontrol ettim",
   "I checked the whole address with the recipient, and I understand what this can link": "Adresin tamamını alıcıyla kontrol ettim ve bunun neyi ilişkilendirebileceğini anlıyorum",
   "I have the recovery words or recovery file of every account here.": "Buradaki her hesabın kurtarma kelimeleri veya kurtarma dosyası bende.",

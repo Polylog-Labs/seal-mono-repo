@@ -1,20 +1,45 @@
 import { t } from "../../shared/i18n/core";
+import { marginNetworks } from "../../shared/margin-markets";
+import {
+  quoteNetworkFee,
+  type NetworkFeeRpc,
+} from "@seal-pool/sdk/network-fees";
 import { Contract, ZeroAddress, type ContractRunner } from "ethers";
 import sepolia from "../../../config/sepolia/relayer-pins.json" with { type: "json" };
 import type { Config } from "./types";
 
-/**
- * One-note fill through the route solver and a single Ethereum Uniswap V3 pool.
- * Other venues and paths use different amounts of gas.
- */
-export const INTENT_FILL_GAS = 6_250_000n; // The solver budgets five million gas with 25% headroom.
+// Match the single-route solver's FILL_GAS and FILL_BYTES and the 25% headroom
+// in intent-service-rs/src/transport/book.rs. Ethereum's route planner can override gas.
+const fillGas = 5_000_000n;
+const withHeadroom = (n: bigint) => (n * 5n + 3n) / 4n;
+export const INTENT_FILL_GAS = withHeadroom(fillGas);
+
+/** Base also pays for posting the fill to L1 and the operator fee. */
+export async function fillDataFees(
+  rpc: NetworkFeeRpc,
+  config: Config,
+  gasPriceWei?: bigint,
+) {
+  if (config.networkFees?.model !== "op-stack") return 0n;
+  if (!gasPriceWei) throw new Error("Missing Base gas price.");
+  const { l1DataWei, operatorWei } = await quoteNetworkFee(
+    rpc,
+    { ...config.networkFees, chainId: BigInt(config.chainId) },
+    {
+      gasLimit: fillGas,
+      maxFeePerGas: gasPriceWei,
+      unsignedTransactionSize: 96_000,
+    },
+  );
+  return withHeadroom(l1DataWei + operatorWei);
+}
 
 const WEI_PER_ETH = 10n ** 18n;
 /** USD prices become integers at this scale before they meet token amounts. */
 const PRICE_SCALE = 10n ** 18n;
 
 /**
- * What the solver's gas for one fill costs, in the buy token's base units: `gas × gasPrice` wei,
+ * What the solver's gas for one fill costs, in the buy token's base units: execution and data fees,
  * converted at the ETH and buy-token USD prices. Bought ETH (WETH) needs no price. Undefined
  * when a price or the gas price is missing.
  */
@@ -25,6 +50,7 @@ export function solverGasInBuyToken({
   ethUsd,
   buyUsd,
   gas = INTENT_FILL_GAS,
+  dataFees = 0n,
 }: {
   gasPriceWei?: bigint;
   buyDecimals: number;
@@ -32,9 +58,10 @@ export function solverGasInBuyToken({
   ethUsd?: number;
   buyUsd?: number;
   gas?: bigint;
+  dataFees?: bigint;
 }): bigint | undefined {
   if (gasPriceWei === undefined || gasPriceWei < 0n) return undefined;
-  const wei = gas * gasPriceWei;
+  const wei = gas * gasPriceWei + dataFees;
   const unit = 10n ** BigInt(buyDecimals);
   if (buyIsEth) return (wei * unit) / WEI_PER_ETH;
   if (!ethUsd || !buyUsd || !(ethUsd > 0) || !(buyUsd > 0)) return undefined;
@@ -94,15 +121,8 @@ export function belowMarketText(percent: number) {
       );
 }
 
-/** Uniswap's QuoterV2 on Ethereum mainnet (and so on a fork of it). */
-export const ETHEREUM_QUOTER_V2 = "0x61fFE014bA17989E743c5F6cB21bF9697530B21e";
-/** Fee tiers searched on Ethereum: every Uniswap V3 tier, as the relayer's solver does. */
-export const ETHEREUM_FEE_TIERS = [100, 500, 3000, 10000] as const;
-/** Ethereum's WETH and USDC: a pair may also be quoted through either, as solvers route it. */
-export const ETHEREUM_VIA = [
-  "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
-  "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
-] as const;
+/** Uniswap V3 tiers searched by the solver on Ethereum and Base. */
+const V3_FEE_TIERS = [100, 500, 3000, 10000] as const;
 /** The tiers Sepolia's test markets have: 0.05% and 0.3%. */
 export const SEPOLIA_FEE_TIERS = [500, 3000] as const;
 
@@ -120,8 +140,8 @@ export interface SwapQuoter {
 
 /**
  * Price the ticket on the same venues the reference solver fills through. On the pinned Sepolia
- * release, faucet asset pairs use the seeded USDC hub. Its other pairs use Uniswap V3. Ethereum
- * and its forks use Uniswap V3 across all fee tiers. A deployment without a quoter uses a
+ * release, faucet asset pairs use the seeded USDC hub. Its other pairs use Uniswap V3. Ethereum,
+ * Base and their forks use Uniswap V3 across all fee tiers. A deployment without a quoter uses a
  * manual minimum.
  */
 export function swapQuoter(
@@ -163,15 +183,15 @@ export function swapQuoter(
     }
     return { address: quoter, fees: feeTiers, wrappedNative, via };
   }
-  const ethereum = (config.fork?.chainId ?? config.chainId) === 1;
-  return ethereum
-    ? {
-        address: ETHEREUM_QUOTER_V2,
-        fees: ETHEREUM_FEE_TIERS,
-        via: ETHEREUM_VIA,
-        wrappedNative: config.sealPool?.weth ?? ETHEREUM_VIA[0],
-      }
-    : undefined;
+  const chain = config.fork?.chainId ?? config.chainId;
+  if (chain !== 1 && chain !== 8453) return undefined;
+  const { quoter, WETH, USDC } = marginNetworks[chain];
+  return {
+    address: quoter,
+    fees: V3_FEE_TIERS,
+    via: [WETH, USDC],
+    wrappedNative: config.sealPool?.weth ?? WETH,
+  };
 }
 
 export interface BestOutput {

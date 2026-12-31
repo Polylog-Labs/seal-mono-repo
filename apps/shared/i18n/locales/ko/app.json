@@ -1587,6 +1587,7 @@
   "How to place it": "주문 방식",
   "How your swap adds up": "스왑 금액 계산",
   "I already have an account": "이미 계정이 있어요",
+  "I accept a fee of up to {fee}, more than 10% of this deposit.": "이 입금액의 10%를 초과하는 최대 {fee}의 수수료에 동의합니다.",
   "I checked the whole address with the recipient": "받는 사람과 전체 주소를 확인했어요",
   "I checked the whole address with the recipient, and I understand what this can link": "받는 사람과 전체 주소를 확인했고, 이것이 무엇을 연결할 수 있는지 이해해요",
   "I have the recovery words or recovery file of every account here.": "여기 있는 모든 계정의 복구 단어 또는 복구 파일을 가지고 있어요.",
