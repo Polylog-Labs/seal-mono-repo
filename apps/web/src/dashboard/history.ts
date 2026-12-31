@@ -89,25 +89,28 @@ export async function blockDays(
 
 async function adapterLogs(
   rpc: Provider,
-  address: string | undefined,
+  addresses: (string | undefined)[],
   from: number,
   through: number,
   signal: AbortSignal,
 ) {
   const result: Log[] = [];
-  if (address) {
-    for await (const page of logPages(rpc, { address }, from, through)) {
-      signal.throwIfAborted();
-      for (const log of page) {
-        if (
-          log.removed ||
-          log.address.toLowerCase() !== address.toLowerCase() ||
-          log.blockNumber < from ||
-          log.blockNumber > through
-        )
-          throw new Error("Invalid adapter log");
-        result.push(log);
-      }
+  // One public filter per page, even when the maker uses all three adapters.
+  const address = addresses
+    .filter((a): a is string => !!a)
+    .map((a) => a.toLowerCase());
+  if (!address.length) return result;
+  for await (const page of logPages(rpc, { address }, from, through)) {
+    signal.throwIfAborted();
+    for (const log of page) {
+      if (
+        log.removed ||
+        !address.includes(log.address.toLowerCase()) ||
+        log.blockNumber < from ||
+        log.blockNumber > through
+      )
+        throw new Error("Invalid adapter log");
+      result.push(log);
     }
   }
   return result;
@@ -219,16 +222,8 @@ export async function readHistory(
     page === "maker"
       ? [seal.rfqAdapter, seal.depositAdapter, seal.depositAddressFactory]
       : [seal.rfqAdapter];
-  const adapters = await Promise.all(
-    addresses.map((address) =>
-      adapterLogs(rpc, address, from, head.number, signal),
-    ),
-  );
-  const events = operatorEvents(
-    seal,
-    page === "maker" ? logs : [],
-    adapters.flat(),
-  );
+  const adapters = await adapterLogs(rpc, addresses, from, head.number, signal);
+  const events = operatorEvents(seal, page === "maker" ? logs : [], adapters);
   const blocks = logs
     .filter(
       (l) => l.event !== "PositionRegistered" && l.event !== "RootCommitted",

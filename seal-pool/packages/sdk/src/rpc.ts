@@ -23,6 +23,15 @@ function sameBlock(a: Checkpoint, b: Checkpoint) {
   );
 }
 
+function rateLimited(error: unknown) {
+  if (utils.isError(error, "SERVER_ERROR"))
+    return error.response?.statusCode === 429;
+  return (
+    error instanceof RpcResponseError &&
+    (error.code === 429 || /rate limit|too many requests/i.test(error.message))
+  );
+}
+
 function temporaryRpcError(error: RpcResponseError, method: string) {
   if (
     error.code === 3 ||
@@ -37,10 +46,13 @@ function temporaryRpcError(error: RpcResponseError, method: string) {
     (/^eth_(get\w+|call)$/.test(method) &&
       (error.code === 4444 ||
         /pruned history unavailable/i.test(error.message))) ||
-    [429, -32005].includes(error.code) ||
-    /rate limit|too many requests|timed? out|temporarily unavailable/i.test(
-      error.message,
-    )
+    // PublicNode also uses "invalid params" when a valid log range needs archive access.
+    (method === "eth_getLogs" &&
+      error.code === -32602 &&
+      /^archive requests require a personal token\b/i.test(error.message)) ||
+    rateLimited(error) ||
+    error.code === -32005 ||
+    /timed? out|temporarily unavailable/i.test(error.message)
   );
 }
 
@@ -335,15 +347,20 @@ export class GuardedRpcProvider extends providers.JsonRpcProvider {
       utils.Transaction.from(params[0]).chainId !== BigInt(this.expectedChainId)
     )
       throw new Error("Signed transaction belongs to another chain");
-    const start = this.selected;
+    const attempts = Array.from(
+      { length: retryable ? this.urls.length : 1 },
+      (_, offset) => ({
+        index: (this.selected + offset) % this.urls.length,
+        delay: 0,
+      }),
+    );
+    // A cold history scan can exhaust the only archive node's short-term quota.
+    // Try all alternatives first, then requalify only throttled nodes.
+    const delays = method === "eth_getLogs" ? [1000, 2500] : [];
     let failure: unknown;
-    for (
-      let offset = 0;
-      offset < (retryable ? this.urls.length : 1);
-      offset++
-    ) {
-      const index = (start + offset) % this.urls.length,
-        url = this.urls[index];
+    for (const { index, delay } of attempts) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+      const url = this.urls[index];
       try {
         const broadcast =
           method === "eth_sendRawTransaction" ||
@@ -395,6 +412,8 @@ export class GuardedRpcProvider extends providers.JsonRpcProvider {
           throw error;
         this.qualifications.delete(index);
         this.qualified.delete(index);
+        if (delays.length && rateLimited(error))
+          attempts.push({ index, delay: delays.shift()! });
         failure = error;
       }
     }

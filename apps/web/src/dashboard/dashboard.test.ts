@@ -264,9 +264,16 @@ it("reads only new blocks on refresh and drops a replaced branch before tallying
     block.mockResolvedValue(head as Block);
     const old = await readHistory(config, "maker", signal);
     expect(old.payouts.map((p) => p.amount)).toEqual([3n]);
-    expect(logs).toHaveBeenCalledWith(
-      expect.objectContaining({ fromBlock: 1, toBlock: 7 }),
-    );
+    expect(logs).toHaveBeenCalledTimes(1);
+    expect(logs).toHaveBeenCalledWith({
+      address: [
+        seal.rfqAdapter,
+        seal.depositAdapter,
+        seal.depositAddressFactory,
+      ],
+      fromBlock: 1,
+      toBlock: 7,
+    });
 
     logs.mockClear();
     sync.mockResolvedValue(

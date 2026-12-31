@@ -27,6 +27,7 @@ interface Endpoint {
   unavailable?: boolean;
   logError?: { code: number; message: string; data?: string };
   logFailures?: number;
+  throttledLogs?: number;
   calls: { method: string; params: any[] }[];
 }
 const servers: Server[] = [];
@@ -230,6 +231,14 @@ async function endpoints(states: Endpoint[]) {
       response.end();
       return;
     }
+    if (
+      endpoint.throttledLogs &&
+      queries.some((q) => q.method === "eth_getLogs")
+    ) {
+      endpoint.throttledLogs--;
+      response.writeHead(429).end();
+      return;
+    }
     // A JSON-RPC batch gets an array of answers, as real nodes give.
     const replies = queries.map((query) => answer(endpoint, query));
     response.setHeader("content-type", "application/json");
@@ -364,6 +373,11 @@ it.each([
   { code: 4444, message: "pruned history unavailable" },
   { code: 4444, message: "RPC request rejected" },
   { code: -32000, message: "pruned history unavailable" },
+  {
+    code: -32602,
+    message:
+      "Archive requests require a personal token. Get one at: https://example.org",
+  },
 ])(
   "retries unavailable history through a qualified fallback: %j",
   async (logError) => {
@@ -395,6 +409,43 @@ it.each([
     }
   },
 );
+
+it("requalifies a throttled archive node after trying the other endpoints", async () => {
+  const states: Endpoint[] = [
+    { calls: [], throttledLogs: 1 },
+    {
+      calls: [],
+      logError: { code: 4444, message: "pruned history unavailable" },
+    },
+  ];
+  const rpc = new GuardedRpcProvider(await endpoints(states), 1, policy);
+  onTestFinished(() => rpc.destroy());
+  const params = [{ fromBlock: "0xa", toBlock: "0x14" }];
+  expect(await rpc.send("eth_getLogs", params)).toEqual([]);
+  expect(states[0].calls.filter((q) => q.params[0] === "latest")).toHaveLength(
+    2,
+  );
+  expect(
+    states.map((state) =>
+      state.calls
+        .filter((q) => q.method === "eth_getLogs")
+        .map((q) => q.params),
+    ),
+  ).toEqual([[params, params], [params]]);
+});
+
+it("bounds retries for persistent log throttling", async () => {
+  const state: Endpoint = {
+    calls: [],
+    logError: { code: -32005, message: "rate limit exceeded" },
+  };
+  const rpc = new GuardedRpcProvider(await endpoints([state]), 1, policy);
+  onTestFinished(() => rpc.destroy());
+  await expect(rpc.send("eth_getLogs", [{}])).rejects.toThrow(
+    "No configured RPC",
+  );
+  expect(state.calls.filter((q) => q.method === "eth_getLogs")).toHaveLength(3);
+});
 
 it.each([
   "block range extends beyond current head block: requested 20, head 19",
@@ -457,6 +508,11 @@ it("fails over persistent log-head lag only after qualifying the fallback", asyn
 
 it.each([
   { code: -32602, message: "Invalid filter" },
+  {
+    code: -32602,
+    message: "Archive requests require a personal token.",
+    data: "0xdead",
+  },
   { code: 3, message: "pruned history unavailable", data: "0xdead" },
   { code: -32000, message: "pruned history unavailable", data: "0xdead" },
 ])(
