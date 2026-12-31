@@ -5,11 +5,10 @@
 //! (Ethereum mainnet's on a Sepolia test-subsidy relayer, `quote::fee_price`). That is a
 //! `Snapshot`. Each price asked for (an operation, its fee position, `newRoot`, the route and a
 //! batch tier) is made from the snapshot once (`quote::Terms::price`, its fee valued by
-//! `market::valued`) and kept until the next one; every price asked within `WARM_SECONDS` is made
-//! again in the background for each new snapshot. A request therefore reads no gas price and,
-//! for a price already asked, makes no call at all: it only issues its own quote of the price
-//! (`Quote::issued`: its id, fee note and deadline, signed). A quote still binds everything it
-//! did, priced at a head at most a block old, which `networkCost.blockNumber` names.
+//! `market::valued`) and kept until the next one. Base prices each action on demand. Other
+//! chains refresh prices requested within `WARM_SECONDS` in the background for each snapshot.
+//! Requests that share a price still get their own signed quote ID, fee note and deadline.
+//! `networkCost.blockNumber` names the block that supplied the price.
 //!
 //! When the background read fails, a snapshot older than `SNAPSHOT_SECONDS` is read again by the
 //! request that needs it, as every quote once was; a relayer without the background task (the
@@ -39,8 +38,7 @@ use std::{
 
 /// A snapshot older than this is read again before a fee is priced from it.
 pub const SNAPSHOT_SECONDS: u64 = 30;
-/// A price asked within this long is made again for every new snapshot; one asked longer ago is
-/// forgotten.
+/// How long to keep a requested price in the grid. Outside Base it is also refreshed each block.
 pub const WARM_SECONDS: u64 = 600;
 /// Prices made again at once in the background.
 const REFRESH_AT_ONCE: usize = 4;
@@ -271,6 +269,13 @@ impl FeeGrid {
                     priced.asked.is_some_and(|asked| asked.elapsed() < warm)
                 })
             });
+            // Base needs L1 data and operator fee calls for each action and claim.
+            // Repricing even two idle quotes per block can exhaust the RPC budget
+            // for the next ten minutes. Share the snapshot and price each key on
+            // its first request, just as for a cold key on the other chains.
+            if config.chain_id == 8453 {
+                return Ok(());
+            }
             prices
                 .iter()
                 .map(|(key, entry)| (key.clone(), entry.clone()))
@@ -488,6 +493,54 @@ mod tests {
             );
             assert_ne!(slot.quote.id, other.quote.id);
         }
+    }
+
+    #[tokio::test]
+    async fn base_refreshes_the_head_but_only_prices_requested_actions() {
+        let mut c = config();
+        c.chain_id = 8453;
+        c.gas_price_oracle = Some(
+            "0x0000000000000000000000000000000000000702"
+                .parse()
+                .unwrap(),
+        );
+        c.sequencer_uptime_feed = Some(
+            "0x0000000000000000000000000000000000000703"
+                .parse()
+                .unwrap(),
+        );
+        let (rpc, chain, server) = support::mock_for(&c).await;
+        chain.latency_ms.store(1, Ordering::SeqCst);
+        let grid = FeeGrid::default();
+        let quote = async |operation| {
+            grid.direct(
+                &c,
+                &rpc,
+                &support::QUOTE_KEY,
+                &support::fee_key(),
+                operation,
+                support::position(),
+                false,
+                600,
+            )
+            .await
+            .unwrap()
+        };
+        quote("transfer").await;
+        quote("withdraw").await;
+        chain.measured_calls.store(0, Ordering::SeqCst);
+        chain.block_number.store(150, Ordering::SeqCst);
+        grid.refresh(&c, &rpc, true).await.unwrap();
+        // Head, fee history and sequencer only. Neither action was repriced.
+        assert_eq!(chain.measured_calls.swap(0, Ordering::SeqCst), 3);
+        let first = quote("withdraw").await;
+        assert_eq!(first.network_cost.block_number, 150);
+        assert!(chain.measured_calls.swap(0, Ordering::SeqCst) >= 2);
+        let again = quote("withdraw").await;
+        assert_eq!(first.fee, again.fee);
+        assert_ne!(first.id, again.id);
+        assert_eq!(chain.measured_calls.load(Ordering::SeqCst), 0);
+        server.abort();
     }
 
     /// The background refresh reads a new snapshot and makes every warm price again from it, so
