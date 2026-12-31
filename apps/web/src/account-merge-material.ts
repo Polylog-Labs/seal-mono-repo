@@ -25,6 +25,17 @@ const latest = (a: number | undefined, b: number | undefined) =>
 type AppField = (typeof import("./storage").APP_FIELDS)[number];
 type AppFields = Partial<Pick<AccountVault, AppField>>;
 
+/** A backup checks the account's words. Only these two records follow it across deployments. */
+export function mergeRecoveryStatus(first: AppFields, second: AppFields) {
+  return {
+    recoveryVerifiedAt: latest(
+      first.recoveryVerifiedAt,
+      second.recoveryVerifiedAt,
+    ),
+    recoverySavedAt: latest(first.recoverySavedAt, second.recoverySavedAt),
+  };
+}
+
 /**
  * Two copies' app records (`APP_FIELDS`), each by its own rule; where a rule keeps one value,
  * `current`'s. The return type names every field, so a new one can't go without a rule.
@@ -64,11 +75,7 @@ export function mergeAppFields(
       current.knownRecipients,
       (r) => `${r.kind}:${r.address}`,
     ),
-    recoveryVerifiedAt: latest(
-      restored.recoveryVerifiedAt,
-      current.recoveryVerifiedAt,
-    ),
-    recoverySavedAt: latest(restored.recoverySavedAt, current.recoverySavedAt),
+    ...mergeRecoveryStatus(current, restored),
     ethereumWallets: mergeEthereumWallets(
       restored.ethereumWallets,
       current.ethereumWallets,

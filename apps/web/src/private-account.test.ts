@@ -1239,6 +1239,78 @@ describe("one account at the same pool address on Ethereum and Base", () => {
     return track(session);
   }
 
+  it("keeps a checked PDF when first opening another network, without copying its notes", async () => {
+    const first = await prepareNewAccount(ethereum, password, { cost });
+    const eth = track(await finishNewAccount(first));
+    eth.vault.sealWallet!.notes.push(note);
+    eth.vault.recoverySavedAt = 123456;
+    await verifyRecoveryCode(eth, recoverySetupCode(first.id, 123456));
+    const checked = eth.vault.recoveryVerifiedAt;
+    await close(eth);
+
+    const second = await open(base, first.id);
+    expect(second.vault.recoveryVerifiedAt).toBe(checked);
+    expect(depositGate(second.vault)).toBeUndefined();
+    expect(second.vault.sealWallet).toEqual(
+      emptyPositionWalletState(8453n, base.pool),
+    );
+    await close(second);
+    expect((await open(ethereum, first.id)).vault.sealWallet!.notes).toEqual([
+      note,
+    ]);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("accepts the latest pending PDF across existing copies and never treats saving as verification", async () => {
+    const first = await prepareNewAccount(ethereum, password, { cost });
+    const eth = track(await finishNewAccount(first));
+    eth.vault.recoverySavedAt = 123456;
+    await saveVault(eth);
+    await close(eth);
+
+    const second = await open(base, first.id);
+    expect(second.vault.recoverySavedAt).toBe(123456);
+    expect(depositGate(second.vault)).toBeDefined();
+    second.vault.recoverySavedAt = 123457;
+    await saveVault(second);
+    await close(second);
+
+    const reopened = await open(ethereum, first.id);
+    expect(reopened.vault.recoverySavedAt).toBe(123457);
+    expect(depositGate(reopened.vault)).toBeDefined();
+    await verifyRecoveryCode(reopened, recoverySetupCode(first.id, 123457));
+    await close(reopened);
+    const existing = await open(base, first.id);
+    expect(depositGate(existing.vault)).toBeUndefined();
+    await close(existing);
+    // The local copy now holds the check even if its sibling becomes unreadable.
+    await writeAccountStorage(eth.storageKey, "damaged");
+    expect(depositGate((await open(base, first.id)).vault)).toBeUndefined();
+    await expect(open(ethereum, first.id)).rejects.toThrow();
+    expect(await readAccountStorage(eth.storageKey)).toBe("damaged");
+  });
+
+  it("keeps other accounts and unreadable copies out of the recovery check", async () => {
+    const first = await prepareNewAccount(base, password, { cost });
+    const confirmed = track(await finishNewAccount(first));
+    confirmed.vault.recoverySavedAt = 123456;
+    await verifyRecoveryCode(confirmed, recoverySetupCode(first.id, 123456));
+    await close(confirmed);
+
+    const next = await prepareNewAccount(ethereum, password, { cost });
+    const unchecked = track(await finishNewAccount(next));
+    await close(unchecked);
+    const other = await open(base, next.id);
+    expect(depositGate(other.vault)).toBeDefined();
+    await close(other);
+    await writeAccountStorage(
+      other.storageKey,
+      (await readAccountStorage(confirmed.storageKey))!,
+    );
+    expect(depositGate((await open(ethereum, next.id)).vault)).toBeDefined();
+    await expect(open(base, next.id)).rejects.toThrow(/doesn’t match/);
+  });
+
   async function restore(network: Config, phrase: string, chosenFile: string) {
     await freshDevice();
     const { session, skipped } = await restorePrivateAccount(

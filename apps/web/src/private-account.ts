@@ -89,6 +89,7 @@ import {
 } from "./passkey-unlock";
 import { BackupTooLargeError, MAX_BACKUP_FILE } from "./account-backup-crypto";
 import { compactPoolState } from "./account-compaction";
+import { mergeRecoveryStatus } from "./account-merge-material";
 import { mergeAccountOrigin, validateAccountOrigin } from "./account-origin";
 import { decode } from "./account-codec";
 import { markRestored } from "./restore-checks";
@@ -511,42 +512,49 @@ export async function unlockVaultKeyBytes(
 }
 
 /** Opens this network's copy of an account, creating it from another network's if needed. */
-/** Opens this network's copy of an account, creating it from another network's if needed. */
 export async function openPrivateAccount(
   config: Config,
   record: AccessRecord,
   vaultKey: CryptoKey,
 ): Promise<Session> {
   const storageKey = accountStorageKey(config, record.id);
-  let initial: AccountVault | undefined;
-  const open = (encrypted: string) =>
-    decryptVault(encrypted, vaultKey).catch((error) => {
+  const open = async (context: string) => {
+    const encrypted = await readAccountStorage(context);
+    if (!encrypted) return;
+    const vault = await decryptVault(encrypted, vaultKey).catch((error) => {
       throw error instanceof Error && error.name === "OperationError"
         ? new Error("Saved account data doesn’t match its access record.")
         : error;
     });
-  const saved = await readAccountStorage(storageKey);
-  if (saved) initial = await open(saved);
-  else
+    if (vault.access?.kind !== "private" || vault.access.id !== record.id)
+      throw new Error("Saved account data doesn’t match its access record.");
+    return vault;
+  };
+  // Always open this deployment first. Never replace a damaged local vault.
+  let initial = await open(storageKey);
+  if (!initial?.recoveryVerifiedAt) {
+    let unreadable: unknown;
     for (const context of accountStorageKeys()) {
       if (
+        context === storageKey ||
         !/^seal:account:v1:/.test(context) ||
         !context.endsWith(`:${record.id}`)
       )
         continue;
-      const encrypted = await readAccountStorage(context);
-      if (!encrypted) continue;
-      // Another network's copy gives the keys; its records stay with that network.
-      const other = await open(encrypted);
-      initial = newVault(other.keys, {
+      // Another deployment can supply a missing check, including for
+      // accounts opened on both networks before this was shared.
+      const other = await open(context).catch((error) => {
+        unreadable ??= error;
+      });
+      if (!other) continue;
+      initial ??= newVault(other.keys, {
         access: other.access,
         createdAt: other.createdAt,
       });
-      break;
+      Object.assign(initial, mergeRecoveryStatus(initial, other));
     }
-  if (!initial) throw new Error(ACCOUNT_MISSING);
-  if (initial.access?.kind !== "private" || initial.access.id !== record.id)
-    throw new Error("Saved account data doesn’t match its access record.");
+    if (!initial) throw unreadable ?? new Error(ACCOUNT_MISSING);
+  }
   const session = await openIndependentAccount(config, initial, vaultKey);
   try {
     // Renamed while locked: the vault takes the name this device shows.
