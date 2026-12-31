@@ -128,7 +128,7 @@ async function checkMakerDashboard(page: Page, tx: string) {
     file,
   ]);
   try {
-    await page.goto("/maker");
+    await page.goto("/relayer");
     await expect(page.getByRole("table")).toHaveCount(0);
     await page.getByRole("button", { name: "Import maker account" }).click();
     const dialog = page.getByRole("dialog", { name: "Import maker account" });

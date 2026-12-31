@@ -35,7 +35,7 @@ Keep the wallet file and its signing key backed up. The words alone cannot recov
 
 ## Check balances and RFQ fills
 
-Open the [relayer dashboard](https://app.sealpool.app/maker) on a trusted device. Check the network and pool before importing. The relayer's public status and the private maker account are independent. Selecting a relayer does not grant access to its maker.
+Open the [relayer dashboard](https://app.sealpool.app/relayer) on a trusted device. Check the network and pool before importing. The relayer's public status and the private maker account are independent. Selecting a relayer does not grant access to its maker.
 
 1. On the maker host, use the same deployment, database and key file as the running maker. Choose a fresh output path.
 

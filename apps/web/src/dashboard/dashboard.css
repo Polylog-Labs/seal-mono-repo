@@ -203,15 +203,12 @@
 }
 
 .maker-health {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
   margin-bottom: 20px;
-  align-items: center;
   padding-block: 20px;
 }
 .maker-host {
   gap: 6px;
-  margin: -5px 0 4px;
+  min-width: 0;
 }
 .maker-host .icon-button {
   flex-shrink: 0;
@@ -236,17 +233,74 @@
 .maker-status[data-tone="warn"] {
   color: var(--status-warn);
 }
-.maker-health dl {
+.maker-wallets,
+.maker-activity {
   display: grid;
-  grid-template-columns: 1.1fr 1.55fr 1fr 0.8fr;
-  gap: 14px;
-  padding-left: 24px;
-  border-left: 1px solid var(--border);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
 }
-.maker-health dd {
+.maker-wallets > div,
+.maker-activity > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 12px;
+  align-items: center;
+}
+.maker-wallets > div:only-child {
+  grid-column: 1 / -1;
+}
+.maker-wallets > div + div,
+.maker-activity > div + div {
+  border-left: 1px solid var(--border);
+  padding-left: 20px;
+}
+.maker-gas,
+.maker-activity dd {
   font-size: 15px;
   font-weight: 650;
-  margin-top: 5px;
+}
+.maker-address {
+  grid-column: 1 / -1;
+  min-width: 0;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.maker-address .copy-control {
+  min-width: 0;
+  gap: 0;
+}
+.maker-copy,
+.maker-address a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--blue-strong);
+  min-height: 36px;
+  padding: 0;
+}
+.maker-copy {
+  font: 14px/1.5 var(--mono);
+  background: transparent;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.maker-copy:hover span {
+  text-decoration: underline;
+}
+.maker-copy svg,
+.maker-address a {
+  flex-shrink: 0;
+}
+.maker-address a {
+  justify-content: center;
+  width: 36px;
+  border-radius: 8px;
+}
+.maker-address a:hover {
+  background: var(--input);
 }
 .dashboard-page main > [role="alert"] {
   margin-bottom: 20px;
@@ -577,23 +631,19 @@
   font-size: 13px;
 }
 
-@media (max-width: 930px) {
-  .maker-health {
+@media (max-width: 1020px) {
+  .maker-wallets,
+  .maker-activity {
     grid-template-columns: 1fr;
+    gap: 12px;
   }
-  .maker-health > div {
-    display: flex;
-    gap: 8px 20px;
-    align-items: center;
-    flex-wrap: wrap;
+  .maker-wallets > div + div,
+  .maker-activity > div + div {
+    border-left: 0;
+    padding-left: 0;
   }
-  .maker-host {
-    margin: 0;
-  }
-  .maker-health dl {
-    border: 0;
-    padding: 0;
-  }
+}
+@media (max-width: 930px) {
   .dashboard-grid {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -634,8 +684,15 @@
   .dashboard-heading > div:first-child {
     width: 100%;
   }
-  .maker-health dl {
-    grid-template-columns: 1fr 1.2fr;
+  .maker-copy {
+    font-size: 13px;
+  }
+  .maker-copy,
+  .maker-address a {
+    min-height: 44px;
+  }
+  .maker-copy span {
+    text-wrap: balance;
   }
   .dashboard-range,
   .dashboard-period,

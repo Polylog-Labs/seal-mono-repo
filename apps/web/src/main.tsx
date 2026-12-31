@@ -53,7 +53,8 @@ const VerifyStatementPage = React.lazy(
 const verifying = /^\/verify\/?$/.test(location.pathname);
 // Public pool stats and the local operator view both run outside the wallet session.
 const MakerPage =
-  import.meta.env.VITE_SHELL === "web" && /^\/maker\/?$/.test(location.pathname)
+  import.meta.env.VITE_SHELL === "web" &&
+  /^\/(?:relayer|maker)\/?$/.test(location.pathname)
     ? React.lazy(() => import("./dashboard/MakerPage"))
     : null;
 const StatsPage =

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { isAddress, parseEther, ZeroAddress } from "ethers";
-import { LockKeyhole, Settings2 } from "lucide-react";
+import { getAddress, isAddress, parseEther, ZeroAddress } from "ethers";
+import { ArrowUpRight, LockKeyhole, Settings2 } from "lucide-react";
 import { plural, t } from "../../../shared/i18n/core";
 import { autoLockMinutes } from "../account-session";
 import { shortAddress } from "../components/AddressAvatar";
+import { CopyButton } from "../components/CopyButton";
+import { addressExplorerUrl } from "../transaction-explorer";
 import { tokenAmountText } from "../token-amount";
 import { relayerEndpoints } from "../relayer-pool";
 import { normalizeRelayerUrl } from "../relayer-preferences";
@@ -50,6 +52,65 @@ function makerState(health?: Health) {
     default:
       return "—";
   }
+}
+
+function GasWallet({
+  label,
+  chainId,
+  address,
+  gas,
+  checking,
+}: {
+  label: string;
+  chainId?: number;
+  address?: string;
+  gas?: string;
+  checking: boolean;
+}) {
+  const wallet = address && getAddress(address);
+  const explorer = wallet && chainId && addressExplorerUrl(chainId, wallet);
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd className="maker-gas" title={gas}>
+        <span className="visually-hidden">{t("Gas balance")} </span>
+        {checking ? (
+          <Skeleton />
+        ) : gas ? (
+          tokenAmountText(parseEther(gas), 18, "ETH", "down")
+        ) : (
+          "—"
+        )}
+      </dd>
+      <dd className="maker-address" dir="ltr">
+        {checking ? (
+          <Skeleton />
+        ) : wallet ? (
+          <CopyButton
+            text={wallet}
+            label={t("Copy address")}
+            preview={{ value: wallet, confirmation: t("Copied") }}
+            className="maker-copy"
+          />
+        ) : (
+          "—"
+        )}
+        {explorer && (
+          <a
+            href={explorer}
+            target="_blank"
+            rel="noreferrer"
+            aria-label={t("{label} {address} on block explorer", {
+              label,
+              address: wallet,
+            })}
+          >
+            <ArrowUpRight size={17} aria-hidden="true" />
+          </a>
+        )}
+      </dd>
+    </div>
+  );
 }
 
 function SelectRelayer({
@@ -222,7 +283,7 @@ function Dashboard({ config }: { config?: Config }) {
         aria-label={t("Relayer status")}
         aria-busy={checking}
       >
-        <div>
+        <header>
           <div className="maker-host">
             <strong title={target}>
               {!config ? (
@@ -251,41 +312,39 @@ function Dashboard({ config }: { config?: Config }) {
           >
             {status}
           </span>
-        </div>
-        <dl>
-          <div>
-            <dt>{t("Executor")}</dt>
-            <dd title={executor}>
-              {checking ? (
-                <Skeleton />
-              ) : executor ? (
-                shortAddress(executor)
-              ) : (
-                "—"
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt>{t("Gas balance")}</dt>
-            <dd title={health?.gas}>
-              {checking ? (
-                <Skeleton />
-              ) : health?.gas ? (
-                tokenAmountText(parseEther(health.gas), 18, "ETH", "down")
-              ) : (
-                "—"
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt>{t("Maker")}</dt>
-            <dd>{checking ? <Skeleton /> : makerState(health ?? undefined)}</dd>
-          </div>
-          <div>
-            <dt>{t("Open quotes")}</dt>
-            <dd>{checking ? <Skeleton /> : (health?.quotes ?? "—")}</dd>
-          </div>
+        </header>
+        <dl className="maker-wallets">
+          <GasWallet
+            label={
+              direct ? t("Executor") : `${t("Relayer")} / ${t("Executor")}`
+            }
+            chainId={config?.chainId}
+            address={executor}
+            gas={health?.gas}
+            checking={checking}
+          />
+          {(checking || health?.solver) && (
+            <GasWallet
+              label={t("Solver")}
+              chainId={config?.chainId}
+              address={health?.solver?.address}
+              gas={health?.solver?.gas}
+              checking={checking}
+            />
+          )}
         </dl>
+        {(health?.maker || health?.quotes !== undefined) && (
+          <dl className="maker-activity">
+            <div>
+              <dt>{t("Maker")}</dt>
+              <dd>{makerState(health)}</dd>
+            </div>
+            <div>
+              <dt>{t("Open quotes")}</dt>
+              <dd>{health.quotes ?? "—"}</dd>
+            </div>
+          </dl>
+        )}
       </section>
       <div className="dashboard-grid">
         <FeePanel

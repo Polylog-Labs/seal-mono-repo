@@ -1,4 +1,4 @@
-import { id, ZeroHash, toBeHex } from "ethers";
+import { getAddress, id, ZeroHash, toBeHex } from "ethers";
 import { rootSeed, rootKey, ROOT_LABELS } from "@seal-pool/sdk";
 import {
   SEAL_POOL,
@@ -17,12 +17,14 @@ import {
 } from "./fixtures/seal-pool";
 import { expect, test, type Page } from "./fixtures/test";
 
-const executor = toBeHex(0x1234, 20);
+const executor = toBeHex(0x1234abcd, 20);
+const solver = toBeHex(0xabcd1234, 20);
 const health = {
   ok: true,
   chainId: mock.chainId,
   pool: mock.pool,
   executor: { address: executor, balanceEth: "0.25" },
+  solver: { address: solver, balanceEth: "0.012", contract: toBeHex(123, 20) },
   maker: {
     state: "quoting",
     openQuotes: 3,
@@ -45,7 +47,7 @@ test("maker keeps the cards mounted while the network and executor load", async 
     await status.promise;
     await route.fulfill({ json: health });
   });
-  await page.goto("/maker");
+  await page.goto("/relayer");
   const fees = page.locator(".maker-fees");
   const host = page.locator(".maker-health");
   const select = page.getByRole("button", { name: "Change relayer" });
@@ -74,6 +76,36 @@ test("maker keeps the cards mounted while the network and executor load", async 
   ).toBeVisible();
   await expect(page.locator(".dashboard-skeleton")).toHaveCount(0);
   expect(await title!.evaluate((el) => el.isConnected)).toBe(true);
+  await expect(host.getByText("Relayer / Executor")).toBeVisible();
+  await expect(host.getByText("Solver", { exact: true })).toBeVisible();
+  await expect(host.getByText("Gas balance 0.012 ETH")).toBeVisible();
+  await page.evaluate(() => {
+    let copied = "";
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        async writeText(value: string) {
+          copied = value;
+        },
+        async readText() {
+          return copied;
+        },
+      },
+    });
+  });
+  for (const wallet of [executor, solver]) {
+    const full = getAddress(wallet);
+    const button = host.getByRole("button").filter({ hasText: full });
+    await expect(button).toHaveAccessibleName("Copy address");
+    await expect(button).toBeVisible();
+    await button.click();
+    await expect(button).toHaveAccessibleName("Copied");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(
+      full,
+    );
+    await expect(
+      host.getByRole("link", { name: new RegExp(full) }),
+    ).toHaveAttribute("href", "https://sepolia.etherscan.io/address/" + full);
+  }
 });
 const upload = (text: string) => ({
   name: "export.json",
@@ -212,6 +244,10 @@ test("public fees, local fee export, executor switch and offline history on a ph
   await input.fill(executor);
   await choose.click();
   await expect(page.getByText("Executor only")).toBeVisible();
+  await expect(page.locator(".maker-address")).toHaveCount(1);
+  await expect(page.locator(".maker-health")).not.toContainText(
+    getAddress(solver),
+  );
   await expect(page.getByText("2.25 USDC", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Clear private data" }),
@@ -247,7 +283,7 @@ test("a maker export stays in this tab and locks even without a live relayer", a
   await page.clock.install();
   await servePool(page, mock);
   const privateOnly = watch(page);
-  await page.goto("/maker");
+  await page.goto("/relayer");
   await expect(page.getByText("Health unavailable")).toBeVisible();
   await expect(
     page.getByRole("button", { name: "Import fee notes" }),

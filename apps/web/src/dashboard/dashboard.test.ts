@@ -88,6 +88,11 @@ it("uses only the selected deployment’s public health fields", async () => {
     pool: POOL,
     ok: true,
     executor: { address: executor, balanceEth: "0.03", fundingRequired: false },
+    solver: {
+      address: address(222),
+      balanceEth: "0.002",
+      contract: address(333),
+    },
     maker: { state: "quoting", openQuotes: 3, inventory: { USDC: "secret" } },
   };
   const read = () =>
@@ -99,6 +104,7 @@ it("uses only the selected deployment’s public health fields", async () => {
       executor,
       live: true,
       gas: "0.03",
+      solver: { address: address(222), gas: "0.002" },
       maker: "quoting",
       quotes: 3,
       paused: false,
@@ -113,6 +119,15 @@ it("uses only the selected deployment’s public health fields", async () => {
         referrerPolicy: "no-referrer",
       }),
     );
+    health.solver.balanceEth = "NaN";
+    expect((await read()).solver).toEqual({
+      address: address(222),
+      gas: undefined,
+    });
+    for (const invalid of ["invalid", address(0), ""]) {
+      health.solver.address = invalid;
+      expect((await read()).solver).toBeUndefined();
+    }
     health.pool = address(123);
     await expect(read()).rejects.toThrow("Different deployment");
     health.pool = POOL;

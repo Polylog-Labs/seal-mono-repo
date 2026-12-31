@@ -1607,7 +1607,7 @@ test("Settings jumps to the selected section and moves keyboard focus", async ({
   );
   await expect(
     page.getByRole("link", { name: "Relayer dashboard" }),
-  ).toHaveAttribute("href", origin + "/maker");
+  ).toHaveAttribute("href", origin + "/relayer");
   if (info.project.name !== "Safari") {
     const docs = page.getByRole("link", { name: "Docs", exact: true });
     await expect(docs).toHaveAttribute("href", "https://docs.sealpool.app/");
