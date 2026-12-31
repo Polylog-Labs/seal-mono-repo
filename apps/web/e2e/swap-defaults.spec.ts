@@ -121,6 +121,11 @@ test("Base quotes 2 Aave USDC into ETH and keeps the idle wrapper out of the pic
     "ETH",
     "wstETH",
   ]);
+  const search = page.getByRole("textbox", { name: "Search assets" });
+  await search.fill("ETH");
+  await expect(page.getByRole("option", { name: /^WETH\b/ })).toHaveCount(0);
+  await search.fill("weth");
+  await expect(page.getByRole("option").locator("strong")).toHaveText(["WETH"]);
   await page.keyboard.press("Escape");
   await ticket(page).getByLabel("Swap amount", { exact: true }).fill("2");
   await expect(

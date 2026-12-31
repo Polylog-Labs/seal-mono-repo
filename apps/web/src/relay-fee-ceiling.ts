@@ -1,4 +1,5 @@
-import { Contract, ZeroAddress, toQuantity } from "ethers";
+import { Contract, ZeroAddress } from "ethers";
+import { recentGas } from "./recent-gas";
 import { isBatchTier, type BatchTier } from "@seal-pool/sdk/stark";
 import { nativeUsd } from "../../../config/relay-oracles.ethereum.json";
 import baseOracles from "../../../config/relay-oracles.base.json";
@@ -148,43 +149,6 @@ const GAS_PRICE_ORACLE = [
 ];
 
 /**
- * The tip a relayer charges, as intent-service-rs reads it (domain/quote.rs `median_tip`): the
- * median of the ten blocks' median rewards up to `block`, the upper one of an even count, empty
- * blocks left out. Only use the node's suggestion if no block paid a tip. On both Ethereum
- * and Base the suggestion can be far below what transactions paid.
- */
-async function paidTip(rpc: ReturnType<typeof accountRpc>, block: number) {
-  const history = (await rpc.send("eth_feeHistory", [
-    toQuantity(10),
-    toQuantity(block),
-    [50],
-  ])) as { reward?: unknown; gasUsedRatio?: unknown } | null;
-  const rewards = Array.isArray(history?.reward) ? history.reward : [];
-  const tips: bigint[] = [];
-  if (rewards.length) {
-    const used = history?.gasUsedRatio;
-    if (!Array.isArray(used) || used.length !== rewards.length)
-      return undefined;
-    for (const [index, reward] of rewards.entries()) {
-      const ratio = used[index];
-      if (
-        !Array.isArray(reward) ||
-        reward.length !== 1 ||
-        typeof reward[0] !== "string" ||
-        typeof ratio !== "number" ||
-        !(ratio >= 0 && ratio <= 1)
-      )
-        return undefined;
-      if (ratio > 0) tips.push(BigInt(reward[0]));
-    }
-  }
-  tips.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  if (tips.length) return tips[tips.length >> 1];
-  const suggested = await rpc.send("eth_maxPriorityFeePerGas", []);
-  return typeof suggested === "string" ? BigInt(suggested) : undefined;
-}
-
-/**
  * The chains whose relayer fees the wallet bounds on its own, with the relayer's own price feeds
  * for each. Base adds each transaction's L1 data and operator fees, read from its gas price
  * oracle at the same block.
@@ -219,6 +183,43 @@ type Fees =
   | { expected: bigint; maximum: bigint }
   | readonly { tier?: BatchTier; fee: string }[];
 type Charge = { amount: bigint; tier?: BatchTier; signing?: boolean };
+
+type FeeContext = {
+  /** Reuse the head already read to validate a replacement's deadline. */
+  head?: MinedBlock;
+  networkCost?: { blockNumber?: unknown; blockHash?: unknown };
+};
+
+// Base's ten-block tip sample turns over in two seconds. Use the same
+// sample as a fresh quote, after verifying the block with the wallet's RPC.
+// Old or unverified references never extend the current fee allowance.
+async function basePricingBlock(
+  rpc: ReturnType<typeof accountRpc>,
+  head: MinedBlock,
+  cost: FeeContext["networkCost"],
+): Promise<MinedBlock> {
+  const number = cost?.blockNumber;
+  const hash = cost?.blockHash;
+  if (
+    typeof number !== "number" ||
+    !Number.isSafeInteger(number) ||
+    number < 0 ||
+    number >= head.number ||
+    head.number - number > 50 ||
+    typeof hash !== "string" ||
+    !/^0x[0-9a-f]{64}$/i.test(hash)
+  )
+    return head;
+  const block = await rpc.getBlock(number);
+  if (
+    block?.number !== number ||
+    block.hash?.toLowerCase() !== hash.toLowerCase() ||
+    block.timestamp > head.timestamp ||
+    head.timestamp - block.timestamp > 10
+  )
+    return head;
+  return block as MinedBlock;
+}
 
 function chargesFor(operation: Operation, fee: Fees): Charge[] {
   if (
@@ -260,8 +261,7 @@ export async function checkMainnetFee(
   id: string,
   fee: Fees,
   newRoot = false,
-  // Reuse the block just read to validate a replacement quote's deadline.
-  atBlock?: MinedBlock,
+  context: FeeContext = {},
 ) {
   const chain = feeChains[config.fork?.chainId ?? config.chainId];
   if (!chain) return;
@@ -271,9 +271,14 @@ export async function checkMainnetFee(
   const position = pool?.positions.find((p) => BigInt(p.id) === BigInt(id));
   if (!pool || !position) throw new Error("Invalid fee position.");
   const rpc = accountRpc(config);
-  const block = atBlock ?? (await latestBlock(rpc));
+  const head = context.head ?? (await latestBlock(rpc));
+  const block = chain.oracle
+    ? await basePricingBlock(rpc, head, context.networkCost)
+    : head;
   const tip =
-    block.baseFeePerGas == null ? undefined : await paidTip(rpc, block.number);
+    block.baseFeePerGas == null
+      ? undefined
+      : (await recentGas(rpc, block.number, block !== head))?.priority;
   if (block.baseFeePerGas == null || tip == null) {
     if (chain.oracle)
       throw new Error("The wallet could not verify the Base gas price.");

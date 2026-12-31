@@ -5113,7 +5113,6 @@
   "Try your passkey again or restore with your 24 recovery words.": "请重试通行密钥，或用 24 个助记词恢复账户。",
   "This passkey is the only way to unlock this account here.": "此通行密钥是在这里解锁此账户的唯一方式。",
   "Your device password will unlock this account.": "使用设备密码即可解锁此账户。",
-  "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.": "SEAL 按原样提供，不作任何担保。你可能会损失全部资金。SEAL 不会赔偿任何损失。",
   "Save, swap, and send privately": "私密地储蓄、兑换和转账",
   "Your account lives on this device, locked with {method}.": "你的账户保存在这台设备上，由 {method} 保护。",
   "Import wallet": "导入钱包",
@@ -5802,5 +5801,14 @@
   "Look for missing payments": "查找缺失的付款",
   "The pool on chain {0} doesn’t take the asset this address was issued for, so it can’t be recovered there now.": "链 {0} 上的池不接受此地址对应的资产，因此目前无法在那里找回。",
   "Could not read which pool the deposit-address contract on chain {0} sweeps into.": "无法读取链 {0} 上的存入地址合约会划转到哪个池。",
-  "The deposit-address contract on chain {0} sweeps into a pool this app doesn’t list, so the app can’t sweep there.": "链 {0} 上的存入地址合约会划转到本应用未列出的池，因此应用无法在那里划转。"
+  "The deposit-address contract on chain {0} sweeps into a pool this app doesn’t list, so the app can’t sweep there.": "链 {0} 上的存入地址合约会划转到本应用未列出的池，因此应用无法在那里划转。",
+  "Couldn’t get a fee quote. Nothing was submitted. Try again.": "无法获取手续费报价。尚未提交任何请求。请重试。",
+  "I understand": "我已了解",
+  "SEAL is in beta": "SEAL 处于测试阶段",
+  "The network advanced during simulation. The relayer will check the request again before signing.": "模拟期间网络产生了新区块。中继器会在签名前再次检查请求。",
+  "The relayer couldn’t confirm this request. Your funds stay pending until it settles or the proof expires at {0}. Refresh your balance before trying again.": "中继器无法确认此请求。在交易结算或证明于 {0} 到期之前，你的资金将保持待处理状态。请先刷新余额，再重试。",
+  "View activity": "查看活动",
+  "SEAL is early-stage experimental software.": "SEAL 是一款处于开发早期的实验性软件。",
+  "Smart contracts may have bugs. Use SEAL at your own risk.": "智能合约可能存在漏洞。使用 SEAL 的风险由您自行承担。",
+  "The issuer can restrict transfers of this token.": "发行方可以限制此代币的转账。"
 }

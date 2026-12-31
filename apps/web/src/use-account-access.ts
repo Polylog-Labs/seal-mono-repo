@@ -23,8 +23,10 @@ import {
   deviceGeneration,
 } from "./device-unlock";
 import {
+  OTHER_TAB_BUSY,
   rememberAccount,
   selectedAccount,
+  withAccountHandoff,
   type AccountAccessState,
 } from "./account-access";
 import {
@@ -538,14 +540,7 @@ export function useAccountAccess(
             channel.addEventListener("message", receive);
             channel.postMessage({ type: "request", request, account });
           });
-      if (response === "busy") {
-        setError(
-          en(
-            "The other tab is saving or submitting. Finish there, then open this account here.",
-          ),
-        );
-        return false;
-      }
+      if (response === "busy") return false;
       await breakAccountLock(account);
       return true;
     },
@@ -572,7 +567,10 @@ export function useAccountAccess(
       setState(list.length ? "locked" : "closed");
       return "password";
     }
-    if (!(await claim(id ?? saved!.address))) return "busy";
+    if (!(await claim(id ?? saved!.address))) {
+      setError(OTHER_TAB_BUSY);
+      return "busy";
+    }
     paused.current = false;
     await retry();
     return current.current ? "opened" : "password";
@@ -653,21 +651,9 @@ export function useAccountAccess(
         throw new Error(
           switchBusyMessage(accountLabel(accountsRef.current, open.address)),
         );
-      const attempt = () => openWithDeviceKey(config, id, device);
-      let result;
-      try {
-        result = await attempt();
-      } catch (failure) {
-        // Open here instead of in another tab, as an unlock does.
-        if (
-          !(
-            failure instanceof Error && failure.message.includes("another tab")
-          ) ||
-          !(await claim(id))
-        )
-          throw failure;
-        result = await attempt();
-      }
+      const result = await withAccountHandoff(id, claim, () =>
+        openWithDeviceKey(config, id, device),
+      );
       if (!result) return false;
       await opened(result.session, result.vaultKey, device);
       return true;

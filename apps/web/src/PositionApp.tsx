@@ -1,6 +1,5 @@
 import { syncBalances } from "./balance-sync";
 import { CloseLabel } from "./components/CloseLabel";
-import { depositRiskNotices } from "./deposit-risk";
 import {
   DepositFromExchange,
   depositAddressPosition,
@@ -243,6 +242,7 @@ import { MarketSwapStatus } from "./components/MarketSwapStatus";
 import {
   marketSwapTitle,
   orderReviewNote,
+  orderSchedule,
   setMarketSwap,
   showMarketSwap,
   startMarketSwap,
@@ -367,6 +367,7 @@ import { BalanceCard } from "./components/BalanceCard";
 import { GrowthPanel } from "./components/GrowthPanel";
 import { usePositionMarkets } from "./use-position-markets";
 import { useUsdPrices } from "./prices";
+import { tradeValue } from "./components/TradeUsd";
 import { PoolBalanceCard } from "./components/PoolBalanceCard";
 import { poolAssetGroups } from "./pool-assets";
 import { useWalletBalances } from "./use-wallet-balances";
@@ -527,6 +528,7 @@ import {
   OfflineError,
   RpcsUnavailableError,
   errorText,
+  RELAYER_DOWN,
   RELAYER_UNREACHABLE,
   RelayerUnreachableError,
   viaRelayer,
@@ -594,7 +596,6 @@ import {
 } from "./wallet-connection";
 import {
   DEFAULT_INTENT_TIMEOUT_MINUTES,
-  bucketDeadline,
   intentTimeoutMinutes,
 } from "./intent-timeout";
 import type { Activity, Config, Progress, Session } from "./types";
@@ -670,8 +671,6 @@ const shareRateOf = (
   (p.mode === "idle"
     ? { assets: 1n, shares: 1n, shareDecimals: p.decimals }
     : { assets: 0n, shares: 0n, shareDecimals: shareDecimalsOf(p) });
-/** Time between reading the chain clock and the proof reaching the hub. The price holds meanwhile. */
-const PROVING_ALLOWANCE_SECONDS = 20n;
 /** A limit order on funds no committed root holds yet, with no wallet to commit one first. */
 /** A split's notes are always new, so the order after it needs a commit only a wallet sends. */
 const LIMIT_SPLIT_NEEDS_WALLET = en(
@@ -693,8 +692,6 @@ const freeShares = (wallet: PositionWallet, position: string) =>
   wallet.collectable
     .filter((n) => n.note.asset === BigInt(position))
     .reduce((sum, n) => sum + n.note.value, 0n);
-/** How long a market order's price takes to fall from the quote to the minimum. */
-const MARKET_AUCTION_SECONDS = 60n;
 const MARKET_ORDER_LIFETIME_SECONDS = 300;
 /** Check for new notes about once a block. Returning to the tab always syncs. */
 const BACKGROUND_SYNC_MS = 15_000;
@@ -975,6 +972,7 @@ export function PositionApp({
     refresh: refreshPrices,
   } = useUsdPrices(
     valuationEnabled ||
+      page === "swap" ||
       (page === "notes" && !!session) ||
       // The deposit's assets are ordered by value.
       page === "shield",
@@ -2713,6 +2711,12 @@ export function PositionApp({
       return "";
     }
   };
+  // Snapshot both values together when review opens. A market order shows its minimum here.
+  const tradeValues = (to: PoolPosition, output: string) => ({
+    sell: tradeValue(prices, selected.symbol, amount),
+    buy: tradeValue(prices, to.symbol, output),
+  });
+
   /**
    * What `reviewOperation`'s review shows before anything is read: the action, the amount entered,
    * where it goes from and to, and its terms, each value still to be read as a placeholder.
@@ -2816,6 +2820,7 @@ export function PositionApp({
           ],
         ),
         marketSwap: marketOrder,
+        tradeUsd: tradeValues(target, minimum),
         receive: {
           symbol: target.symbol as TokenSymbol,
           amount: minimumText,
@@ -3121,7 +3126,6 @@ export function PositionApp({
             en("Deposit terms"),
             en("Sign and shield"),
           ),
-          noticesBeforeConfirm: depositRiskNotices(config, selected),
           relayed: true,
           highDepositFee: sponsored.highFee
             ? {
@@ -3222,7 +3226,6 @@ export function PositionApp({
           en("Deposit terms"),
           en("Confirm shielding"),
         ),
-        noticesBeforeConfirm: depositRiskNotices(config, selected),
         details: [
           {
             label: en("From"),
@@ -3481,6 +3484,7 @@ export function PositionApp({
                 en("Accept quote"),
               ),
               amountTitle: selling.title,
+              tradeUsd: tradeValues(into, formatUnits(tradeReceive.net, into.decimals)),
               details: [{ label: en("Sell from"), value: liveLabel(selected) }],
               terms: [],
               note: "",
@@ -3590,6 +3594,15 @@ export function PositionApp({
             : limitReceive({ amount: requested, relayFee: fee });
         };
         const startAmount = receiveFor().start;
+        const schedule = (now: bigint) =>
+          orderSchedule(
+            config.fork?.chainId ?? config.chainId,
+            marketOrder,
+            startAmount > requested,
+            now,
+            seconds,
+          );
+        const timing = schedule(chainNow(wallet));
         const title = marketOrder
           ? en("Review swap")
           : en("Review limit order");
@@ -3743,8 +3756,8 @@ export function PositionApp({
             symbol: target.symbol,
             decimals: target.decimals,
             receive: receiveFor(relayFee),
-            auctionSeconds: Number(MARKET_AUCTION_SECONDS),
-            expiresAt: Number(chainNow(wallet)) * 1000 + seconds * 1000,
+            auctionSeconds: Number(timing.auctionEnd - timing.auctionStart),
+            expiresAt: Number(timing.expiresAt) * 1000,
             added,
             network,
           });
@@ -3772,14 +3785,7 @@ export function PositionApp({
           sellShares: shares,
           startAmount,
           endAmount: requested,
-          auctionStart: now + PROVING_ALLOWANCE_SECONDS,
-          auctionEnd:
-            now +
-            PROVING_ALLOWANCE_SECONDS +
-            (startAmount > requested ? MARKET_AUCTION_SECONDS : 0n),
-          // On the deadline grid: an order's expiry to the second would show when it
-          // was placed, and an unusual lifetime who placed it.
-          expiresAt: bucketDeadline(now + PROVING_ALLOWANCE_SECONDS, seconds),
+          ...schedule(now),
         });
         /**
          * The proof made while this review was read, when it is for these notes and still fresh:
@@ -3896,6 +3902,7 @@ export function PositionApp({
           // Two proofs read as one action: a quiet line, and a choice to hold the note whole.
           proofNote: preparation.proofNote,
           choice,
+          tradeUsd: tradeValues(target, minimum),
           receive: {
             symbol: target.symbol as TokenSymbol,
             amount: floor.text,
@@ -9418,7 +9425,19 @@ export function PositionApp({
     setError("");
     setReview(undefined);
   };
-  const failedActionButtons = relayStopped && (
+  const failedActionButtons = relayStopped && actionProgress.failed?.pending ? (
+    <button
+      type="button"
+      className="button primary full-width"
+      disabled={busy}
+      onClick={() => {
+        backToDetails();
+        navigate("activity");
+      }}
+    >
+      {t("View activity")}
+    </button>
+  ) : relayStopped && (
     <>
       <button
         type="button"
@@ -9785,7 +9804,10 @@ export function PositionApp({
       failure={
         preparingFailed
           ? {
-              text: say(feedbackError),
+              text:
+                feedbackError === RELAYER_DOWN && review.pending === en("Getting fee…")
+                  ? t("Couldn’t get a fee quote. Nothing was submitted. Try again.")
+                  : say(feedbackError),
               notice: isWalletNotice(feedbackError),
               retry: () => {
                 setError("");
@@ -10452,6 +10474,7 @@ export function PositionApp({
               draft={ticketInputs}
               initialInputs={fundingDraft?.inputs}
               config={config}
+              prices={prices}
               sell={selected}
               buy={target}
               defaultToBalances={

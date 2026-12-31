@@ -5,6 +5,7 @@ import { installPool } from "./fixtures/seal-pool";
 import {
   accountDock,
   createAccount,
+  lockAccount,
   lockedAccount,
   openPage,
   privateAddress,
@@ -43,6 +44,61 @@ async function openHere(page: Page) {
   await expect(otherTab(page)).toHaveCount(0);
   await expect(accountDock(page)).toHaveCount(0);
 }
+
+test("a busy tab keeps the unlock error in the card without moving the wave", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1655, height: 980 });
+  await installPool(page, mock);
+  const { password } = await createAccount(page);
+  const lock = await page.evaluate(
+    async () =>
+      (await navigator.locks.query()).held?.find(({ name }) =>
+        name?.startsWith("seal:account:v1:"),
+      )?.name,
+  );
+  expect(lock).toBeTruthy();
+  await lockAccount(page);
+  const other = await context.newPage();
+  await installPool(other, mock);
+  // Hold a real browser lock with a deterministic busy reply, as during a submission.
+  await other.evaluate(
+    (name) =>
+      new Promise<void>((ready) => {
+        void navigator.locks.request(
+          name,
+          () =>
+            new Promise<void>(() => {
+              const channel = new BroadcastChannel("seal:account-handoff");
+              channel.onmessage = ({ data }) => {
+                if (data.type === "request" && data.account === name)
+                  channel.postMessage({ type: "busy", request: data.request });
+              };
+              ready();
+            }),
+        );
+      }),
+    lock!,
+  );
+  const card = lockedAccount(page);
+  const wave = page.locator(".locked-account-wave");
+  await expect(wave).toBeVisible();
+  const before = await wave.boundingBox();
+  await card.getByLabel("Device password", { exact: true }).fill(password);
+  const unlock = card.getByRole("button", { name: "Unlock", exact: true });
+  await unlock.click();
+  await expect(card.getByRole("alert")).toContainText(
+    "The other tab is saving or submitting.",
+  );
+  await expect(
+    page.getByRole("dialog", { name: "Request status" }),
+  ).toHaveCount(0);
+  expect(await wave.boundingBox()).toEqual(before);
+  await other.close();
+  await unlock.click();
+  await expect(card).toHaveCount(0);
+});
 
 test("Open in this tab moves the account back and forth between two tabs", async ({
   page,

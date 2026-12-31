@@ -1,10 +1,18 @@
 import { ArrowDown, ArrowRight, LoaderCircle, ShieldAlert } from "lucide-react";
 import { InfoTooltip } from "./InfoTooltip";
 import { SwapDetail } from "./SwapDetail";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  isValidElement,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import type { TokenSymbol } from "../types";
 import { ModalPanels } from "./ModalPanels";
 import { ReviewSteps, type ReviewStep } from "./ReviewSteps";
+import { TradeUsd, type TradeValues } from "./TradeUsd";
 import { TokenBadge } from "./TokenBadge";
 import { en, say, t } from "../../../shared/i18n/core";
 import { useGasLevel } from "../gas-level";
@@ -44,6 +52,7 @@ export function FundsReview({
   caption,
   kicker,
   receive,
+  tradeUsd,
   noteTip,
   details,
   note,
@@ -64,6 +73,7 @@ export function FundsReview({
   kicker?: string;
   /** A trade: what the amount buys, shown under it. */
   receive?: ReviewReceive;
+  tradeUsd?: TradeValues;
   /** Background information at the price. Funding constraints stay visible below. */
   noteTip?: string;
   details: { label: string; value: ReactNode }[];
@@ -91,6 +101,11 @@ export function FundsReview({
                   {amount || <PendingValue wide />}
                 </strong>
               </div>
+              {tradeUsd?.sell !== undefined && (
+                <small>
+                  <TradeUsd value={tradeUsd.sell} />
+                </small>
+              )}
             </div>
             <ArrowDown
               className="review-trade-arrow"
@@ -108,6 +123,11 @@ export function FundsReview({
                   {receive.amount}
                 </strong>
               </div>
+              {tradeUsd?.buy !== undefined && (
+                <small>
+                  <TradeUsd value={tradeUsd.buy} sold={tradeUsd.sell} />
+                </small>
+              )}
             </div>
             {caption && (
               <p className="review-amount-caption">
@@ -186,6 +206,7 @@ export interface ActionReviewDetails {
   caption?: ReactNode;
   kicker?: string;
   receive?: ReviewReceive;
+  tradeUsd?: TradeValues;
   noteTip?: string;
   details: { label: string; value: ReactNode }[];
   /** `title`: the exact figure, or what the row means, on hover. */
@@ -327,6 +348,7 @@ export function ActionReview({
       caption={shown.caption}
       kicker={review.kicker}
       receive={review.receive}
+      tradeUsd={review.tradeUsd}
       noteTip={shown.noteTip}
       steps={review.steps}
       details={
@@ -414,7 +436,11 @@ export function ActionReview({
                 emphasis={term.emphasis}
                 title={term.title && say(term.title)}
               >
-                {inLanguage(term.value)}
+                {failure &&
+                isValidElement(term.value) &&
+                term.value.type === PendingValue
+                  ? "—"
+                  : inLanguage(term.value)}
               </SwapDetail>
             ))}
           </dl>

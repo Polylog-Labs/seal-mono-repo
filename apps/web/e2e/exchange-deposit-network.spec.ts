@@ -25,27 +25,14 @@ for (const [route, action] of [
   ["mainnet", "Copy address"],
   ["review", "Confirm deposit"],
 ]) {
-  test(`the mainnet risk notice appears before ${action} on mobile`, async ({
+  test(`mainnet deposits skip the signup warning before ${action} on mobile`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(`/e2e/fixtures/exchange-deposit-network.html?${route}`);
-    const note = page.getByRole("note").filter({ hasText: "without warranty" });
-    await expect(note).toHaveText(
-      "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.",
-    );
-    await expect(note).toBeVisible();
-    const issuer = page
-      .getByRole("note")
-      .filter({ hasText: "idle withdrawals" });
-    await expect(issuer).toBeVisible();
+    await expect(page.getByRole("button", { name: action })).toBeEnabled();
     await expect(
-      issuer.locator("xpath=following::button").filter({ hasText: action }),
-    ).toHaveCount(1);
-    const button = page.getByRole("button", { name: action });
-    await expect(button).toBeEnabled();
-    await expect(
-      note.locator("xpath=following::button").filter({ hasText: action }),
-    ).toHaveCount(1);
+      page.getByText(/without warranty|idle withdrawals|experimental software/),
+    ).toHaveCount(0);
   });
 }

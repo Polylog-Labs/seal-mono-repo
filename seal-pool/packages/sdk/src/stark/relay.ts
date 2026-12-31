@@ -80,6 +80,8 @@ export interface PositionActionRelay {
   timeoutSeconds?: BatchWindow;
   /** The quote's id: also the id of its status (`relayClient().status`). */
   quoteId?: string;
+  /** The quote's pricing disclosure, including on replacement quotes. */
+  networkCost?: RelayQuote["networkCost"];
   /** The address that submits: bound as `relayer` in the proof's context. */
   executor: string;
   /** The quote's deadline: bound as every action's `expiry`. */
@@ -1057,6 +1059,7 @@ export function relayClient(options: {
         route,
         ...(batch ? { tier: quote.tier, timeoutSeconds: wait } : {}),
         quoteId: quote.id,
+        networkCost: quote.networkCost,
         executor: quote.relayer,
         deadline: BigInt(quote.deadline),
         feePosition: quote.feePosition,
@@ -1089,7 +1092,15 @@ export function relayClient(options: {
               status.message ?? "The relayer refused this action",
               status.reason,
             );
-          return { transactionHash: status.transactionHash, status };
+          // The executor journal knows a hash as soon as it signs. That alone
+          // does not mean a node accepted the transaction for broadcast.
+          const sent = ["broadcast", "confirming", "confirmed"].includes(
+            status.executionState ?? status.state,
+          );
+          return {
+            transactionHash: batch || sent ? status.transactionHash : undefined,
+            status,
+          };
         },
         requote: async (newRoot) => {
           const again =

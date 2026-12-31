@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 import mock from "../../test-support/fork-deployment.ts";
 import { PositionSwapTicket } from "../../src/components/PositionSwapTicket";
+import { tradeValue } from "../../src/components/TradeUsd";
+import { units as tokenUnits } from "../../src/math";
 import { ActionReview } from "../../src/components/FundsReview";
 import { Modal } from "../../src/components/Modal";
 import { ProofStatus } from "../../src/components/ProofStatus";
@@ -72,11 +74,19 @@ const receive = limit
 const shownSold = reviewAmount(sold, sell.decimals, sell.symbol, "nearest");
 const floor = reviewAmount(minimum, buy.decimals, buy.symbol, "down");
 const title = limit ? "Review limit order" : "Review swap";
+const prices = {
+  USDT: { usd: 1, updatedAt: now },
+  DAI: { usd: 1, updatedAt: now },
+};
 const review = {
   title,
   symbol: sell.symbol as TokenSymbol,
   amount: shownSold.text,
   amountTitle: shownSold.title,
+  tradeUsd: {
+    sell: tradeValue(prices, sell.symbol, tokenUnits(sold, sell.decimals)),
+    buy: tradeValue(prices, buy.symbol, tokenUnits(minimum, buy.decimals)),
+  },
   receive: {
     symbol: buy.symbol as TokenSymbol,
     amount: floor.text,
@@ -119,6 +129,7 @@ function Fixture() {
       <main style={{ padding: 16, maxWidth: 1100, margin: "0 auto" }}>
         <PositionSwapTicket
           config={config}
+          prices={prices}
           sell={sell}
           buy={buy}
           select={() => {}}

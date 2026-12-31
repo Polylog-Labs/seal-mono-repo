@@ -1,4 +1,5 @@
 import { Suspense, lazy, useEffect, useState } from "react";
+import { TriangleAlert } from "lucide-react";
 import { usePhoneLayout } from "../../../../shared/use-phone-layout";
 import { Modal } from "../Modal";
 import { RestoreAccountButton } from "../AccountSurfaces";
@@ -71,6 +72,15 @@ const titles: Record<AccountPanel, [string, string?]> = {
   share: [en("Share to another device"), en("By QR codes, with no network.")],
 };
 
+function usesRealFunds(config: Config) {
+  return (
+    !config.preview &&
+    !config.local &&
+    !config.fork &&
+    (config.chainId === 1 || config.chainId === 8453)
+  );
+}
+
 /** Account steps share the dock, except the iPhone lock screen, which owns the page. */
 export function AccountDock({
   config,
@@ -98,10 +108,12 @@ export function AccountDock({
 }) {
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState(false);
+  const [riskAccepted, setRiskAccepted] = useState(false);
   const [editingWords, setEditingWords] = useState(false);
   useEffect(() => {
     if (panel !== "create") {
       setCreated(false);
+      setRiskAccepted(false);
       setEditingWords(false);
     }
   }, [panel]);
@@ -217,6 +229,41 @@ export function AccountDock({
       restoreBackup={() => setPanel("restore-backup")}
     />
   );
+  if (
+    panel === "create" &&
+    !created &&
+    !riskAccepted &&
+    usesRealFunds(config)
+  ) {
+    return (
+      <Modal
+        key="beta-warning"
+        title={t("SEAL is in beta")}
+        close={close}
+        compact
+        className="account-dock"
+      >
+        <div className="account-flow">
+          <p className="account-lede">
+            {t("SEAL is early-stage experimental software.")}
+          </p>
+          <div className="account-warning">
+            <TriangleAlert size={18} aria-hidden="true" />
+            <span>
+              {t("Smart contracts may have bugs. Use SEAL at your own risk.")}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="button primary full-width"
+            onClick={() => setRiskAccepted(true)}
+          >
+            {t("I understand")}
+          </button>
+        </div>
+      </Modal>
+    );
+  }
   if (resumeRecovery) {
     return (
       <Modal

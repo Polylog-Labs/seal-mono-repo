@@ -1,4 +1,5 @@
 import { expect, test } from "./fixtures/test";
+import { openPage } from "./fixtures/account-setup";
 import {
   PHONES,
   browserWallet,
@@ -102,6 +103,38 @@ test("the desktop Shield review fits its contents after editing the deposit", as
       }),
     )
     .toBeCloseTo(0, 0);
+});
+
+test("the desktop withdrawal panel shrinks from the fee review to progress", async ({
+  page,
+}) => {
+  await page.route("**/prover.js*", () => {});
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await fundedAccount(page);
+  await openPage(page, "Shield");
+  const card = page.locator(".shield-card");
+  await card.getByRole("tab", { name: "Unshield" }).click();
+  await card.getByLabel("Amount", { exact: true }).fill("7");
+  await card.getByText("Choose a wallet").click();
+  await card.getByRole("button", { name: "Another address" }).click();
+  await card
+    .getByLabel("Wallet address", { exact: true })
+    .fill("0x000000000000000000000000000000000000dEaD");
+  await card.getByRole("button", { name: "Use", exact: true }).click();
+  await card.getByRole("button", { name: "Unshield", exact: true }).click();
+  const panel = page.locator(".shield-page .shield-dock .modal:visible");
+  const confirm = panel.getByRole("button", { name: "Confirm unshielding" });
+  await expect(confirm).toBeVisible();
+  const checked = panel.getByRole("checkbox", { name: /^I checked/ });
+  if (await checked.count()) await checked.check();
+  const reviewHeight = (await panel.boundingBox())!.height;
+  await confirm.click();
+  await expect(
+    panel.getByRole("region", { name: "Transaction progress" }),
+  ).toBeVisible();
+  await expect
+    .poll(() => panel.evaluate((modal) => modal.getBoundingClientRect().height))
+    .toBeLessThan(reviewHeight);
 });
 
 test("the desktop transfer panel shrinks when the review becomes progress", async ({

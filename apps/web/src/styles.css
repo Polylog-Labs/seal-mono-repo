@@ -4703,9 +4703,9 @@ input::placeholder {
   border-radius: 0;
   background: transparent;
   color: var(--text);
-  font-size: 32px;
+  font-size: 36px;
   font-weight: 500;
-  line-height: 1.4;
+  line-height: 1.25;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.8px;
 }
@@ -4761,6 +4761,9 @@ input::placeholder {
 }
 .swap-token-select select:disabled {
   cursor: default;
+}
+.trade-usd-gain {
+  color: var(--green);
 }
 .swap-card-foot {
   display: flex;

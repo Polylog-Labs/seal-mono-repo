@@ -30,7 +30,8 @@ import { demoSwapPair, demoValue, type DemoTokenSymbol } from "./markets";
 import { preferredSwapToken } from "../swap-asset";
 import { ASSETS } from "../assets";
 import { decimalUnits } from "../number-format";
-import { money, units, normalizeAmountInput } from "../math";
+import { tradeValue } from "../components/TradeUsd";
+import { units, normalizeAmountInput } from "../math";
 import {
   SwapAmountCards,
   SwapDetail,
@@ -128,7 +129,7 @@ export function DemoSwapDialog({
     });
   }, [source, to, amount, slippageInput, onDraftChange]);
   const fields = `${source}:${to}:${amount}:${slippageInput}`;
-  const canQuote = Boolean(input && !amountError && slippage !== undefined);
+  const canQuote = Boolean(input && slippage !== undefined);
   // Keep the receipt after the completed swap has reduced the available balance.
   const market =
     quotedFields === fields &&
@@ -149,7 +150,7 @@ export function DemoSwapDialog({
     () => void getQuote(),
   );
   const valid = Boolean(
-    canQuote && quote && quote.received > 0n && secondsLeft > 0,
+    canQuote && !amountError && quote && quote.received > 0n && secondsLeft > 0,
   );
   useEffect(() => {
     if (proving.running || stage === "proving" || stage === "complete") return;
@@ -346,18 +347,20 @@ export function DemoSwapDialog({
               }
               outputLoading={quoting && !quote}
               inputUsd={
-                input && prices[source]
-                  ? money(
-                      units(input, ASSETS[source].decimals) *
-                        prices[source]!.usd,
+                input
+                  ? tradeValue(
+                      prices,
+                      source,
+                      units(input, ASSETS[source].decimals),
                     )
                   : undefined
               }
               outputUsd={
-                quote && prices[to]
-                  ? money(
-                      units(quote.received, ASSETS[to].decimals) *
-                        prices[to]!.usd,
+                quote
+                  ? tradeValue(
+                      prices,
+                      to,
+                      units(quote.received, ASSETS[to].decimals),
                     )
                   : undefined
               }

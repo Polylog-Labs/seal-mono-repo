@@ -147,6 +147,21 @@ describe("the relayer's wire contract", () => {
       toHex(frame),
     );
   });
+  it("keeps a signed hash on the status until broadcast is acknowledged", async () => {
+    const vector = wire("submission-withdraw");
+    const { quote }: RelaySubmission = vector.submission;
+    const item = items(vector)[0];
+    const status = { state: "signed", transactionHash: ZeroHash };
+    const relay = relayClient({
+      url: "https://relay.example/",
+      chainId: BigInt(quote.chainId),
+      pool: quote.pool,
+      fetch: async () => Response.json(status),
+    }).relay(quote);
+    const result = await relay.submit(quote.operation, item.proof, item.memo);
+    expect(result?.transactionHash).toBeUndefined();
+    expect(result?.status).toEqual(status);
+  });
   it.each(names)(
     "submits the %s fixture through the client and opens the exact frame",
     async (name) => {

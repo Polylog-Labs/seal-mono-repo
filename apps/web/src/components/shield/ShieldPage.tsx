@@ -275,7 +275,7 @@ export function ShieldPage({
 }) {
   const highlight = useCardHighlight<HTMLDivElement>(true);
   // Keep the form mounted while the review takes its place.
-  const setDock = usePageDock(true);
+  const setDock = usePageDock();
   const [action, setAction] = useState<ShieldAction>(initialAction);
   const [useAddress, setUseAddress] = useState(false);
   const pulse = useRef<Animation>(null);

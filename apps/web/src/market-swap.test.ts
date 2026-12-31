@@ -13,6 +13,7 @@ import {
   marketSwapSteps,
   marketSwapTitle,
   orderReviewNote,
+  orderSchedule,
   readMarketSwap,
   setMarketSwap,
   showMarketSwap,
@@ -24,6 +25,7 @@ import {
   type MarketSwap,
 } from "./market-swap";
 import type { ActionReviewDetails } from "./components/FundsReview";
+import { intentAmountAt } from "./use-intent-book";
 
 const ID = `0x${"5a".repeat(32)}`;
 const HASH = `0x${"ab".repeat(32)}`;
@@ -42,6 +44,35 @@ const terms: IntentTerms = {
   expiresAt: 1_320n,
   receivePrecommitment: `0x${"01".repeat(32)}`,
 };
+describe("order timing", () => {
+  it("shortens a Base market auction without changing its floor or expiry bucket", () => {
+    const now = 1_000n;
+    const base = { ...terms, ...orderSchedule(8453, true, true, now, 300) };
+    const mainnet = orderSchedule(1, true, true, now, 300);
+    expect(mainnet.auctionStart).toBe(1_020n);
+    expect(mainnet.auctionEnd).toBe(1_080n);
+    expect(orderSchedule(11155111, true, true, now, 300)).toEqual(mainnet);
+    expect(base.expiresAt).toBe(mainnet.expiresAt);
+    expect(base.auctionStart).toBe(1_008n);
+    expect(base.auctionEnd).toBe(1_028n);
+    expect(intentAmountAt(base, 1_008n)).toBe(terms.startAmount);
+    expect(intentAmountAt(base, 1_018n)).toBe(
+      (terms.startAmount + terms.endAmount) / 2n,
+    );
+    expect(intentAmountAt(base, 1_028n)).toBe(terms.endAmount);
+    expect(intentAmountAt(base, base.expiresAt)).toBe(terms.endAmount);
+  });
+
+  it("keeps limit and fixed-price orders flat on Base", () => {
+    for (const market of [false, true]) {
+      const base = orderSchedule(8453, market, false, 1_000n, 300);
+      expect(base).toEqual(orderSchedule(1, market, false, 1_000n, 300));
+      expect(base.auctionStart).toBe(1_020n);
+      expect(base.auctionEnd).toBe(base.auctionStart);
+    }
+  });
+});
+
 const swap = (overrides: Partial<MarketSwap> = {}): MarketSwap => ({
   ...startMarketSwap({
     id: ID,

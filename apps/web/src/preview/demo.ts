@@ -265,7 +265,7 @@ export function demoAmount(
   return amount;
 }
 
-/** Validate the exact debit before either the ticket or the review asks for a quote. */
+/** Keep a valid quote size even when the exact debit would exceed the balance. */
 export function demoSwapInput(
   text: string,
   source: TokenSymbol,
@@ -276,7 +276,7 @@ export function demoSwapInput(
   let amount: bigint | undefined;
   let error: string | undefined;
   try {
-    amount = demoAmount(text, source, balance);
+    amount = demoAmount(text, source);
   } catch (cause) {
     // Leave a blank, zero or unfinished decimal quiet while the user types.
     if (
@@ -287,7 +287,9 @@ export function demoSwapInput(
       error = cause.message;
   }
   const fees = demoSwapFees(source, destination, amount ?? 0n, config);
-  if (fees.debit > balance)
+  if (amount !== undefined && amount > balance)
+    error = en("Amount exceeds the available balance.");
+  else if (fees.debit > balance)
     error = en("Your demo balance must cover the amount and swap fee.");
   const spendable = maxPoolSwapAmount(balance, fees.bps);
   const cap = demoAmountLimit(source);

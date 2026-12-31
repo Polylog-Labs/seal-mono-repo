@@ -129,13 +129,6 @@ function expectInPlace(frames: Awaited<ReturnType<typeof framesDuring>>) {
   }
 }
 
-function expectNeverShrinks(frames: Awaited<ReturnType<typeof framesDuring>>) {
-  for (let index = 1; index < frames.length; index++)
-    expect(frames[index].height).toBeGreaterThanOrEqual(
-      frames[index - 1].height - 1,
-    );
-}
-
 test("the sandbox deposit panel docks in place and never scrolls on its own", async ({
   page,
 }) => {
@@ -175,7 +168,7 @@ test("the sandbox deposit panel docks in place and never scrolls on its own", as
   await expect(dialog.getByLabel("You shield", { exact: true })).toHaveValue(
     "100",
   );
-  // The review replaces the form in the same panel, which does not shrink.
+  // The review replaces the form in the same panel.
   const review = await framesDuring(
     page,
     click(
@@ -183,7 +176,6 @@ test("the sandbox deposit panel docks in place and never scrolls on its own", as
     ),
   );
   expectInPlace(review);
-  expectNeverShrinks(review);
   await expect(
     dialog.getByRole("button", { name: "Confirm demo shielding", exact: true }),
   ).toBeVisible();
@@ -253,7 +245,7 @@ test("the Shield review replaces the form and keeps the draft when the wallet si
   await expect(card.getByLabel("Amount", { exact: true })).toHaveValue("100");
 });
 
-test("a Shield deposit panel never shrinks from review through the proof to success", async ({
+test("a Shield deposit panel fits the review, proof and success steps in place", async ({
   page,
 }) => {
   test.setTimeout(120000);
@@ -313,5 +305,7 @@ test("a Shield deposit panel never shrinks from review through the proof to succ
   await expect.poll(chimes).toHaveLength(1);
   expect((await chimes())[0]).toBeCloseTo(2, 0);
   expectInPlace(frames);
-  expectNeverShrinks(frames);
+  expect(frames.at(-1)!.height).toBeLessThan(
+    Math.max(...frames.map((frame) => frame.height)),
+  );
 });

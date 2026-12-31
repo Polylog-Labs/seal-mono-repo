@@ -6,6 +6,7 @@ import {
 } from "@seal-pool/sdk/network-fees";
 import { Contract, ZeroAddress, type ContractRunner } from "ethers";
 import sepolia from "../../../config/sepolia/relayer-pins.json" with { type: "json" };
+import { recentGas } from "./recent-gas";
 import type { Config } from "./types";
 
 // Match the single-route solver's FILL_GAS and FILL_BYTES and the 25% headroom
@@ -13,6 +14,23 @@ import type { Config } from "./types";
 const fillGas = 5_000_000n;
 const withHeadroom = (n: bigint) => (n * 5n + 3n) / 4n;
 export const INTENT_FILL_GAS = withHeadroom(fillGas);
+
+/** Match the Base solver's next base fee plus the median priority paid.
+ * eth_gasPrice alone can omit the tip that makes a small order fillable. */
+export async function fillGasPrice(
+  rpc: Pick<NetworkFeeRpc, "send">,
+  chainId: number,
+): Promise<bigint | undefined> {
+  if (chainId === 8453) {
+    const fees = await recentGas(rpc, "latest", false).catch(() => undefined);
+    if (fees?.nextBaseFee && fees.priority >= 0n)
+      return fees.nextBaseFee + fees.priority;
+  }
+  return rpc
+    .send("eth_gasPrice", [])
+    .then((price) => BigInt(String(price)))
+    .catch(() => undefined);
+}
 
 /** Base also pays for posting the fill to L1 and the operator fee. */
 export async function fillDataFees(
@@ -51,6 +69,7 @@ export function solverGasInBuyToken({
   buyUsd,
   gas = INTENT_FILL_GAS,
   dataFees = 0n,
+  chainId,
 }: {
   gasPriceWei?: bigint;
   buyDecimals: number;
@@ -59,9 +78,13 @@ export function solverGasInBuyToken({
   buyUsd?: number;
   gas?: bigint;
   dataFees?: bigint;
+  chainId?: number;
 }): bigint | undefined {
   if (gasPriceWei === undefined || gasPriceWei < 0n) return undefined;
-  const wei = gas * gasPriceWei + dataFees;
+  const cost = gas * gasPriceWei + dataFees;
+  // The standard Base solver needs 10% over its estimated network cost.
+  // Match transport/book.rs before applying the user's slippage.
+  const wei = chainId === 8453 ? (cost * 11n + 9n) / 10n : cost;
   const unit = 10n ** BigInt(buyDecimals);
   if (buyIsEth) return (wei * unit) / WEI_PER_ETH;
   if (!ethUsd || !buyUsd || !(ethUsd > 0) || !(buyUsd > 0)) return undefined;

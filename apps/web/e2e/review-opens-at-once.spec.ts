@@ -198,6 +198,7 @@ test("a review opens at once and its confirm button waits for the fee quote", as
   relayer.state.release();
   const failure = dialog.getByRole("alert");
   await expect(failure).toContainText("Relayer busy", { timeout: 30_000 });
+  await expect(terms(page).locator(".review-pending-value")).toHaveCount(0);
   await shot(page, `failed-${width}`);
   relayer.hold();
   relayer.state.failing = false;

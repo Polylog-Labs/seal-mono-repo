@@ -5317,7 +5317,6 @@
   "Try your passkey again or restore with your 24 recovery words.": "Vuelve a usar tu llave de acceso o restaura la cuenta con tus 24 palabras de recuperación.",
   "This passkey is the only way to unlock this account here.": "Esta llave de acceso es la única forma de desbloquear esta cuenta aquí.",
   "Your device password will unlock this account.": "La contraseña del dispositivo desbloqueará esta cuenta.",
-  "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.": "SEAL se proporciona tal cual, sin garantías. Podrías perder todos tus fondos. SEAL no reembolsará las pérdidas.",
   "Save, swap, and send privately": "Ahorra, intercambia y envía en privado",
   "Your account lives on this device, locked with {method}.": "Tu cuenta vive en este dispositivo, protegida con {method}.",
   "Import wallet": "Importar billetera",
@@ -6016,5 +6015,14 @@
   "Look for missing payments": "Buscar pagos que faltan",
   "The pool on chain {0} doesn’t take the asset this address was issued for, so it can’t be recovered there now.": "El pool de la cadena {0} no acepta el activo para el que se emitió esta dirección, así que no se puede recuperar allí ahora.",
   "Could not read which pool the deposit-address contract on chain {0} sweeps into.": "No se pudo leer a qué pool barre el contrato de direcciones de depósito de la cadena {0}.",
-  "The deposit-address contract on chain {0} sweeps into a pool this app doesn’t list, so the app can’t sweep there.": "El contrato de direcciones de depósito de la cadena {0} barre a un pool que esta app no lista, así que la app no puede barrer allí."
+  "The deposit-address contract on chain {0} sweeps into a pool this app doesn’t list, so the app can’t sweep there.": "El contrato de direcciones de depósito de la cadena {0} barre a un pool que esta app no lista, así que la app no puede barrer allí.",
+  "Couldn’t get a fee quote. Nothing was submitted. Try again.": "No se pudo obtener la cotización de la comisión. No se envió nada. Inténtalo de nuevo.",
+  "I understand": "Entiendo",
+  "SEAL is in beta": "SEAL está en fase beta",
+  "The network advanced during simulation. The relayer will check the request again before signing.": "La red avanzó durante la simulación. El relayer volverá a comprobar la solicitud antes de firmarla.",
+  "The relayer couldn’t confirm this request. Your funds stay pending until it settles or the proof expires at {0}. Refresh your balance before trying again.": "El relayer no pudo confirmar esta solicitud. Tus fondos seguirán pendientes hasta que se procese la solicitud o la prueba caduque a las {0}. Actualiza tu saldo antes de volver a intentarlo.",
+  "View activity": "Ver actividad",
+  "SEAL is early-stage experimental software.": "SEAL es software experimental en una fase inicial.",
+  "Smart contracts may have bugs. Use SEAL at your own risk.": "Los contratos inteligentes pueden contener errores. Usa SEAL bajo tu propia responsabilidad.",
+  "The issuer can restrict transfers of this token.": "El emisor puede restringir las transferencias de este token."
 }

@@ -9,7 +9,8 @@ import {
 } from "react";
 import { SlidersHorizontal } from "lucide-react";
 import type { Config, TokenSymbol } from "../types";
-import { money, units, normalizeAmountInput, parseAmount } from "../math";
+import { tradeValue } from "./TradeUsd";
+import { units, normalizeAmountInput, parseAmount } from "../math";
 import { networkName } from "../network";
 import { SwapAmountCards, SwapPrivacyNote, SwapQuoteRefresh } from "./SwapForm";
 import {
@@ -228,15 +229,15 @@ export function SwapPage({
     error?: string;
   }>();
   const fields = `${kind}:${source}:${destination}:${amount}:${slippage}`;
-  const valid =
+  const quotable =
     source !== destination &&
     sellUnits !== undefined &&
-    !amountError &&
     (limitMode || parseSlippageBps(slippage) !== undefined);
+  const valid = quotable && !amountError;
   const marketQuoteEnabled =
     !limitMode &&
     !rfqMode &&
-    valid &&
+    quotable &&
     !disabled &&
     marketAvailable &&
     !config.walletDeployment;
@@ -356,7 +357,9 @@ export function SwapPage({
     Number.isSafeInteger(expiryMinutes * 60) &&
     expiryMinutes > 0;
   const currentEstimate =
-    valid && estimate?.fields === fields ? estimate : undefined;
+    (marketQuoteEnabled || valid) && estimate?.fields === fields
+      ? estimate
+      : undefined;
   const rfqOffers =
     valid && rfqMode && offers?.fields === fields ? offers : undefined;
   const pickedOffer = rfqOffers?.list.find(
@@ -388,10 +391,6 @@ export function SwapPage({
   const outputValue = quote?.outputValue ?? NaN;
   const exchangeRate =
     inputValue > 0 && outputValue > 0 ? inputValue / outputValue : undefined;
-  const usd = (value: number, symbol: TokenSymbol) =>
-    Number.isFinite(value) && prices[symbol]
-      ? money(value * prices[symbol]!.usd)
-      : undefined;
   return (
     <SwapTicket
       orders={orders}
@@ -552,10 +551,14 @@ export function SwapPage({
               }
             : undefined
         }
-        outputLoading={valid && (quoting || asking) && !quote?.output}
-        inputUsd={amountError ? undefined : usd(inputValue, source)}
+        outputLoading={quotable && (quoting || asking) && !quote?.output}
+        inputUsd={quotable ? tradeValue(prices, source, inputValue) : undefined}
         amountError={amountError}
-        outputUsd={usd(limitMode ? minimumValue : outputValue, destination)}
+        outputUsd={tradeValue(
+          prices,
+          destination,
+          limitMode ? minimumValue : outputValue,
+        )}
         outputNote={
           earnYield && canEarn(destination)
             ? limitMode
@@ -608,10 +611,10 @@ export function SwapPage({
       ) : (
         <div className="swap-ticket-rate" aria-live="polite">
           <span>
-            {amountError
-              ? null
-              : exchangeRate
-                ? `1 ${destination} = ${exchangeRate.toLocaleString("en-US", { maximumFractionDigits: source === "WBTC" ? 8 : 6 })} ${source}`
+            {exchangeRate
+              ? `1 ${destination} = ${exchangeRate.toLocaleString("en-US", { maximumFractionDigits: source === "WBTC" ? 8 : 6 })} ${source}`
+              : amountError
+                ? null
                 : config.walletDeployment
                   ? t("Set your minimum receive before review")
                   : t("Enter an amount to get a quote")}

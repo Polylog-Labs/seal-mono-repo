@@ -12,6 +12,7 @@ import {
   belowMarketText,
   SEPOLIA_FEE_TIERS,
   INTENT_FILL_GAS,
+  fillGasPrice,
   marketAuctionStart,
   quoteBestOutput,
   solverGasInBuyToken,
@@ -253,6 +254,47 @@ describe("swap ticket quoter", () => {
 });
 
 describe("market auction start", () => {
+  it("prices Base fills with the next base fee and the same paid tip and margin as the solver", async () => {
+    const rpc = {
+      async send(method: string, params: unknown[]) {
+        expect(method).toBe("eth_feeHistory");
+        expect(params).toEqual(["0xa", "latest", [50]]);
+        return {
+          baseFeePerGas: [...Array(10).fill("0x4c0000"), "0x4c4b40"],
+          reward: [0, 0, 0, 0, 1, 1, 1, 1, 2, 2].map((n) => [
+            "0x" + (n * 1_000_000).toString(16),
+          ]),
+          gasUsedRatio: [0, 0, ...Array(8).fill(0.5)],
+        };
+      },
+    };
+    const gasPriceWei = await fillGasPrice(rpc, 8453);
+    expect(gasPriceWei).toBe(6_000_000n);
+    expect(
+      solverGasInBuyToken({
+        gasPriceWei,
+        chainId: 8453,
+        buyDecimals: 18,
+        buyIsEth: true,
+        dataFees: 1n,
+      }),
+    ).toBe(41_250_000_000_002n);
+  });
+
+  it("can still quote through nodes without a recent fee history", async () => {
+    const methods: string[] = [];
+    const rpc = {
+      async send(method: string) {
+        methods.push(method);
+        if (method === "eth_feeHistory") throw new Error("unsupported");
+        return "0x5b8d80";
+      },
+    };
+    expect(await fillGasPrice(rpc, 8453)).toBe(6_000_000n);
+    expect(await fillGasPrice(rpc, 1)).toBe(6_000_000n);
+    expect(methods).toEqual(["eth_feeHistory", "eth_gasPrice", "eth_gasPrice"]);
+  });
+
   it("includes the solver headroom in the default estimate", () => {
     expect(INTENT_FILL_GAS).toBe((5_000_000n * 125n) / 100n);
   });
