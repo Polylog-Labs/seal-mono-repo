@@ -79,6 +79,7 @@ export function PositionFundsEntry({
   walletName,
   submissionMethod,
   relayConfigured,
+  checkingSponsorship,
   depositRelayUnavailableDetail,
   canSubmit,
   chooseSubmission,
@@ -137,6 +138,7 @@ export function PositionFundsEntry({
   walletName?: string;
   submissionMethod: SubmissionMethod;
   relayConfigured: boolean;
+  checkingSponsorship?: boolean;
   depositRelayUnavailableDetail?: string;
   canSubmit: boolean;
   chooseSubmission: (method: SubmissionMethod) => void;
@@ -360,8 +362,9 @@ export function PositionFundsEntry({
       )}
     </>
   );
+  const checking = opened && !needsWallet && checkingSponsorship;
   const submit = () => {
-    if (busy || !canSubmit) return;
+    if (busy || !canSubmit || checking) return;
     if (!opened) open();
     else if (needsWallet) connect();
     else if (
@@ -377,13 +380,15 @@ export function PositionFundsEntry({
     ? t("Open account")
     : needsWallet
       ? t("Connect wallet")
-      : action === "send"
-        ? byLink
-          ? t("Review payment link")
-          : t("Review transfer")
-        : deposit
-          ? t("Review shielding")
-          : t("Review unshielding");
+      : checking
+        ? t("Checking relayer…")
+        : action === "send"
+          ? byLink
+            ? t("Review payment link")
+            : t("Review transfer")
+          : deposit
+            ? t("Review shielding")
+            : t("Review unshielding");
   if (deposit && depositAddress && toAddress)
     return (
       <div className="transaction-form deposit-to-address">
@@ -763,6 +768,7 @@ export function PositionFundsEntry({
           className="button primary full-width"
           disabled={
             busy ||
+            checking ||
             !canSubmit ||
             (opened &&
               !needsWallet &&

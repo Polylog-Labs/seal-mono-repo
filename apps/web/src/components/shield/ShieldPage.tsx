@@ -186,6 +186,7 @@ export function ShieldPage({
   walletEth = false,
   walletLimit,
   depositEarnsYield,
+  checkingSponsorship,
   prices,
   events,
   eventsStatus = "ready",
@@ -249,6 +250,7 @@ export function ShieldPage({
     >
   >;
   disabled?: boolean;
+  checkingSponsorship?: boolean;
   demo?: boolean;
   /** The deployment's network: pool activity links its transactions on its explorer. */
   chainId?: number;
@@ -513,10 +515,13 @@ export function ShieldPage({
           all: true,
         })
       : undefined;
+  const checking =
+    action === "deposit" && symbol === "USDC" && checkingSponsorship;
   const ready =
     value > 0 &&
     !tooMuch &&
     !disabled &&
+    !checking &&
     fundingStatus === "ready" &&
     (action === "deposit" || Boolean(to));
   // Rows past what fits are clipped by layout; this only bounds the work.
@@ -931,9 +936,11 @@ export function ShieldPage({
                       {fundingAction
                         ? (walletActionLabel ??
                           t("Use funded local test wallet"))
-                        : action === "deposit"
-                          ? t("Shield")
-                          : t("Unshield")}{" "}
+                        : checking
+                          ? t("Checking relayer…")
+                          : action === "deposit"
+                            ? t("Shield")
+                            : t("Unshield")}{" "}
                       <span aria-hidden="true">→</span>
                     </button>
                   </>

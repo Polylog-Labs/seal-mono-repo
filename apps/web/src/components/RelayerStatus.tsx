@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  RELAYER_CHECK_MS,
   poolTip,
   relayerOffers,
   relayerStatus,
@@ -42,6 +43,27 @@ export function useRelayerConnection() {
     retry,
   } = useContext(RelayerAvailabilityContext);
   return { status, tip, configured, retry };
+}
+
+/** Don't decide the gas payer until both the initial key and the service check have arrived. */
+export function useCheckingDepositSponsorship(config: Config) {
+  const { status, configured } = useRelayerConnection();
+  const waiting = Boolean(
+    configured &&
+      config.sealPool?.depositAdapter &&
+      (config.relayerSubmissionKey || config.relayerDiscoverKey) &&
+      (status === "Checking" ||
+        (!config.relayerSubmissionKey && status === "Reload needed")),
+  );
+  // Key discovery retries in the background. A missing key mustn't lock out wallet deposits.
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    setExpired(false);
+    if (!waiting) return;
+    const timer = setTimeout(() => setExpired(true), RELAYER_CHECK_MS);
+    return () => clearTimeout(timer);
+  }, [waiting, config.deploymentId, config.relayerUrl]);
+  return waiting && !expired;
 }
 
 /** What the reachable relayer offers beyond its operations list. */
@@ -109,7 +131,7 @@ export function RelayerStatusProvider({
             redirect: "error",
             signal: AbortSignal.any([
               controller.signal,
-              AbortSignal.timeout(8000),
+              AbortSignal.timeout(RELAYER_CHECK_MS),
             ]),
           });
           if (response.ok) {

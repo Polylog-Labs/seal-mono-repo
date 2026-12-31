@@ -15,6 +15,7 @@ import {
   type SubmissionMethod,
 } from "./components/SubmissionChoice";
 import {
+  useCheckingDepositSponsorship,
   useRelayerAvailability,
   useRelayerConnection,
 } from "./components/RelayerStatus";
@@ -853,6 +854,8 @@ export function PositionApp({
   );
   /** The relayer didn't answer its last check: what it would send needs a wallet, or a wait. */
   const relayerConnection = useRelayerConnection();
+  const checkingSponsorship =
+    useCheckingDepositSponsorship(config) && fundsPreferences.deposit !== "wallet";
   const poolTip = useRef(relayerConnection.tip);
   poolTip.current = relayerConnection.tip;
   const relayerDown =
@@ -9904,6 +9907,11 @@ export function PositionApp({
       relayConfigured={
         fundsAction === "deposit" ? assetSponsorship : fundsRelayConfigured
       }
+      checkingSponsorship={
+        fundsAction === "deposit" &&
+        selected.symbol === "USDC" &&
+        checkingSponsorship
+      }
       depositRelayUnavailableDetail={
         wethDeposit && !canSponsorWeth
           ? checkedWeth
@@ -10635,6 +10643,7 @@ export function PositionApp({
             walletEth={depositsEth}
             walletLimit={walletLimit}
             depositEarnsYield={(symbol) => Boolean(aaveFor(symbol))}
+            checkingSponsorship={checkingSponsorship}
             prices={prices}
             events={poolHistory.all}
             eventsStatus={poolHistory.status}
