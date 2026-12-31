@@ -34,24 +34,36 @@ const USAGE: StartupFailure = StartupFailure(
     "Use check-all DIRECTORY, simplify-env DIRECTORY or run-all DIRECTORY [--testnet|--testnet-if-supported] [--subsidize]. Supply ethereum.env, base.env and sepolia.env in DIRECTORY.",
 );
 
-/// The anonymous Ethereum default rejects historical pool logs. Older
-/// deployments predate rpcFallbacks. Honor any explicit alternative list
-/// and never change a private endpoint, another network or a rehearsal.
-pub(super) fn ethereum_archive(
+/// PublicNode can refuse historical Ethereum logs and return HTTP 403 for an
+/// unmined Base receipt. Recovery checks every saved hash before broadcasting.
+/// Only switch the stock public endpoint to a fallback the deployment allows.
+pub(super) fn worker_rpc_fallback(
     catalog: &serde_json::Value,
     selected: &str,
 ) -> Option<&'static str> {
-    const DEFAULT: &str = "https://ethereum-rpc.publicnode.com";
-    const ARCHIVE: &str = "https://mainnet.gateway.tenderly.co";
-    (catalog["chainId"] == 1
-        && catalog["local"] == false
-        && catalog["rpcUrl"] == DEFAULT
-        && selected.strip_suffix('/').unwrap_or(selected) == DEFAULT
-        && catalog.get("rpcFallbacks").is_none_or(|urls| {
-            urls.as_array()
-                .is_some_and(|urls| urls.iter().any(|url| url == ARCHIVE))
-        }))
-    .then_some(ARCHIVE)
+    let (default, fallback) = match catalog["chainId"].as_u64()? {
+        1 => (
+            "https://ethereum-rpc.publicnode.com",
+            "https://mainnet.gateway.tenderly.co",
+        ),
+        8453 => (
+            "https://base-rpc.publicnode.com",
+            "https://base.gateway.tenderly.co",
+        ),
+        _ => return None,
+    };
+    let allowed = match catalog.get("rpcFallbacks") {
+        // Original Ethereum deployments predate the fallback list.
+        None => catalog["chainId"] == 1,
+        Some(urls) => urls
+            .as_array()
+            .is_some_and(|urls| urls.iter().any(|url| url == fallback)),
+    };
+    (catalog["local"] == false
+        && catalog["rpcUrl"] == default
+        && selected.strip_suffix('/').unwrap_or(selected) == default
+        && allowed)
+        .then_some(fallback)
 }
 
 /// Only local resource identities cross the socket. No RPC endpoint, key or connection string
@@ -581,10 +593,10 @@ mod tests {
         let public = "https://ethereum-rpc.publicnode.com";
         let archive = "https://mainnet.gateway.tenderly.co";
         let mut catalog = serde_json::json!({"chainId":1,"local":false,"rpcUrl":public});
-        assert_eq!(ethereum_archive(&catalog, public), Some(archive));
+        assert_eq!(worker_rpc_fallback(&catalog, public), Some(archive));
         catalog["rpcFallbacks"] = serde_json::json!([archive]);
         assert_eq!(
-            ethereum_archive(&catalog, &format!("{public}/")),
+            worker_rpc_fallback(&catalog, &format!("{public}/")),
             Some(archive)
         );
         for selected in [
@@ -594,7 +606,7 @@ mod tests {
             "http://127.0.0.1:8545",
             archive,
         ] {
-            assert!(ethereum_archive(&catalog, selected).is_none());
+            assert!(worker_rpc_fallback(&catalog, selected).is_none());
         }
         for (field, value) in [
             ("local", serde_json::json!(true)),
@@ -606,7 +618,39 @@ mod tests {
         ] {
             let mut custom = catalog.clone();
             custom[field] = value;
-            assert!(ethereum_archive(&custom, public).is_none());
+            assert!(worker_rpc_fallback(&custom, public).is_none());
+        }
+    }
+
+    #[test]
+    fn base_receipt_fallback_is_limited_to_the_stock_mainnet_endpoint() {
+        let public = "https://base-rpc.publicnode.com";
+        let fallback = "https://base.gateway.tenderly.co";
+        let mut catalog = serde_json::json!({"chainId":8453,"local":false,"rpcUrl":public});
+        assert!(worker_rpc_fallback(&catalog, public).is_none());
+        catalog["rpcFallbacks"] = serde_json::json!([fallback]);
+        for selected in [public, "https://base-rpc.publicnode.com/"] {
+            assert_eq!(worker_rpc_fallback(&catalog, selected), Some(fallback));
+        }
+        for selected in [
+            fallback,
+            "https://base-rpc.publicnode.com/project",
+            "https://base-rpc.publicnode.com?token=example",
+            "https://my-node.example",
+        ] {
+            assert!(worker_rpc_fallback(&catalog, selected).is_none());
+        }
+        for (field, value) in [
+            ("local", serde_json::json!(true)),
+            ("chainId", serde_json::json!(1)),
+            ("chainId", serde_json::json!(11155111)),
+            ("rpcUrl", serde_json::json!("https://my-node.example")),
+            ("rpcFallbacks", serde_json::json!([])),
+            ("rpcFallbacks", serde_json::json!(["https://other.example"])),
+        ] {
+            let mut custom = catalog.clone();
+            custom[field] = value;
+            assert!(worker_rpc_fallback(&custom, public).is_none());
         }
     }
 

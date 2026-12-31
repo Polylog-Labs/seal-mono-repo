@@ -228,11 +228,14 @@ pub async fn run(mut options: RunOptions, env_file: &Path) -> Result<()> {
         let run = Run::selected(&env::current_dir()?)?;
         run.require_rehearsal_rpc(rpc.url())?;
         if production
-            && let Some(archive) = super::networks::ethereum_archive(&run.deployment, rpc.url())
+            && let Some(fallback) = super::networks::worker_rpc_fallback(&run.deployment, rpc.url())
         {
             // An existing operator can upgrade without rewriting a signer file.
-            rpc = Rpc::at(archive.into())?;
-            eprintln!("Using the Ethereum archive fallback for the default public RPC.");
+            rpc = Rpc::at(fallback.into())?;
+            eprintln!(
+                "Chain {} uses the deployment fallback for the default public RPC.",
+                config.chain_id
+            );
         }
         if !production
             && config.chain_id == 1
