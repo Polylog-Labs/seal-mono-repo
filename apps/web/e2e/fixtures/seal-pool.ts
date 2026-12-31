@@ -39,11 +39,16 @@ export function layerPoolRpc(page: Pick<Page, "route">, layer: RpcLayer) {
   layers.push(layer);
 }
 
+const matchesAddress = (
+  filter: string | string[] | undefined,
+  address: string,
+) => [filter].flat().some((a) => a?.toLowerCase() === address.toLowerCase());
+
 /** The registry the wallet reconstructs from deployment events, as returned by eth_getLogs. */
 export function registrationLogs(
   config: PoolConfig,
   filter: {
-    address?: string;
+    address?: string | string[];
     fromBlock: string;
     toBlock: string;
     topics?: (string | string[] | null)[];
@@ -52,7 +57,7 @@ export function registrationLogs(
   const deployment = config.sealPool!;
   const height = deployment.deploymentBlock;
   if (
-    filter.address?.toLowerCase() !== deployment.pool.toLowerCase() ||
+    !matchesAddress(filter.address, deployment.pool) ||
     Number(filter.fromBlock) > height ||
     Number(filter.toBlock) < height
   )
@@ -163,7 +168,7 @@ export async function emptySealPool(
       const filter = q.params[0];
       result = registrationLogs(config, filter);
       if (
-        filter.address?.toLowerCase() === config.pool.toLowerCase() &&
+        matchesAddress(filter.address, config.pool) &&
         Number(filter.fromBlock) <= height &&
         Number(filter.toBlock) >= height
       ) {
