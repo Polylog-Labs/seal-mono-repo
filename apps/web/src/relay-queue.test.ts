@@ -1,5 +1,23 @@
 import { expect, it } from "vitest";
 
+it("reports the relayer's current order minimum for this pair", async () => {
+  const { errorText, viaRelayer } = await import("./errors");
+  const refusal = (reason: string, minimumUsd: string) =>
+    viaRelayer(async () => {
+      throw Object.assign(new Error("intent_too_small"), {
+        status: 422,
+        body: { error: "intent_too_small", reason, minimumUsd },
+      });
+    }).catch(errorText);
+  expect(await refusal("below_minimum", "1")).toBe(
+    "This relayer currently requires an order of at least $1 for this pair.",
+  );
+  expect(await refusal("pair_busy", "8")).toContain("$8");
+  expect(await refusal("pair_busy", "8.00 or visit a link")).toBe(
+    "This order is below the relayer’s minimum for this pair.",
+  );
+});
+
 it("preserves service failure reasons and distinguishes rejection from uncertain execution", async () => {
   const { IntentServiceRequestError } = await import("./relay-queue");
   const { errorText } = await import("./errors");

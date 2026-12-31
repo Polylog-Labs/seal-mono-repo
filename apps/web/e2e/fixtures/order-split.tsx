@@ -150,7 +150,7 @@ function Fixture() {
           review={() => {}}
           expiry={{ amount: "30", unit: "minutes" } as never}
           setExpiry={() => {}}
-          proofAdvice={(_, assets, market, minimum) =>
+          proofAdvice={(_, assets, market) =>
             splitsFirst(notes, assets * SHARES, undefined, market)
               ? {
                   use: oneProofAmount({
@@ -159,7 +159,6 @@ function Fixture() {
                     amount: assets,
                     decimals: 6,
                     ratio: { assets: balance, shares: balance * SHARES },
-                    minimum,
                     balance,
                   }),
                 }

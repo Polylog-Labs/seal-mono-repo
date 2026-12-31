@@ -159,9 +159,8 @@ function oneProofRanges(
 /**
  * The amount nearest `amount` (token units) that needs no split, so its order runs one private
  * proof, not two: from the free notes, by `oneProofRanges`. The nearest at or below `amount`
- * first; otherwise the nearest above, if `balance` covers it. Never under `minimum`, such as the
- * pair's smallest order. `ratio` converts as the balance does: `assets` worth `shares`. The amount
- * is rounded to as few decimals as keep it inside its range, a little in from the edges so the
+ * first; otherwise the nearest above, if `balance` covers it. `ratio` converts as the balance does.
+ * The amount is rounded to as few decimals as keep it inside its range, a little in from the edges so the
  * share price moving between now and the review does not tip it out. Undefined when `amount`
  * already needs no split, or nothing fits.
  */
@@ -172,7 +171,6 @@ export function oneProofAmount({
   amount,
   decimals,
   ratio,
-  minimum = 0n,
   balance,
 }: {
   notes: readonly FreeNote[];
@@ -181,7 +179,6 @@ export function oneProofAmount({
   amount: bigint;
   decimals: number;
   ratio: { assets: bigint; shares: bigint };
-  minimum?: bigint;
   balance?: bigint;
 }): bigint | undefined {
   if (amount <= 0n || ratio.assets <= 0n || ratio.shares <= 0n)
@@ -201,7 +198,7 @@ export function oneProofAmount({
         toAssetsDown(high - high / 10_000n),
       ] as const;
     })
-    .filter(([low, high]) => low <= high && high >= minimum && high > 0n);
+    .filter(([low, high]) => low <= high && high > 0n);
   const round = (
     value: bigint,
     [low, high]: readonly [bigint, bigint],
@@ -224,19 +221,14 @@ export function oneProofAmount({
       ([low]) => low > amount && (balance === undefined || low <= balance),
     )
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))[0];
-  const chosen =
-    below && below[1] >= minimum
-      ? round(
-          below[1],
-          [below[0] > minimum ? below[0] : minimum, below[1]],
-          false,
-        )
-      : above
-        ? round(above[0] > minimum ? above[0] : minimum, above, true)
-        : undefined;
+  const chosen = below
+    ? round(below[1], below, false)
+    : above
+      ? round(above[0], above, true)
+      : undefined;
   // The same rule the review applies, on the amount offered.
   return chosen !== undefined &&
-    chosen >= minimum &&
+    chosen > 0n &&
     (balance === undefined || chosen <= balance) &&
     !splitsFirst(notes, toShares(chosen), exposed, market)
     ? chosen

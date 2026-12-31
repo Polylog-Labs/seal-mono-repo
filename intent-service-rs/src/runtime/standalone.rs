@@ -716,8 +716,6 @@ fn production_worker(
                 public_fallback_blocks: 5,
             }
         };
-        // Judge fills on the priced proceeds after all gas costs, including Base data fees.
-        settings.min_notional_usd = 0;
         settings.min_gas_margin_bps = settings.min_gas_margin_bps.max(margin);
         config.solver = Some(settings);
     }
@@ -2528,6 +2526,7 @@ mod tests {
         assert_eq!(solver.fee_tiers, [100, 500, 3000, 10000]);
         assert_eq!(solver.via.len(), 3);
         assert_eq!(solver.max_fee_per_gas_wei, config.max_fee_per_gas_wei);
+        assert_eq!(solver.min_notional_usd, 0);
         assert!(solver.min_gas_margin_bps > 0);
         assert!(bind(&mut config).is_err());
         config.chain_id = 11155111;

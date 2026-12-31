@@ -19,16 +19,7 @@ Swap is selected when the page opens. Swap and Limit are available when the depl
 
 For public Ethereum token swaps the wallet compares Uniswap V3, selected Curve pools and two-route splits after estimating gas. The filler checks current prices and simulates the fill. The route and final proceeds can change before the transaction lands. Private quotes settle from maker inventory. Their price comparison uses gross market output before network charges.
 
-**Minimum order.** A solver pays gas to fill an order, so swaps and limit orders start at a minimum size, valued in USD:
-
-| Network         | Minimum order |
-| --------------- | ------------: |
-| Ethereum        |          $250 |
-| Base            |           $10 |
-| Sepolia         |            $1 |
-| Any other chain |           $10 |
-
-Below it, the ticket names the minimum and the review button stays off. Without a price for either asset, the ticket cannot value the order and leaves the check to the relayer, whose own minimum is lower. Private quotes follow each maker's listed sizes instead.
+**Small orders.** The wallet has no fixed dollar minimum for swaps or limit orders. The relayer decides which orders to list. Its default minimum is $1 on Ethereum and Base, measured at the oracle price. Operators can set a different minimum, and busy pairs can require more. If the relayer rejects an order for its size, the app shows the minimum it reports. A solver still needs to cover gas, so even an accepted order may go unfilled. Private quotes follow each maker's listed sizes.
 
 **Order settings** opens **Advanced settings**. **Earn yield on received assets** supplies what you receive to Aave, where it starts earning. Turn it off to hold the received asset without yield, which uses slightly less gas.
 

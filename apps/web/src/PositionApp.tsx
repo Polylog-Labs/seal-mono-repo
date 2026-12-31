@@ -10516,7 +10516,7 @@ export function PositionApp({
               // Read-only, from the free notes' values: never more than the amounts they allow.
               proofAdvice={
                 session && wallet && (positionRelayConfigured || connection)
-                  ? (id, assets, market, minimum) => {
+                  ? (id, assets, market) => {
                       if (!market && !connection) return undefined;
                       const entry = balances[id];
                       if (!entry?.shares || !entry.assets) return undefined;
@@ -10540,7 +10540,6 @@ export function PositionApp({
                           decimals:
                             positions.find((p) => p.id === id)?.decimals ?? 18,
                           ratio: entry,
-                          minimum,
                           balance: tradable(id),
                         }),
                       };

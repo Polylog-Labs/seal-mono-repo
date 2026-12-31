@@ -31,9 +31,6 @@ import {
   marketAuctionStart,
   belowMarketPercent,
   belowMarketText,
-  minimumOrderText,
-  minimumOrderUsd,
-  orderUsd,
   solverGasInBuyToken,
   swapQuoter,
 } from "../position-swap-quote";
@@ -169,13 +166,12 @@ interface Props {
   ordersCount?: number;
   /**
    * Whether an order of `amount` (token units) of `position` splits its note first, so runs two
-   * private proofs; with `use`, the nearest amount that runs one, at least `minimum`.
+   * private proofs; with `use`, the nearest amount that runs one.
    */
   proofAdvice?: (
     position: string,
     amount: bigint,
     market: boolean,
-    minimum: bigint,
   ) => { use?: bigint } | undefined;
   /** What the relayer takes for a swap of `amount` (token units) of `position`; unknown: none. */
   relayFee?: (
@@ -511,20 +507,10 @@ export function PositionSwapTicket({
         : way.kind === "sendNow"
           ? sendNow?.(way.id)
           : choosePosition(way.position, way.amount);
-  // An order that splits its note first runs two private proofs: said quietly, with the nearest
-  // amount that runs one, never under the pair's smallest order. A maker's trade isn't split.
-  const smallestOrder =
-    sellUsd && sellUsd > 0
-      ? parseUnits(
-          (minimumOrderUsd(config) / sellUsd).toFixed(
-            Math.min(sell.decimals, 18),
-          ),
-          sell.decimals,
-        )
-      : 0n;
+  // Offer a nearby amount that needs only one proof. A maker's trade never splits.
   const proofs =
     opened && !rfq && !insufficient && sellAmount > 0n && proofAdvice
-      ? proofAdvice(sell.id, sellAmount, mode === "market", smallestOrder)
+      ? proofAdvice(sell.id, sellAmount, mode === "market")
       : undefined;
   const canAsk =
     !insufficient &&
@@ -682,19 +668,6 @@ export function PositionSwapTicket({
     current?.amount !== undefined &&
     minimumUnits > 0n &&
     current.amount - minimumUnits < solverGas;
-  // Swaps and limit orders below the chain's minimum would cost a solver more gas than they pay.
-  const tooSmall =
-    rfq || sell.id === buy.id
-      ? undefined
-      : minimumOrderText(
-          orderUsd(
-            { amount: Number(amount), usd: sellUsd },
-            { amount: Number(output ?? ""), usd: buyUsd },
-          ),
-          minimumOrderUsd(config),
-          networkName(config),
-          { symbol: sell.symbol, usd: sellUsd },
-        );
   // A market quote well below the reference prices: said before the review, never hidden.
   const belowMarket =
     quoting && !rfq && output !== undefined && output !== ""
@@ -1030,7 +1003,13 @@ export function PositionSwapTicket({
           </SwapDetail>
         </dl>
       ) : null}
-      {quoting && current?.amount && minimum ? (
+      {market?.start === 0n ? (
+        <p role="alert" className="form-error">
+          {t(
+            "This quote doesn’t cover gas and fees. Try a larger amount or wait for lower gas.",
+          )}
+        </p>
+      ) : quoting && current?.amount && minimum ? (
         <p className="fine-print swap-receive-least">
           <Rich
             text="You receive at least <strong>{amount} {symbol}</strong> after fees, at {slippage}% max slippage"
@@ -1065,14 +1044,9 @@ export function PositionSwapTicket({
           )}
         </p>
       )}
-      {belowMarket !== undefined && sellAmount > 0n && (
+      {market?.start !== 0n && belowMarket !== undefined && sellAmount > 0n && (
         <p role="alert" className="form-error">
           {belowMarketText(belowMarket)}
-        </p>
-      )}
-      {tooSmall && sellAmount > 0n && (
-        <p role="alert" className="form-error">
-          {say(tooSmall)}
         </p>
       )}
       {rfq && (
@@ -1114,9 +1088,7 @@ export function PositionSwapTicket({
               insufficient ||
               (rfq
                 ? !takeable && !canAsk
-                : minimumUnits <= 0n ||
-                  Boolean(tooSmall) ||
-                  (mode === "limit" && !expiryValid))))
+                : minimumUnits <= 0n || (mode === "limit" && !expiryValid))))
         }
         onClick={() =>
           opened && rfq

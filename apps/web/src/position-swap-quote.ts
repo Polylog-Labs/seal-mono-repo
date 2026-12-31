@@ -1,4 +1,4 @@
-import { en, t } from "../../shared/i18n/core";
+import { t } from "../../shared/i18n/core";
 import { Contract, ZeroAddress, type ContractRunner } from "ethers";
 import sepolia from "../../../config/sepolia/relayer-pins.json" with { type: "json" };
 import type { Config } from "./types";
@@ -62,39 +62,6 @@ export function marketAuctionStart(
 }
 
 /**
- * Smallest swap or limit order the app places, in USD, by chain. A fill costs its solver about
- * 1.4 million gas: on Ethereum that is tens of dollars, so a small order would never be worth
- * filling. Each relayer also refuses orders below its own, lower, minimum.
- */
-export const MIN_ORDER_USD: Readonly<Record<number, number>> = {
-  1: 250,
-  8453: 10,
-  11155111: 1,
-};
-export const DEFAULT_MIN_ORDER_USD = 10;
-
-/** The minimum order on this deployment's chain; a local fork uses the chain it forks. */
-export function minimumOrderUsd(config: Pick<Config, "chainId" | "fork">) {
-  const chain = config.fork?.chainId ?? config.chainId;
-  return MIN_ORDER_USD[chain] ?? DEFAULT_MIN_ORDER_USD;
-}
-
-/**
- * The order's size in USD: the sold amount at its price, else the bought amount at its price.
- * Undefined when neither is priced, and then no minimum is enforced: the relayer still checks.
- */
-export function orderUsd(
-  sell: { amount: number; usd?: number },
-  buy: { amount: number; usd?: number },
-): number | undefined {
-  const value = (side: { amount: number; usd?: number }) =>
-    side.usd && side.usd > 0 && Number.isFinite(side.amount) && side.amount > 0
-      ? side.amount * side.usd
-      : undefined;
-  return value(sell) ?? value(buy);
-}
-
-/**
  * How far below the market a quote's amount after fees is, as a whole percentage, when it is at
  * least `threshold` below: the market is the reference USD prices of both tokens. A thin or
  * mispriced pool, or fees that are large beside a small order, give such a quote.
@@ -125,26 +92,6 @@ export function belowMarketText(percent: number) {
         "You receive about {percent}% less than the market price, after fees. Check the amount before you swap.",
         { percent: String(percent) },
       );
-}
-
-/** Three significant digits, rounded up, so the amount shown always meets the minimum. */
-function roundUp(value: number) {
-  const step = 10 ** (Math.floor(Math.log10(value)) - 2);
-  return Number((Math.ceil(value / step) * step).toPrecision(3));
-}
-
-/** Why an order is too small to place, or undefined when it is not (or cannot be priced). */
-export function minimumOrderText(
-  usd: number | undefined,
-  minimum: number,
-  network: string,
-  sell: { symbol: string; usd?: number },
-): string | undefined {
-  if (usd === undefined || usd >= minimum) return undefined;
-  const least = sell.usd ? roundUp(minimum / sell.usd) : undefined;
-  return least === undefined
-    ? en`The minimum order on ${network} is $${minimum}. Solvers pay gas to fill an order, so smaller ones would not fill.`
-    : en`The minimum order on ${network} is $${minimum} (about ${least} ${sell.symbol}). Solvers pay gas to fill an order, so smaller ones would not fill.`;
 }
 
 /** Uniswap's QuoterV2 on Ethereum mainnet (and so on a fork of it). */
