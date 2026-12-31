@@ -1009,7 +1009,7 @@ order hub's below. Every one is optional.
 | `slotWaitMillis`      | `2000`                                | Milliseconds a request waits for a slot before 503, at most 10000.                          |
 | `workLoadPerMinute`   | `300`                                 | Admitted writes a minute above which work grows. `0` keeps `workDifficulty` fixed.          |
 | `maxWorkDifficulty`   | `workDifficulty` + 4, at most 25      | The hardest work asked for under load.                                                      |
-| `minimumIntentUsd`    | 100 on Ethereum, 1 on Sepolia, else 5 | The smallest intent the book lists, in dollars of the sold position.                        |
+| `minimumIntentUsd`    | 1 on Ethereum, Base, Sepolia, else 5  | The minimum order value in dollars before adjustments for busy pairs.                       |
 | `pairIntents`         | `2000`                                | Open intents one pair may hold.                                                             |
 | `pairDoublingIntents` | `250`                                 | Each time a pair gains this many open intents, the value needed to join it doubles.         |
 | `preverifyProofs`     | `true`                                | Verify intent proofs locally before the adapter's `validate`.                               |
@@ -1221,17 +1221,18 @@ adapter, so a forged proof costs its CPU and no RPC call. It is refused with 422
 object or signed cancellation terms is refused with 400 `unsupported_format` before any admission work.
 
 Each pair (sold position to bought position) holds at most `limits.pairIntents`
-open intents, and the book values each intent's sold shares in dollars at the
-oracle price (`previewRedeem`, then the position's `usd` feeds). An intent worth
+open intents. The book values each intent's sold shares in dollars at the
+oracle price (`previewRedeem`, then the position's `usd` feeds). If the sold
+amount cannot be priced, it tries the final buy amount. An intent worth
 less than `limits.minimumIntentUsd` is refused with 422
 `{error: "intent_too_small", reason: "below_minimum", minimumUsd}`. The value an
 intent needs doubles each time its pair gains `limits.pairDoublingIntents` open
 intents; below it, the answer is `reason: "pair_busy"` with the current
 `minimumUsd`. Filling one market with many small intents therefore costs ever
 more value, while large orders still get in. A full pair answers 503
-`{error: "service_at_capacity", reason: "pair_full"}`. Positions with no `usd`
-feed in `assets`, such as every Sepolia position, are not valued: their intents
-skip both value checks and only the pair's count bounds them. Every twelve seconds the service
+`{error: "service_at_capacity", reason: "pair_full"}`. When neither side can be priced,
+the book treats the order as worth the configured minimum. A busy pair that
+requires more will refuse it. Every twelve seconds the service
 reads the adapter's `IntentFilled` logs since its last pass and closes each filled intent with
 its fill (`transactionHash`, `credit`, `shares`, `commitment`), then closes open intents that
 expired or whose nullifiers the pool has seen spent. `GET /relay/intents/{id}` carries the
@@ -1462,8 +1463,9 @@ funded filler and `SEAL_SOLVER_PRIVATE_RPC_URL` for private transaction submissi
 the relayer's private environment. Run `make run` and check for `solver_ready`.
 The profile is applied in memory. Remove the endpoint and restart to turn it off.
 Use either this profile or an explicit `solver` section. The profile inherits the
-relayer's gas price cap, polls every four seconds and requires a $250 purchase
-and a 5% margin over estimated gas. After five blocks a still-valid unmined
+relayer's gas price cap, polls every four seconds and requires a 5% margin
+over estimated gas. Like the default fillers in `make run-all`, it sets no
+additional dollar minimum beyond the order book's policy. After five blocks a still-valid unmined
 transaction can be broadcast publicly. The maker has its own [inventory and
 spread settings](../guides/MAKER.md#ethereum-usdc-and-usdt).
 

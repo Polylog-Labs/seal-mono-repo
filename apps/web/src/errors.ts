@@ -199,11 +199,19 @@ export function errorText(error: unknown): string {
   const e = (error || {}) as {
     reason?: string;
     message?: string;
+    status?: number;
+    body?: { error?: unknown; minimumUsd?: unknown };
     code?: string | number;
     data?: unknown;
     error?: { data?: unknown };
     receipt?: { status?: number };
   };
+  if (e.status === 422 && e.body?.error === "intent_too_small") {
+    const minimum = e.body.minimumUsd;
+    return typeof minimum === "string" && /^[1-9]\d{0,13}$/.test(minimum)
+      ? en`This relayer currently requires an order of at least $${minimum} for this pair.`
+      : en("This order is below the relayer’s minimum for this pair.");
+  }
   if (typeof e.code === "string" && e.code.startsWith("SEAL_TX_"))
     return e.message || en("Checking transaction status…");
   if (

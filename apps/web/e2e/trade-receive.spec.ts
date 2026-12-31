@@ -112,6 +112,32 @@ async function ticketFor(page: Page, tab: string, amount: string) {
   return ticket;
 }
 
+test("the wallet lets the relayer decide whether to accept a sub-dollar swap or limit order", async ({
+  page,
+}) => {
+  await browserWallet(page.context());
+  await account(page);
+  await connectOnShield(page);
+  await openPage(page, "Swap");
+  const ticket = await ticketFor(page, "Swap", "0.5");
+  await expect(
+    ticket.getByRole("button", { name: "Review swap" }),
+  ).toBeEnabled();
+  // Gas for this fixture costs 0.01875 USDT, more than the next quote returns.
+  await ticket.getByLabel("Swap amount", { exact: true }).fill("0.01");
+  await expect(ticket.getByRole("alert")).toContainText(
+    "This quote doesn’t cover gas and fees.",
+  );
+  await expect(
+    ticket.getByRole("button", { name: "Review swap" }),
+  ).toBeDisabled();
+  await ticketFor(page, "Limit", "0.5");
+  await ticket.getByLabel("Buy amount (minimum receive)").fill("0.49");
+  await expect(
+    ticket.getByRole("button", { name: "Review limit order" }),
+  ).toBeEnabled();
+});
+
 /** The review's terms as "label value" lines, and the rows set in bold (label and value). */
 async function terms(review: Locator) {
   const summary = review.getByRole("complementary", {

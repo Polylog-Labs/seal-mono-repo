@@ -80,7 +80,7 @@ pub(crate) fn ethereum_defaults(
         fee_tiers: POLICY.fees.clone(),
         via: POLICY.via.clone(),
         mock_market: None,
-        min_notional_usd: 250,
+        min_notional_usd: 0,
         min_gas_margin_bps: 500,
         private_rpc_url: Some(endpoint),
         public_fallback_blocks: 5,

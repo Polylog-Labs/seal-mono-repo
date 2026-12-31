@@ -494,9 +494,8 @@ pub struct Limits {
     /// The hardest work asked for under load. Defaults to `workDifficulty` + 4, at most 25.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_work_difficulty: Option<u8>,
-    /// The smallest intent the book lists, in US dollars of the sold position at the oracle
-    /// price. Defaults to 100 on Ethereum, 1 on Sepolia and 5 elsewhere. Positions without a USD
-    /// feed in `assets` are not valued, and their intents skip this check.
+    /// The order book's minimum in US dollars, before any increase for busy pairs.
+    /// Defaults to 1 on Ethereum, Base and Sepolia and 5 elsewhere.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub minimum_intent_usd: Option<u64>,
     /// Open intents one pair (sold position to bought position) may hold.
@@ -528,8 +527,7 @@ impl Limits {
     /// The smallest intent the book lists on `chain_id`, in US dollars.
     pub fn minimum_intent_usd(&self, chain_id: u64) -> u64 {
         self.minimum_intent_usd.unwrap_or(match chain_id {
-            1 => 100,
-            11155111 => 1,
+            1 | 8453 | 11155111 => 1,
             _ => 5,
         })
     }
@@ -1815,6 +1813,29 @@ impl Config {
             self.pool.to_string().to_lowercase()
         )
         .into_bytes()
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::Limits;
+
+    #[test]
+    fn the_order_book_uses_a_one_dollar_default_and_respects_operator_limits() {
+        let defaults = Limits::default();
+        for chain in [1, 8453, 11155111] {
+            assert_eq!(defaults.minimum_intent_usd(chain), 1);
+        }
+        assert_eq!(defaults.minimum_intent_usd(31337), 5);
+        for minimum in [0, 25] {
+            let limits: Limits = serde_json::from_value(serde_json::json!({
+                "minimumIntentUsd": minimum
+            }))
+            .unwrap();
+            for chain in [1, 8453, 11155111, 31337] {
+                assert_eq!(limits.minimum_intent_usd(chain), minimum);
+            }
+        }
     }
 }
 

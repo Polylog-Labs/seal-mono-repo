@@ -5,16 +5,12 @@ import sepolia from "../../../config/sepolia/relayer-pins.json" with { type: "js
 import {
   belowMarketPercent,
   belowMarketText,
-  DEFAULT_MIN_ORDER_USD,
   ETHEREUM_FEE_TIERS,
   ETHEREUM_QUOTER_V2,
   ETHEREUM_VIA,
   SEPOLIA_FEE_TIERS,
   INTENT_FILL_GAS,
   marketAuctionStart,
-  minimumOrderText,
-  minimumOrderUsd,
-  orderUsd,
   quoteBestOutput,
   solverGasInBuyToken,
   swapQuoter,
@@ -295,58 +291,6 @@ describe("market auction start", () => {
     expect(marketAuctionStart(quoted, 30, 2n * quoted)).toBe(0n);
     expect(() => marketAuctionStart(quoted, -1)).toThrow(RangeError);
     expect(() => marketAuctionStart(quoted, 1.5)).toThrow(RangeError);
-  });
-});
-
-describe("minimum order size", () => {
-  it("is set per chain, and a fork uses the chain it forks", () => {
-    expect(minimumOrderUsd({ chainId: 1 })).toBe(250);
-    expect(minimumOrderUsd({ chainId: 8453 })).toBe(10);
-    expect(minimumOrderUsd({ chainId: 11155111 })).toBe(1);
-    expect(minimumOrderUsd({ chainId: 42161 })).toBe(DEFAULT_MIN_ORDER_USD);
-    expect(DEFAULT_MIN_ORDER_USD).toBe(10);
-    expect(
-      minimumOrderUsd({
-        chainId: 31337,
-        fork: { chainId: 1, blockNumber: 1, blockHash: "0x" },
-      }),
-    ).toBe(250);
-    expect(minimumOrderUsd({ chainId: 31337 })).toBe(10);
-  });
-
-  it("values an order by what it sells, else by what it buys", () => {
-    expect(orderUsd({ amount: 2, usd: 3000 }, { amount: 6000, usd: 1 })).toBe(
-      6000,
-    );
-    expect(orderUsd({ amount: 100 }, { amount: 0.03, usd: 3000 })).toBe(90);
-    expect(orderUsd({ amount: 100 }, { amount: 0.03 })).toBeUndefined();
-    expect(orderUsd({ amount: Number.NaN, usd: 1 }, { amount: 0 })).toBe(
-      undefined,
-    );
-  });
-
-  it("explains an order below the minimum, with the least amount rounded up", () => {
-    const text = minimumOrderText(100, 250, "Ethereum", {
-      symbol: "WETH",
-      usd: 3000,
-    });
-    expect(text).toBe(
-      "The minimum order on Ethereum is $250 (about 0.0834 WETH). Solvers pay gas to fill an order, so smaller ones would not fill.",
-    );
-    expect(0.0834 * 3000).toBeGreaterThanOrEqual(250);
-    expect(
-      minimumOrderText(5, 10, "Base", { symbol: "USDC", usd: 1 }),
-    ).toContain("$10 (about 10 USDC)");
-    expect(minimumOrderText(5, 10, "Base", { symbol: "USDC" })).toBe(
-      "The minimum order on Base is $10. Solvers pay gas to fill an order, so smaller ones would not fill.",
-    );
-    expect(
-      minimumOrderText(250, 250, "Ethereum", { symbol: "USDC", usd: 1 }),
-    ).toBeUndefined();
-    // An order nothing prices is left to the relayer's own check.
-    expect(
-      minimumOrderText(undefined, 250, "Ethereum", { symbol: "USDC" }),
-    ).toBeUndefined();
   });
 });
 

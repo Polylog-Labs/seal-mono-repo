@@ -187,7 +187,7 @@ describe("one proof instead of two", () => {
     expect(suggest(notes, 985, { balance: usdc(1000) })).toBe(usdc(991.25));
   });
 
-  it("offers the two largest notes together", () => {
+  it("recognizes amounts covered by the two largest notes together", () => {
     const notes = [
       note(1, shares(600)),
       note(2, shares(500)),
@@ -196,8 +196,6 @@ describe("one proof instead of two", () => {
     // 1,000 holds both large notes (1,100), 10% more than it sells: split. The 600 note, whole,
     // is the nearest amount below it.
     expect(suggest(notes, 1000)).toBe(usdc(599.94));
-    // Above a 700 minimum, the nearest is the two notes together, within 1% of their sum.
-    expect(suggest(notes, 1000, { minimum: usdc(700) })).toBe(usdc(1090.38));
     // Within 1% of the pair already: one proof. Beyond the pair: nothing covers it.
     expect(suggest(notes, 1095)).toBeUndefined();
     expect(suggest(notes, 1200)).toBeUndefined();
@@ -214,18 +212,13 @@ describe("one proof instead of two", () => {
     expect(near).toBe(usdc(1099.89));
     expect(orderNotes(notes, near! * 1_000_000n)?.leaves).toEqual([1n, 2n]);
     expect(suggest(notes, 1200, { exposed: new Set([2n]) })).toBe(usdc(599.94));
-    expect(suggest(notes, 1000, { minimum: usdc(700) })).toBe(usdc(1090.38));
   });
 
-  it("suggests nothing under the pair's minimum order", () => {
+  it("can suggest a sub-dollar USDC amount for a single proof", () => {
     const notes = [note(1, shares(0.8)), note(2, shares(500))];
     // As few decimals as keep it inside the note's 1%.
     expect(suggest(notes, 2)).toBe(usdc(0.799));
-    // Under a 1 USDC minimum it isn't offered: the large note, nearly whole, is next, if covered.
-    expect(suggest(notes, 2, { minimum: usdc(1) })).toBe(usdc(495.63));
-    expect(
-      suggest(notes, 2, { minimum: usdc(1), balance: usdc(100) }),
-    ).toBeUndefined();
+    expect(suggest(notes, 2, { balance: usdc(100) })).toBe(usdc(0.799));
   });
 
   it("never offers a note a maker saw", () => {
