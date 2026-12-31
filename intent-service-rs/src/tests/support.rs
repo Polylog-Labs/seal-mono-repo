@@ -252,6 +252,8 @@ pub(crate) struct MockChain {
     pub(crate) simulation_value: AtomicU64,
     /// The latest block's number; zero answers 100.
     pub(crate) block_number: AtomicU64,
+    /// Blocks mined during simulation, visible at the signing freshness check.
+    pub(crate) signing_lag: AtomicU64,
     /// Requests for a given block to refuse first, as a load-balanced backend that has not seen
     /// the block yet does.
     pub(crate) lagging: AtomicUsize,
@@ -492,7 +494,10 @@ async fn mock_rpc(State(state): State<Arc<MockChain>>, Json(q): Json<Value>) -> 
                 "baseFeePerGas":fees,"gasUsedRatio":vec![0.5; rewards.len().max(1)],
                 "reward":rewards.iter().map(|r| [format!("0x{r:x}")]).collect::<Vec<_>>()})
         }
-        "eth_blockNumber" => json!(format!("0x{latest:x}")),
+        "eth_blockNumber" => json!(format!(
+            "0x{:x}",
+            latest + state.signing_lag.load(Ordering::SeqCst)
+        )),
         "eth_getTransactionCount" => json!(format!(
             "0x{:x}",
             if p[1] == "pending" {

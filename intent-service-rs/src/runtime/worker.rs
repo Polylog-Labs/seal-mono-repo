@@ -420,6 +420,16 @@ struct SigningBudget {
     daily_spent_wei: String,
 }
 
+// Base Denim produces a block every 200 ms. Keep the four-second window
+// two Base blocks used to give a proof simulation and the signing checks.
+// A lagging endpoint cannot vouch for a snapshot it has not reached.
+fn signing_snapshot_current(chain_id: u64, simulated: u64, latest: u64) -> bool {
+    let max_lag = if chain_id == 8453 { 20 } else { 2 };
+    latest
+        .checked_sub(simulated)
+        .is_some_and(|lag| lag <= max_lag)
+}
+
 async fn sign_call(
     config: &Config,
     rpc: &Rpc,
@@ -481,11 +491,13 @@ async fn sign_call(
     }
     let nonce = latest;
     ensure!(nonce < u64::MAX, "Nonce overflow");
-    ensure!(
-        number(&rpc.request("eth_blockNumber", json!([])).await?)?.saturating_sub(head.number) <= 2,
-        "Stale signing snapshot"
-    );
     rpc.canonical(head).await?;
+    let latest_block = number(&rpc.request("eth_blockNumber", json!([])).await?)?;
+    if !signing_snapshot_current(config.chain_id, head.number, latest_block) {
+        // The proof passed validation. Keep it unsigned in the normal retry
+        // queue so the engine simulates and prices it again at a fresh head.
+        return Ok(deferred("stale_signing_snapshot"));
+    }
     q.authenticate_for_signing(config, quote_key)?;
     ensure!(
         q.has_direct_window(head.timestamp)?,
@@ -822,7 +834,18 @@ pub(crate) async fn economics(
 
 #[cfg(test)]
 mod gas_envelope_tests {
-    use super::execution_gas;
+    use super::{execution_gas, signing_snapshot_current};
+
+    #[test]
+    fn signing_snapshot_bounds_follow_base_block_time() {
+        assert!(signing_snapshot_current(8453, 100, 120));
+        assert!(!signing_snapshot_current(8453, 100, 121));
+        for chain in [1, 11_155_111, 31337] {
+            assert!(signing_snapshot_current(chain, 100, 102));
+            assert!(!signing_snapshot_current(chain, 100, 103));
+        }
+        assert!(!signing_snapshot_current(8453, 100, 99));
+    }
 
     #[test]
     fn headroom_fits_the_priced_budget_without_deferring_a_simulated_transaction() {

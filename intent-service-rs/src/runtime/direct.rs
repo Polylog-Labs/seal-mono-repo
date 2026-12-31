@@ -2355,7 +2355,7 @@ pub(crate) mod tests {
         mut config: Config,
         db: deadpool_postgres::Pool,
     ) -> (Engine, Arc<MockChain>, JoinHandle<()>, PathBuf) {
-        let (rpc, chain, server) = support::mock().await;
+        let (rpc, chain, server) = support::mock_for(&config).await;
         let signer = Secp256k1Signer::random();
         config.executor = signer.address();
         support::enable_test_signing(&mut config);
@@ -3454,6 +3454,47 @@ mod database_tests {
 
     async fn request(config: &Config, rpc: &Rpc) -> Value {
         serde_json::to_value(support::direct_fixture(config, rpc).await.enqueue).unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "Starts disposable loopback PostgreSQL; set SEAL_TEST_PG_BIN"]
+    async fn stale_withdrawal_waits_unsigned_then_rechecks_the_same_request() {
+        let database = Database::start();
+        let mut config = support::config();
+        config.chain_id = 8453;
+        config.gas_price_oracle = Some(
+            "0x0000000000000000000000000000000000000702"
+                .parse()
+                .unwrap(),
+        );
+        config.sequencer_uptime_feed = Some(
+            "0x0000000000000000000000000000000000000703"
+                .parse()
+                .unwrap(),
+        );
+        let (mut engine, chain, server, root) =
+            tests::engine_fixture(config, database.pool()).await;
+        let config = &engine.worker.config;
+        let quote = support::quote(config, &engine.worker.rpc, "withdraw").await;
+        let request = serde_json::to_value(support::enqueue(config, &quote)).unwrap();
+        let id = journal::id(&quote.id).unwrap();
+        chain.signing_lag.store(21, Ordering::SeqCst);
+        let queued = engine.submit(request.clone()).await.unwrap();
+        assert_eq!(queued["state"], "queued");
+        assert_eq!(queued["reason"], "stale_signing_snapshot");
+        let saved = &engine.journal.data.records[&id];
+        assert_eq!(saved.request.as_ref(), Some(&request));
+        assert!(saved.signed.is_none());
+        assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 0);
+
+        chain.block_number.store(121, Ordering::SeqCst);
+        chain.signing_lag.store(10, Ordering::SeqCst);
+        engine.advance_saved(&id, true).await;
+        assert_eq!(chain.broadcasts.load(Ordering::SeqCst), 1);
+        assert_eq!(engine.journal.data.next_nonce, 1);
+        engine.worker.db.close();
+        fs::remove_dir_all(root).unwrap();
+        server.abort();
     }
 
     /// Lanes reserve the same key for a note whatever their own submission keys, and a lane
