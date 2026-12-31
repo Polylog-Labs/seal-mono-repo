@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "./fixtures/test";
-import { AbiCoder, id } from "ethers";
+import { AbiCoder, id, toBeHex, ZeroAddress } from "ethers";
 import oracles from "../../../config/relay-oracles.ethereum.json" with { type: "json" };
-import positionMocks from "../test-support/fork-deployment.ts";
+import positionMocks, {
+  forkDeployment,
+} from "../test-support/fork-deployment.ts";
 import {
   installPool,
   layerPoolRpc,
@@ -306,6 +308,80 @@ async function sepoliaOracle(page: Page, price: () => bigint | undefined) {
       : { jsonrpc: "2.0", id: q.id, result };
   });
 }
+
+test("Pool shows one ETH row and keeps the idle WETH balance separate from native ETH", async ({
+  page,
+}) => {
+  const seal = positionMocks.sealPool;
+  const wrapped = seal.positions.find(
+    (p) => p.symbol === "WETH" && p.mode === "idle",
+  )!;
+  const native = { ...wrapped, symbol: "ETH", token: ZeroAddress };
+  const config = forkDeployment({
+    ...positionMocks,
+    sealPool: {
+      ...seal,
+      positions: [
+        { ...native, id: toBeHex(0n, 32), mode: "idle" },
+        { ...native, id: toBeHex(1n << 160n, 32), mode: "aave" },
+        ...seal.positions.filter(
+          (p) => p.symbol !== "WETH" || p.mode === "idle",
+        ),
+      ],
+    },
+  });
+  let weth = 0n;
+  await servePool(page, config, undefined, (q) => {
+    if (q.method !== "eth_call") return;
+    const data: string = q.params[0].data;
+    if (data.startsWith(selector("weth()")))
+      return coder.encode(["address"], [wrapped.token]);
+    if (data.startsWith(selector("getReserveData(address)")))
+      return coder.encode(
+        ["uint256[15]"],
+        [[0n, 0n, 5n * 10n ** 25n, ...Array(12).fill(0n)]],
+      );
+    if (data.startsWith(selector("balanceOf(address)")))
+      return coder.encode(["uint256"], [0n]);
+    if (data.startsWith(selector("totalShares(uint256)"))) {
+      const position = BigInt("0x" + data.slice(10));
+      const amount =
+        position === 0n
+          ? 2n * 10n ** 18n
+          : position === BigInt(wrapped.id)
+            ? weth
+            : 0n;
+      return coder.encode(["uint256"], [amount]);
+    }
+  });
+  await saveLockedAccount(page, config);
+  await page.goto("/");
+  await openPage(page, "Pool");
+  const table = page.locator(".account-pool-table");
+  const rows = table.locator(":scope > div");
+  const eth = rows.filter({ has: page.getByText("ETH", { exact: true }) });
+  await expect(eth).toContainText("2 ETH");
+  await expect(eth).toContainText("5.13% APY");
+  await expect(table).not.toContainText("WETH");
+  await expect(rows).toHaveCount(config.tokens.length - 1);
+  await expect(page.locator(".pool-balance-card")).toContainText(
+    `${config.tokens.length - 1} assets`,
+  );
+  weth = 10n ** 18n;
+  await page.reload();
+  await openPage(page, "Pool");
+  await expect(eth).toContainText("1 WETH");
+  await expect(eth).toContainText("Idle");
+  await expect(eth).toContainText("2 ETH");
+  await expect(eth).toHaveCount(1);
+  await expect(rows).toHaveCount(config.tokens.length - 1);
+  await expect(table.getByText("wstETH", { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(eth).toBeVisible();
+  expect(await table.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+    true,
+  );
+});
 
 test("Pool estimates yield from its recent total while the vaults sync, then reconciles", async ({
   page,

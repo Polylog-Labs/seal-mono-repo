@@ -368,6 +368,7 @@ import { GrowthPanel } from "./components/GrowthPanel";
 import { usePositionMarkets } from "./use-position-markets";
 import { useUsdPrices } from "./prices";
 import { PoolBalanceCard } from "./components/PoolBalanceCard";
+import { poolAssetGroups } from "./pool-assets";
 import { useWalletBalances } from "./use-wallet-balances";
 import { useWalletNetworkSwitch } from "./use-wallet-network-switch";
 import {
@@ -9160,6 +9161,7 @@ export function PositionApp({
       )}
     </ActivityPanel>
   );
+  const poolAssets = page === "pool" ? poolAssetGroups(config, markets) : [];
   const aaveFor = (symbol: string) =>
     positions.find(
       (position) => position.symbol === symbol && position.mode === "aave",
@@ -10928,14 +10930,16 @@ export function PositionApp({
               <PoolBalanceCard
                 key={config.deploymentId}
                 config={config}
+                assetCount={poolAssets.length}
                 markets={markets}
                 prices={prices}
                 refreshPrices={refreshPrices}
               />
             }
             caption={t("Vault balances")}
-            rows={config.tokens.map((token) => ({
+            rows={poolAssets.map(({ token, idleWeth }) => ({
               symbol: token.symbol,
+              idleWeth,
               value: positions
                 .filter((position) => position.symbol === token.symbol)
                 .every(

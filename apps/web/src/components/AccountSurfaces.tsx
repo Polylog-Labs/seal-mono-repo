@@ -405,7 +405,12 @@ export function PoolOverview({
   children,
 }: {
   balance: ReactNode;
-  rows: { symbol: TokenSymbol; value: string; rate: string }[];
+  rows: {
+    symbol: TokenSymbol;
+    value: string;
+    rate: string;
+    idleWeth?: string;
+  }[];
   caption: string;
   note: string;
   stats?: boolean;
@@ -441,14 +446,21 @@ export function PoolOverview({
           )}
         </div>
         <div className="account-pool-table">
-          {rows.map(({ symbol, value, rate }) => (
+          {rows.map(({ symbol, value, rate, idleWeth }) => (
             <div key={symbol}>
               <TokenBadge symbol={symbol} />
               <div>
                 <strong>{symbol}</strong>
                 <span>{say(caption)}</span>
               </div>
-              <strong>{say(value)}</strong>
+              <strong>
+                {say(value)}
+                {idleWeth && (
+                  <span className="pool-idle-weth">
+                    {idleWeth} · {t("Idle")}
+                  </span>
+                )}
+              </strong>
               <a
                 href="https://app.aave.com/"
                 target="_blank"

@@ -316,6 +316,11 @@ a.activity-explorer-link:focus-visible {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+.account-pool-table .pool-idle-weth {
+  display: block;
+  margin-top: 7px;
+  font-weight: 400;
+}
 @media (max-width: 760px) {
   .account-activity-panel {
     margin-top: 0;
