@@ -637,9 +637,10 @@ export async function discoverAccountRelayer(
   config: Config,
   signal: AbortSignal,
   request: typeof fetch = fetch,
+  timeoutMs?: number,
 ): Promise<Config> {
   try {
-    return await discoverRelayer(config, signal, request);
+    return await discoverRelayer(config, signal, request, timeoutMs);
   } catch {
     signal.throwIfAborted();
     // Keep the endpoint for status checks, but never retain a key from a
@@ -653,13 +654,14 @@ export async function discoverRelayer(
   config: Config,
   signal: AbortSignal,
   request: typeof fetch = fetch,
+  timeoutMs = 3000,
 ): Promise<Config> {
   if (!config.relayerDiscoverKey) return config;
   let response: Response;
   try {
     response = await request(`${config.relayerUrl}/relay/info`, {
       // Optional relayer discovery must leave time for the wallet/file path to open.
-      signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
       cache: "no-store",
       redirect: "error",
     });

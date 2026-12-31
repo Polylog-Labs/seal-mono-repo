@@ -1,5 +1,8 @@
 import { isRelayerKey } from "./relayer-key";
 
+/** Background key discovery and the service check can wait this long without delaying startup. */
+export const RELAYER_CHECK_MS = 8_000;
+
 export type RelayerStatus =
   | "Checking"
   | "Reachable"

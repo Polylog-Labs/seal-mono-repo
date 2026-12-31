@@ -138,6 +138,17 @@ describe("a send the panel's position can't cover", () => {
 });
 
 describe("a deposit's amount", () => {
+  it("waits for sponsorship without blocking wallet connection", () => {
+    const checking = { checkingSponsorship: true };
+    const html = entry("deposit", checking);
+    expect(html).toMatch(
+      /<button[^>]*class="button primary full-width"[^>]*disabled="">Checking relayer…/,
+    );
+    expect(
+      entry("deposit", { ...checking, walletAddress: undefined }),
+    ).toContain("Connect wallet");
+  });
+
   it("nudges an exact amount towards a round one", () => {
     expect(entry("deposit", { amount: "1234.56" })).toContain(
       `Shield 1,200 ${position.symbol}`,

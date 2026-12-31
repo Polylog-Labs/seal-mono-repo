@@ -18,6 +18,7 @@ import {
   discoverAccountRelayer,
 } from "./config";
 import { DeploymentContext, NetworkSwitchBusy } from "./deployment-context";
+import { RELAYER_CHECK_MS } from "./relayer-availability";
 import type { Config, DeploymentCatalog } from "./types";
 import type { WalletLink } from "./wallet-connection";
 import { forgetWallet } from "./wallet-cache";
@@ -94,9 +95,14 @@ export async function keepDiscovering(
     chosen.relayerDiscoverKey &&
     !chosen.relayerSubmissionKey;
   for (let wait = 5_000; ; wait = Math.min(wait * 2, 60_000)) {
-    const ready = await discover(chosen, new AbortController().signal).catch(
-      () => undefined,
-    );
+    // The wallet is already open. Give discovery as long as the status check, or a
+    // slow but healthy service can answer while the wallet still has no key for it.
+    const ready = await discover(
+      chosen,
+      new AbortController().signal,
+      fetch,
+      RELAYER_CHECK_MS,
+    ).catch(() => undefined);
     if (!current()) return;
     if (ready) found(ready);
     if (!wanted || ready?.relayerSubmissionKey) return;

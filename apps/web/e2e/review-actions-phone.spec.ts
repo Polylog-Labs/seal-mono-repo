@@ -67,6 +67,60 @@ test("Escape closes a swap review back to the ticket, as its ✕ does", async ({
   ).toBeVisible();
 });
 
+test("USDC shielding checks sponsorship before settling on wallet gas", async ({
+  page,
+  context,
+}) => {
+  await browserWallet(context);
+  await fundedAccount(page);
+  let release!: () => void;
+  const held = new Promise<void>((done) => (release = done));
+  await page.route("**/relay/info", async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.reload();
+  await connectOnShield(page);
+  const form = page.locator("main form");
+  await form.getByLabel("Amount", { exact: true }).fill("10");
+  const checking = form.getByRole("button", { name: "Checking relayer…" });
+  await expect(checking).toBeDisabled({ timeout: 2000 });
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  release();
+  // The fixture declines sponsorship. Only then should the wallet review be offered.
+  const quote = page.waitForRequest("**/relay/deposits/quote");
+  await form.getByRole("button", { name: "Shield", exact: true }).click();
+  await quote;
+  const review = page.getByRole("dialog", { name: "Review shielding" });
+  await expect(
+    review.getByRole("button", { name: "Confirm shielding" }),
+  ).toBeVisible();
+});
+
+test("USDC shielding can use the wallet when the relayer is offline", async ({
+  page,
+  context,
+}) => {
+  await browserWallet(context);
+  await fundedAccount(page);
+  await page.route("**/relay/info", (route) =>
+    route.abort("connectionrefused"),
+  );
+  await page.reload();
+  await connectOnShield(page);
+  const form = page.locator("main form");
+  await form.getByLabel("Amount", { exact: true }).fill("10");
+  await form
+    .getByRole("button", { name: "Shield", exact: true })
+    .click({ timeout: 5000 });
+  const review = page.getByRole("dialog", { name: "Review shielding" });
+  await expect(review).toContainText("Estimated by your wallet");
+  await expect(
+    review.getByRole("button", { name: "Confirm shielding" }),
+  ).toBeVisible();
+});
+
 test("the desktop Shield review fits its contents after editing the deposit", async ({
   page,
   context,
