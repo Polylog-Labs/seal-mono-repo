@@ -656,6 +656,13 @@ fn service_at(root: &Path) -> Command {
 }
 
 fn initialize_networks(root: &Path) -> Vec<(PathBuf, BTreeMap<String, String>)> {
+    initialize_networks_with_executor(root, None)
+}
+
+fn initialize_networks_with_executor(
+    root: &Path,
+    executor: Option<&str>,
+) -> Vec<(PathBuf, BTreeMap<String, String>)> {
     let networks = [
         ("ethereum", 1, "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"),
         ("base", 8453, "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"),
@@ -688,6 +695,13 @@ fn initialize_networks(root: &Path) -> Vec<(PathBuf, BTreeMap<String, String>)> 
             .arg("--env")
             .arg(&path)
             .arg("init")
+            .args(
+                executor
+                    .filter(|_| chain != 11155111)
+                    .map(|addr| ["--executor-address", addr])
+                    .into_iter()
+                    .flatten(),
+            )
             .env("SEAL_DEPLOYMENT_RUN", &dir)
             .env("SEAL_BIND", format!("127.0.0.1:{}", 8790 + i))
             .env("SEAL_RELAYER_ORIGIN", format!("https://{name}.example.com"))
@@ -1023,4 +1037,165 @@ fn short_files_cannot_select_another_wallet_or_override_credentials() {
     assert!(!run("check-all"));
     std::os::unix::fs::symlink(root.join("saved"), &wallet).unwrap();
     assert!(!run("check-all"));
+}
+
+#[test]
+fn repository_signers_follow_their_mainnet_and_never_change_a_saved_wallet() {
+    use alloy::signers::local::Secp256k1Signer;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let files = initialize_networks(&root);
+    let input = root.join("signers");
+    let solver = Secp256k1Signer::random();
+    let key = hex::encode(solver.to_bytes());
+    let run = |action: &str, settings: &str| {
+        fs::write(&input, settings).unwrap();
+        let result = service_at(&root)
+            .arg(action)
+            .arg(&root)
+            .arg("--mainnet-keys-stdin")
+            .stdin(fs::File::open(&input).unwrap())
+            .env("SEAL_MAINNET_SOLVER_PRIVATE_KEY", "ignored")
+            .output()
+            .unwrap();
+        let log = format!(
+            "{}{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(!log.contains(&key) && !log.contains("TEST_ONLY"));
+        for (_, vars) in &files {
+            assert!(!log.contains(&vars["SEAL_EXECUTOR_PRIVATE_KEY"]));
+            assert!(!Path::new(&vars["SEAL_JOURNAL_PATH"]).exists());
+        }
+        assert!(!root.join(".priority").exists());
+        (result.status.success(), log)
+    };
+    let mut settings = format!("export SEAL_MAINNET_SOLVER_PRIVATE_KEY='0x{key}'\n");
+    for (index, (path, vars)) in files[..2].iter().enumerate() {
+        let config_path = &vars["SEAL_RELAYER_CONFIG"];
+        let mut config: Value = serde_json::from_slice(&fs::read(config_path).unwrap()).unwrap();
+        config["mode"] = json!("profitable");
+        fs::write(config_path, config.to_string()).unwrap();
+        let network = ["ETHEREUM", "BASE"][index];
+        for role in ["EXECUTOR", "RESERVE"] {
+            let value = &vars[&format!("SEAL_{role}_PRIVATE_KEY")];
+            settings.push_str(&format!("SEAL_{network}_{role}_PRIVATE_KEY={value}\n"));
+        }
+        if index == 0 {
+            use std::io::Write;
+            writeln!(
+                fs::OpenOptions::new().append(true).open(path).unwrap(),
+                "SEAL_SOLVER_PRIVATE_RPC_URL=https://private.example.com"
+            )
+            .unwrap();
+        }
+    }
+    // A copy can be checked before removing the old entries. A different key fails.
+    let (ok, log) = run("check-all", &settings);
+    assert!(ok, "{log}");
+    assert_eq!(log.matches(&solver.address().to_string()).count(), 2);
+    let conflict = settings.replace(&files[0].1["SEAL_RESERVE_PRIVATE_KEY"], &key);
+    let (ok, log) = run("check-all", &conflict);
+    assert!(!ok && log.contains("signer keys disagree"));
+    for (path, _) in &files[..2] {
+        let text = fs::read_to_string(path).unwrap();
+        fs::write(
+            path,
+            text.lines()
+                .filter(|line| !line.contains("_PRIVATE_KEY="))
+                .map(|line| format!("{line}\n"))
+                .collect::<String>(),
+        )
+        .unwrap();
+    }
+    let (ok, log) = run("simplify-env", &settings);
+    assert!(ok, "{log}");
+    for name in ["ethereum", "base", "sepolia"] {
+        let private = fs::read_to_string(root.join(format!("{name}.private.env"))).unwrap();
+        assert!(!private.contains(&key));
+        if name == "sepolia" {
+            assert!(private.contains(&files[2].1["SEAL_EXECUTOR_PRIVATE_KEY"]));
+        } else {
+            assert!(!private.contains("_PRIVATE_KEY="));
+        }
+    }
+    let (ok, log) = run("check-all", &settings);
+    assert!(ok, "{log}");
+    assert!(
+        !service_at(&root)
+            .arg("check-all")
+            .arg(&root)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    for wrong in [
+        String::new(),
+        format!("{settings}SEAL_SEPOLIA_SOLVER_PRIVATE_KEY={key}\n"),
+        format!("{settings}SEAL_ETHEREUM_RPC_URL=ignored\n"),
+        settings.replace(&key, "${SEAL_MAINNET_SOLVER_PRIVATE_KEY}"),
+        format!("{settings}SEAL_BASE_SOLVER_PRIVATE_KEY={key}\n"),
+        format!("{settings}SEAL_MAINNET_SOLVER_PRIVATE_KEY={key}\n"),
+        settings.replace(&key, "invalid"),
+        settings.replace(&key, &files[2].1["SEAL_EXECUTOR_PRIVATE_KEY"]),
+        settings.replace(&key, &files[1].1["SEAL_EXECUTOR_PRIVATE_KEY"]),
+        settings.replace(
+            &files[1].1["SEAL_EXECUTOR_PRIVATE_KEY"],
+            &files[0].1["SEAL_EXECUTOR_PRIVATE_KEY"],
+        ),
+    ] {
+        assert!(!run("check-all", &wrong).0);
+    }
+}
+
+#[test]
+fn fresh_mainnet_workers_can_pin_the_same_external_executor_without_copying_its_key() {
+    use alloy::signers::local::Secp256k1Signer;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let executor = Secp256k1Signer::random();
+    let address = executor.address().to_string();
+    let files = initialize_networks_with_executor(&root, Some(&address));
+    let input = root.join("signers");
+    let check = |command: &str, signer: &Secp256k1Signer| {
+        let key = hex::encode(signer.to_bytes());
+        fs::write(&input, format!("SEAL_MAINNET_EXECUTOR_PRIVATE_KEY={key}\n")).unwrap();
+        let result = service_at(&root)
+            .arg(command)
+            .arg(&root)
+            .arg("--mainnet-keys-stdin")
+            .stdin(fs::File::open(&input).unwrap())
+            .output()
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&result.stdout).contains(&key));
+        assert!(!String::from_utf8_lossy(&result.stderr).contains(&key));
+        result.status.success()
+    };
+    assert!(check("check-all", &executor));
+    assert!(!check("run-all", &Secp256k1Signer::random()));
+    assert!(!root.join(".priority").exists());
+    for (path, vars) in &files[..2] {
+        assert_eq!(vars["SEAL_EXECUTOR_ADDRESS"], address);
+        assert!(!vars.contains_key("SEAL_EXECUTOR_PRIVATE_KEY"));
+        assert!(
+            !fs::read_to_string(path)
+                .unwrap()
+                .contains(&hex::encode(executor.to_bytes()))
+        );
+    }
+    assert!(files[2].1.contains_key("SEAL_EXECUTOR_PRIVATE_KEY"));
+    // The option cannot rebind an initialized wallet, or select a testnet identity.
+    for path in [&files[0].0, &root.join("other.env")] {
+        let result = service_at(&root)
+            .arg("--env")
+            .arg(path)
+            .args(["init", "--executor-address", &address])
+            .env("SEAL_DEPLOYMENT_RUN", &files[2].1["SEAL_DEPLOYMENT_RUN"])
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+    }
+    assert!(check("check-all", &executor));
 }

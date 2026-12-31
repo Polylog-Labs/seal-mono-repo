@@ -1,4 +1,7 @@
-use alloy::{primitives::U256, signers::local::Secp256k1Signer};
+use alloy::{
+    primitives::{Address, U256},
+    signers::local::Secp256k1Signer,
+};
 use serde_json::{Map, Value};
 use std::{
     collections::BTreeMap,
@@ -80,7 +83,18 @@ async fn run() -> anyhow::Result<()> {
             );
             println!("{path}");
         }
-        "init" => runtime::standalone::initialize(&env::current_dir()?, &env_path)?,
+        "init" => {
+            let executor = match args.collect::<Vec<_>>().as_slice() {
+                [] => None,
+                [flag, address] if explicit_env && flag == "--executor-address" => {
+                    Some(address.parse::<Address>()?)
+                }
+                _ => anyhow::bail!(runtime::standalone::StartupFailure(
+                    "Use init or --env NETWORK.env init --executor-address PUBLIC_ADDRESS."
+                )),
+            };
+            runtime::standalone::initialize(&env::current_dir()?, &env_path, executor)?;
+        }
         "run-all" | "check-all" | "simplify-env" if !explicit_env => {
             runtime::networks::supervise(args, &command).await?;
         }
@@ -396,10 +410,11 @@ async fn run() -> anyhow::Result<()> {
                 args.next()
                     .ok_or_else(|| anyhow::anyhow!("Private output path required"))?,
                 true,
+                None,
             )?;
         }
         _ => println!(
-            "seal-intent-service [--env PRIVATE_ENV_FILE] setup [--execute] [--from-env EXISTING_ENV] | check-config | --env PRIVATE_ENV_FILE check-handover | [--env PRIVATE_ENV_FILE] init | check-all DIRECTORY | simplify-env DIRECTORY | run-all DIRECTORY [--testnet] [--subsidize] | [--env PRIVATE_ENV_FILE] run [--testnet|--testnet-if-supported] [--subsidize] | [--env PRIVATE_ENV_FILE] set FIELD=VALUE... | [--env PRIVATE_ENV_FILE] reset [--execute [--pool POOL_ADDRESS] [--mainnet]] | [--env PRIVATE_ENV_FILE] mirror | delivery-migrate | price-feeds | solver | validate | pin-code | keys PRIVATE_OUTPUT | export-fees PRIVATE_OUTPUT"
+            "seal-intent-service [--env PRIVATE_ENV_FILE] setup [--execute] [--from-env EXISTING_ENV] | check-config | --env PRIVATE_ENV_FILE check-handover | [--env PRIVATE_ENV_FILE] init [--executor-address PUBLIC_ADDRESS] | check-all DIRECTORY | simplify-env DIRECTORY | run-all DIRECTORY [--testnet] [--subsidize] | [--env PRIVATE_ENV_FILE] run [--testnet|--testnet-if-supported] [--subsidize] | [--env PRIVATE_ENV_FILE] set FIELD=VALUE... | [--env PRIVATE_ENV_FILE] reset [--execute [--pool POOL_ADDRESS] [--mainnet]] | [--env PRIVATE_ENV_FILE] mirror | delivery-migrate | price-feeds | solver | validate | pin-code | keys PRIVATE_OUTPUT | export-fees PRIVATE_OUTPUT"
         ),
     }
     Ok(())
@@ -468,7 +483,7 @@ async fn shutdown() {
 }
 /// Writes a new executor identity. `reserve` adds the mainnet reserve key, which tops up the
 /// executor and is never the executor's or the filler's.
-fn create_keys(path: String, reserve: bool) -> anyhow::Result<()> {
+fn create_keys(path: String, reserve: bool, external: Option<Address>) -> anyhow::Result<()> {
     let mut file = OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -477,29 +492,37 @@ fn create_keys(path: String, reserve: bool) -> anyhow::Result<()> {
     let submission = zeroize::Zeroizing::new(crypto::random_key());
     let spend = zeroize::Zeroizing::new(domain::stark::FeeKey::random_text());
     let fee_pk = domain::stark::FeeKey::parse(&spend)?.pk();
-    let executor_key = crypto::random_key();
-    let executor = Secp256k1Signer::from_str(&hex::encode(executor_key))?;
+    let executor = if let Some(address) = external {
+        address
+    } else {
+        let key = zeroize::Zeroizing::new(hex::encode(crypto::random_key()));
+        let address = Secp256k1Signer::from_str(&key)?.address();
+        writeln!(file, "SEAL_EXECUTOR_PRIVATE_KEY={}", key.as_str())?;
+        address
+    };
     let quote_key = crypto::random_key();
     for (name, value) in [
         ("SEAL_SUBMISSION_SEED", hex::encode(*submission)),
         ("SEAL_FEE_SPEND_KEY", spend.to_string()),
-        ("SEAL_EXECUTOR_PRIVATE_KEY", hex::encode(executor_key)),
         ("SEAL_QUOTE_KEY", hex::encode(quote_key)),
         ("SEAL_ADMISSION_KEY", hex::encode(crypto::random_key())),
     ] {
         writeln!(file, "{name}={value}")?;
     }
-    let mut summary = serde_json::json!({"executor":executor.address(),"submissionKey":crypto::SubmissionKeys::new(&submission).public().prefixed(),"feePublicKey":fee_pk});
+    let mut summary = serde_json::json!({"executor":executor,"submissionKey":crypto::SubmissionKeys::new(&submission).public().prefixed(),"feePublicKey":fee_pk});
     if reserve {
-        let key = loop {
-            let key = crypto::random_key();
-            if key != executor_key {
-                break key;
-            }
-        };
-        writeln!(file, "{}={}", runtime::treasury::KEY, hex::encode(key))?;
-        summary["reserve"] =
-            serde_json::json!(Secp256k1Signer::from_str(&hex::encode(key))?.address());
+        let reserve = Secp256k1Signer::random();
+        anyhow::ensure!(
+            reserve.address() != executor,
+            "Reserve and executor must differ"
+        );
+        writeln!(
+            file,
+            "{}={}",
+            runtime::treasury::KEY,
+            hex::encode(reserve.to_bytes())
+        )?;
+        summary["reserve"] = serde_json::json!(reserve.address());
     }
     file.sync_all()?;
     println!("{}", serde_json::to_string_pretty(&summary)?);

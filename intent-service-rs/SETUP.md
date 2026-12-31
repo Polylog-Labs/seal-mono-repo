@@ -41,9 +41,15 @@ renewal settings.
 
 ## Run Ethereum, Base and Sepolia together
 
-Use one foreground supervisor only after you have a finalized deployment directory for each
-production chain. The single-network launcher stays in effect until you select a directory.
-With no deployment on either mainnet, keep the existing Sepolia installation as it is.
+For an existing installation with three workers in `/var/lib/seal/networks`, use
+`make check-all` followed by `make run-all` from the repository root. Check the
+public executor and solver addresses before starting. The saved signing policies
+take effect at startup. Set `INTENT_NETWORKS_DIR` to choose another directory.
+See [repository keys](#mainnet-signer-keys-in-the-repository-env) to manage the
+Ethereum and Base signers in one file.
+
+For a new installation, first finalize the deployment directory for each production
+chain. Keep the existing Sepolia installation as it is until both are available.
 
 1. Use a private directory such as `/var/lib/seal/networks` with mode `0700`. Put
    `ethereum.env`, `base.env` and `sepolia.env` in it. Use regular files with mode
@@ -88,8 +94,9 @@ With no deployment on either mainnet, keep the existing Sepolia installation as 
    used when there is no published release. The supervisor never builds one. Tor and IPFS
    state stays beside the existing journal, so the onion address does not change. Set a
    mirror in one worker only, or give each its own `SEAL_SITE_BIND`.
-3. Before enabling `profitable` mode in a production configuration, put a separate
-   `SEAL_SOLVER_PRIVATE_KEY` in its environment. Set `SEAL_SOLVER_PRIVATE_RPC_URL` for
+3. Before enabling `profitable` mode, set the solver key in the repository
+   `.env` or set `SEAL_SOLVER_PRIVATE_KEY` in the worker's environment.
+   Set `SEAL_SOLVER_PRIVATE_RPC_URL` for
    Ethereum. It is optional on Base. Keep the executor, solver and fee-claim reserve
    accounts distinct and keep all production signers separate from Sepolia. Back up
    the reserve key with the other keys. The workers fill public zkIntents only when
@@ -106,9 +113,9 @@ With no deployment on either mainnet, keep the existing Sepolia installation as 
    It cannot check RPC availability, live deployments, funding or database access.
    It refuses an Ethereum or Base configuration without the pool's `deploymentBlock`,
    which `init` copies from `mainnet-config.json`. Recheck after changing the signing policy.
-5. When ready to start, save `INTENT_NETWORKS_DIR := /var/lib/seal/networks` in the
-   ignored `intent-service-rs/.runtime.mk`. Your normal `make run` now uses
-   `run-all`. Check each worker's `/relay/health` and `/relay/info`, chain,
+5. When ready to start, run `make run-all`. To make `make run` start all three too,
+   save `INTENT_NETWORKS_DIR := /var/lib/seal/networks` in the ignored
+   `intent-service-rs/.runtime.mk`. Check each worker's `/relay/health` and `/relay/info`, chain,
    executor, pool and solver status through its own origin. Remove the directory
    setting to select the single-network launcher again, with the correct environment.
 
@@ -122,6 +129,47 @@ The workers share an empty `.priority` lock file in the networks directory. A wo
 first run may add a solver or reserve key to its environment. That is accepted when the
 worker restarts, provided no other network uses the key. Every JSON log line names its
 network in `chainId`.
+
+### Mainnet signer keys in the repository .env
+
+Use the Git-ignored `.env` at the checkout root. Keep it a regular file owned by
+the account running Make, mode `0600`. Use a private editor on the host. Never
+commit this file, paste keys into commands or use a deployer key as a signer.
+
+For an existing installation with different signers, use these names. Replace
+each placeholder with the matching 32-byte hex key, with or without `0x`.
+
+```dotenv
+SEAL_ETHEREUM_EXECUTOR_PRIVATE_KEY=<ethereum executor>
+SEAL_ETHEREUM_SOLVER_PRIVATE_KEY=<ethereum solver>
+SEAL_BASE_EXECUTOR_PRIVATE_KEY=<base executor>
+SEAL_BASE_SOLVER_PRIVATE_KEY=<base solver>
+```
+
+If both workers already use the same address for a role, replace that role's
+two entries with one `SEAL_MAINNET_EXECUTOR_PRIVATE_KEY` or
+`SEAL_MAINNET_SOLVER_PRIVATE_KEY`. Sharing a key links the addresses on both
+chains and puts both balances at risk if it leaks. Fund gas separately on each
+chain. Keep the executor, solver and reserve distinct. The same prefixes work
+for `RESERVE_PRIVATE_KEY`, or leave the generated reserves in place.
+
+1. Stop the workers and back up the private files and state. Copy the existing
+   mainnet keys under the names above. Run `make check-all`. A conflicting saved
+   key or an executor that differs from the configuration stops startup.
+2. Once the addresses match, you can remove the corresponding unprefixed
+   signer entries from the worker files (the `*.private.env` files after
+   `simplify-env`). Keep all other settings, journals, databases and Sepolia
+   keys in place. Back up the repository `.env` with the network files.
+3. Run `make check-all` again, then `make run-all`. Restart the supervisor
+   after edits. Automatic worker restarts use the keys loaded at launch.
+   Single-worker commands that need these keys require a complete private
+   worker environment. Restore the backed-up signer entries before using them.
+
+For a **new** Ethereum or Base worker, add `--executor-address PUBLIC_ADDRESS`
+to the `init` command above to bind the new configuration to a key held only in
+the repository `.env`. Use the same public address on both chains for a shared
+executor. This option cannot replace an existing wallet. Follow the
+[handover procedure](#rehearse-an-executor-change) to change a live executor.
 
 ### Short network files
 
