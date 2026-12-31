@@ -117,7 +117,7 @@ endif
 run-single run-testnet: intent-build seal-cli seal-stark
 	@sh intent-service-rs/run.sh "$(INTENT_ENV_FILE)" $(if $(filter run-testnet,$@),--testnet) $(INTENT_SUBSIDY_FLAG)
 
-# Provision the three private environments first. Only Sepolia receives these flags.
+# New operators supply mainnet keys in .env. Only Sepolia receives these flags.
 run-all: seal-cli seal-stark
 run-all check-all simplify-env: intent-build
 	@sh intent-service-rs/networks.sh $@ "$(or $(INTENT_NETWORKS_DIR),/var/lib/seal/networks)" $(INTENT_SUBSIDY_FLAG)

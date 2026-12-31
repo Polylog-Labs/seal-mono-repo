@@ -16,6 +16,8 @@ pub enum Route {
     Bundle,
 }
 
+pub(super) const PRIVATE_RPC: &str = "https://rpc.flashbots.net";
+
 /// The route of a signed transaction of `bytes` bytes.
 pub fn route(config: &Config, bytes: usize) -> Route {
     if bytes > config.submitter.bundle_above_bytes
@@ -76,7 +78,7 @@ pub(super) async fn send_until(
                 .submitter
                 .private_rpc_url
                 .as_deref()
-                .unwrap_or("https://rpc.flashbots.net");
+                .unwrap_or(PRIVATE_RPC);
             let private = Rpc::endpoint(
                 url.into(),
                 Duration::from_secs(5),

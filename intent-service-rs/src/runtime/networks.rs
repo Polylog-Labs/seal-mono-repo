@@ -24,6 +24,7 @@ use tokio::{
 };
 use zeroize::Zeroizing;
 
+mod bootstrap;
 mod signers;
 
 const NETWORKS: [(&str, u64); 3] = [("ethereum", 1), ("base", 8453), ("sepolia", 11155111)];
@@ -79,7 +80,7 @@ fn database_id(url: &str) -> Result<[u8; 32]> {
 }
 
 impl Resources {
-    fn current(config: &Config) -> Result<Self> {
+    fn current(config: &Config, planned_database: bool) -> Result<Self> {
         let bind: SocketAddr = env::var("SEAL_BIND")?.parse()?;
         ensure!(
             bind.ip().is_loopback() && bind.port() >= 1024,
@@ -103,7 +104,7 @@ impl Resources {
             databases.insert(database_id(&url)?);
         }
         ensure!(
-            !databases.is_empty(),
+            planned_database || !databases.is_empty(),
             StartupFailure("Configure each worker's PostgreSQL first.")
         );
         let origin = env::var("SEAL_RELAYER_ORIGIN")
@@ -201,7 +202,32 @@ fn readmit(workers: &Mutex<BTreeMap<u64, Resources>>, next: &Resources) -> bool 
     accepted
 }
 
+pub(crate) async fn worker(
+    path: &Path,
+    chain: u64,
+    directory: PathBuf,
+    command: &str,
+    mut options: super::standalone::RunOptions,
+) -> Result<()> {
+    let keys = signers::Keys::read(chain)?;
+    let profile = bootstrap::profile(path, chain, &keys, command, &directory).await?;
+    super::standalone::load_env(&profile.source)?;
+    let source = profile.source.clone();
+    options.worker = Some(Worker {
+        chain,
+        directory,
+        simplify: command == "simplify-worker",
+        priority: path.with_file_name(priority::FILE),
+        profile,
+        keys,
+    });
+    super::standalone::run(options, &source).await
+}
+
 pub(crate) struct Worker {
+    priority: PathBuf,
+    keys: signers::Keys,
+    profile: bootstrap::Profile,
     pub chain: u64,
     pub simplify: bool,
     /// Holds the supervisor's socket until this worker has connected.
@@ -210,20 +236,25 @@ pub(crate) struct Worker {
 
 impl Worker {
     pub(super) fn load_signers(&self, saved: &mut BTreeMap<String, String>) -> Result<()> {
-        signers::apply(self.chain, saved)
+        self.keys.apply(saved)
+    }
+
+    pub(super) fn environment(&self) -> &Path {
+        &self.profile.destination
     }
 
     /// All three workers reach this barrier before any one may open its journal or sign.
-    /// The priority file is beside `env_file`, in the directory the three networks share.
-    pub async fn ready(&self, config: &Config, env_file: &Path) -> Result<Option<UnixStream>> {
+    /// The priority file remains in the directory the three networks share.
+    pub async fn ready(&mut self, config: &Config, env_file: &Path) -> Result<Option<UnixStream>> {
         ensure!(
             self.chain == config.chain_id,
             StartupFailure("Wrong chain for this worker.")
         );
         Rpc::new().context(StartupFailure("Check the network's SEAL_RPC_URL."))?;
-        let resources = Resources::current(config).context(StartupFailure(
-            "Check this worker's SEAL_BIND, database URLs, state directory and public origin.",
-        ))?;
+        let resources =
+            Resources::current(config, self.profile.preview()).context(StartupFailure(
+                "Check this worker's SEAL_BIND, database URLs, state directory and public origin.",
+            ))?;
         // Prepare in the worker. The supervisor never handles the contents of a wallet.
         let change = self
             .simplify
@@ -243,9 +274,10 @@ impl Worker {
         }
         ensure!(action == START, "Invalid supervisor command");
         // After the barrier, so check-all leaves the directory as it found it.
-        priority::join(env_file.with_file_name(priority::FILE), self.chain).context(
-            StartupFailure("Cannot open .priority in the networks directory. Check its owner."),
-        )?;
+        self.profile.publish()?;
+        priority::join(self.priority.clone(), self.chain).context(StartupFailure(
+            "Cannot open .priority in the networks directory. Check its owner.",
+        ))?;
         Ok(Some(control))
     }
 }
@@ -264,6 +296,7 @@ struct Launch {
     executable: PathBuf,
     env_file: PathBuf,
     simplify: bool,
+    check: bool,
     chain: u64,
     flags: Vec<String>,
     signers: Zeroizing<String>,
@@ -303,6 +336,8 @@ impl Launch {
             .arg(&self.env_file)
             .arg(if self.simplify {
                 "simplify-worker"
+            } else if self.check {
+                "check-worker"
             } else {
                 "network-worker"
             })
@@ -369,6 +404,21 @@ pub(crate) async fn supervise(mut args: impl Iterator<Item = String>, command: &
     } else {
         BTreeMap::new()
     };
+    let mut existing = 0;
+    for (name, _) in NETWORKS {
+        existing += usize::from(bootstrap::present(&directory.join(format!("{name}.env")))?);
+    }
+    ensure!(
+        existing == NETWORKS.len()
+            || (existing == 0
+                && command != "simplify-env"
+                && keys.contains_key(&1)
+                && keys.contains_key(&8453)
+                && (!directory.try_exists()? || fs::read_dir(&directory)?.next().is_none())),
+        StartupFailure(
+            "Restore all three worker files or use an empty INTENT_NETWORKS_DIR and provide executor and solver keys for Ethereum and Base."
+        )
+    );
     let flags = args.collect::<Vec<_>>();
     super::standalone::RunOptions::parse(flags.iter().cloned(), None)?;
     let mut workers: Vec<(Launch, Service)> = Vec::new();
@@ -377,17 +427,31 @@ pub(crate) async fn supervise(mut args: impl Iterator<Item = String>, command: &
             executable: env::current_exe()?,
             env_file: directory.join(format!("{name}.env")),
             simplify: command == "simplify-env",
+            check: command == "check-all",
             chain,
             flags: flags.clone(),
             signers: keys.remove(&chain).unwrap_or_default(),
         };
         eprintln!("Checking {name} configuration");
-        let service = launch.prepare().await?;
-        for (_, other) in &workers {
-            service.resources.distinct(&other.resources)?;
+        // Let staged workers remove their unpublished files on an ordinary
+        // preflight failure. Killing them here would leave a partial setup.
+        let checked = match launch.prepare().await {
+            Ok(service) => {
+                let checks = workers
+                    .iter()
+                    .try_for_each(|(_, other)| service.resources.distinct(&other.resources));
+                eprintln!("{name} chain {chain} on {}", service.resources.bind);
+                workers.push((launch, service));
+                checks
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = checked {
+            for (_, worker) in workers {
+                worker.drain().await;
+            }
+            return Err(error);
         }
-        eprintln!("{name} chain {chain} on {}", service.resources.bind);
-        workers.push((launch, service));
     }
     if command == "simplify-env" {
         // All three have passed the normal checks and hold their executor locks. Never send

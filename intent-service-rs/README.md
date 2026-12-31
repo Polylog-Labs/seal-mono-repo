@@ -112,9 +112,13 @@ The package and primary executable are named `seal-intent-service`. Use `intent-
 To run Ethereum, Base and Sepolia concurrently, follow the
 [three-network setup](SETUP.md#run-ethereum-base-and-sepolia-together).
 Run `make check-all` to check the three configurations locally and `make run-all`
-to start them. Both default to `/var/lib/seal/networks`. Set `INTENT_NETWORKS_DIR`
-to choose another directory. The [repository `.env`](SETUP.md#mainnet-signer-keys-in-the-repository-env)
-can supply shared or per-chain executor, solver and reserve keys for Ethereum and Base.
+to start them. A fresh checkout needs only `SEAL_MAINNET_EXECUTOR_PRIVATE_KEY`
+and `SEAL_MAINNET_SOLVER_PRIVATE_KEY` in the private repository `.env`.
+Use distinct keys for the two roles. Both chains use the same pair. Starting a
+new installation enables profitable mainnet signing. Existing unused wallets
+with different generated keys remain intact. Set `INTENT_NETWORKS_DIR` for a
+custom location. [Per-chain accounts](SETUP.md#mainnet-signer-keys-in-the-repository-env)
+are also supported.
 With the three workers stopped, [`make simplify-env`](SETUP.md#short-network-files)
 separates the settings you edit from each worker's private keys and database credentials.
 With no directory selected, `make run` starts one network.

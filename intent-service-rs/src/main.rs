@@ -70,7 +70,11 @@ async fn run() -> anyhow::Result<()> {
         // bare file name has an empty one.
         env_path = env::current_dir()?.join(path);
         command = args.next().unwrap_or_else(|| "help".into());
-        if env_path.exists() || !matches!(command.as_str(), "setup" | "init") {
+        if !matches!(
+            command.as_str(),
+            "network-worker" | "check-worker" | "simplify-worker"
+        ) && (env_path.exists() || !matches!(command.as_str(), "setup" | "init"))
+        {
             runtime::standalone::load_env(&env_path)?;
         }
     }
@@ -98,16 +102,11 @@ async fn run() -> anyhow::Result<()> {
         "run-all" | "check-all" | "simplify-env" if !explicit_env => {
             runtime::networks::supervise(args, &command).await?;
         }
-        "network-worker" | "simplify-worker" if explicit_env => {
+        "network-worker" | "check-worker" | "simplify-worker" if explicit_env => {
             let chain = args.next().unwrap_or_default().parse::<u64>()?;
             let directory = PathBuf::from(args.next().unwrap_or_default());
-            let mut options = runtime::standalone::RunOptions::parse(args, None)?;
-            options.worker = Some(runtime::networks::Worker {
-                chain,
-                directory,
-                simplify: command == "simplify-worker",
-            });
-            runtime::standalone::run(options, &env_path).await?;
+            let options = runtime::standalone::RunOptions::parse(args, None)?;
+            runtime::networks::worker(&env_path, chain, directory, &command, options).await?;
         }
         "setup" => {
             let mut execute = false;

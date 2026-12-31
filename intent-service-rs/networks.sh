@@ -14,21 +14,6 @@ case "${DISPENSER:-1}" in
     *) echo "DISPENSER must be 0 or 1." >&2; exit 1 ;;
 esac
 
-owner=
-for name in ethereum base sepolia; do
-    file="$directory/$name.env"
-    if [ ! -f "$file" ] || [ -L "$file" ]; then
-        echo "Expected a regular $name.env in INTENT_NETWORKS_DIR." >&2
-        exit 1
-    fi
-    uid=$(stat -c %u "$file" 2>/dev/null || stat -f %u "$file")
-    if [ "$uid" = 0 ] || [ "$uid" != "${owner:-$uid}" ]; then
-        echo "Use one non-root owner for ethereum.env, base.env and sepolia.env." >&2
-        exit 1
-    fi
-    owner=$uid
-done
-
 binary=intent-service-rs/target/release/seal-intent-service
 SEAL_COMMIT=$(git rev-parse --verify HEAD 2>/dev/null || true)
 export SEAL_COMMIT
@@ -51,6 +36,48 @@ fi
 if [ -n "${repo_signers:-}" ]; then
     set -- --mainnet-keys-stdin "$@"
 fi
+# Existing installations retain their directory. An ordinary user can start
+# from a clean checkout without access to the system service account.
+if [ "$launcher" != 0 ] && [ "$directory" = /var/lib/seal/networks ] && [ ! -d "$directory" ] && [ -z "${INTENT_NETWORKS_DIR:-}" ]; then
+    directory="$HOME/.local/share/seal/networks"
+fi
+missing=0
+owner=
+for name in ethereum base sepolia; do
+    file="$directory/$name.env"
+    if [ ! -e "$file" ] && [ ! -L "$file" ]; then
+        missing=$((missing+1))
+        continue
+    fi
+    if [ ! -f "$file" ] || [ -L "$file" ]; then
+        echo "Expected a regular $name.env in INTENT_NETWORKS_DIR." >&2
+        exit 1
+    fi
+    uid=$(stat -c %u "$file" 2>/dev/null || stat -f %u "$file")
+    if [ "$uid" = 0 ] || [ "$uid" != "${owner:-$uid}" ]; then
+        echo "Use one non-root owner for ethereum.env, base.env and sepolia.env." >&2
+        exit 1
+    fi
+    owner=$uid
+done
+
+case "$missing" in
+    0) ;;
+    3)
+        if [ -z "${repo_signers:-}" ] || [ "$action" = simplify-env ]; then
+            echo "Supply executor and solver keys in .env or select a provisioned INTENT_NETWORKS_DIR." >&2
+            exit 1
+        fi
+        owner=$launcher
+        if [ "$launcher" = 0 ]; then
+            owner=$(id -u seal 2>/dev/null) || {
+                echo "Start as a regular user, or create a dedicated seal account with a writable home." >&2
+                exit 1
+            }
+            test "$owner" != 0
+        fi ;;
+    *) echo "Incomplete networks directory. Restore the missing worker files." >&2; exit 1 ;;
+esac
 if [ "$launcher" != 0 ]; then
     test "$launcher" = "$owner" || { echo "Run as the environment files' owner." >&2; exit 1; }
     set -- "$binary" "$action" "$directory" "$@"
@@ -62,6 +89,12 @@ else
     install -d -m 0755 "$copy" "$copy/config" "$copy/config/sepolia"
     install -m 0755 "$binary" "$copy/seal-intent-service"
     install -m 0644 config/measured-gas.json "$copy/config/"
+    if [ "$missing" = 3 ]; then
+        for name in ethereum base; do
+            install -d -m 0755 "$copy/config/$name"
+            install -m 0644 "config/$name/mainnet-config.json" "config/$name/relayer-pins.json" "$copy/config/$name/"
+        done
+    fi
     install -m 0644 config/sepolia/testnet-config.json config/sepolia/relayer-pins.json "$copy/config/sepolia/"
     if [ "$action" = run-all ]; then
         install -m 0755 seal-cli/target/release/seal crates/target/release/seal-stark "$copy/"

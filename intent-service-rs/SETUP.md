@@ -41,15 +41,54 @@ renewal settings.
 
 ## Run Ethereum, Base and Sepolia together
 
-For an existing installation with three workers in `/var/lib/seal/networks`, use
-`make check-all` followed by `make run-all` from the repository root. Check the
-public executor and solver addresses before starting. The saved signing policies
-take effect at startup. Set `INTENT_NETWORKS_DIR` to choose another directory.
-See [repository keys](#mainnet-signer-keys-in-the-repository-env) to manage the
-Ethereum and Base signers in one file.
+From the repository root, put two different 32-byte hex keys in the Git-ignored
+`.env` using a private editor. The executor pays for relay transactions. The solver
+fills public intents. Each account can use the same address on Ethereum and Base.
 
-For a new installation, first finalize the deployment directory for each production
-chain. Keep the existing Sepolia installation as it is until both are available.
+```dotenv
+SEAL_MAINNET_EXECUTOR_PRIVATE_KEY=<executor key>
+SEAL_MAINNET_SOLVER_PRIVATE_KEY=<solver key>
+```
+
+```sh
+chmod 600 .env
+make check-all
+make run-all
+```
+
+Check the public addresses printed by `make check-all` before starting. The check
+previews new workers without saving them. **Starting a fresh installation with
+`make run-all` enables profitable signing on Ethereum and Base.** It uses the
+committed deployments, a separate local PostgreSQL database per worker and the
+private Flashbots endpoint for Ethereum solver submissions. A new Sepolia worker
+has separate keys and starts in simulation mode. The service listens on loopback
+ports 8787, 8788 and 8789 respectively. Configure your own HTTPS proxy and public
+origin to serve other users. Fund gas separately on each production chain.
+
+An installed host uses `/var/lib/seal/networks`. A regular user without that directory
+gets `$HOME/.local/share/seal/networks`. Set `INTENT_NETWORKS_DIR` to choose another
+private directory. A fresh setup needs an empty or absent directory. Run as a
+regular user, or as root with a dedicated `seal` account that can write there.
+
+**Already generated different mainnet keys?** Leave the network directory intact.
+If a complete pair differs from an unused generated wallet, the launcher prepares a
+separate wallet and database under `operators/` in that directory. It keeps the
+network settings, signing policy and limits, including any signing pause. The
+original files and Sepolia stay in place. After all checks pass, `make run-all`
+saves the new environment as `operators/ethereum.env` or `operators/base.env`.
+Use those paths for later changes and back up the entire network directory,
+including hidden directories, together with the private repository `.env`.
+
+A saved operator wallet requires its original keys on restart. If a previous
+worker has a journal or signs of prior use, recover its matching keys and follow
+the [handover procedure](#rehearse-an-executor-change) to change identities.
+Never delete a wallet, key or journal to clear an error. See
+[per-chain keys](#mainnet-signer-keys-in-the-repository-env) for separate accounts.
+
+### Manual deployment selection
+
+For custom deployments or databases, initialize each new worker separately.
+Keep an existing Sepolia installation intact.
 
 1. Use a private directory such as `/var/lib/seal/networks` with mode `0700`. Put
    `ethereum.env`, `base.env` and `sepolia.env` in it. Use regular files with mode
@@ -146,7 +185,7 @@ SEAL_BASE_EXECUTOR_PRIVATE_KEY=<base executor>
 SEAL_BASE_SOLVER_PRIVATE_KEY=<base solver>
 ```
 
-If both workers already use the same address for a role, replace that role's
+For a shared address, replace that role's
 two entries with one `SEAL_MAINNET_EXECUTOR_PRIVATE_KEY` or
 `SEAL_MAINNET_SOLVER_PRIVATE_KEY`. Sharing a key links the addresses on both
 chains and puts both balances at risk if it leaks. Fund gas separately on each
@@ -154,8 +193,8 @@ chain. Keep the executor, solver and reserve distinct. The same prefixes work
 for `RESERVE_PRIVATE_KEY`, or leave the generated reserves in place.
 
 1. Stop the workers and back up the private files and state. Copy the existing
-   mainnet keys under the names above. Run `make check-all`. A conflicting saved
-   key or an executor that differs from the configuration stops startup.
+   mainnet keys under the names above. Run `make check-all` and confirm that
+   the public addresses match the accounts you intended to keep.
 2. Once the addresses match, you can remove the corresponding unprefixed
    signer entries from the worker files (the `*.private.env` files after
    `simplify-env`). Keep all other settings, journals, databases and Sepolia
