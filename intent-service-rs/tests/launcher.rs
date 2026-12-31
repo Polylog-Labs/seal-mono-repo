@@ -176,9 +176,22 @@ fn network_launcher_preserves_separate_files_and_uses_the_env_owner() {
     script("id", "echo 1234");
     script(
         "stat",
-        r#"case "$3" in */base.env) echo "${BASE_OWNER:-1234}" ;; *) echo 1234 ;; esac"#,
+        r#"case "$3" in
+            */base.env) echo "${BASE_OWNER:-1234}" ;;
+            .env) echo "1234:${REPO_MODE:-600}" ;;
+            *) echo 1234 ;;
+        esac"#,
     );
-    script("seal-intent-service", r#"printf '%s\n' "$@""#);
+    script(
+        "seal-intent-service",
+        r#"
+        if [ "${3:-}" = --mainnet-keys-stdin ]; then
+            test "$(cat)" = "export SEAL_MAINNET_SOLVER_PRIVATE_KEY='fixture'"
+            test -z "${repo_signers:-}${SEAL_MAINNET_SOLVER_PRIVATE_KEY:-}"
+        fi
+        printf '%s\n' "$@"
+    "#,
+    );
     for name in ["ethereum", "base", "sepolia"] {
         fs::write(env_dir.join(format!("{name}.env")), "").unwrap();
     }
@@ -204,6 +217,15 @@ fn network_launcher_preserves_separate_files_and_uses_the_env_owner() {
                 "PATH",
                 format!("{}:{}", bin.display(), env::var("PATH").unwrap()),
             )
+            .env_remove("SEAL_MAINNET_SOLVER_PRIVATE_KEY")
+            .env(
+                "REPO_MODE",
+                if root.join("public").exists() {
+                    "644"
+                } else {
+                    "600"
+                },
+            )
             .env("BASE_OWNER", owner)
             .arg(format!("DISPENSER={dispenser}"))
             .current_dir(&root)
@@ -227,9 +249,61 @@ fn network_launcher_preserves_separate_files_and_uses_the_env_owner() {
             format!("{action}\n{}\n{flag}--subsidize\n", env_dir.display())
         );
     }
+    // Only explicit mainnet entries reach stdin, even alongside legacy and unrelated keys.
+    let repo = root.join(".env");
+    fs::write(
+        &repo,
+        concat!(
+            "DEPLOYER_KEY=unrelated\nSEAL_EXECUTOR_PRIVATE_KEY=legacy\n",
+            "SEAL_SEPOLIA_SOLVER_PRIVATE_KEY=ignored\nUNRELATED=$(touch evaluated)\n",
+            "export SEAL_MAINNET_SOLVER_PRIVATE_KEY='fixture'\n",
+        ),
+    )
+    .unwrap();
+    let result = launch("run-all", "1234", "1");
+    assert!(result.status.success() && !root.join("evaluated").exists());
+    assert_eq!(
+        String::from_utf8(result.stdout).unwrap(),
+        format!(
+            "run-all\n{}\n--mainnet-keys-stdin\n--testnet-if-supported\n--subsidize\n",
+            env_dir.display()
+        )
+    );
+    fs::write(root.join("public"), "").unwrap();
+    assert!(!launch("check-all", "1234", "1").status.success());
+    fs::remove_file(root.join("public")).unwrap();
+    fs::rename(&repo, root.join("saved")).unwrap();
+    std::os::unix::fs::symlink(root.join("saved"), &repo).unwrap();
+    assert!(!launch("check-all", "1234", "1").status.success());
+    fs::remove_file(&repo).unwrap();
     for (owner, dispenser) in [("0", "1"), ("4321", "1"), ("1234", "x")] {
         assert!(!launch("check-all", owner, dispenser).status.success());
     }
     fs::remove_file(env_dir.join("sepolia.env")).unwrap();
     assert!(!launch("check-all", "1234", "1").status.success());
+
+    // Only explicit multi-network targets default to the installed directory.
+    fs::remove_file(service.join(".runtime.mk")).unwrap();
+    for target in ["check-all", "run-all", "run"] {
+        let plan = Command::new("make")
+            .args([
+                "-n",
+                "-o",
+                "intent-build",
+                "-o",
+                "seal-cli",
+                "-o",
+                "seal-stark",
+                target,
+            ])
+            .env_remove("INTENT_NETWORKS_DIR")
+            .current_dir(&root)
+            .output()
+            .unwrap();
+        assert!(plan.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&plan.stdout).contains("/var/lib/seal/networks"),
+            target != "run"
+        );
+    }
 }

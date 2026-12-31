@@ -1,6 +1,7 @@
 #!/bin/sh
-# Run the supervisor as the account that owns all three environments. Root only installs
-# checkout artifacts. Each worker loads its own deployment and private state as that account.
+# Run the supervisor as the account that owns all three environments.
+# Each worker loads its own deployment and private state as that account.
+set +x
 set -eu
 case "$1" in check-all|run-all|simplify-env) ;; *) exit 2 ;; esac
 action=$1
@@ -27,29 +28,52 @@ for name in ethereum base sepolia; do
     fi
     owner=$uid
 done
+
 binary=intent-service-rs/target/release/seal-intent-service
 SEAL_COMMIT=$(git rev-parse --verify HEAD 2>/dev/null || true)
 export SEAL_COMMIT
-if [ "$(id -u)" != 0 ]; then
-    test "$(id -u)" = "$owner" || { echo "Run as the environment files' owner." >&2; exit 1; }
-    exec "$binary" "$action" "$directory" "$@"
+
+# Filter while still in the checkout, which may be under /root. Never source
+# .env or give the service account unrelated settings such as deployer keys.
+launcher=$(id -u)
+unset repo_signers
+if [ -e .env ] || [ -L .env ]; then
+    test -f .env && test ! -L .env || { echo "Expected a regular repository .env." >&2; exit 1; }
+    access=$(stat -c '%u:%a' .env 2>/dev/null || stat -f '%u:%Lp' .env)
+    case "$access" in
+        "$launcher":600|"$launcher":400) ;;
+        *) echo "Use a private repository .env owned by the launcher (chmod 600)." >&2; exit 1 ;;
+    esac
+    repo_signers=$(LC_ALL=C awk '
+        /^[[:space:]]*(export[[:space:]]+)?SEAL_(MAINNET|ETHEREUM|BASE)_(EXECUTOR|SOLVER|RESERVE)_PRIVATE_KEY[[:space:]]*=/
+    ' .env)
+fi
+if [ -n "${repo_signers:-}" ]; then
+    set -- --mainnet-keys-stdin "$@"
+fi
+if [ "$launcher" != 0 ]; then
+    test "$launcher" = "$owner" || { echo "Run as the environment files' owner." >&2; exit 1; }
+    set -- "$binary" "$action" "$directory" "$@"
+else
+    user=$(id -nu "$owner")
+    home=$(getent passwd "$owner" | cut -d: -f6)
+    test -n "$home"
+    copy=/usr/local/lib/seal-intent-service/networks
+    install -d -m 0755 "$copy" "$copy/config" "$copy/config/sepolia"
+    install -m 0755 "$binary" "$copy/seal-intent-service"
+    install -m 0644 config/measured-gas.json "$copy/config/"
+    install -m 0644 config/sepolia/testnet-config.json config/sepolia/relayer-pins.json "$copy/config/sepolia/"
+    if [ "$action" = run-all ]; then
+        install -m 0755 seal-cli/target/release/seal crates/target/release/seal-stark "$copy/"
+        install -m 0644 seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key "$copy/"
+    fi
+    cd "$copy"
+    set -- runuser -u "$user" -- env -i HOME="$home" PATH="$PATH" SEAL_COMMIT="$SEAL_COMMIT" \
+        SEAL_CLI="$copy/seal" SEAL_STARK_BIN="$copy/seal-stark" SEAL_BATCH_ROOT_KEY="$copy/root16.key" \
+        "$copy/seal-intent-service" "$action" "$directory" "$@"
 fi
 
-# A checkout in /root is inaccessible to the worker account. Stage only fixed paths
-# from this checkout. Never read a private file or install a user-supplied path as root.
-user=$(id -nu "$owner")
-home=$(getent passwd "$owner" | cut -d: -f6)
-test -n "$home"
-copy=/usr/local/lib/seal-intent-service/networks
-install -d -m 0755 "$copy" "$copy/config" "$copy/config/sepolia"
-install -m 0755 "$binary" "$copy/seal-intent-service"
-install -m 0644 config/measured-gas.json "$copy/config/"
-install -m 0644 config/sepolia/testnet-config.json config/sepolia/relayer-pins.json "$copy/config/sepolia/"
-if [ "$action" = run-all ]; then
-    install -m 0755 seal-cli/target/release/seal crates/target/release/seal-stark "$copy/"
-    install -m 0644 seal-pool/packages/contracts/test/fixtures/seal/batch/root16.key "$copy/"
-fi
-cd "$copy"
-exec runuser -u "$user" -- env -i HOME="$home" PATH="$PATH" SEAL_COMMIT="$SEAL_COMMIT" \
-    SEAL_CLI="$copy/seal" SEAL_STARK_BIN="$copy/seal-stark" SEAL_BATCH_ROOT_KEY="$copy/root16.key" \
-    "$copy/seal-intent-service" "$action" "$directory" "$@"
+# No secret arguments or exports, including when runuser drops privileges.
+exec "$@" <<KEYS
+${repo_signers:-}
+KEYS

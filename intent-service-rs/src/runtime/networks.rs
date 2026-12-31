@@ -22,6 +22,9 @@ use tokio::{
     task::JoinSet,
     time,
 };
+use zeroize::Zeroizing;
+
+mod signers;
 
 const NETWORKS: [(&str, u64); 3] = [("ethereum", 1), ("base", 8453), ("sepolia", 11155111)];
 const START: [u8; 1] = [1];
@@ -206,6 +209,10 @@ pub(crate) struct Worker {
 }
 
 impl Worker {
+    pub(super) fn load_signers(&self, saved: &mut BTreeMap<String, String>) -> Result<()> {
+        signers::apply(self.chain, saved)
+    }
+
     /// All three workers reach this barrier before any one may open its journal or sign.
     /// The priority file is beside `env_file`, in the directory the three networks share.
     pub async fn ready(&self, config: &Config, env_file: &Path) -> Result<Option<UnixStream>> {
@@ -259,6 +266,7 @@ struct Launch {
     simplify: bool,
     chain: u64,
     flags: Vec<String>,
+    signers: Zeroizing<String>,
 }
 
 struct Service {
@@ -270,7 +278,7 @@ struct Service {
 impl Launch {
     fn command(&self, runtime: &Path) -> Command {
         let mut command = Command::new(&self.executable);
-        command.env_clear().stdin(Stdio::null()).kill_on_drop(true);
+        command.env_clear().stdin(Stdio::piped()).kill_on_drop(true);
         // In particular, never inherit another network's run selector, gas subsidy or keys.
         for name in [
             "HOME",
@@ -315,6 +323,13 @@ impl Launch {
             .tempdir_in("/tmp")?;
         let listener = UnixListener::bind(runtime.path().join(self.chain.to_string()))?;
         let mut child = self.command(runtime.path()).spawn()?;
+        // Close stdin before waiting for the worker. Sepolia receives only EOF.
+        child
+            .stdin
+            .take()
+            .context("Worker input")?
+            .write_all(self.signers.as_bytes())
+            .await?;
         let (control, resources) = tokio::select! {
             _ = child.wait() => anyhow::bail!(StartupFailure("A worker failed its local checks. No networks started.")),
             accepted = time::timeout(Duration::from_secs(30), async {
@@ -348,6 +363,12 @@ impl Service {
 
 pub(crate) async fn supervise(mut args: impl Iterator<Item = String>, command: &str) -> Result<()> {
     let directory = PathBuf::from(args.next().context(USAGE)?);
+    let mut args = args.peekable();
+    let mut keys = if args.next_if(|arg| arg == "--mainnet-keys-stdin").is_some() {
+        signers::repository()?
+    } else {
+        BTreeMap::new()
+    };
     let flags = args.collect::<Vec<_>>();
     super::standalone::RunOptions::parse(flags.iter().cloned(), None)?;
     let mut workers: Vec<(Launch, Service)> = Vec::new();
@@ -358,6 +379,7 @@ pub(crate) async fn supervise(mut args: impl Iterator<Item = String>, command: &
             simplify: command == "simplify-env",
             chain,
             flags: flags.clone(),
+            signers: keys.remove(&chain).unwrap_or_default(),
         };
         eprintln!("Checking {name} configuration");
         let service = launch.prepare().await?;

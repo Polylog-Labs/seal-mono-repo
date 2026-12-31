@@ -120,8 +120,7 @@ run-single run-testnet: intent-build seal-cli seal-stark
 # Provision the three private environments first. Only Sepolia receives these flags.
 run-all: seal-cli seal-stark
 run-all check-all simplify-env: intent-build
-	@test -n "$(INTENT_NETWORKS_DIR)" || { echo "Set INTENT_NETWORKS_DIR to the private directory containing ethereum.env, base.env and sepolia.env."; exit 1; }
-	@sh intent-service-rs/networks.sh $@ "$(INTENT_NETWORKS_DIR)" $(INTENT_SUBSIDY_FLAG)
+	@sh intent-service-rs/networks.sh $@ "$(or $(INTENT_NETWORKS_DIR),/var/lib/seal/networks)" $(INTENT_SUBSIDY_FLAG)
 
 # Shows every account and note datum this service stores, and with
 # INTENT_RESET_FLAGS=--execute drops it. Runs as `run` does (intent-service-rs/SETUP.md).

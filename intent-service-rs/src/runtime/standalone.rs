@@ -149,7 +149,9 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
         checked(selected_config(config.clone(), &run.deployment, &run.pins))?;
         let rpc = Rpc::new()?;
         run.require_rehearsal_rpc(rpc.url())?;
-        check_identity(&private_env(env_file)?, &config).context(StartupFailure(
+        let mut keys = private_env(env_file)?;
+        worker.load_signers(&mut keys)?;
+        check_identity(&keys, &config).context(StartupFailure(
             "The worker keys do not match this network's configuration.",
         ))?;
         if production {
@@ -162,6 +164,13 @@ pub async fn run(options: RunOptions, env_file: &Path) -> Result<()> {
                 env::var(super::solver::KEY).is_ok_and(|key| !key.is_empty()),
                 run.rehearsal().then_some(rpc.url()),
             )?;
+            eprintln!("Chain {} executor {}", config.chain_id, config.executor);
+            if let Some(key) = keys.get(super::solver::KEY).filter(|key| !key.is_empty()) {
+                let solver = key
+                    .parse::<Secp256k1Signer>()
+                    .context(StartupFailure("Invalid solver key."))?;
+                eprintln!("Chain {} solver {}", config.chain_id, solver.address());
+            }
         }
         config.validate()?;
         let Some(control) = worker.ready(&config, env_file).await? else {
@@ -1949,11 +1958,16 @@ async fn apply_schemas() -> Result<()> {
         .await?;
     Ok(())
 }
-pub fn initialize(root: &Path, env_file: &Path) -> Result<()> {
-    initialize_at(root, env_file, false)
+pub fn initialize(root: &Path, env_file: &Path, executor: Option<Address>) -> Result<()> {
+    initialize_at(root, env_file, false, executor)
 }
 
-fn initialize_at(root: &Path, env_file: &Path, resume: bool) -> Result<()> {
+fn initialize_at(
+    root: &Path,
+    env_file: &Path,
+    resume: bool,
+    external: Option<Address>,
+) -> Result<()> {
     let existing = if resume && env_file.exists() {
         Some(private_env(env_file)?)
     } else {
@@ -1965,6 +1979,22 @@ fn initialize_at(root: &Path, env_file: &Path, resume: bool) -> Result<()> {
     );
     let run = Run::selected(root)?;
     let deployment = &run.deployment;
+    if let Some(address) = external {
+        ensure!(
+            !address.is_zero()
+                && !resume
+                && matches!(
+                    (
+                        deployment["chainId"].as_u64(),
+                        env_file.file_name().and_then(OsStr::to_str)
+                    ),
+                    (Some(1), Some("ethereum.env")) | (Some(8453), Some("base.env"))
+                ),
+            StartupFailure(
+                "Use --executor-address only with a new ethereum.env or base.env and its matching deployment."
+            )
+        );
+    }
     let selected_rpc = env::var("SEAL_RPC_URL").ok();
     let rpc_url = selected_rpc
         .as_deref()
@@ -2010,13 +2040,19 @@ fn initialize_at(root: &Path, env_file: &Path, resume: bool) -> Result<()> {
         create_keys(
             keys_file.to_string_lossy().into_owned(),
             deployment["chainId"] != 11155111,
+            external,
         )?;
         private_env(&keys_file)?
     };
-    require_keys(&KEYS, |name| keys.contains_key(name))?;
-    let executor = keys["SEAL_EXECUTOR_PRIVATE_KEY"]
-        .parse::<Secp256k1Signer>()?
-        .address();
+    require_keys(&KEYS, |name| {
+        keys.contains_key(name) || (name == "SEAL_EXECUTOR_PRIVATE_KEY" && external.is_some())
+    })?;
+    let executor = match external {
+        Some(address) => address,
+        None => keys["SEAL_EXECUTOR_PRIVATE_KEY"]
+            .parse::<Secp256k1Signer>()?
+            .address(),
+    };
     let [submission] = seed_publics(&keys)?;
     crate::domain::stark::FeeKey::parse(&keys["SEAL_FEE_SPEND_KEY"])?;
     ensure!(
@@ -2103,6 +2139,12 @@ fn initialize_at(root: &Path, env_file: &Path, resume: bool) -> Result<()> {
     } else {
         private_write(env_file, text.as_bytes())?;
         fs::remove_file(keys_file)?;
+    }
+    if external.is_some() {
+        println!(
+            "Configured executor {executor}. Supply its key in the repository .env and run make check-all before make run-all."
+        );
+        return Ok(());
     }
     println!(
         "Created executor: {executor}\nSaved keys and settings in {}\nUse this same private environment for setup and run. Review its chain, signing policy and funding before accepting transactions. Existing nginx/TLS configuration is preserved.",
@@ -2296,7 +2338,7 @@ pub async fn setup(root: &Path, env_file: &Path, execute: bool) -> Result<()> {
     );
     ensure_no_pending_reset()?;
     setup_step(
-        initialize_at(root, &env_file, true),
+        initialize_at(root, &env_file, true, None),
         "check the selected deployment files and private environment; existing keys are preserved",
     )?;
     load_env(&env_file)?;
