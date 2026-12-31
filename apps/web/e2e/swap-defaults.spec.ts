@@ -1,4 +1,5 @@
-import { ZeroAddress, ZeroHash } from "ethers";
+import { AbiCoder, ZeroAddress, ZeroHash, id, toBeHex } from "ethers";
+import base from "../../../config/base/mainnet-config.json" with { type: "json" };
 import { expect, test, type Page } from "./fixtures/test";
 import {
   createAccount,
@@ -54,14 +55,11 @@ for (const [name, positions] of [
   });
 }
 
-async function openWhileSyncing(page: Page) {
-  await installPool(page, mock);
-  const holding = (symbol: string, mode: string, shares: bigint) => ({
-    position: mock.walletDeployment.positions.find(
-      (p) => p.symbol === symbol && p.mode === mode,
-    )!.id,
-    shares: String(shares),
-  });
+async function fund(
+  page: Page,
+  config: typeof mock,
+  holdings: [string, string, bigint][],
+) {
   const commitments: string[] = await page.evaluate(
     async ({ config, holdings }) => {
       const path = "/e2e/fixtures/multi-asset-account.ts";
@@ -71,17 +69,78 @@ async function openWhileSyncing(page: Page) {
       return (await multiAssetAccountFixture(config, holdings)).commitments;
     },
     {
-      config: { ...mock, rpcUrl },
-      // USDT beats USDC across both positions. The sale spends one at a time.
-      holdings: [
-        holding("USDC", "idle", 100_000000n),
-        holding("USDT", "idle", 60_000000n),
-        holding("USDT", "aave", 75_000000_000000n),
-        holding("WETH", "idle", 10n ** 17n),
-      ],
+      config: { ...config, rpcUrl },
+      holdings: holdings.map(([symbol, mode, shares]) => ({
+        position: config.walletDeployment.positions.find(
+          (p) => p.symbol === symbol && p.mode === mode,
+        )!.id,
+        shares: String(shares),
+      })),
     },
   );
-  const pool = await fundedSealPool(page, mock, commitments.map(BigInt));
+  return fundedSealPool(page, config, commitments.map(BigInt));
+}
+
+test("Base quotes 2 Aave USDC into ETH and keeps the idle wrapper out of the picker", async ({
+  page,
+}) => {
+  const config = forkDeployment(base);
+  const selector = (signature: string) => id(signature).slice(0, 10);
+  const read = new Set<string>();
+  const coder = AbiCoder.defaultAbiCoder();
+  await installPool(page, config, undefined, ({ method, params }) => {
+    if (method === "eth_gasPrice") return "0x4c4b40";
+    if (method !== "eth_call") return;
+    const { to, data } = params[0];
+    if (to.toLowerCase() === base.networkFees.gasPriceOracle.toLowerCase()) {
+      if (data.startsWith(selector("getL1FeeUpperBound(uint256)"))) {
+        read.add("data");
+        return toBeHex(10_000_000_000_000n, 32);
+      }
+      if (data.startsWith(selector("getOperatorFee(uint256)"))) {
+        read.add("operator");
+        return ZeroHash;
+      }
+    }
+    if (to.toLowerCase() === "0x3d4e44eb1374240ce5f1b871ab261cd16335b76a") {
+      read.add("market");
+      return coder.encode(
+        ["uint256", "uint160", "uint32", "uint256"],
+        [1_200_000_000_000_000n, 1, 0, 90000],
+      );
+    }
+  });
+  await fund(page, config, [["USDC", "aave", 9_989000_000000n]]);
+  await page.reload();
+  await unlockAccount(page, FIXTURE_PASSWORD);
+  await openPage(page, "Swap");
+  await expectPair(page, "USDC", "ETH");
+  await expect(ticket(page)).toContainText("Balance: 9.989 · Aave");
+  await ticket(page).getByRole("button", { name: "Swap to" }).click();
+  await expect(page.getByRole("option").locator("strong")).toHaveText([
+    "ETH",
+    "wstETH",
+  ]);
+  await page.keyboard.press("Escape");
+  await ticket(page).getByLabel("Swap amount", { exact: true }).fill("2");
+  await expect(
+    ticket(page).getByRole("button", { name: "Review swap" }),
+  ).toBeEnabled();
+  await expect(ticket(page).locator(".swap-output-value")).toHaveText(
+    /^0\.001/,
+  );
+  expect(read).toEqual(new Set(["market", "data", "operator"]));
+});
+
+async function openWhileSyncing(page: Page) {
+  await installPool(page, mock);
+  // USDT beats USDC across both positions. The sale spends one at a time.
+  const pool = await fund(page, mock, [
+    ["USDC", "idle", 100_000000n],
+    ["USDT", "idle", 60_000000n],
+    ["USDT", "aave", 75_000000_000000n],
+    ["WETH", "idle", 10n ** 17n],
+  ]);
   pool.hold();
   await page.reload();
   await unlockAccount(page, FIXTURE_PASSWORD);

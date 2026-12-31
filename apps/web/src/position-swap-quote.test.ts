@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { Interface, getAddress, type ContractRunner } from "ethers";
+import {
+  Interface,
+  ZeroAddress,
+  getAddress,
+  type ContractRunner,
+} from "ethers";
 import type { Config } from "./types";
 import sepolia from "../../../config/sepolia/relayer-pins.json" with { type: "json" };
 import {
   belowMarketPercent,
   belowMarketText,
-  ETHEREUM_FEE_TIERS,
-  ETHEREUM_QUOTER_V2,
-  ETHEREUM_VIA,
   SEPOLIA_FEE_TIERS,
   INTENT_FILL_GAS,
   marketAuctionStart,
@@ -19,6 +21,7 @@ import {
 const quoterAbi = new Interface([
   "function quoteExactInputSingle((address tokenIn,address tokenOut,uint256 amountIn,uint24 fee,uint160 sqrtPriceLimitX96)) returns (uint256 amountOut,uint160 sqrtPriceX96After,uint32 initializedTicksCrossed,uint256 gasEstimate)",
 ]);
+const ETHEREUM_QUOTER_V2 = "0x61fFE014bA17989E743c5F6cB21bF9697530B21e";
 const USDC = getAddress("0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"),
   WETH = getAddress("0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"),
   DAI = getAddress("0x6b175474e89094c44da98b954eedeac495271d0f"),
@@ -78,12 +81,10 @@ describe("swap ticket quoter", () => {
     const mainnet = swapQuoter(config({ chainId: 1 }));
     expect(mainnet).toEqual({
       address: ETHEREUM_QUOTER_V2,
-      fees: ETHEREUM_FEE_TIERS,
-      via: ETHEREUM_VIA,
-      wrappedNative: ETHEREUM_VIA[0],
+      fees: [100, 500, 3000, 10000],
+      via: [WETH, USDC],
+      wrappedNative: WETH,
     });
-    // Every Uniswap V3 tier, as the relayer's solver compares them.
-    expect(ETHEREUM_FEE_TIERS).toEqual([100, 500, 3000, 10000]);
     expect(
       swapQuoter(
         config({
@@ -92,6 +93,40 @@ describe("swap ticket quoter", () => {
         }),
       ),
     ).toEqual(mainnet);
+  });
+
+  it("quotes 2 USDC into ETH through Base WETH on Base and its forks", async () => {
+    const quoter = "0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a";
+    const wrapped = "0x4200000000000000000000000000000000000006";
+    const usdc = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+    const base = swapQuoter(config({ chainId: 8453 }));
+    expect(base).toEqual({
+      address: quoter,
+      fees: [100, 500, 3000, 10000],
+      via: [wrapped, usdc],
+      wrappedNative: wrapped,
+    });
+    expect(
+      swapQuoter(
+        config({
+          chainId: 31338,
+          fork: { chainId: 8453, blockNumber: 1, blockHash: "0x" },
+        }),
+      ),
+    ).toEqual(base);
+    const { runner, calls } = mockQuoter(
+      {},
+      {
+        [`${usdc}>${wrapped}:500`]: () => 1_200_000_000_000_000n,
+      },
+    );
+    expect(
+      await quoteBestOutput(runner, base!, usdc, ZeroAddress, 2_000_000n),
+    ).toEqual({ amountOut: 1_200_000_000_000_000n, fee: 500 });
+    expect(calls).toHaveLength(4);
+    expect(
+      calls.every((c) => c.to === quoter && c.amountIn === 2_000_000n),
+    ).toBe(true);
   });
 
   it("keeps Sepolia's mock quoter and quotes nothing on other chains", () => {
@@ -118,14 +153,6 @@ describe("swap ticket quoter", () => {
     });
     expect(SEPOLIA_FEE_TIERS).toEqual([500, 3000]);
     expect(swapQuoter(config({ chainId: 11155111 }))).toBeUndefined();
-    expect(
-      swapQuoter(
-        config({
-          chainId: 31337,
-          fork: { chainId: 8453, blockNumber: 1, blockHash: "0x" },
-        }),
-      ),
-    ).toBeUndefined();
     expect(swapQuoter(config({ chainId: 31337 }))).toBeUndefined();
   });
 
@@ -195,7 +222,7 @@ describe("swap ticket quoter", () => {
     expect(best).toEqual({
       amountOut: ((amount / 4000n) * 82n) / 100n,
       fee: 500,
-      via: ETHEREUM_VIA[0],
+      via: WETH,
     });
     // The second pool is quoted for what the first returns.
     expect(

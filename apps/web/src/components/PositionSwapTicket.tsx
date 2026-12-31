@@ -23,11 +23,13 @@ import {
 } from "react";
 import { useEarnOnSwap } from "../use-earn-preference";
 import { defaultSwapPair } from "../swap-asset";
+import { idleWethToken } from "../pool-assets";
 import { formatUnits, parseUnits } from "ethers";
 import type { PoolPosition } from "../types";
 import type { Config, TokenSymbol } from "../types";
-import { accountRpc } from "../rpc";
+import { swapEstimateRpc } from "../rpc";
 import {
+  fillDataFees,
   marketAuctionStart,
   belowMarketPercent,
   belowMarketText,
@@ -224,7 +226,6 @@ export function PositionSwapTicket({
   // order sells from one: notes of two never go into one order. The ticket
   // names the one it sells from, starts from the one with the most free and
   // keeps one picked by hand. It receives the Aave one unless earning is off.
-  const symbols = [...new Set(positions.map((p) => p.symbol as TokenSymbol))];
   const [earnYield, setEarnYield] = useEarnOnSwap();
   const versionsOf = (symbol: string) =>
     [
@@ -262,6 +263,18 @@ export function PositionSwapTicket({
     ];
     return (earnYield ? (aave ?? idle) : (idle ?? aave))!;
   };
+  // Only offer the pool's separate idle WETH when held or already selected.
+  // Never combine its balance with ETH or switch the asset of an open order.
+  const wrapped = idleWethToken(config);
+  const symbols = [
+    ...new Set(positions.map((p) => p.symbol as TokenSymbol)),
+  ].filter(
+    (symbol) =>
+      symbol !== wrapped?.symbol ||
+      symbol === sell.symbol ||
+      symbol === buy.symbol ||
+      versionsOf(symbol).some((p) => fundsOf(p).total > 0n),
+  );
   /** The same spendable total across positions drives the picker and the initial pair. */
   const tokenBalances =
     balances &&
@@ -314,6 +327,7 @@ export function PositionSwapTicket({
     /** The gas price read with the quote, for the solver's gas. */
     gasPriceWei?: bigint;
     fillGas?: bigint;
+    dataFees?: bigint;
     /** The quoter answered and no route, direct or through WETH or USDC, quotes the pair. */
     noRoute?: boolean;
   }>();
@@ -383,33 +397,37 @@ export function PositionSwapTicket({
     let active = true;
     const timer = setTimeout(async () => {
       try {
-        const rpc = accountRpc(config);
+        const rpc = swapEstimateRpc(config);
         const gasPrice = await rpc
           .send("eth_gasPrice", [])
           .then((price: string) => BigInt(price))
           .catch(() => undefined);
-        const best = await quoteIntent(
-          rpc,
-          quoter,
-          sell.underlying,
-          buy.underlying,
-          sellAmount,
-          (gas) =>
-            solverGasInBuyToken({
-              gas,
-              gasPriceWei: gasPrice,
-              buyDecimals: buy.decimals,
-              buyIsEth: buy.symbol === "WETH" || buy.symbol === "ETH",
-              ethUsd,
-              buyUsd,
-            }),
-        );
+        const [best, dataFees] = await Promise.all([
+          quoteIntent(
+            rpc,
+            quoter,
+            sell.underlying,
+            buy.underlying,
+            sellAmount,
+            (gas) =>
+              solverGasInBuyToken({
+                gas,
+                gasPriceWei: gasPrice,
+                buyDecimals: buy.decimals,
+                buyIsEth: buy.symbol === "WETH" || buy.symbol === "ETH",
+                ethUsd,
+                buyUsd,
+              }),
+          ),
+          fillDataFees(rpc, config, gasPrice),
+        ]);
         if (active)
           setQuote({
             key,
             amount: best?.amountOut,
             gasPriceWei: gasPrice,
             fillGas: best?.gas,
+            dataFees,
             noRoute: !best,
           });
       } catch {
@@ -562,6 +580,7 @@ export function PositionSwapTicket({
     ? solverGasInBuyToken({
         gasPriceWei: current?.gasPriceWei,
         gas: current?.fillGas,
+        dataFees: current?.dataFees,
         buyDecimals: buy.decimals,
         buyIsEth: buy.symbol === "WETH" || buy.symbol === "ETH",
         ethUsd: prices.ETH?.usd ?? prices.WETH?.usd,
