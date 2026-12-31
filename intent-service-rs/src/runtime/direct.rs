@@ -774,6 +774,22 @@ pub(crate) fn request_digest(request: &Value) -> Result<String> {
     Ok(hex::encode(Sha256::digest(serde_json::to_vec(&canonical)?)))
 }
 
+/// A mined Base nonce with an observed receipt or an expired request still needs
+/// finality. The regular recovery tick checks it until then. Keep the fast check
+/// for a first receipt and whenever the nonce becomes pending again after a reorg.
+fn check_on_block(chain_id: u64, record: &Record, latest: u64) -> bool {
+    let Some(signed) = &record.signed else {
+        return false;
+    };
+    chain_id != 8453
+        || signed["nonce"].as_u64().is_none_or(|n| n >= latest)
+        || (record.completed_at.is_none()
+            && record
+                .progress
+                .as_ref()
+                .is_none_or(|p| p.stage != "confirming"))
+}
+
 fn recovery_order(
     records: &BTreeMap<String, Record>,
     last: &str,
@@ -1198,7 +1214,11 @@ impl Engine {
         if let Some(latest) = self.latest_nonce(view).await {
             let (ids, _) = recovery_order(&self.journal.data.records, "", Some(latest));
             if let Some(blocking) = ids.first()
-                && self.journal.data.records[blocking].signed.is_some()
+                && check_on_block(
+                    self.worker.config.chain_id,
+                    &self.journal.data.records[blocking],
+                    latest,
+                )
             {
                 self.advance_saved(blocking, false).await;
             }
@@ -3199,6 +3219,22 @@ pub(crate) mod tests {
         assert_eq!(recovery_order(&records, "", Some(2)).0, ["z", "a"]);
         assert_eq!(recovery_order(&records, "a", Some(2)).0, ["z", "b"]);
         assert_eq!(recovery_order(&records, "", None).0, ["b", "a"]);
+        let mut included = record(3);
+        assert!(check_on_block(8453, &included, 4));
+        included
+            .progress
+            .get_or_insert_with(Default::default)
+            .advance("confirming", None, None);
+        assert!(!check_on_block(8453, &included, 4));
+        assert!(check_on_block(8453, &included, 3));
+        assert!(check_on_block(1, &included, 4));
+        let mut expired = record(3);
+        expired.completed_at = Some(now());
+        expired.state = "rejected".into();
+        assert!(!check_on_block(8453, &expired, 4));
+        assert!(check_on_block(8453, &expired, 3));
+        let records = BTreeMap::from([("expired".into(), expired)]);
+        assert_eq!(recovery_order(&records, "", Some(4)).0, ["expired"]);
     }
     #[tokio::test]
     async fn direct_journal_execution_survives_restart_without_database_or_nonce_replacement() {

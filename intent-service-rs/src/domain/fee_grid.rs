@@ -1,7 +1,7 @@
 //! The relayer's fees, kept hot: what `POST /relay/quote` answers from.
 //!
-//! Everything a fee is priced at that is the same for every client is read in the background, once
-//! a block (`run`): the head, its next base fee and tip, and the gas price fees are quoted at
+//! Shared pricing inputs are read in the background on new blocks (periodically on Base)
+//! by `run`: the head, its next base fee and tip, and the gas price fees are quoted at
 //! (Ethereum mainnet's on a Sepolia test-subsidy relayer, `quote::fee_price`). That is a
 //! `Snapshot`. Each price asked for (an operation, its fee position, `newRoot`, the route and a
 //! batch tier) is made from the snapshot once (`quote::Terms::price`, its fee valued by
@@ -337,11 +337,31 @@ async fn make(
     .await
 }
 
-/// Keeps `grid` hot for the service: a new snapshot and its warm prices at every new block, or a
-/// block's time without one. Runs until the service stops.
+/// On Base a single background snapshot costs three RPC requests. Refreshing on every
+/// observed block can consume the whole public endpoint budget even with an empty book.
+/// The periodic read keeps the grid warm. A client seeing a newer head still refreshes
+/// on demand via `snapshot`, including while this loop sleeps.
+async fn wait_for_refresh(chain_id: u64, blocks: &mut tokio::sync::watch::Receiver<u64>) -> bool {
+    let every = Duration::from_secs(crate::batch::engine::BLOCK_SECONDS);
+    if chain_id == 8453 {
+        tokio::time::sleep(every).await;
+        return true;
+    }
+    // The snapshot's own head read announced its block: wait for a newer one.
+    blocks.borrow_and_update();
+    match tokio::time::timeout(every, blocks.changed()).await {
+        Ok(Ok(())) => false,
+        Err(_) => true,
+        Ok(Err(_)) => {
+            tokio::time::sleep(every).await;
+            true
+        }
+    }
+}
+
+/// Keeps `grid` hot until the service stops.
 pub async fn run(grid: Arc<FeeGrid>, config: Config, rpc: Rpc) {
     let mut blocks = rpc.blocks();
-    let every = Duration::from_secs(crate::batch::engine::BLOCK_SECONDS);
     let mut failing = false;
     let mut poll = false;
     loop {
@@ -361,16 +381,7 @@ pub async fn run(grid: Arc<FeeGrid>, config: Config, rpc: Rpc) {
             }
             Err(_) => {}
         }
-        // The snapshot's own head read announced its block: wait for a newer one.
-        blocks.borrow_and_update();
-        poll = match tokio::time::timeout(every, blocks.changed()).await {
-            Ok(Ok(())) => false,
-            Err(_) => true,
-            Ok(Err(_)) => {
-                tokio::time::sleep(every).await;
-                true
-            }
-        };
+        poll = wait_for_refresh(config.chain_id, &mut blocks).await;
     }
 }
 
@@ -578,7 +589,27 @@ mod tests {
         assert_eq!(first.fee, again.fee);
         assert_ne!(first.id, again.id);
         assert_eq!(chain.measured_calls.load(Ordering::SeqCst), 0);
+        chain.block_number.store(151, Ordering::SeqCst);
+        rpc.saw_block(151);
+        assert_eq!(quote("withdraw").await.network_cost.block_number, 151);
         server.abort();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn base_head_notifications_leave_room_for_live_quotes() {
+        let (sender, mut blocks) = tokio::sync::watch::channel(0);
+        let mut ethereum = blocks.clone();
+        let mut refresh = std::pin::pin!(wait_for_refresh(8453, &mut blocks));
+        let mut other = std::pin::pin!(wait_for_refresh(1, &mut ethereum));
+        let step = Duration::from_millis(200);
+        assert!(tokio::time::timeout(step, &mut refresh).await.is_err());
+        assert!(tokio::time::timeout(step, &mut other).await.is_err());
+        for n in 1..=20 {
+            sender.send(n).unwrap();
+            assert!(tokio::time::timeout(step, &mut refresh).await.is_err());
+        }
+        assert!(!other.await);
+        assert!(refresh.await);
     }
 
     /// The background refresh reads a new snapshot and makes every warm price again from it, so

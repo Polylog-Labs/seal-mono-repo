@@ -911,7 +911,37 @@ impl Solver {
         }
     }
 
+    async fn next_page(&self) -> Result<Vec<Open>> {
+        book::page(
+            &self.db,
+            self.config.chain_id,
+            self.adapter,
+            self.cursor,
+            PAGE,
+        )
+        .await
+    }
+
     async fn tick(&mut self) -> Result<()> {
+        // A Base head includes fee history and the sequencer check. Look in the
+        // local book first when there is no fill to settle or balance to sweep.
+        // A pending fill always gets its receipt check, even with an empty book.
+        let ready = if self.config.chain_id == 8453
+            && self.sent.is_none()
+            && self.sweeps.as_ref().is_none_or(|queue| queue.is_empty())
+        {
+            if super::priority::waiting() {
+                return Ok(());
+            }
+            let page = self.next_page().await?;
+            if page.is_empty() {
+                self.cursor = 0;
+                return Ok(());
+            }
+            Some(page)
+        } else {
+            None
+        };
         let head = self.rpc.head(&self.config).await?;
         if !self.settled(&head).await? || super::priority::waiting() {
             return Ok(());
@@ -938,8 +968,10 @@ impl Solver {
             let _ = sweep.reply.send(sent);
             return Ok(());
         }
-        let (chain, adapter) = (self.config.chain_id, self.adapter);
-        let page = book::page(&self.db, chain, adapter, self.cursor, PAGE).await?;
+        let page = match ready {
+            Some(page) => page,
+            None => self.next_page().await?,
+        };
         // A short page ends the book, so the next tick starts again from the oldest intent.
         let restart = page.len() < PAGE as usize;
         if self.fill_page(page, &head).await? {
