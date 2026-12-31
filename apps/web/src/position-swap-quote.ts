@@ -15,13 +15,13 @@ const fillGas = 5_000_000n;
 const withHeadroom = (n: bigint) => (n * 5n + 3n) / 4n;
 export const INTENT_FILL_GAS = withHeadroom(fillGas);
 
-/** Match the Base solver's next base fee plus the median priority paid.
+/** Match the solver's next base fee plus the median priority paid.
  * eth_gasPrice alone can omit the tip that makes a small order fillable. */
 export async function fillGasPrice(
   rpc: Pick<NetworkFeeRpc, "send">,
   chainId: number,
 ): Promise<bigint | undefined> {
-  if (chainId === 8453) {
+  if (chainId === 1 || chainId === 8453) {
     const fees = await recentGas(rpc, "latest", false).catch(() => undefined);
     if (fees?.nextBaseFee && fees.priority >= 0n)
       return fees.nextBaseFee + fees.priority;
@@ -82,9 +82,10 @@ export function solverGasInBuyToken({
 }): bigint | undefined {
   if (gasPriceWei === undefined || gasPriceWei < 0n) return undefined;
   const cost = gas * gasPriceWei + dataFees;
-  // The standard Base solver needs 10% over its estimated network cost.
+  // The standard mainnet solver needs 10% over its estimated network cost.
   // Match transport/book.rs before applying the user's slippage.
-  const wei = chainId === 8453 ? (cost * 11n + 9n) / 10n : cost;
+  const wei =
+    chainId === 1 || chainId === 8453 ? (cost * 11n + 9n) / 10n : cost;
   const unit = 10n ** BigInt(buyDecimals);
   if (buyIsEth) return (wei * unit) / WEI_PER_ETH;
   if (!ethUsd || !buyUsd || !(ethUsd > 0) || !(buyUsd > 0)) return undefined;

@@ -543,9 +543,10 @@ const feeClient = (config: Config) =>
     url: config.relayerUrl!,
     chainId: BigInt(config.chainId),
     pool: config.sealPool!.pool,
-    // Include the challenge round trip and the network fee oracle reads on Base.
-    quoteTimeoutMs:
-      (config.fork?.chainId ?? config.chainId) === 8453 ? 12_000 : 6_000,
+    // Both mainnets need time for the admission challenge and fee oracle reads.
+    quoteTimeoutMs: [1, 8453].includes(config.fork?.chainId ?? config.chainId)
+      ? 12_000
+      : 6_000,
   });
 
 // The direct and batch routes ask for the same configuration concurrently.

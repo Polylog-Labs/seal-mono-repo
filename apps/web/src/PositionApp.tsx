@@ -1474,7 +1474,7 @@ export function PositionApp({
     config,
     wallet,
     session,
-    enabled: page === "swap",
+    enabled: page === "swap" && orderType === "rfq",
     sale: darkPoolSale,
   });
   const [, setContactRevision] = useState(0);

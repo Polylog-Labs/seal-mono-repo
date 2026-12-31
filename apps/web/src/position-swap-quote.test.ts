@@ -281,6 +281,33 @@ describe("market auction start", () => {
     ).toBe(41_250_000_000_002n);
   });
 
+  it("includes the Ethereum tip even when eth_gasPrice omits it", async () => {
+    const rpc = {
+      async send(method: string) {
+        if (method === "eth_feeHistory")
+          return {
+            baseFeePerGas: Array(11).fill("0xf4240"),
+            gasUsedRatio: Array(10).fill(0),
+            reward: Array(10).fill(["0x0"]),
+          };
+        if (method === "eth_maxPriorityFeePerGas") return "0x3b9aca00";
+        return "0xf4240";
+      },
+    };
+    const gasPriceWei = await fillGasPrice(rpc, 1);
+    expect(gasPriceWei).toBe(1_001_000_000n);
+    expect(
+      solverGasInBuyToken({
+        chainId: 1,
+        gasPriceWei,
+        buyDecimals: 6,
+        buyIsEth: false,
+        ethUsd: 1600,
+        buyUsd: 1,
+      }),
+    ).toBe(11_011_000n);
+  });
+
   it("can still quote through nodes without a recent fee history", async () => {
     const methods: string[] = [];
     const rpc = {
@@ -292,7 +319,14 @@ describe("market auction start", () => {
     };
     expect(await fillGasPrice(rpc, 8453)).toBe(6_000_000n);
     expect(await fillGasPrice(rpc, 1)).toBe(6_000_000n);
-    expect(methods).toEqual(["eth_feeHistory", "eth_gasPrice", "eth_gasPrice"]);
+    expect(await fillGasPrice(rpc, 11155111)).toBe(6_000_000n);
+    expect(methods).toEqual([
+      "eth_feeHistory",
+      "eth_gasPrice",
+      "eth_feeHistory",
+      "eth_gasPrice",
+      "eth_gasPrice",
+    ]);
   });
 
   it("includes the solver headroom in the default estimate", () => {

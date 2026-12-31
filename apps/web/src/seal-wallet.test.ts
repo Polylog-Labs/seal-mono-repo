@@ -172,6 +172,43 @@ it("a long relayer throttle cannot block the balance until the next minute", asy
   expect(request).toHaveBeenCalledTimes(1);
 });
 
+it.each([
+  [1, 12_000],
+  [8453, 12_000],
+  [11155111, 6_000],
+])(
+  "bounds the fee read on chain %i, including admission",
+  async (chainId, ms) => {
+    const config = {
+      ...deployment,
+      chainId,
+      relayerUrl: "https://relay.example.test",
+      relayerSubmissionKey: relayInfo.body.submissionKey,
+    };
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const request = vi.fn(async (url: string) => {
+      if (url.endsWith("/relay/info"))
+        return Response.json({
+          ...relayInfo.body,
+          chainId: String(chainId),
+          pool: config.sealPool.pool,
+        });
+      return Response.json({ error: "Unsupported position" }, { status: 422 });
+    });
+    vi.stubGlobal("fetch", request);
+    await expect(
+      fundsRelay(
+        config,
+        "transfer",
+        transferQuote.body.feePosition,
+        1_800_000_000n,
+      ),
+    ).rejects.toMatchObject({ httpStatus: 422 });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(timeout).toHaveBeenLastCalledWith(ms);
+  },
+);
+
 it("shares only in-flight relay info and validates a fresh fee after a timeout", async () => {
   const config = {
     ...deployment,
