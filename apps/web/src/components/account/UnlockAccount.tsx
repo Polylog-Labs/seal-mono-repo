@@ -13,6 +13,7 @@ import {
   type AccountUnlock,
 } from "../../private-account";
 import { heldDeviceKey, type DeviceKey } from "../../account-session";
+import { withAccountHandoff } from "../../account-access";
 import type { SavedAccount } from "../../account-profile";
 import { headerAccount } from "../../saved-accounts";
 import { sealAddressLabel } from "../SealAddressChip";
@@ -146,21 +147,8 @@ export function UnlockAccount({
   const known = supported !== undefined && (!account || saved !== undefined);
   /** Password requested, or the passkey was cancelled: the password field takes focus. */
   const [fallback, setFallback] = useState(false);
-  /** Asks another tab holding the account to release it, once, as the password unlock does. */
-  async function claimed<T>(id: string, attempt: () => Promise<T>) {
-    try {
-      return await attempt();
-    } catch (failure) {
-      if (
-        !(
-          failure instanceof Error && failure.message.includes("another tab")
-        ) ||
-        !(await claim(id))
-      )
-        throw failure;
-      return attempt();
-    }
-  }
+  const claimed = <T,>(id: string, attempt: () => Promise<T>) =>
+    withAccountHandoff(id, claim, attempt);
   // The iPhone lock screen already tried Face ID on launch. An explicit Lock
   // or Back from recovery must not start a second prompt. The locked Overview
   // shows at launch and after every lock, so it waits for its button. Switching

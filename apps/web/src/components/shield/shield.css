@@ -147,7 +147,7 @@
 .shield-side > .shield-dock > .dock-panel > .modal {
   flex: 1 0 auto;
   height: auto !important;
-  min-height: var(--panel-floor, 0px) !important;
+  min-height: 0 !important;
   max-height: none !important;
   overflow: visible !important;
 }

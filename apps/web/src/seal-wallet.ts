@@ -53,15 +53,18 @@ import type {
   Session,
 } from "./types";
 import { SealAccountWallet } from "./seal-account";
-import { en } from "../../shared/i18n/core";
+import { dateLocale, en } from "../../shared/i18n/core";
+import { readIntentStatus } from "./intent-status";
 import {
   advanceAction,
   failAction,
   relayAccepted,
+  relayStatus,
   updateActionProgress,
 } from "./action-progress";
 import {
   errorText,
+  readRelayQuote,
   RelayerDownError,
   RelayerRefusedError,
   relayerUnreachable,
@@ -338,7 +341,7 @@ export async function fundsRelay(
     throw new Error(
       "The relayer configuration changed. Refresh before trying again.",
     );
-  const quote = await viaRelayer(() =>
+  const quote = await readRelayQuote(() =>
     client.quote(operation, position, { newRoot }),
   );
   if (
@@ -355,6 +358,7 @@ export async function fundsRelay(
     position,
     BigInt(quote.fee),
     newRoot,
+    { networkCost: quote.networkCost },
   );
   return reviewedRelay(config, client, quote);
 }
@@ -391,15 +395,32 @@ export function followedRelay(
           paying,
           conversionPrecommitment,
         );
-        updateActionProgress((progress) =>
-          relayAccepted(progress, {
+        updateActionProgress((progress) => {
+          const accepted = relayAccepted(progress, {
             statusId,
-            transactionHash: sent?.transactionHash,
+            transactionHash: sent?.status ? undefined : sent?.transactionHash,
             memo,
-          }),
-        );
+          });
+          return sent?.status
+            ? relayStatus(accepted, readIntentStatus(sent.status))
+            : accepted;
+        });
         return sent;
       } catch (error) {
+        if (
+          error instanceof RelayerError &&
+          error.httpStatus === 503 &&
+          error.message === "admission_unavailable"
+        ) {
+          const until = new Date(
+            Number(relay.deadline) * 1000,
+          ).toLocaleTimeString(dateLocale());
+          const message = en`The relayer couldn’t confirm this request. Your funds stay pending until it settles or the proof expires at ${until}. Refresh your balance before trying again.`;
+          updateActionProgress((progress) =>
+            failAction(progress, message, Date.now(), true),
+          );
+          throw new Error(message, { cause: error });
+        }
         const unreachable = submissionUnreachable(error);
         updateActionProgress((progress) =>
           failAction(
@@ -444,7 +465,7 @@ function reviewedRelay(
     requote: async (newRoot) => {
       // The SDK keeps the operation, position and tier, but the replacement
       // quote has its own fee. Reprice it before returning it to the prover.
-      const next = await viaRelayer(() => relay.requote!(newRoot));
+      const next = await readRelayQuote(() => relay.requote!(newRoot));
       // The review may have been open for some time. Use the current chain
       // clock, including for free quotes and when a fresh root shortens the wait.
       const block = await latestBlock(accountRpc(config));
@@ -471,7 +492,7 @@ function reviewedRelay(
           ? [{ tier: quote.tier, fee: String(amount) }]
           : amount,
         newRoot,
-        block,
+        { head: block, networkCost: next.networkCost },
       );
       return reviewed(next);
     },
@@ -522,7 +543,10 @@ const feeClient = (config: Config) =>
     url: config.relayerUrl!,
     chainId: BigInt(config.chainId),
     pool: config.sealPool!.pool,
-    quoteTimeoutMs: 6_000,
+    // Both mainnets need time for the admission challenge and fee oracle reads.
+    quoteTimeoutMs: [1, 8453].includes(config.fork?.chainId ?? config.chainId)
+      ? 12_000
+      : 6_000,
   });
 
 // The direct and batch routes ask for the same configuration concurrently.
@@ -579,7 +603,7 @@ export async function batchRelays(
   const client = feeClient(config);
   const [info, quotes] = await Promise.all([
     feeInfo(config, client),
-    viaRelayer(() => client.batchQuotes(operation, position, { newRoot })),
+    readRelayQuote(() => client.batchQuotes(operation, position, { newRoot })),
   ]);
   // A cached route may predate a change of submission key.
   if (

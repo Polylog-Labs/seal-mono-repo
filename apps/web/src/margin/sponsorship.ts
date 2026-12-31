@@ -20,6 +20,7 @@ import {
   type MarginGasQuote,
   type MarginSponsor,
 } from "@seal-pool/sdk/stark";
+import { readRelayQuote } from "../errors.ts";
 import { signedRelayerQuote } from "../relayer-quote.ts";
 import type { MarginMarket } from "./quotes.ts";
 import type {
@@ -297,7 +298,7 @@ export async function marginSponsor(
       );
       const [info, quote, ceiling] = await Promise.all([
         relay.info(),
-        service.marginGasQuote(request),
+        readRelayQuote(() => service.marginGasQuote(request)),
         gasCeiling(rpc, config.chainId, request),
       ]);
       if (!signedRelayerQuote(info, config.relayerSubmissionKey, quote))

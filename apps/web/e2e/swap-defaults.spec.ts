@@ -8,6 +8,7 @@ import {
 } from "./fixtures/account-setup";
 import { FIXTURE_PASSWORD } from "./fixtures/account-access";
 import { fundedSealPool } from "./fixtures/funded-pool";
+import { fundedAccount } from "./fixtures/phone-reviews";
 import { deferredResponse, installPool, rpcUrl } from "./fixtures/seal-pool";
 import mock, { forkDeployment } from "../test-support/fork-deployment.ts";
 
@@ -30,6 +31,24 @@ async function expectPair(page: Page, sell: string, buy: string) {
     ticket(page).getByRole("button", { name: "Swap to" }),
   ).toHaveText(buy);
 }
+
+test("market and limit orders leave maker discovery to Private quotes", async ({
+  page,
+}) => {
+  let requests = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/relay/rfq/makers") requests++;
+  });
+  await fundedAccount(page);
+  await openPage(page, "Swap");
+  await ticket(page)
+    .getByRole("button", { name: "Limit", exact: true })
+    .click();
+  await expect(page.locator(".market-panel")).toBeVisible();
+  expect(requests).toBe(0);
+  await ticket(page).getByRole("button", { name: "Private quotes" }).click();
+  await expect.poll(() => requests).toBeGreaterThan(0);
+});
 
 for (const [name, positions] of [
   ["native ETH first", [native, ...mock.sealPool.positions]],
@@ -121,6 +140,11 @@ test("Base quotes 2 Aave USDC into ETH and keeps the idle wrapper out of the pic
     "ETH",
     "wstETH",
   ]);
+  const search = page.getByRole("textbox", { name: "Search assets" });
+  await search.fill("ETH");
+  await expect(page.getByRole("option", { name: /^WETH\b/ })).toHaveCount(0);
+  await search.fill("weth");
+  await expect(page.getByRole("option").locator("strong")).toHaveText(["WETH"]);
   await page.keyboard.press("Escape");
   await ticket(page).getByLabel("Swap amount", { exact: true }).fill("2");
   await expect(

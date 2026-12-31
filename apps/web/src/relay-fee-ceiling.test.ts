@@ -76,7 +76,9 @@ it("checks a sponsored USDC deposit against paid Ethereum tips when the node sug
     },
   } as never);
   const quote = { expected: 448_154n, maximum: 753_260n };
-  await checkMainnetFee(usdc, "deposit", position.id, quote, false, block);
+  await checkMainnetFee(usdc, "deposit", position.id, quote, false, {
+    head: block,
+  });
   expect(send).toHaveBeenCalledTimes(1);
   expect(send).toHaveBeenCalledWith("eth_feeHistory", [
     "0xa",

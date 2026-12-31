@@ -8,7 +8,7 @@ import {
   emptyPositionWalletState,
   type PositionWalletState,
 } from "@seal-pool/sdk/stark";
-import { RelayerDownError } from "./errors";
+import { readRelayQuote, RelayerDownError, viaRelayer } from "./errors";
 import { initializeAccountStorage } from "./account-storage";
 import {
   depositDomainsOf,
@@ -20,8 +20,50 @@ import {
 import type { Config } from "./types";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("retries one transient unsigned quote, never a submission or a refusal", async () => {
+  vi.useFakeTimers();
+  for (const error of [
+    new DOMException("Deadline reached", "TimeoutError"),
+    new TypeError("Failed to fetch"),
+    Object.assign(new Error("Bad gateway"), { httpStatus: 502 }),
+    Object.assign(new Error("Unavailable"), { status: 503 }),
+    Object.assign(new Error("Quote unavailable"), { httpStatus: 422 }),
+  ]) {
+    const read = vi
+      .fn()
+      .mockRejectedValueOnce(error)
+      .mockResolvedValue("fresh");
+    const pending = readRelayQuote(read);
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(pending).resolves.toBe("fresh");
+    expect(read).toHaveBeenCalledTimes(2);
+  }
+  const gateway = Object.assign(new Error("Gateway timeout"), { status: 504 });
+  const offline = vi.fn().mockRejectedValue(gateway);
+  const failed = expect(readRelayQuote(offline)).rejects.toBeInstanceOf(
+    RelayerDownError,
+  );
+  await vi.advanceTimersByTimeAsync(500);
+  await failed;
+  expect(offline).toHaveBeenCalledTimes(2);
+  const submit = vi.fn().mockRejectedValue(gateway);
+  await expect(viaRelayer(submit)).rejects.toBeInstanceOf(RelayerDownError);
+  expect(submit).toHaveBeenCalledTimes(1);
+  for (const error of [
+    new DOMException("Closed", "AbortError"),
+    new RateLimitedError(60),
+    Object.assign(new Error("Unsupported position"), { httpStatus: 422 }),
+    new Error("The relayer quoted another action"),
+  ]) {
+    const read = vi.fn().mockRejectedValue(error);
+    await expect(readRelayQuote(read)).rejects.toBe(error);
+    expect(read).toHaveBeenCalledTimes(1);
+  }
 });
 
 it("a stalled relayer read releases the account and the next refresh can reconnect", async () => {
@@ -129,6 +171,43 @@ it("a long relayer throttle cannot block the balance until the next minute", asy
   await expect(memoStoreFor(config)).resolves.toBeUndefined();
   expect(request).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  [1, 12_000],
+  [8453, 12_000],
+  [11155111, 6_000],
+])(
+  "bounds the fee read on chain %i, including admission",
+  async (chainId, ms) => {
+    const config = {
+      ...deployment,
+      chainId,
+      relayerUrl: "https://relay.example.test",
+      relayerSubmissionKey: relayInfo.body.submissionKey,
+    };
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const request = vi.fn(async (url: string) => {
+      if (url.endsWith("/relay/info"))
+        return Response.json({
+          ...relayInfo.body,
+          chainId: String(chainId),
+          pool: config.sealPool.pool,
+        });
+      return Response.json({ error: "Unsupported position" }, { status: 422 });
+    });
+    vi.stubGlobal("fetch", request);
+    await expect(
+      fundsRelay(
+        config,
+        "transfer",
+        transferQuote.body.feePosition,
+        1_800_000_000n,
+      ),
+    ).rejects.toMatchObject({ httpStatus: 422 });
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(timeout).toHaveBeenLastCalledWith(ms);
+  },
+);
 
 it("shares only in-flight relay info and validates a fresh fee after a timeout", async () => {
   const config = {

@@ -5215,7 +5215,6 @@
   "Try your passkey again or restore with your 24 recovery words.": "Geçiş anahtarınızı tekrar deneyin veya 24 kurtarma kelimenizle hesabınızı geri yükleyin.",
   "This passkey is the only way to unlock this account here.": "Burada bu hesabın kilidini yalnızca bu geçiş anahtarıyla açabilirsiniz.",
   "Your device password will unlock this account.": "Cihaz parolanız bu hesabın kilidini açacak.",
-  "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.": "SEAL, herhangi bir garanti verilmeksizin olduğu gibi sunulur. Tüm fonlarınızı kaybedebilirsiniz. SEAL kayıplarınızı karşılamaz.",
   "Save, swap, and send privately": "Gizlice biriktirin, takas edin ve gönderin",
   "Your account lives on this device, locked with {method}.": "Hesabınız bu cihazda durur, {method} ile kilitlidir.",
   "Import wallet": "Cüzdanı içe aktar",
@@ -5909,5 +5908,14 @@
   "Look for missing payments": "Eksik ödemeleri ara",
   "The pool on chain {0} doesn’t take the asset this address was issued for, so it can’t be recovered there now.": "Zincir {0} üzerindeki havuz bu adresin verildiği varlığı kabul etmiyor; bu yüzden orada şu anda kurtarılamaz.",
   "Could not read which pool the deposit-address contract on chain {0} sweeps into.": "Zincir {0} üzerindeki yatırma adresi sözleşmesinin hangi havuza süpürdüğü okunamadı.",
-  "The deposit-address contract on chain {0} sweeps into a pool this app doesn’t list, so the app can’t sweep there.": "Zincir {0} üzerindeki yatırma adresi sözleşmesi bu uygulamanın listelemediği bir havuza süpürüyor; bu yüzden uygulama orada süpüremez."
+  "The deposit-address contract on chain {0} sweeps into a pool this app doesn’t list, so the app can’t sweep there.": "Zincir {0} üzerindeki yatırma adresi sözleşmesi bu uygulamanın listelemediği bir havuza süpürüyor; bu yüzden uygulama orada süpüremez.",
+  "Couldn’t get a fee quote. Nothing was submitted. Try again.": "Ücret teklifi alınamadı. Hiçbir şey gönderilmedi. Tekrar deneyin.",
+  "I understand": "Anladım",
+  "SEAL is in beta": "SEAL beta aşamasında",
+  "The network advanced during simulation. The relayer will check the request again before signing.": "Simülasyon sırasında ağa yeni bloklar eklendi. Aktarıcı imzalamadan önce isteği tekrar kontrol edecek.",
+  "The relayer couldn’t confirm this request. Your funds stay pending until it settles or the proof expires at {0}. Refresh your balance before trying again.": "Aktarıcı bu isteği doğrulayamadı. İşlem sonuçlanana veya kanıtın süresi {0} itibarıyla dolana kadar fonlarınız beklemede kalacak. Tekrar denemeden önce bakiyenizi yenileyin.",
+  "View activity": "Etkinliği görüntüle",
+  "SEAL is early-stage experimental software.": "SEAL, geliştirmenin ilk aşamalarındaki deneysel bir yazılımdır.",
+  "Smart contracts may have bugs. Use SEAL at your own risk.": "Akıllı sözleşmelerde hatalar olabilir. SEAL’i kullanmanın riski size aittir.",
+  "The issuer can restrict transfers of this token.": "İhraççı bu tokenın transferlerini kısıtlayabilir."
 }

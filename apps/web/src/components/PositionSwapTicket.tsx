@@ -30,6 +30,7 @@ import type { Config, TokenSymbol } from "../types";
 import { swapEstimateRpc } from "../rpc";
 import {
   fillDataFees,
+  fillGasPrice,
   marketAuctionStart,
   belowMarketPercent,
   belowMarketText,
@@ -38,8 +39,9 @@ import {
 } from "../position-swap-quote";
 import { quoteIntent } from "../ethereum-intent-routing";
 import { networkName } from "../network";
-import { money, normalizeAmountInput } from "../math";
-import { useUsdPrices } from "../prices";
+import { normalizeAmountInput } from "../math";
+import type { UsdPrices } from "../prices";
+import { tradeValue } from "./TradeUsd";
 import {
   defaultSlippage,
   parseSlippageBps,
@@ -101,6 +103,7 @@ interface Props {
   draft?: Ref<SwapInputs>;
   initialInputs?: SwapInputs;
   config: Config;
+  prices?: UsdPrices;
   sell: PoolPosition;
   buy: PoolPosition;
   /** Start an untouched ticket on the account's largest spendable asset. */
@@ -186,6 +189,7 @@ export function PositionSwapTicket({
   draft,
   initialInputs,
   config,
+  prices = {},
   sell,
   buy,
   defaultToBalances,
@@ -263,18 +267,17 @@ export function PositionSwapTicket({
     ];
     return (earnYield ? (aave ?? idle) : (idle ?? aave))!;
   };
-  // Only offer the pool's separate idle WETH when held or already selected.
-  // Never combine its balance with ETH or switch the asset of an open order.
-  const wrapped = idleWethToken(config);
-  const symbols = [
-    ...new Set(positions.map((p) => p.symbol as TokenSymbol)),
-  ].filter(
-    (symbol) =>
-      symbol !== wrapped?.symbol ||
-      symbol === sell.symbol ||
-      symbol === buy.symbol ||
-      versionsOf(symbol).some((p) => fundsOf(p).total > 0n),
-  );
+  // Show ETH by default. The separate idle wrapper can still be requested by
+  // name, and remains visible whenever held or selected.
+  const wrapped = idleWethToken(config)?.symbol;
+  const searchOnly =
+    wrapped &&
+    sell.symbol !== wrapped &&
+    buy.symbol !== wrapped &&
+    !versionsOf(wrapped).some((p) => fundsOf(p).total > 0n)
+      ? wrapped
+      : undefined;
+  const symbols = [...new Set(positions.map((p) => p.symbol as TokenSymbol))];
   /** The same spendable total across positions drives the picker and the initial pair. */
   const tokenBalances =
     balances &&
@@ -337,13 +340,9 @@ export function PositionSwapTicket({
   );
   const manual = mode === "limit" || (mode === "market" && !quoter);
   const quoting = mode === "market" && Boolean(quoter);
-  const { prices } = useUsdPrices(true, config);
+  const marketChain = config.fork?.chainId ?? config.chainId;
   // The intent adapter's fee, for a swap's expected amount after fees.
   const feeBps = useIntentFeeBps(config);
-  const usd = (symbol: string, text: string) => {
-    const price = prices[symbol as TokenSymbol]?.usd;
-    return price && Number(text) > 0 ? money(price * Number(text)) : undefined;
-  };
   const sellUsd = prices[sell.symbol as TokenSymbol]?.usd,
     buyUsd = prices[buy.symbol as TokenSymbol]?.usd;
   const ethUsd = prices.ETH?.usd ?? prices.WETH?.usd;
@@ -389,19 +388,16 @@ export function PositionSwapTicket({
       ? fundsShortfall(sellFunds, sell.id, sellAmount)
       : undefined;
   const insufficient = Boolean(shortfall);
-  // Keep public estimates available before opening an account. Once funds are
-  // known, a quote must fit the selected position, excluding any holds.
-  const canQuote = quoting && sellAmount > 0n && !insufficient;
+  // Price the full input on public liquidity. Only a funded trade may ask
+  // for a split fee, contact private makers or open a review.
+  const canQuote = quoting && sellAmount > 0n;
   useEffect(() => {
     if (!canQuote || !quoter) return;
     let active = true;
     const timer = setTimeout(async () => {
       try {
         const rpc = swapEstimateRpc(config);
-        const gasPrice = await rpc
-          .send("eth_gasPrice", [])
-          .then((price: string) => BigInt(price))
-          .catch(() => undefined);
+        const gasPrice = await fillGasPrice(rpc, marketChain);
         const [best, dataFees] = await Promise.all([
           quoteIntent(
             rpc,
@@ -411,6 +407,7 @@ export function PositionSwapTicket({
             sellAmount,
             (gas) =>
               solverGasInBuyToken({
+                chainId: marketChain,
                 gas,
                 gasPriceWei: gasPrice,
                 buyDecimals: buy.decimals,
@@ -442,6 +439,7 @@ export function PositionSwapTicket({
     key,
     canQuote,
     quoter,
+    marketChain,
     sellAmount,
     config,
     sell.underlying,
@@ -578,6 +576,7 @@ export function PositionSwapTicket({
   // The hash-based solver verifies a STARK proof. Budget its gas before applying the floor.
   const solverGas = quoting
     ? solverGasInBuyToken({
+        chainId: marketChain,
         gasPriceWei: current?.gasPriceWei,
         gas: current?.fillGas,
         dataFees: current?.dataFees,
@@ -629,7 +628,8 @@ export function PositionSwapTicket({
       live = false;
     };
   }, [key, current, opened, quoting, insufficient, mode]);
-  const shownFee = swapFee?.key === key ? swapFee.fee : undefined;
+  const shownFee =
+    !insufficient && swapFee?.key === key ? swapFee.fee : undefined;
   const unitsText = (units: bigint) =>
     formatUnits(units, sell.decimals).replace(/\.0$/, "");
   /** MAX: the free balance. */
@@ -704,7 +704,7 @@ export function PositionSwapTicket({
   const initialPair =
     defaultToBalances && untouched && tokenBalances
       ? defaultSwapPair(
-          symbols,
+          symbols.filter((symbol) => symbol !== searchOnly),
           (symbol) => Number(tokenBalances[symbol]),
           (symbol) => prices[symbol]?.usd,
         )
@@ -833,6 +833,7 @@ export function PositionSwapTicket({
         source={sell.symbol as TokenSymbol}
         destination={buy.symbol as TokenSymbol}
         sources={symbols}
+        searchOnly={searchOnly}
         destinations={symbols.filter((symbol) => symbol !== sell.symbol)}
         amount={amount}
         onAmount={(v) => changeAmount(normalizeAmountInput(v))}
@@ -900,8 +901,8 @@ export function PositionSwapTicket({
               }
             : undefined
         }
-        inputUsd={usd(sell.symbol, amount)}
-        outputUsd={usd(buy.symbol, output ?? "")}
+        inputUsd={tradeValue(prices, sell.symbol, amount)}
+        outputUsd={tradeValue(prices, buy.symbol, output ?? "")}
         outputLoading={loading || Boolean(rfq?.asking)}
         // What the Buy amount is: always after every fee, exact where the fill can't change it.
         outputNote={

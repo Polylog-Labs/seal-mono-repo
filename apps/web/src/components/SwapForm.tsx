@@ -5,6 +5,7 @@ import type { TokenSymbol } from "../types";
 import { TokenSelect } from "./TokenSelect";
 import { FinancialValue } from "./FinancialValue";
 import { ASSETS } from "../assets";
+import { TradeUsd } from "./TradeUsd";
 import { assetSymbol } from "../swap-asset";
 import { formatSwapAmount } from "../swap-amount";
 import { tokenPickerList } from "../token-picker";
@@ -39,6 +40,7 @@ export function SwapAmountCards<T extends string = TokenSymbol>({
   destination,
   sources,
   destinations,
+  searchOnly,
   amount,
   amountLabel = t("Swap amount"),
   amountError,
@@ -70,6 +72,7 @@ export function SwapAmountCards<T extends string = TokenSymbol>({
   destination: T;
   sources: readonly T[];
   destinations: readonly T[];
+  searchOnly?: T;
   amount: string;
   amountLabel?: string;
   amountError?: string;
@@ -95,8 +98,8 @@ export function SwapAmountCards<T extends string = TokenSymbol>({
   onOutputAmount?: (value: string) => void;
   outputLoading?: boolean;
   outputNote?: ReactNode;
-  inputUsd?: string;
-  outputUsd?: string;
+  inputUsd?: number;
+  outputUsd?: number;
   totalDebit?: string;
   /** A quiet line under the sell amount, such as how many private proofs it needs. */
   sellNote?: ReactNode;
@@ -164,6 +167,7 @@ export function SwapAmountCards<T extends string = TokenSymbol>({
             label={t("Swap from")}
             value={source}
             options={sourceList.options}
+            searchOnly={searchOnly}
             restFrom={sourceList.restFrom}
             onChange={onSource}
             disabled={disabled}
@@ -171,7 +175,9 @@ export function SwapAmountCards<T extends string = TokenSymbol>({
           />
         </div>
         <div className="swap-card-foot">
-          <span className="swap-usd">{inputUsd ? `≈ ${inputUsd}` : "≈ —"}</span>
+          <span className="swap-usd">
+            <TradeUsd value={inputUsd} />
+          </span>
           <div className="swap-balance-actions">
             <span className="swap-balance" title={balance}>
               {t("Balance:")}{" "}
@@ -271,6 +277,7 @@ export function SwapAmountCards<T extends string = TokenSymbol>({
             label={t("Swap to")}
             value={destination}
             options={destinationList.options}
+            searchOnly={searchOnly}
             restFrom={destinationList.restFrom}
             onChange={onDestination}
             disabled={disabled}
@@ -279,7 +286,7 @@ export function SwapAmountCards<T extends string = TokenSymbol>({
         </div>
         <div className="swap-card-foot">
           <span className="swap-usd">
-            {outputUsd ? `≈ ${outputUsd}` : "≈ —"}
+            <TradeUsd value={outputUsd} sold={inputUsd} />
           </span>
           {outputNote && <span className="swap-output-note">{outputNote}</span>}
         </div>

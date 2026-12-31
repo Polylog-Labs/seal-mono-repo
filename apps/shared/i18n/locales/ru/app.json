@@ -5420,7 +5420,6 @@
   "Try your passkey again or restore with your 24 recovery words.": "Попробуйте ключ доступа ещё раз или восстановите аккаунт с помощью 24 слов.",
   "This passkey is the only way to unlock this account here.": "Этот ключ доступа — единственный способ открыть аккаунт в этом браузере.",
   "Your device password will unlock this account.": "Этот аккаунт будет открываться с помощью пароля устройства.",
-  "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.": "Сил предоставляется «как есть», без гарантий. Вы можете потерять все средства. Сил не возместит убытки.",
   "Save, swap, and send privately": "Копите, меняйте и отправляйте приватно",
   "Your account lives on this device, locked with {method}.": "Ваш аккаунт хранится на этом устройстве и защищён {method}.",
   "Import wallet": "Импортировать кошелёк",
@@ -6124,5 +6123,14 @@
   "Look for missing payments": "Найти пропавшие платежи",
   "The pool on chain {0} doesn’t take the asset this address was issued for, so it can’t be recovered there now.": "Пул в сети {0} не принимает актив, для которого выдан этот адрес, поэтому сейчас вернуть средства там нельзя.",
   "Could not read which pool the deposit-address contract on chain {0} sweeps into.": "Не удалось узнать, в какой пул зачисляет контракт адресов депозита в сети {0}.",
-  "The deposit-address contract on chain {0} sweeps into a pool this app doesn’t list, so the app can’t sweep there.": "Контракт адресов депозита в сети {0} зачисляет в пул, которого нет в списке приложения, поэтому приложение не может зачислить там."
+  "The deposit-address contract on chain {0} sweeps into a pool this app doesn’t list, so the app can’t sweep there.": "Контракт адресов депозита в сети {0} зачисляет в пул, которого нет в списке приложения, поэтому приложение не может зачислить там.",
+  "Couldn’t get a fee quote. Nothing was submitted. Try again.": "Не удалось получить расчёт комиссии. Ничего не отправлено. Повторите попытку.",
+  "I understand": "Понятно",
+  "SEAL is in beta": "Сил в бета-тестировании",
+  "The network advanced during simulation. The relayer will check the request again before signing.": "Во время симуляции в сети появились новые блоки. Релейер ещё раз проверит запрос перед подписанием.",
+  "The relayer couldn’t confirm this request. Your funds stay pending until it settles or the proof expires at {0}. Refresh your balance before trying again.": "Релейер не смог подтвердить запрос. Средства зарезервированы до завершения операции или до истечения срока действия пруфа в {0}. Обновите баланс перед повторной попыткой.",
+  "View activity": "Посмотреть операции",
+  "SEAL is early-stage experimental software.": "SEAL — экспериментальное ПО на ранней стадии разработки.",
+  "Smart contracts may have bugs. Use SEAL at your own risk.": "Смарт-контракты могут содержать ошибки. Вы используете SEAL на свой страх и риск.",
+  "The issuer can restrict transfers of this token.": "Эмитент может ограничить переводы этого токена."
 }

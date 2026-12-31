@@ -182,6 +182,34 @@ export async function viaRelayer<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Only for unsigned fee reads. Never replay a proof, order or payment authorization. */
+export async function readRelayQuote<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    // The relay client uses httpStatus and the market client uses status.
+    const { httpStatus, status, message, name } = (error ?? {}) as {
+      httpStatus?: number;
+      status?: number;
+      message?: string;
+      name?: string;
+    };
+    const code = httpStatus ?? status;
+    const temporary =
+      code === 502 ||
+      code === 503 ||
+      code === 504 ||
+      (code === 422 && message === "Quote unavailable") ||
+      name === "TimeoutError" ||
+      (error instanceof TypeError && code === undefined);
+    if (!temporary || name === "AbortError") throw error;
+    // Give the worker a chance to observe the next Base block. The SDK
+    // already handles 429 and Retry-After within the original request.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    return viaRelayer(read);
+  }
+}
+
 export function errorText(error: unknown): string {
   const declined = walletRejection(error);
   if (declined) return declined;

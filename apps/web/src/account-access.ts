@@ -1,4 +1,25 @@
+import { en } from "../../shared/i18n/core";
 import type { AccountVault, Config, Session } from "./types";
+
+export const OTHER_TAB_BUSY = en(
+  "The other tab is saving or submitting. Finish there, then open this account here.",
+);
+
+/** Ask the holding tab once. The form that requested the unlock owns its error. */
+export async function withAccountHandoff<T>(
+  id: string,
+  claim: (id: string) => Promise<boolean>,
+  attempt: () => Promise<T>,
+) {
+  try {
+    return await attempt();
+  } catch (failure) {
+    if (!(failure instanceof Error && failure.message.includes("another tab")))
+      throw failure;
+    if (!(await claim(id))) throw new Error(OTHER_TAB_BUSY);
+    return attempt();
+  }
+}
 
 export type AccountAccessState =
   /** No account on this device yet: create one or restore a file. */

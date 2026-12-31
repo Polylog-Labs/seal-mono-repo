@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import type { ReviewStep } from "./components/ReviewSteps";
 import type { ActionReviewDetails } from "./components/FundsReview";
 import { intentAmountAt } from "./use-intent-book";
+import { bucketDeadline } from "./intent-timeout";
 import { stepDurationText } from "./rfq-progress";
 import { tokenAmountText, type AmountRounding } from "./token-amount";
 
@@ -15,6 +16,25 @@ import { tokenAmountText, type AmountRounding } from "./token-amount";
  * the countdowns are local, from the order's own `auctionEnd` and `expiresAt`. Pure, apart from
  * the one store at the end that the app writes and the Swap page's panel reads.
  */
+
+/** Keep the same expiry buckets and minimum. Only a falling Base market
+ * auction starts earlier and reaches its floor sooner. */
+export function orderSchedule(
+  chainId: number,
+  market: boolean,
+  falling: boolean,
+  now: bigint,
+  lifetime: number,
+) {
+  const fast = chainId === 8453 && market && falling;
+  const auctionStart = now + (fast ? 8n : 20n);
+  const duration = falling ? (fast ? 20n : 60n) : 0n;
+  return {
+    auctionStart,
+    auctionEnd: auctionStart + duration,
+    expiresAt: bucketDeadline(now + 20n, lifetime),
+  };
+}
 
 /** What a swap's and a limit order's reviews say about where the order goes. */
 export const SWAP_ORDER_NOTE = en(

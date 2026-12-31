@@ -968,8 +968,13 @@
   min-width: 0;
 }
 .swap-usd {
-  flex-shrink: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
+}
+.swap-usd > span {
+  white-space: nowrap;
 }
 .swap-output-note {
   text-align: right;
@@ -1030,7 +1035,7 @@
   }
   .swap-amount-cards .swap-amount-input,
   .swap-amount-cards .swap-output-value {
-    font-size: 27px;
+    font-size: 30px;
   }
   .swap-amount-cards .swap-token-select {
     padding: 6px;

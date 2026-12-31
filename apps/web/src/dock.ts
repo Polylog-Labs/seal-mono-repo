@@ -43,12 +43,9 @@ export function useDock() {
   );
 }
 
-/**
- * On narrow screens the shell already presents panels as their own page.
- * Shield and Transfers use the tallest measured height to keep the panel
- * from shrinking during a step.
- */
-export function usePageDock(keepHeight = false) {
+/** On wide screens each step sizes the dock to its current content.
+ * The shell already presents panels on their own page on narrow screens. */
+export function usePageDock() {
   const [dock, setDock] = useState<HTMLElement | null>(null);
   useEffect(() => {
     if (!dock) return;
@@ -60,49 +57,10 @@ export function usePageDock(keepHeight = false) {
     };
     sync();
     wide.addEventListener("change", sync);
-    const unregister = () => {
+    return () => {
       wide.removeEventListener("change", sync);
       withdraw?.();
     };
-    if (!keepHeight) return unregister;
-    let panel: HTMLElement | null = null;
-    let floor = 0;
-    const resize = new ResizeObserver(() => measure());
-    function measure() {
-      // The editor and review share a dialog. Start measuring at review so
-      // the taller Shield form can't leave empty space under the action.
-      const next = dock!.querySelector<HTMLElement>(
-        ":scope > .dock-panel:not([hidden]) > .modal:not(.has-action-tabs)",
-      );
-      if (next !== panel) {
-        if (panel) resize.unobserve(panel);
-        panel?.style.removeProperty("--panel-floor");
-        panel = next;
-        floor = 0;
-        if (panel) resize.observe(panel);
-      }
-      // offsetHeight rounds up some rows. Writing that back as a minimum
-      // would grow the observed panel during its own resize notification.
-      const height = panel?.getBoundingClientRect().height ?? 0;
-      if (panel && height > floor) {
-        floor = height;
-        panel.style.setProperty("--panel-floor", `${height}px`);
-      }
-    }
-    const panels = new MutationObserver(() => measure());
-    panels.observe(dock, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["hidden"],
-    });
-    resize.observe(dock);
-    measure();
-    return () => {
-      unregister();
-      panels.disconnect();
-      resize.disconnect();
-    };
-  }, [dock, keepHeight]);
+  }, [dock]);
   return setDock;
 }

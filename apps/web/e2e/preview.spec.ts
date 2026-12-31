@@ -1273,7 +1273,7 @@ test("sandbox swaps verify a real proof, debit the fee once, and keep outputs pr
   await expect(page.locator(".activity-row")).toHaveCount(1);
 });
 
-test("an over-balance swap clears the quote and cannot request or review a new one", async ({
+test("market quotes can exceed the balance but spending and private quotes cannot", async ({
   page,
 }) => {
   await page.clock.install();
@@ -1293,18 +1293,25 @@ test("an over-balance swap clears the quote and cannot request or review a new o
   const review = ticket.getByRole("button", { name: "Review swap" });
   const refresh = ticket.getByRole("button", { name: "Refresh quote" });
   await expect(ticket).toContainText("23,829.126");
-  for (const value of ["50000", "10000000000000000000000"]) {
-    await amount.fill(value);
-    await expect(amount).toHaveAccessibleDescription(
-      "Amount exceeds the available balance.",
-    );
-    await expect(review).toBeDisabled();
-    await expect(refresh).toBeDisabled();
-    await page.clock.fastForward(1000);
-    await expect(output).toHaveText("—");
-    await expect(ticket).not.toContainText("1 USDT =");
-    expect(requests).toBe(0);
-  }
+  await amount.fill("10000000000000000000000");
+  await expect(review).toBeDisabled();
+  await expect(refresh).toBeDisabled();
+  await page.clock.fastForward(1000);
+  await expect(output).toHaveText("—");
+  expect(requests).toBe(0);
+  await amount.fill("50000");
+  await expect(amount).toHaveAccessibleDescription(
+    "Amount exceeds the available balance.",
+  );
+  await expect(review).toBeDisabled();
+  await expect(refresh).toBeEnabled();
+  await expect(output).toHaveText(/[1-9]/);
+  await expect(ticket).toContainText("1 USDT =");
+  const first = requests;
+  expect(first).toBeGreaterThan(0);
+  await refresh.click();
+  await expect.poll(() => requests).toBeGreaterThan(first);
+  await expect(review).toBeDisabled();
   await ticket.getByRole("button", { name: "MAX" }).click();
   await expect(amount).toHaveValue("23829.126535");
   await expect(review).toBeEnabled();
@@ -1314,8 +1321,8 @@ test("an over-balance swap clears the quote and cannot request or review a new o
   await expect(ticket.getByRole("alert")).toContainText(
     "exceeds the available balance",
   );
-  await expect(output).toHaveText("—");
-  await expect(ticket).not.toContainText("1 USDT =");
+  await expect(output).toHaveText(/[1-9]/);
+  await expect(ticket).toContainText("1 USDT =");
   await expect(review).toBeDisabled();
   await ticket.getByRole("button", { name: "Limit", exact: true }).click();
   await expect(

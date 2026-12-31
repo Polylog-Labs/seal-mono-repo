@@ -26,6 +26,8 @@ export async function openSwap(
     const select = swap.getByRole("button", { name: label });
     if ((await select.innerText()).trim() !== symbol) {
       await select.click();
+      if (symbol === "WETH")
+        await page.getByRole("textbox", { name: "Search assets" }).fill(symbol);
       await page
         .getByRole("option", { name: new RegExp(`^${symbol}\\b`) })
         .first()

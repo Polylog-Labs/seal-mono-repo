@@ -369,6 +369,72 @@ test("an Aave USDC withdrawal pays the relayer in underlying tokens", async ({
   await withdrawUsdc(browser, "relayer");
 });
 
+test("an unacknowledged withdrawal stays pending until the proof expires", async ({
+  browser,
+}) => {
+  const alice = await person(browser, { USDC: "100" });
+  const { page } = alice;
+  try {
+    await walletDeposit(page, "USDC", "50", "aave");
+    await refreshUntil(page, "USDC");
+    const available = balances(page)
+      .getByTestId("asset-USDC")
+      .locator(".asset-table-number")
+      .first();
+    // Aave share rounding may cross the displayed cent while the proof expires.
+    const fullBalance = /^\$(?:49\.99|50\.00)$/;
+    await expect(available).toHaveText(fullBalance);
+    let submissions = 0;
+    await page.route("**/relay/submit", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      submissions++;
+      await route.fulfill({
+        status: 503,
+        headers: { "Access-Control-Allow-Origin": "*" },
+        json: { error: "admission_unavailable" },
+      });
+    });
+    await page
+      .getByRole("button", { name: "Unshield USDC", exact: true })
+      .click();
+    const withdraw = dock(page).getByRole("dialog", { name: "Unshield" });
+    await withdraw.getByRole("textbox", { name: /^Amount/ }).fill("7");
+    await withdraw.getByRole("button", { name: /^To / }).click();
+    await withdraw.getByRole("option", { name: /Test wallet/ }).click();
+    await withdraw.getByRole("button", { name: "Review unshielding" }).click();
+    await confirmAndFinish(
+      page,
+      "Review unshielding",
+      "Confirm unshielding",
+      /proof expires at/,
+    );
+    await expect(dock(page).getByText("admission_unavailable")).toHaveCount(0);
+    await expect(
+      dock(page).getByRole("button", {
+        name: /Try again|Send it from my wallet/,
+      }),
+    ).toHaveCount(0);
+    await dock(page).getByRole("button", { name: "View activity" }).click();
+    await refreshUntil(page, /pending/i);
+    const pending = balances(page).locator(".asset-pending");
+    await expect(pending).toBeVisible();
+    await expect(available).not.toHaveText(fullBalance);
+    const snapshot = await rpc.send("evm_snapshot", []);
+    try {
+      await rpc.send("evm_increaseTime", [601]);
+      await rpc.send("evm_mine", []);
+      await page.getByRole("button", { name: "Refresh balances" }).click();
+      await expect(pending).toHaveCount(0);
+      await expect(available).toHaveText(fullBalance);
+      expect(submissions).toBe(1);
+    } finally {
+      await restoreForkClock(snapshot);
+    }
+  } finally {
+    await alice.context.close();
+  }
+});
+
 test("MAX redeems every deposited Aave share and deducts the relay fee once", async ({
   browser,
 }) => {

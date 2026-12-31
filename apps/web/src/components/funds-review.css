@@ -153,23 +153,32 @@
   gap: 10px;
   min-width: 0;
 }
+.review-trade-leg > small {
+  flex: 1 0 100%;
+  color: var(--muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
 .review-trade-leg > div > .token-badge {
   flex: none;
 }
 .review-trade-leg strong {
   min-width: 0;
-  font-size: 22px;
-  letter-spacing: -0.4px;
+  font-size: clamp(24px, 6vw, 28px);
+  line-height: 1.2;
+  letter-spacing: -0.6px;
   font-variant-numeric: tabular-nums;
   text-align: right;
   overflow-wrap: break-word;
 }
 .review-trade-leg strong.is-long {
-  font-size: 18px;
+  font-size: 20px;
   letter-spacing: -0.2px;
 }
 .review-trade-leg strong.is-longest {
-  font-size: 15px;
+  font-size: 16px;
   letter-spacing: 0;
 }
 .review-amount > strong {

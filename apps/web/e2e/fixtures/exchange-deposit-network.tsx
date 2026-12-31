@@ -36,7 +36,6 @@ if (query.has("existing")) {
   );
 } else if (query.has("review")) {
   const { ActionReview } = await import("../../src/components/FundsReview");
-  const { depositRiskNotices } = await import("../../src/deposit-risk");
   root.render(
     <ActionReview
       review={{
@@ -48,7 +47,6 @@ if (query.has("existing")) {
         details: [],
         terms: [],
         note: "",
-        noticesBeforeConfirm: depositRiskNotices(mainnet, position),
         confirmLabel: "Confirm deposit",
       }}
       busy={false}

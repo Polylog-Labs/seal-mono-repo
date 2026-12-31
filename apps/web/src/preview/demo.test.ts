@@ -39,8 +39,10 @@ describe("sandbox swap amounts", () => {
       maximum: balance,
       error: undefined,
     });
-    for (const amount of ["23829.126536", "50000", "10000000000000000000000"])
+    for (const amount of ["23829.126536", "50000"])
       expect(input(amount).error).toMatch(/exceeds the available balance/);
+    expect(input("50000").amount).toBe(50_000n * unit);
+    expect(input("10000000000000000000000").amount).toBeUndefined();
     expect(input("0.000001", 0n).error).toMatch(/balance/);
     const max = input("100", 100_250_000n, 25);
     expect(max.maximum).toBe(100n * unit);

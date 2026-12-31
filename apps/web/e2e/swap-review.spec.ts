@@ -77,6 +77,8 @@ for (const [name, viewport] of [
     await expect(legs.nth(1)).toContainText("Receive at least");
     const minimum = legs.nth(1).locator("strong");
     await expect(minimum).toHaveText("99.191 DAI");
+    await expect(legs.nth(0).locator("small")).toHaveText("≈ $100.00");
+    await expect(legs.nth(1).locator("small")).toHaveText("≈ $99.19 (-0.81%)");
     // The exact amount stays a hover away.
     await expect(minimum).toHaveAttribute("title", "99.191610596423536572 DAI");
     await fits(page);
@@ -124,6 +126,10 @@ for (const [name, viewport] of [
     await expect(
       review(page).locator(".review-trade-leg strong").nth(1),
     ).toHaveText("99.191 DAI");
+    await expect(review(page).locator(".review-trade-leg small")).toHaveText([
+      "≈ $100.00",
+      "≈ $99.19 (-0.81%)",
+    ]);
     await fits(page);
     expect(await valueLines(terms)).toEqual(Array(6).fill(1));
     await shot(page, `placing-${name}`);

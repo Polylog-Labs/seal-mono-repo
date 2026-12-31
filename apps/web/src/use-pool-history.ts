@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { type Log } from "ethers";
+import type { Log, Provider } from "ethers";
+import { logPages } from "@seal-pool/sdk/stark";
 import { accountRpc } from "./rpc";
 import type { Config } from "./types";
 import type { PoolEvent } from "./shield-guidance";
@@ -11,7 +12,7 @@ const SECONDS_PER_BLOCK = 12;
 export const POOL_ACTIVITY_LIMIT = 32;
 /** Under the 2,000-block log range common to public endpoints. */
 const CHUNK = 1999;
-/** A quiet pool is not worth more than this many requests to fill the feed. */
+/** Limit how far back the initial read goes on a quiet pool. */
 const MAX_CHUNKS = 4;
 const REFRESH_MS = 60_000;
 
@@ -32,6 +33,17 @@ export interface OlderActivity {
   /** The RPC refused blocks that old. */
   refused: boolean;
   load: () => void;
+}
+
+// The SDK splits a range when the RPC accepts fewer than CHUNK blocks.
+function activityReader(provider: Provider, pool: string) {
+  const filter = { address: pool, topics: [SEAL_ACTIVITY_TOPICS] };
+  return async (from: number, to: number) => {
+    const logs: Log[] = [];
+    for await (const page of logPages(provider, filter, from, to))
+      logs.push(...page);
+    return logs;
+  };
 }
 
 /**
@@ -57,13 +69,7 @@ function useOwnRead(
     let oldest = 0;
     let logs: Log[] = [];
     const provider = accountRpc(config);
-    const filter = (fromBlock: number, toBlock: number) =>
-      provider.getLogs({
-        address: pool,
-        fromBlock,
-        toBlock,
-        topics: [SEAL_ACTIVITY_TOPICS],
-      });
+    const filter = activityReader(provider, pool);
     const transactions = (list: Log[]) =>
       new Set(list.map((log) => log.transactionHash)).size;
     async function initial() {
@@ -133,17 +139,10 @@ function useOwnRead(
     setRefused(false);
     const to = read.from - 1;
     const from = Math.max(floor, to - CHUNK * MAX_CHUNKS + 1);
-    const provider = accountRpc(config);
+    const filter = activityReader(accountRpc(config), config.pool);
     const reads = [];
     for (let start = from; start <= to; start += CHUNK)
-      reads.push(
-        provider.getLogs({
-          address: config.pool,
-          fromBlock: start,
-          toBlock: Math.min(start + CHUNK - 1, to),
-          topics: [SEAL_ACTIVITY_TOPICS],
-        }),
-      );
+      reads.push(filter(start, Math.min(start + CHUNK - 1, to)));
     Promise.all(reads)
       .then((chunks) => chunks.flat())
       .then((logs) =>

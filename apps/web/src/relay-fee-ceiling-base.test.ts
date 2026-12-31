@@ -10,7 +10,7 @@ import {
   checkMainnetRfqFee,
   feeTokenCeiling,
 } from "./relay-fee-ceiling";
-import { accountRpc } from "./rpc";
+import { accountRpc, type MinedBlock } from "./rpc";
 import type { Config } from "./types";
 
 // Base on 2026-12-25: the base fee at its 0.005 gwei floor.
@@ -117,6 +117,54 @@ function baseNode({
 /** The wallet's limit on a direct withdrawal (5.5M gas, one transaction of 131,072 bytes). */
 const withdrawal = (tip: bigint, operator = 0n) =>
   marked(5_500_000n * (nextBase + tip) + RELAY_BYTES * PER_BYTE + operator);
+
+const pricingBlock = {
+  number: 33,
+  timestamp: 100_000,
+  hash: "0x" + "ab".repeat(32),
+  baseFeePerGas: 5_000_000n,
+} as MinedBlock;
+
+it("checks a Base withdrawal at its recent canonical quote block after the tip sample moves on", async () => {
+  const { node } = baseNode({ tips: Array(10).fill(8_000_000n) });
+  const getBlock = vi.fn(async () => pricingBlock);
+  Object.assign(node, { getBlock });
+  const context = {
+    head: { ...pricingBlock, number: 48, timestamp: 100_003 } as MinedBlock,
+    networkCost: { blockNumber: 33, blockHash: pricingBlock.hash },
+  };
+  const ceiling = withdrawal(8_000_000n);
+  await checkMainnetFee(config, "withdraw", id, ceiling, false, context);
+  expect(getBlock).toHaveBeenCalledWith(33);
+  await expect(checkMainnetFee(config, "withdraw", id, ceiling + 1n, false, context))
+    .rejects.toThrow(/exceeds/);
+
+  // An RPC ignoring the requested height must not substitute a different sample.
+  node.send.mockResolvedValueOnce({
+    oldestBlock: toQuantity(39), reward: Array(10).fill(["0xffff"]),
+    gasUsedRatio: Array(10).fill(0.5),
+  });
+  await expect(checkMainnetFee(config, "withdraw", id, 1n, false, context))
+    .rejects.toThrow(/verify the Base gas price/);
+});
+
+it("never raises the live ceiling from a stale, future or reorganized quote block", async () => {
+  const { node } = baseNode();
+  const getBlock = vi.fn(async (number: number) => ({
+    ...pricingBlock, number, timestamp: number === 30 ? 99_989 : 100_000,
+    baseFeePerGas: 500_000_000n,
+  }));
+  Object.assign(node, { getBlock });
+  for (const networkCost of [
+    { blockNumber: 30, blockHash: pricingBlock.hash },
+    { blockNumber: 31, blockHash: "0x" + "ff".repeat(32) },
+    { blockNumber: 34, blockHash: pricingBlock.hash },
+  ]) {
+    await expect(checkMainnetFee(config, "withdraw", id, withdrawal(2_460_000n) + 1n,
+      false, { networkCost })).rejects.toThrow(/exceeds/);
+  }
+  expect(getBlock.mock.calls).toEqual([[30], [31]]);
+});
 
 it("adds each transaction's L1 data and operator fees, read from Base's oracle at the pinned block", async () => {
   const operator = (gas: bigint) => 3n * gas + 1_000n;

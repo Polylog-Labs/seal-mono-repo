@@ -112,6 +112,28 @@ async function ticketFor(page: Page, tab: string, amount: string) {
   return ticket;
 }
 
+test("a 100 USDC market preview exceeds the balance without enabling a trade", async ({
+  page,
+}) => {
+  await account(page);
+  const ticket = await ticketFor(page, "Swap", "100");
+  const blocked = ticket.getByRole("button", {
+    name: "Insufficient USDC balance",
+  });
+  const output = ticket.getByLabel("Estimated swap output");
+  await expect(blocked).toBeDisabled();
+  await expect(ticket).toContainText("Market quote for 100 USDC");
+  await expect(output).toHaveText(/^99\./);
+  await ticket.getByRole("button", { name: "Refresh quote" }).click();
+  await expect(output).toHaveText(/^99\./);
+  await expect(blocked).toBeDisabled();
+  await ticket.getByLabel("Swap amount", { exact: true }).fill("10");
+  await expect(output).toHaveText(expectedSwap);
+  await expect(
+    ticket.getByRole("button", { name: "Review swap" }),
+  ).toBeEnabled();
+});
+
 test("the wallet lets the relayer decide whether to accept a sub-dollar swap or limit order", async ({
   page,
 }) => {
@@ -173,7 +195,10 @@ const shot = async (page: Page, name: string) => {
   if (!shots) return;
   for (const scheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
-    await page.screenshot({ path: `${shots}/${name}-${scheme}.png` });
+    await page.screenshot({
+      path: `${shots}/${name}-${scheme}.png`,
+      animations: "disabled",
+    });
   }
   await page.emulateMedia({ colorScheme: null });
 };
@@ -190,6 +215,10 @@ for (const [name, viewport] of VIEWPORTS) {
     await expect(ticket.getByLabel("Estimated swap output")).toHaveText(
       expectedSwap,
     );
+    await expect(ticket.locator(".swap-usd")).toHaveText([
+      "≈ $10.00",
+      "≈ $9.97 (-0.34%)",
+    ]);
     await expect(ticket.locator(".swap-output-note")).toHaveText(
       // Received assets earn yield on Aave by default.
       "Expected after fees · earns yield",
@@ -249,6 +278,10 @@ for (const [name, viewport] of VIEWPORTS) {
     await ticket.getByRole("button", { name: "Review swap" }).click();
     const review = page.getByRole("dialog", { name: "Review swap" });
     const { rows, bold } = await terms(review);
+    await expect(review.locator(".review-trade-leg small")).toHaveText([
+      "≈ $10.00",
+      "≈ $9.96 (-0.44%)",
+    ]);
     // A swap of a whole note pays the relayer nothing.
     expect(rows.slice(0, 5)).toEqual([
       "Market quote 9.99 USDT",

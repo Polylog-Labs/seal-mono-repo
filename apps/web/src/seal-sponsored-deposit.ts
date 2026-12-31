@@ -14,7 +14,7 @@ import { signedRelayerQuote } from "./relayer-quote";
 import { checkMainnetFee } from "./relay-fee-ceiling";
 import { en } from "../../shared/i18n/core";
 import type { SponsoredDepositStage } from "./deposit-stages";
-import { viaRelayer } from "./errors";
+import { readRelayQuote, viaRelayer } from "./errors";
 import { detectPermit, PERMIT_DETECTION } from "./permit-detection";
 import { accountRpc, latestBlock } from "./rpc";
 import type { SealAccountWallet } from "./seal-account";
@@ -97,7 +97,7 @@ export async function reviewSealSponsoredDeposit(
   });
   const [info, quote, balance, allowance, nonce, block] = await Promise.all([
     viaRelayer(() => relay.info()),
-    viaRelayer(() =>
+    readRelayQuote(() =>
       market.depositQuote({ owner, position: position.id, amount }),
     ),
     token.balanceOf(owner) as Promise<bigint>,
@@ -122,7 +122,13 @@ export async function reviewSealSponsoredDeposit(
       "The intent service returned an invalid or expired deposit quote.",
     );
   const networkCost = quote.networkCost as
-    | { pricing?: unknown; feeTokenAmount?: unknown; totalWei?: unknown }
+    | {
+        pricing?: unknown;
+        feeTokenAmount?: unknown;
+        totalWei?: unknown;
+        blockNumber?: unknown;
+        blockHash?: unknown;
+      }
     | undefined;
   if (
     networkCost?.pricing !== "network-budget-plus-service" ||
@@ -142,10 +148,14 @@ export async function reviewSealSponsoredDeposit(
   // Validate both amounts in the original signed quote before choosing a tighter owner cap.
   const quotedCap = BigInt(quote.maxFee);
   const expectedFee = BigInt(networkCost.feeTokenAmount);
-  await checkMainnetFee(config, "deposit", position.id, {
-    expected: expectedFee,
-    maximum: quotedCap,
-  });
+  await checkMainnetFee(
+    config,
+    "deposit",
+    position.id,
+    { expected: expectedFee, maximum: quotedCap },
+    false,
+    { networkCost },
+  );
   // The extra room for a gas rise is optional. The relayer reprices at submission and
   // refuses if the owner's cap can no longer cover the cost (deposit::charge).
   const normalLimit = amount / 10n;

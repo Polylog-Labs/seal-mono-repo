@@ -29,6 +29,7 @@ export function TokenSelect<T extends string = TokenSymbol>({
   balances,
   network,
   restFrom,
+  searchOnly,
 }: {
   label: string;
   value: T;
@@ -42,6 +43,8 @@ export function TokenSelect<T extends string = TokenSymbol>({
    * "All tokens" heading, after the ones held.
    */
   restFrom?: number;
+  /** Offer this secondary asset only for an exact name or symbol search. */
+  searchOnly?: T;
 }) {
   const selected = parseAsset(value);
   const id = useId();
@@ -125,10 +128,18 @@ export function TokenSelect<T extends string = TokenSymbol>({
   );
   function renderMenu(trigger: HTMLButtonElement) {
     const term = query.trim().toLowerCase();
-    const matches = (key: T) =>
-      `${assetSymbol(key)} ${ASSETS[assetSymbol(key)]?.name ?? ""} ${isEarning(key) ? "earning yield aave" : ""}`
+    const matches = (key: T) => {
+      const symbol = assetSymbol(key);
+      const name = ASSETS[symbol]?.name ?? "";
+      if (key === searchOnly)
+        return (
+          !!term &&
+          (term === symbol.toLowerCase() || term === name.toLowerCase())
+        );
+      return `${symbol} ${name} ${isEarning(key) ? "earning yield aave" : ""}`
         .toLowerCase()
         .includes(term);
+    };
     /** The tokens held, then the rest under "All tokens", when the list has both. */
     const sections =
       restFrom !== undefined && restFrom > 0 && restFrom < options.length

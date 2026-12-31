@@ -240,6 +240,9 @@ const reasons: Record<string, string> = {
   admission_unavailable: en(
     "Intent execution is temporarily unavailable. Checking the saved request.",
   ),
+  stale_signing_snapshot: en(
+    "The network advanced during simulation. The relayer will check the request again before signing.",
+  ),
 };
 export function intentStatusTitle(status: IntentStatus): string {
   return status.reconnecting

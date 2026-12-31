@@ -62,6 +62,23 @@ for (const [name, viewport] of [
       tag === "latest" ? head : tag === "finalized" ? head - 64 : Number(tag);
     const answer = (call: { id: number; method: string; params: string[] }) => {
       const now = Math.floor(Date.now() / 1000);
+      // Some public RPCs put the range limit in data and return only "invalid params".
+      if (name === "phone" && call.method === "eth_getLogs") {
+        const { fromBlock, toBlock } = call.params[0] as unknown as {
+          fromBlock: string;
+          toBlock: string;
+        };
+        if (blockOf(toBlock) - blockOf(fromBlock) + 1 > 1500)
+          return {
+            jsonrpc: "2.0",
+            id: call.id,
+            error: {
+              code: -32602,
+              message: "invalid params",
+              data: "Block range too large: maximum 1500 blocks",
+            },
+          };
+      }
       const result =
         call.method === "eth_chainId"
           ? toBeHex(config.chainId)

@@ -8,7 +8,8 @@ test.skip(
 test("swap page quotes native routes before unlocking a private account", async ({
   page,
 }) => {
-  await page.goto("/");
+  // First visits to Overview show account setup instead of the app navigation.
+  await page.goto("/?page=status");
   await page
     .getByRole("navigation", { name: "Main navigation" })
     .getByRole("button", { name: "Swap", exact: true })
@@ -17,6 +18,7 @@ test("swap page quotes native routes before unlocking a private account", async 
     page.getByRole("heading", { name: "Swap", exact: true }),
   ).toBeVisible();
   await page.getByRole("button", { name: "Swap to", exact: true }).click();
+  await page.getByRole("textbox", { name: "Search assets" }).fill("WETH");
   await page.getByRole("option", { name: /^WETH / }).click();
   const input = page.getByLabel("Swap amount", { exact: true });
   const output = page.getByLabel("Estimated swap output", { exact: true });

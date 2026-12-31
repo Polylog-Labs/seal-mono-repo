@@ -9,9 +9,11 @@ import { deliverMemo } from "./payment-delivery";
 import {
   advanceAction,
   readActionProgress,
+  relayStatus,
   setActionProgress,
   startActionProgress,
 } from "./action-progress";
+import { readIntentStatus } from "./intent-status";
 import {
   followedRelay,
   RELAYER_UNREACHABLE_STEP,
@@ -120,6 +122,44 @@ describe("a relayed submission on the action's steps", () => {
       statusId: ID,
       transactionHash: HASH,
       memo: MEMO,
+    });
+  });
+
+  it("waits for broadcast before showing a saved transaction as sent", async () => {
+    started();
+    const signed = { state: "signed", transactionHash: HASH };
+    await submit(
+      followedRelay(
+        relay(async () => ({
+          status: signed,
+          transactionHash: HASH,
+        })),
+        ID,
+      ),
+    );
+    const accepted = readActionProgress()!;
+    expect(accepted).toMatchObject({ stage: "queued", statusId: ID });
+    expect(accepted.transactionHash).toBeUndefined();
+    const waiting = relayStatus(accepted, readIntentStatus(signed));
+    expect(waiting.stage).toBe("queued");
+    expect(waiting.transactionHash).toBeUndefined();
+    expect(
+      relayStatus(waiting, readIntentStatus({ ...signed, state: "broadcast" })),
+    ).toMatchObject({ stage: "broadcast", transactionHash: HASH });
+  });
+
+  it("explains the hold and deadline when admission could not be confirmed", async () => {
+    started();
+    const request = followedRelay(
+      relay(() =>
+        Promise.reject(new RelayerError(503, "admission_unavailable")),
+      ),
+      ID,
+    );
+    await expect(submit(request)).rejects.toThrow("proof expires at");
+    expect(readActionProgress()).toMatchObject({
+      stage: "sending",
+      failed: { pending: true, text: expect.stringContaining("stay pending") },
     });
   });
 

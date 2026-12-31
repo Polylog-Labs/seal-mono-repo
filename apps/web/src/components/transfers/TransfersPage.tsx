@@ -237,7 +237,7 @@ export function TransfersPage({
       ? []
       : otherAccounts(directory.accounts, directory.open);
   const named = [...known, ...yours];
-  const setDock = usePageDock(true);
+  const setDock = usePageDock();
   const [tab, setTab] = useState<"send" | "receive">(initialTab);
   /**
    * Sending to several in one batch (`several`), in place of the form: what it opened with. Kept

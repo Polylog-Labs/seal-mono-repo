@@ -5113,7 +5113,6 @@
   "Try your passkey again or restore with your 24 recovery words.": "パスキーでもう一度試すか、24個の単語でアカウントを復元してください。",
   "This passkey is the only way to unlock this account here.": "このブラウザでこのアカウントを開くには、このパスキーが必要です。",
   "Your device password will unlock this account.": "デバイスのパスワードでこのアカウントを開けます。",
-  "SEAL is provided as is, without warranty. You could lose all your funds. SEAL will not reimburse losses.": "SEAL は現状のまま提供され、一切の保証はありません。資金をすべて失う可能性があります。SEAL は損失を補償しません。",
   "Save, swap, and send privately": "プライベートに貯めて、交換して、送金",
   "Your account lives on this device, locked with {method}.": "アカウントはこの端末に保存され、{method}で保護されます。",
   "Import wallet": "ウォレットをインポート",
@@ -5802,5 +5801,14 @@
   "Look for missing payments": "見つからない支払いを探す",
   "The pool on chain {0} doesn’t take the asset this address was issued for, so it can’t be recovered there now.": "チェーン{0}のプールは、このアドレスの発行対象の資産を扱っていないため、現在そこでは回収できません。",
   "Could not read which pool the deposit-address contract on chain {0} sweeps into.": "チェーン{0}の入金アドレスコントラクトがどのプールにスイープするかを読み取れませんでした。",
-  "The deposit-address contract on chain {0} sweeps into a pool this app doesn’t list, so the app can’t sweep there.": "チェーン{0}の入金アドレスコントラクトは、このアプリに掲載されていないプールにスイープするため、アプリはそこでスイープできません。"
+  "The deposit-address contract on chain {0} sweeps into a pool this app doesn’t list, so the app can’t sweep there.": "チェーン{0}の入金アドレスコントラクトは、このアプリに掲載されていないプールにスイープするため、アプリはそこでスイープできません。",
+  "Couldn’t get a fee quote. Nothing was submitted. Try again.": "手数料の見積もりを取得できませんでした。何も送信されていません。もう一度お試しください。",
+  "I understand": "理解しました",
+  "SEAL is in beta": "SEAL はベータ版です",
+  "The network advanced during simulation. The relayer will check the request again before signing.": "シミュレーション中にネットワークで新しいブロックが生成されました。リレイヤーは署名する前にリクエストを再確認します。",
+  "The relayer couldn’t confirm this request. Your funds stay pending until it settles or the proof expires at {0}. Refresh your balance before trying again.": "リレイヤーはこのリクエストを確認できませんでした。決済が完了するか、{0} に証明の有効期限が切れるまで、資金は保留されます。再試行する前に残高を更新してください。",
+  "View activity": "アクティビティを見る",
+  "SEAL is early-stage experimental software.": "SEAL は開発初期の実験的なソフトウェアです。",
+  "Smart contracts may have bugs. Use SEAL at your own risk.": "スマートコントラクトに不具合がある可能性があります。SEAL はご自身の責任でご利用ください。",
+  "The issuer can restrict transfers of this token.": "発行者がこのトークンの送金を制限することがあります。"
 }

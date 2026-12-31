@@ -69,7 +69,7 @@ export interface ActionProgress {
   transactionHash?: string;
   delivered?: Delivery;
   /** The running step failed, with why. */
-  failed?: { at: number; text: string };
+  failed?: { at: number; text: string; pending?: boolean };
 }
 
 type StepCopy = Omit<ReviewStep, "detail">;
@@ -311,7 +311,8 @@ export function relayStatus(
   const read = { ...progress, relay: status, relayUnreachable: false };
   if (STOPPED.has(status.stage))
     return failAction(read, intentStatusDetail(status), now);
-  if (SENT.has(status.stage) || status.transactionHash)
+  // A saved, signed transaction already has a hash before the first send.
+  if (SENT.has(status.stage))
     return advanceAction(
       read,
       "broadcast",
@@ -362,10 +363,11 @@ export function failAction(
   progress: ActionProgress,
   text: string,
   now = Date.now(),
+  pending = false,
 ): ActionProgress {
   return progress.failed || progress.stage === "done"
     ? progress
-    : { ...progress, failed: { at: now, text } };
+    : { ...progress, failed: { at: now, text, ...(pending && { pending }) } };
 }
 
 /** Neither done nor failed. */
