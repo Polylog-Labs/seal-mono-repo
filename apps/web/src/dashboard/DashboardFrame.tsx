@@ -163,7 +163,7 @@ export function DashboardFrame({
     <div className="dashboard-page">
       <header>
         <AppBrand navigate={() => location.assign("/")} celebration={0} />
-        <a className="dashboard-switch" href={operator ? "/stats" : "/maker"}>
+        <a className="dashboard-switch" href={operator ? "/stats" : "/relayer"}>
           {operator ? t("Pool stats") : t("Relayer dashboard")}
         </a>
         <LanguageMenu />

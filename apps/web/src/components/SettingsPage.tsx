@@ -66,7 +66,11 @@ export function LanguageSetting() {
 }
 
 /** Keep the wallet open. Installed apps open the dashboards in the system browser. */
-export function SettingsDashboardLink({ path }: { path: "/stats" | "/maker" }) {
+export function SettingsDashboardLink({
+  path,
+}: {
+  path: "/stats" | "/relayer";
+}) {
   return (
     <a
       className="button secondary settings-dashboard-link"

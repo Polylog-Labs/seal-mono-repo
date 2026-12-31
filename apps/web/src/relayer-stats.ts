@@ -14,7 +14,10 @@ const filled = adapterEvents.getEvent("IntentFilled")!;
 export const FILL_BLOCKS = 1000;
 
 function address(value: unknown): string | undefined {
-  return typeof value === "string" && isAddress(value) && value !== ZeroAddress
+  return typeof value === "string" &&
+    value.startsWith("0x") &&
+    isAddress(value) &&
+    value !== ZeroAddress
     ? value.toLowerCase()
     : undefined;
 }
@@ -41,7 +44,13 @@ async function readRelayHealth(
   return health;
 }
 
-/** Only the operational fields of the public health response belong on /maker.
+function gasBalance(value: unknown): string | undefined {
+  return typeof value === "string" && /^\d{1,60}(\.\d{1,18})?$/.test(value)
+    ? value
+    : undefined;
+}
+
+/** Only the operational fields of the public health response belong on /relayer.
  * Private inventory always comes from the operator's account file. */
 export async function operatorHealth(
   config: Pick<Config, "chainId" | "pool">,
@@ -51,17 +60,17 @@ export async function operatorHealth(
   const health = await readRelayHealth(config, url, signal);
   const executor = address(health.executor?.address);
   if (!executor) throw new Error("Missing executor");
-  const balance = health.executor.balanceEth;
+  const solver = address(health.solver?.address);
   const quotes = health.maker?.openQuotes;
   return {
     executor,
     live: health.ok === true,
     paused: health.signingPaused === true,
     funding: health.executor.fundingRequired === true,
-    gas:
-      typeof balance === "string" && /^\d{1,60}(\.\d{1,18})?$/.test(balance)
-        ? balance
-        : undefined,
+    gas: gasBalance(health.executor.balanceEth),
+    solver: solver
+      ? { address: solver, gas: gasBalance(health.solver.balanceEth) }
+      : undefined,
     paper: health.maker?.paper === true,
     maker:
       typeof health.maker?.state === "string"

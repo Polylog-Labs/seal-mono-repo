@@ -61,7 +61,7 @@ test("Settings links to both dashboards without opening Advanced or leaving the 
   const pool = page.getByRole("region", { name: "Protocol fees" });
   for (const [section, name, href] of [
     [pool, "View pool", "/stats"],
-    [relay, "Relayer dashboard", "/maker"],
+    [relay, "Relayer dashboard", "/relayer"],
   ] as const) {
     const link = section.getByRole("link", { name });
     await expect(link).toHaveAttribute("href", href);
@@ -298,7 +298,7 @@ for (const width of [1020, 390]) {
     await expect(table.getByRole("row")).toHaveCount(3);
     await expect(
       page.getByRole("link", { name: "Relayer dashboard" }),
-    ).toHaveAttribute("href", "/maker");
+    ).toHaveAttribute("href", "/relayer");
     await expect(
       page.getByRole("link", { name: "Run your own relayer" }),
     ).toHaveAttribute(

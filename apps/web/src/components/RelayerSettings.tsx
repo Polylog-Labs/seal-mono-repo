@@ -42,7 +42,7 @@ export function RelayerDashboardPanel({ config }: { config: Config }) {
           <h2>{t("Relayer status")}</h2>
           {current && <RelayerStatus badge />}
         </div>
-        <SettingsDashboardLink path="/maker" />
+        <SettingsDashboardLink path="/relayer" />
       </div>
       <p>
         <strong>{config.chainName}</strong>

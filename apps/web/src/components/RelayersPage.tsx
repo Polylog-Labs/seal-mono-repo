@@ -417,7 +417,7 @@ export function RelayDirectory({
         {!appShell && !example && (
           <a
             className="relay-guide"
-            href="/maker"
+            href="/relayer"
             target="_blank"
             rel="noreferrer"
           >

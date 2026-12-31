@@ -152,7 +152,7 @@ return HTTP 422 without recording the intent or using an executor nonce.
 
 ### Fee history
 
-The [relayer dashboard](https://app.sealpool.app/maker) shows public health, the executor's ETH balance, maker status and open quote count when the relayer reports them. Use **Change relayer** to select a relayer URL, or enter the executor address to read fees while the service is offline. This choice applies only to the dashboard.
+The [relayer dashboard](https://app.sealpool.app/relayer) shows the public addresses and ETH balances for the selected network. The relayer uses the executor address for gas. The solver has its own wallet. Copy either address or open it in the network's block explorer. Maker status and open quotes appear when the relayer reports them. Use **Change relayer** to select a relayer URL, or enter the executor address to read fees while the service is offline. This choice applies only to the dashboard.
 
 **Fees earned** groups gross fees by UTC day and asset. Pick one day, seven days, thirty days or the full history. Choose **1 day** to see the UTC date of the latest block or select an earlier date in the calendar. Longer histories combine adjacent days. Select a bar to see its dates and exact total. Public fees include pool payouts to the executor, sponsored deposits, deposit address sweeps and rescues of listed assets. Gas costs and RFQ spreads are excluded.
 

@@ -287,7 +287,7 @@ test("public stats show exact token flows, current idle and Aave balances and pr
   await expect(totals).toHaveText(["$15.50", "—", "1"]);
   await expect(
     page.getByRole("link", { name: "Relayer dashboard" }),
-  ).toHaveAttribute("href", "/maker");
+  ).toHaveAttribute("href", "/relayer");
   expect(relayer).toBe(0);
 });
 
