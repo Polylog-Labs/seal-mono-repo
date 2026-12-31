@@ -1213,8 +1213,9 @@ async fn submission_refuses_a_simulated_cost_beyond_the_quoted_markup() {
 #[tokio::test]
 async fn base_adds_its_l1_data_and_operator_fees_under_the_same_markup() {
     let mut c = priced_config();
-    let (rpc, _, server) = chain(&c, 10, 10, 1).await;
+    let (rpc, state, server) = chain(&c, 10, 10, 1).await;
     let head = rpc.head(&c).await.unwrap();
+    state.latency_ms.store(1, Ordering::SeqCst);
     c.chain_id = 8453;
     c.gas_price_oracle = Some(
         "0x0000000000000000000000000000000000000702"
@@ -1227,6 +1228,8 @@ async fn base_adds_its_l1_data_and_operator_fees_under_the_same_markup() {
     let cost = quote::network_cost(&c, &rpc, &head, price, "transfer", 1, 1_000_000)
         .await
         .unwrap();
+    // One byte-based L1 bound, two gas-based operator fees.
+    assert_eq!(state.measured_calls.swap(0, Ordering::SeqCst), 3);
     // The 1,600,000-gas claim is charged as 1,840,000.
     let claim = (U256::from(1_840_000u64) * price + U256::from(18)).div_ceil(U256::from(8));
     assert_eq!(claim, U256::from(2_530_000_000_000_003u64));
@@ -1240,6 +1243,7 @@ async fn base_adds_its_l1_data_and_operator_fees_under_the_same_markup() {
     let cost = quote::network_cost(&c, &rpc, &head, price, "withdraw", 1, 700_000)
         .await
         .unwrap();
+    assert_eq!(state.measured_calls.load(Ordering::SeqCst), 2);
     assert_eq!(cost.execution, U256::from(700_000u64) * price);
     assert_eq!(
         (cost.l1, cost.operator, cost.claim_wei),

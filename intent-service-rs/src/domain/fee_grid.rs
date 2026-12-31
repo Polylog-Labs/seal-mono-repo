@@ -235,7 +235,12 @@ impl FeeGrid {
 
     /// Reads the head and the gas price fees are quoted at, as the newest snapshot.
     async fn read(&self, config: &Config, rpc: &Rpc) -> Result<Arc<Snapshot>> {
-        let head = rpc.head(config).await?;
+        let mut head = rpc.head(config).await?;
+        // A Base block can arrive between the header and its oracle reads.
+        // Retry once under the same lock, so all waiting clients share it.
+        if config.chain_id == 8453 && !rpc.still_current(&head) {
+            head = rpc.head(config).await?;
+        }
         let fee_price = quote::fee_price(config, rpc, &head).await;
         // The provider may lag a block announcement, or a newer head can
         // arrive during the fee read. Never publish a known stale price.
@@ -495,8 +500,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn base_refreshes_the_head_but_only_prices_requested_actions() {
+    fn base_config() -> Config {
         let mut c = config();
         c.chain_id = 8453;
         c.gas_price_oracle = Some(
@@ -509,6 +513,40 @@ mod tests {
                 .parse()
                 .unwrap(),
         );
+        c
+    }
+
+    #[tokio::test]
+    async fn base_retries_a_superseded_head_once_and_never_uses_a_stale_price() {
+        let c = base_config();
+        let (rpc, chain, server) = support::mock_for(&c).await;
+        chain.latency_ms.store(1, Ordering::SeqCst);
+        let grid = FeeGrid::default();
+        let mut blocks = rpc.blocks();
+        // The block watcher sees a new block while the first header's fee
+        // history and uptime feed are in flight.
+        let advance = async {
+            blocks.changed().await.unwrap();
+            chain.block_number.store(101, Ordering::SeqCst);
+            rpc.saw_block(101);
+        };
+        let (head, ()) = tokio::join!(grid.admission_head(&c, &rpc), advance);
+        assert_eq!(head.unwrap().number, 101);
+        let accepted = grid.snapshot.lock().unwrap().clone().unwrap();
+        chain.measured_calls.store(0, Ordering::SeqCst);
+        rpc.saw_block(102);
+        assert!(grid.admission_head(&c, &rpc).await.is_err());
+        assert_eq!(chain.measured_calls.load(Ordering::SeqCst), 6);
+        assert!(Arc::ptr_eq(
+            &accepted,
+            grid.snapshot.lock().unwrap().as_ref().unwrap()
+        ));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn base_refreshes_the_head_but_only_prices_requested_actions() {
+        let c = base_config();
         let (rpc, chain, server) = support::mock_for(&c).await;
         chain.latency_ms.store(1, Ordering::SeqCst);
         let grid = FeeGrid::default();

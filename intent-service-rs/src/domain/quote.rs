@@ -312,23 +312,25 @@ pub async fn network_cost(
     batch: u64,
     gas: u64,
 ) -> Result<Priced> {
-    let (mut execution, l1, operator) = rpc
-        .costs_at(config, head, price, gas, config.unsigned_bytes)
-        .await?;
     let notes = fee_notes(operation, batch);
+    // Both transactions use the same byte limit at this block. Read the
+    // L1 bound once, charge it to each, and price their gas independently.
+    let ((mut execution, l1, operator), claim) = tokio::try_join!(
+        rpc.costs_at(config, head, price, gas, config.unsigned_bytes),
+        async {
+            if notes == 0 {
+                Ok(None)
+            } else {
+                rpc.gas_cost_at(config, head, price, config.claim_gas().0)
+                    .await
+                    .map(Some)
+            }
+        }
+    )?;
     let mut claim_wei = U256::ZERO;
-    if notes > 0 {
-        let (claim_execution, claim_l1, claim_operator) = rpc
-            .costs_at(
-                config,
-                head,
-                price,
-                config.claim_gas().0,
-                config.unsigned_bytes,
-            )
-            .await?;
+    if let Some((claim_execution, claim_operator)) = claim {
         let share = muldiv(
-            add(add(claim_execution, claim_l1)?, claim_operator)?,
+            add(add(claim_execution, l1)?, claim_operator)?,
             U256::from(1),
             U256::from(config.claim_batch()),
             true,
