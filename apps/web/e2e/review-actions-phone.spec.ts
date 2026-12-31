@@ -1,8 +1,11 @@
 import { expect, test } from "./fixtures/test";
 import {
   PHONES,
+  browserWallet,
   checkReview,
   closeButton,
+  connectOnShield,
+  fundedAccount,
   inReach,
   openReview,
   reviewPanel,
@@ -61,6 +64,44 @@ test("Escape closes a swap review back to the ticket, as its ✕ does", async ({
   await expect(
     ticket.getByRole("button", { name: "Review swap" }),
   ).toBeVisible();
+});
+
+test("the desktop Shield review fits its contents after editing the deposit", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1632, height: 976 });
+  await browserWallet(context);
+  await fundedAccount(page);
+  await connectOnShield(page);
+  const form = page.locator("main form");
+  await form.getByLabel("Amount", { exact: true }).fill("10");
+  await form.getByRole("button", { name: "Shield", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "Review shielding" });
+  const confirm = review.getByRole("button", { name: "Confirm shielding" });
+  await expect(confirm).toBeVisible();
+  await review.getByRole("button", { name: "Close dialog" }).click();
+
+  // The editor and the next review reuse the same dialog.
+  const editor = page.getByRole("dialog", { name: "Shield", exact: true });
+  await expect(editor.getByLabel("Amount to shield")).toHaveValue("10");
+  await editor.getByRole("button", { name: "Advanced" }).click();
+  await editor.getByRole("button", { name: "Review shielding" }).click();
+  await expect(confirm).toBeVisible();
+  await expect
+    .poll(() =>
+      confirm.evaluate((button) => {
+        const panel = button.closest('[role="dialog"]')!;
+        const style = getComputedStyle(panel);
+        return (
+          panel.getBoundingClientRect().bottom -
+          button.getBoundingClientRect().bottom -
+          parseFloat(style.paddingBottom) -
+          parseFloat(style.borderBottomWidth)
+        );
+      }),
+    )
+    .toBeCloseTo(0, 0);
 });
 
 test("the desktop transfer panel shrinks when the review becomes progress", async ({
