@@ -45,11 +45,13 @@ function savedBalance(key: string): PoolBalance | undefined {
 /** Mounted only on the Pool page, once per deployment. */
 export function PoolBalanceCard({
   config,
+  assetCount,
   markets,
   prices,
   refreshPrices,
 }: {
   config: Config;
+  assetCount: number;
   markets: PositionMarkets;
   prices: UsdPrices;
   refreshPrices: () => void;
@@ -136,7 +138,7 @@ export function PoolBalanceCard({
       apr={shown?.apr}
       holdingsKey={key}
       fetchedAt={shown?.fetchedAt ?? 0}
-      assetLabel={plural(config.tokens.length, "# assets", "# assets")}
+      assetLabel={plural(assetCount, "# asset", "# assets")}
       status={
         live
           ? t("{network} · Live vault balances", { network })

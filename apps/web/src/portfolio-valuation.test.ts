@@ -453,6 +453,7 @@ describe("saved public pool data", () => {
       renderToStaticMarkup(
         createElement(PoolBalanceCard, {
           config,
+          assetCount: config.tokens.length,
           markets: { vaults: {}, fetchedAt: 0 },
           prices: {},
           refreshPrices: () => {},
@@ -488,6 +489,7 @@ describe("saved public pool data", () => {
       renderToStaticMarkup(
         createElement(PoolBalanceCard, {
           config: deployment,
+          assetCount: deployment.tokens.length,
           markets: {
             vaults: {
               [id]: { assets: 1000_000000n, feeBPS: 0, apr: 0.05, rateAt },
