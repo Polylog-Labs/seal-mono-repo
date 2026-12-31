@@ -1087,16 +1087,33 @@ impl Rpc {
         self.saw_block(head.number);
         // One history of recent blocks gives the next base fee and the tip they paid. A quote
         // charges that tip and signing sends it: the node's own suggestion can be far lower.
-        let history = self
-            .request(
-                "eth_feeHistory",
-                json!([
-                    format!("0x{:x}", quote::FEE_HISTORY_BLOCKS),
-                    head.tag(),
-                    [quote::TIP_PERCENTILE]
-                ]),
-            )
-            .await?;
+        let history = self.request(
+            "eth_feeHistory",
+            json!([
+                format!("0x{:x}", quote::FEE_HISTORY_BLOCKS),
+                head.tag(),
+                [quote::TIP_PERCENTILE]
+            ]),
+        );
+        // Base advances quickly. Check the sequencer at this same block
+        // alongside the fee history, before accepting either answer.
+        let history = if config.chain_id == 8453 {
+            let feed = config
+                .sequencer_uptime_feed
+                .ok_or_else(|| anyhow::anyhow!("Missing sequencer oracle"))?;
+            let (history, round) =
+                tokio::try_join!(history, self.call(feed, latestRoundDataCall {}, &head))?;
+            let started: u64 = round.startedAt.try_into()?;
+            ensure!(
+                round.answer.is_zero()
+                    && started > 0
+                    && head.timestamp.saturating_sub(started) > 3600,
+                "Sequencer unavailable or in recovery grace period"
+            );
+            history
+        } else {
+            history.await?
+        };
         head.next_base_fee = quote::next_base_fee(config.chain_id, &head, &history)?;
         head.priority = match quote::median_tip(&history)? {
             Some(tip) => tip,
@@ -1142,19 +1159,6 @@ impl Rpc {
             if let Ok(mut checked) = self.shared.head_checked.lock() {
                 *checked = Some((identity, Instant::now()));
             }
-        }
-        if config.chain_id == 8453 {
-            let feed = config
-                .sequencer_uptime_feed
-                .ok_or_else(|| anyhow::anyhow!("Missing sequencer oracle"))?;
-            let round = self.call(feed, latestRoundDataCall {}, &head).await?;
-            let started: u64 = round.startedAt.try_into()?;
-            ensure!(
-                round.answer.is_zero()
-                    && started > 0
-                    && head.timestamp.saturating_sub(started) > 3600,
-                "Sequencer unavailable or in recovery grace period"
-            );
         }
         if let Ok(mut last) = self.shared.last_head.lock()
             && last
@@ -1266,14 +1270,14 @@ impl Rpc {
         gas: u64,
         bytes: u64,
     ) -> Result<(U256, U256, U256)> {
-        let execution = U256::from(gas)
-            .checked_mul(price)
-            .ok_or_else(|| anyhow::anyhow!("Gas cost overflow"))?;
-        let (l1, operator) = if config.chain_id == 8453 {
-            let oracle = config
-                .gas_price_oracle
-                .ok_or_else(|| anyhow::anyhow!("Missing L2 oracle"))?;
-            (
+        let ((execution, operator), l1) =
+            tokio::try_join!(self.gas_cost_at(config, head, price, gas), async {
+                if config.chain_id != 8453 {
+                    return Ok(U256::ZERO);
+                }
+                let oracle = config
+                    .gas_price_oracle
+                    .ok_or_else(|| anyhow::anyhow!("Missing L2 oracle"))?;
                 self.call(
                     oracle,
                     getL1FeeUpperBoundCall {
@@ -1281,20 +1285,39 @@ impl Rpc {
                     },
                     head,
                 )
-                .await?,
-                self.call(
-                    oracle,
-                    getOperatorFeeCall {
-                        gasUsed: U256::from(gas),
-                    },
-                    head,
-                )
-                .await?,
-            )
-        } else {
-            (U256::ZERO, U256::ZERO)
-        };
+                .await
+            })?;
         Ok((execution, l1, operator))
+    }
+
+    /// Costs that depend on the gas used. Base's L1 data fee depends only
+    /// on the byte count at this block and can be shared across gas amounts.
+    pub(crate) async fn gas_cost_at(
+        &self,
+        config: &Config,
+        head: &Head,
+        price: U256,
+        gas: u64,
+    ) -> Result<(U256, U256)> {
+        let execution = U256::from(gas)
+            .checked_mul(price)
+            .ok_or_else(|| anyhow::anyhow!("Gas cost overflow"))?;
+        let operator = if config.chain_id == 8453 {
+            let oracle = config
+                .gas_price_oracle
+                .ok_or_else(|| anyhow::anyhow!("Missing L2 oracle"))?;
+            self.call(
+                oracle,
+                getOperatorFeeCall {
+                    gasUsed: U256::from(gas),
+                },
+                head,
+            )
+            .await?
+        } else {
+            U256::ZERO
+        };
+        Ok((execution, operator))
     }
     /// `batch` is the action count the gas cap allows for: 1 for a relayed proof.
     pub async fn simulate(

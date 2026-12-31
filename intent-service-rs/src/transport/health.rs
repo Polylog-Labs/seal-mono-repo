@@ -145,8 +145,6 @@ async fn compute(api: &Api) -> Value {
     let config = &api.config;
     let rpc = &api.rpc.background();
     let at = now();
-    let head = rpc.head(config).await.ok();
-    let head_age = head.as_ref().map(|head| at.saturating_sub(head.timestamp));
     let balance = |account: Address| async move {
         let wei = quantity(
             &rpc.request("eth_getBalance", json!([account, "latest"]))
@@ -154,24 +152,36 @@ async fn compute(api: &Api) -> Value {
         )?;
         anyhow::Ok(alloy::primitives::utils::format_ether(wei))
     };
-    let (executor_balance, executor_nonce) = tokio::join!(
-        balance(config.executor),
-        rpc.request(
-            "eth_getTransactionCount",
-            json!([config.executor, "latest"])
-        ),
-    );
-    let executor_balance = executor_balance.ok();
-    let (solver, filler) = {
+    let (mut solver, filler) = {
         let solver = api.health.solver.lock().unwrap();
         (
             json!({"state":solver.state,"contract":solver.contract,"address":solver.filler,"reason":solver.reason}),
             solver.filler,
         )
     };
-    let mut solver = solver;
-    if let Some(filler) = filler {
-        solver["balanceEth"] = json!(balance(filler).await.ok());
+    // Independent public reads share the usual background budget. A slow
+    // head must not hold up the balance requests the dashboard also needs.
+    let treasury = api.health.treasury.lock().unwrap().clone();
+    let (head, executor_balance, executor_nonce, solver_balance, treasury) = tokio::join!(
+        rpc.head(config),
+        balance(config.executor),
+        rpc.request(
+            "eth_getTransactionCount",
+            json!([config.executor, "latest"])
+        ),
+        async { balance(filler?).await.ok() },
+        async {
+            let (reserve, mut report) = treasury?;
+            report["reserve"] =
+                json!({"address": reserve, "balanceEth": balance(reserve).await.ok()});
+            Some(report)
+        },
+    );
+    let head = head.ok();
+    let head_age = head.as_ref().map(|head| at.saturating_sub(head.timestamp));
+    let executor_balance = executor_balance.ok();
+    if filler.is_some() {
+        solver["balanceEth"] = json!(solver_balance);
     }
     let book = {
         let book = api.health.book.lock().unwrap();
@@ -184,15 +194,6 @@ async fn compute(api: &Api) -> Value {
         None => Outcomes::default(),
     };
     let live = head_age.is_some_and(|age| age <= config.max_block_age_seconds);
-    let treasury = api.health.treasury.lock().unwrap().clone();
-    let treasury = match treasury {
-        Some((reserve, mut report)) => {
-            report["reserve"] =
-                json!({"address": reserve, "balanceEth": balance(reserve).await.ok()});
-            report
-        }
-        None => Value::Null,
-    };
     json!({
         "ok": live && executor_balance.is_some(),
         "version": env!("CARGO_PKG_VERSION"),

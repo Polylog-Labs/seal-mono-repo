@@ -427,6 +427,18 @@ async fn mock_rpc(State(state): State<Arc<MockChain>>, Json(q): Json<Value>) -> 
         return Json(json!({"jsonrpc":"2.0","id":q["id"],"result":format!("0x{encoded}")}));
     }
     let to = p[0]["to"].as_str().unwrap_or("").to_lowercase();
+    if method == "eth_call"
+        && to.ends_with("0703")
+        && p[0]["data"] == format!("0x{}", hex::encode(rpc::latestRoundDataCall::SELECTOR))
+    {
+        // Base sequencer up since before the recovery grace period.
+        let started = state.timestamp - 7200;
+        let result = format!(
+            "0x{:064x}{:064x}{started:064x}{started:064x}{:064x}",
+            1, 0, 1
+        );
+        return Json(json!({"jsonrpc":"2.0","id":q["id"],"result":result}));
+    }
     let result = match method {
         "eth_chainId" => json!(format!(
             "0x{:x}",
