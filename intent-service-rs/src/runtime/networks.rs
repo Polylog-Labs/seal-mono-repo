@@ -53,8 +53,9 @@ pub(super) fn worker_rpc_fallback(
         _ => return None,
     };
     let allowed = match catalog.get("rpcFallbacks") {
-        // Original Ethereum deployments predate the fallback list.
-        None => catalog["chainId"] == 1,
+        // Existing Ethereum and Base installations can predate rpcFallbacks.
+        // An explicit list, including an empty one, always takes precedence.
+        None => true,
         Some(urls) => urls
             .as_array()
             .is_some_and(|urls| urls.iter().any(|url| url == fallback)),
@@ -627,7 +628,8 @@ mod tests {
         let public = "https://base-rpc.publicnode.com";
         let fallback = "https://base.gateway.tenderly.co";
         let mut catalog = serde_json::json!({"chainId":8453,"local":false,"rpcUrl":public});
-        assert!(worker_rpc_fallback(&catalog, public).is_none());
+        assert_eq!(worker_rpc_fallback(&catalog, public), Some(fallback));
+        assert!(worker_rpc_fallback(&catalog, "https://my-node.example").is_none());
         catalog["rpcFallbacks"] = serde_json::json!([fallback]);
         for selected in [public, "https://base-rpc.publicnode.com/"] {
             assert_eq!(worker_rpc_fallback(&catalog, selected), Some(fallback));
@@ -645,6 +647,7 @@ mod tests {
             ("chainId", serde_json::json!(1)),
             ("chainId", serde_json::json!(11155111)),
             ("rpcUrl", serde_json::json!("https://my-node.example")),
+            ("rpcFallbacks", serde_json::Value::Null),
             ("rpcFallbacks", serde_json::json!([])),
             ("rpcFallbacks", serde_json::json!(["https://other.example"])),
         ] {
