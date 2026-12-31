@@ -290,14 +290,18 @@ function serveRelayer(
   return { submit, poll };
 }
 
-async function fixture({
-  fee = expected,
-  cap = maximum,
-  amount = 10n * maximum,
-  deadline = 100_300,
-  balance = 10n * maximum,
-  allowance = 10n * maximum,
-} = {}) {
+async function fixture(
+  {
+    fee = expected,
+    cap = maximum,
+    signedCap = maximum,
+    amount = 10n * maximum,
+    deadline = 100_300,
+    balance = 10n * maximum,
+    allowance = 10n * maximum,
+  } = {},
+  receiptFee?: bigint,
+) {
   const { provider, funding, approve, wallet, note } = openWallet();
   const quote = await signedQuote(amount, fee, cap, deadline);
   const request: DepositRequest = {
@@ -305,10 +309,10 @@ async function fixture({
     owner: owner.address,
     position: position.id,
     amount: String(amount),
-    minShares: String(((amount - cap) * 995n) / 1000n),
+    minShares: String(((amount - signedCap) * 995n) / 1000n),
     memoHash: ZeroHash,
     executor: executor.address,
-    maxFee: String(cap),
+    maxFee: String(signedCap),
     nonce: "7",
     deadline: String(deadline),
   };
@@ -333,7 +337,7 @@ async function fixture({
         throw new Error("Unexpected contract read");
     }
   });
-  const receipt = sponsoredReceipt(provider, amount, fee);
+  const receipt = sponsoredReceipt(provider, amount, receiptFee ?? fee);
   const { submit, poll } = serveRelayer(provider, quote, request, fee);
   const review = (asset: PoolPosition = position) =>
     reviewSealSponsoredDeposit(config, wallet, funding, asset, amount);
@@ -375,6 +379,7 @@ it("reviews the maximum, signs those terms and accepts a receipt at the expected
   const terms = await review();
   expect(terms).toMatchObject({
     expectedFee: expected,
+    highFee: false,
     fee: maximum,
     credited: 9n * maximum,
     minShares: (9n * maximum * 995n) / 1000n,
@@ -392,11 +397,55 @@ it("reviews the maximum, signs those terms and accepts a receipt at the expected
   ]);
 });
 
+it.each([expected * 10n, 10n * maximum - 1n])(
+  "caps gas headroom at a tenth of the deposit for amount %s",
+  async (amount) => {
+    const signedCap = amount / 10n;
+    const { review, execute, submit } = await fixture({ amount, signedCap });
+    const terms = await review();
+    expect(terms.quote.maxFee).toBe(String(maximum));
+    expect(terms).toMatchObject({
+      expectedFee: expected,
+      highFee: false,
+      fee: signedCap,
+      credited: amount - signedCap,
+      minShares: ((amount - signedCap) * 995n) / 1000n,
+    });
+    await expect(execute(terms)).resolves.toEqual({ transactionHash: hash });
+    expect(submit).toHaveBeenCalledOnce();
+  },
+);
+
+it("requires confirmation above a tenth and never adds a gas buffer to that fee", async () => {
+  const amount = expected * 10n - 1n;
+  const { review, execute, submit } = await fixture({
+    amount,
+    signedCap: expected,
+  });
+  const terms = await review();
+  expect(terms).toMatchObject({
+    highFee: true,
+    expectedFee: expected,
+    fee: expected,
+    credited: amount - expected,
+  });
+  await expect(execute(terms)).resolves.toEqual({ transactionHash: hash });
+  expect(submit).toHaveBeenCalledOnce();
+});
+
+it("rejects a receipt above the owner's cap even inside the original quote", async () => {
+  const { review, execute } = await fixture(
+    { amount: expected * 10n, signedCap: expected },
+    expected + 1n,
+  );
+  await expect(execute(await review())).rejects.toThrow(/does not match/);
+});
+
 it.each([
   [{ fee: expected + 1n }, /independently calculated limit/],
   [{ cap: maximum + 1n }, /independently calculated limit/],
   [{ cap: expected - 1n }, /invalid deposit costs/],
-  [{ amount: maximum * 10n - 1n }, /more than 10%/],
+  [{ amount: maximum }, /invalid deposit costs/],
   [{ balance: maximum * 10n - 1n }, /wallet holds less/],
   [{ allowance: 0n }, /Permit not possible with WETH/],
   [{ deadline: 100_000 }, /expired deposit quote/],

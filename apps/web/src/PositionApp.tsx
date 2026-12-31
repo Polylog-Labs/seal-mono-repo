@@ -3123,6 +3123,11 @@ export function PositionApp({
           ),
           noticesBeforeConfirm: depositRiskNotices(config, selected),
           relayed: true,
+          highDepositFee: sponsored.highFee
+            ? {
+                maximum: `${formatUnits(sponsored.fee, selected.decimals)} ${selected.symbol}`,
+              }
+            : undefined,
           details: [
             {
               label: en("From"),

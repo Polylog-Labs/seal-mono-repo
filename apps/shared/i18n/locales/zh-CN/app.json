@@ -1587,6 +1587,7 @@
   "How to place it": "下单方式",
   "How your swap adds up": "兑换金额如何计算",
   "I already have an account": "我已有账户",
+  "I accept a fee of up to {fee}, more than 10% of this deposit.": "我接受最高为 {fee} 的手续费，该费用超过本次存款金额的 10%。",
   "I checked the whole address with the recipient": "我已与收款人核对完整地址",
   "I checked the whole address with the recipient, and I understand what this can link": "我已与收款人核对完整地址，并了解此操作可能关联什么",
   "I have the recovery words or recovery file of every account here.": "我有这里每个账户的助记词或恢复文件。",

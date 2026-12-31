@@ -219,6 +219,8 @@ export interface ActionReviewDetails {
   relayed?: boolean;
   /** Risk or privacy notice displayed immediately before confirmation. */
   noticesBeforeConfirm?: readonly string[];
+  /** A fresh acknowledgement is required for each deposit costing more than 10%. */
+  highDepositFee?: { maximum: string };
   /** A new, lookalike or contract recipient: shown, and acknowledged before confirming. */
   recipientCheck?: import("../recipient-checks").RecipientCheck;
   /**
@@ -293,6 +295,8 @@ export function ActionReview({
   );
   const [acknowledged, setAcknowledged] =
     useState<ActionReviewDetails["recipientCheck"]>();
+  const [acceptedFee, setAcceptedFee] =
+    useState<ActionReviewDetails["highDepositFee"]>();
   const progressRegion = useRef<HTMLElement>(null);
   const choiceName = useId();
   const [picked, setPicked] = useState(0);
@@ -511,6 +515,25 @@ export function ActionReview({
                 </label>
               </div>
             )}
+            {review.highDepositFee && confirm && (
+              <label className="recipient-acknowledge">
+                <input
+                  type="checkbox"
+                  checked={acceptedFee === review.highDepositFee}
+                  onChange={(event) =>
+                    setAcceptedFee(
+                      event.target.checked ? review.highDepositFee : undefined,
+                    )
+                  }
+                />
+                {t(
+                  "I accept a fee of up to {fee}, more than 10% of this deposit.",
+                  {
+                    fee: review.highDepositFee.maximum,
+                  },
+                )}
+              </label>
+            )}
             {confirm && (
               <button
                 type="button"
@@ -518,6 +541,8 @@ export function ActionReview({
                 disabled={
                   busy ||
                   Boolean(settled.pending) ||
+                  (review.highDepositFee !== undefined &&
+                    acceptedFee !== review.highDepositFee) ||
                   (warnings.length > 0 && acknowledged !== shown.recipientCheck)
                 }
                 onClick={() => {

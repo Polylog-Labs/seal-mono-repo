@@ -79,6 +79,28 @@ function Panel({
 }
 
 function Fixture() {
+  const [quote, setQuote] = React.useState({ maximum: "1.036182 USDC" });
+  if (view === "high-fee")
+    return (
+      <Panel title="Review shielding" className="funds-modal">
+        <ActionReview
+          busy={false}
+          review={{
+            title: "Review shielding",
+            symbol: "USDC",
+            amount: "10 USDC",
+            details: [],
+            terms: [{ label: "Intent service fee", value: quote.maximum }],
+            note: "",
+            summaryTitle: "Deposit terms",
+            network: "Ethereum",
+            highDepositFee: quote,
+            confirmLabel: "Sign and shield",
+          }}
+          confirm={() => setQuote({ ...quote })}
+        />
+      </Panel>
+    );
   if (view === "success")
     return (
       <Panel title="Shielding complete" className="transaction-complete">

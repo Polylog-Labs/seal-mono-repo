@@ -8,6 +8,23 @@ const dark = async (page: Page) => {
   await page.reload();
 };
 
+test("a fee above 10% needs fresh consent even when a replacement quote costs the same", async ({
+  page,
+}) => {
+  await page.goto(fixture("view=high-fee"));
+  const accept = page.getByRole("checkbox", { name: /1\.036182 USDC.*10%/ });
+  const sign = page.getByRole("button", { name: "Sign and shield" });
+  await expect(sign).toBeDisabled();
+  await accept.check();
+  await expect(sign).toBeEnabled();
+  await accept.uncheck();
+  await expect(sign).toBeDisabled();
+  await accept.check();
+  await sign.click();
+  await expect(accept).not.toBeChecked();
+  await expect(sign).toBeDisabled();
+});
+
 test("a sponsored deposit lists its stages, and the running one says what is happening", async ({
   page,
 }) => {

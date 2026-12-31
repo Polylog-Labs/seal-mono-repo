@@ -128,6 +128,7 @@ export async function reviewSealSponsoredDeposit(
     networkCost?.pricing !== "network-budget-plus-service" ||
     !uint(networkCost.feeTokenAmount) ||
     !uint(networkCost.totalWei) ||
+    BigInt(quote.maxFee) >= amount ||
     !depositFeeCapAccepted(
       BigInt(networkCost.feeTokenAmount),
       BigInt(quote.maxFee),
@@ -138,19 +139,30 @@ export async function reviewSealSponsoredDeposit(
     throw new Error(
       `Your wallet holds less than this amount of ${position.symbol}.`,
     );
-  // The cap the owner signs. The relayer charges the fee of the moment it sends the deposit,
-  // never more than this; `expectedFee` is that fee if gas holds.
-  const fee = BigInt(quote.maxFee);
+  // Validate both amounts in the original signed quote before choosing a tighter owner cap.
+  const quotedCap = BigInt(quote.maxFee);
   const expectedFee = BigInt(networkCost.feeTokenAmount);
   await checkMainnetFee(config, "deposit", position.id, {
     expected: expectedFee,
-    maximum: fee,
+    maximum: quotedCap,
   });
-  const { credited } = sponsoredDepositAmounts(amount, fee);
-  if (fee * 10n > amount)
+  // The extra room for a gas rise is optional. The relayer reprices at submission and
+  // refuses if the owner's cap can no longer cover the cost (deposit::charge).
+  const normalLimit = amount / 10n;
+  const highFee = expectedFee > normalLimit;
+  // Only offer an explicit high-fee review where checkMainnetFee independently
+  // priced the quote. Never add gas headroom above the amount being accepted.
+  const chain = config.fork?.chainId ?? config.chainId;
+  if (highFee && chain !== 1 && chain !== 8453)
     throw new Error(
       "The intent service fee is more than 10% of this deposit. Deposit more, or pay gas from your wallet.",
     );
+  const fee = highFee
+    ? expectedFee
+    : quotedCap < normalLimit
+      ? quotedCap
+      : normalLimit;
+  const { credited } = sponsoredDepositAmounts(amount, fee);
   const permit =
     allowance < amount
       ? await detectPermit(
@@ -180,6 +192,7 @@ export async function reviewSealSponsoredDeposit(
     owner,
     amount,
     fee,
+    highFee,
     expectedFee,
     credited,
     minShares,
@@ -194,7 +207,7 @@ export async function executeSealSponsoredDeposit(
   review: Awaited<ReturnType<typeof reviewSealSponsoredDeposit>>,
   progress: (message: string, stage: SponsoredDepositStage) => void,
 ) {
-  const { quote, position, owner, amount, minShares, permit } = review;
+  const { quote, position, owner, amount, fee, minShares, permit } = review;
   const rpc = accountRpc(config);
   const funding = signer.provider;
   if (!funding || !same(await signer.getAddress(), owner))
@@ -216,7 +229,7 @@ export async function executeSealSponsoredDeposit(
     minShares: String(minShares),
     memoHash: ZeroHash,
     executor: quote.executor,
-    maxFee: quote.maxFee,
+    maxFee: String(fee),
     nonce: quote.nonce,
     deadline: quote.deadline,
   };
@@ -284,7 +297,7 @@ export async function executeSealSponsoredDeposit(
             same(event.args.executor, quote.executor) &&
             event.args.position === BigInt(position.id) &&
             event.args.amount === amount &&
-            event.args.fee <= BigInt(quote.maxFee) &&
+            event.args.fee <= fee &&
             event.args.shares >= minShares
           );
         });

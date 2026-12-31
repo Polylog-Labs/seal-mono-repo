@@ -1587,6 +1587,7 @@
   "How to place it": "注文方法",
   "How your swap adds up": "スワップの内訳",
   "I already have an account": "すでにアカウントを持っています",
+  "I accept a fee of up to {fee}, more than 10% of this deposit.": "入金額の10%を超える、最大{fee}の手数料に同意します。",
   "I checked the whole address with the recipient": "アドレス全体を受取人と確認しました",
   "I checked the whole address with the recipient, and I understand what this can link": "アドレス全体を受取人と確認し、これによって何が結びつき得るかを理解しました",
   "I have the recovery words or recovery file of every account here.": "ここにあるすべてのアカウントのリカバリーフレーズまたはリカバリーファイルを持っています。",
