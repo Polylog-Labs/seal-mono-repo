@@ -1260,7 +1260,13 @@ impl Run {
             gas.retain(|operation, _| config::OPERATIONS.contains(&operation.as_str()));
         }
         config["pool"] = seal["pool"].clone();
-        config["codeHashes"] = self.pins["codeHashes"].clone();
+        let mut hashes = serde_json::from_value(self.pins["codeHashes"].clone())?;
+        if let Some(sponsor) = bind_margin(seal, &mut hashes)? {
+            config["marginSponsor"] = json!(sponsor);
+            config["codeHashes"] = json!(hashes);
+        } else {
+            config["codeHashes"] = self.pins["codeHashes"].clone();
+        }
         config["positions"] = deployment_positions(seal)?;
         config["assets"] = deployment_assets(seal)?;
         bind_deployment_block(config, seal);
@@ -1300,6 +1306,58 @@ fn seal_pool(deployment: &Value) -> Result<&Value> {
         .get("sealPool")
         .filter(|seal| seal.is_object())
         .context("The selected run records no hash-based pool")
+}
+
+/// Margin is deployed after the pool. Its runtime pins live in the active wallet
+/// generation, separate from relayer-pins.json. Match prepare-relayer.ts and add
+/// those contracts to the same on-chain code check as the pool before signing.
+fn bind_margin(seal: &Value, hashes: &mut BTreeMap<Address, String>) -> Result<Option<Address>> {
+    let Some(entries) = seal.get("marginAdapters") else {
+        return Ok(None);
+    };
+    let mut active = None;
+    for entry in entries.as_array().context("Invalid margin inventory")? {
+        if entry["open"].as_bool().context("Missing margin status")? {
+            ensure!(
+                active.replace(entry).is_none(),
+                "Multiple active margin deployments"
+            );
+        }
+    }
+    let Some(entry) = active else { return Ok(None) };
+    let pins = entry["codeHashes"]
+        .as_object()
+        .context("Missing margin pins")?;
+    // Both adapters also pin their implementations. Ethereum has two staking helpers.
+    ensure!(
+        matches!(
+            (seal["chainId"].as_u64(), pins.len()),
+            (Some(1), 8) | (Some(8453), 6)
+        ),
+        "Incomplete margin deployment pins"
+    );
+    let mut contracts = BTreeMap::new();
+    for (key, value) in pins {
+        let address: Address = key.parse()?;
+        let hash: alloy::primitives::B256 = serde_json::from_value(value.clone())?;
+        ensure!(
+            !address.is_zero()
+                && !hash.is_zero()
+                && !hashes.contains_key(&address)
+                && contracts.insert(address, format!("{hash:#x}")).is_none(),
+            "Invalid or duplicate margin runtime pin"
+        );
+    }
+    let mut roles = std::collections::BTreeSet::new();
+    for name in ["sponsor", "walletAdapter", "poolAdapter", "fees"] {
+        let address = serde_json::from_value::<Address>(entry[name].clone())?;
+        ensure!(
+            contracts.contains_key(&address) && roles.insert(address),
+            "Missing or duplicate margin contract: {name}"
+        );
+    }
+    hashes.append(&mut contracts);
+    Ok(Some(serde_json::from_value(entry["sponsor"].clone())?))
 }
 
 /// Resolve the candidate feed policy by token address. The fresh executor starts in simulation.
@@ -1351,7 +1409,14 @@ fn production_feed_defaults(config: &mut Value) -> Result<()> {
 }
 
 /// Settings outside the SealPool deployment schema.
-const MARKET_FIELDS: [&str; 5] = ["intentAdapter", "ethAdapter", "solver", "rfq", "treasury"];
+const MARKET_FIELDS: [&str; 6] = [
+    "intentAdapter",
+    "ethAdapter",
+    "solver",
+    "rfq",
+    "treasury",
+    "marginSponsor",
+];
 
 /// The registered positions of a run's pool.
 fn deployment_positions(seal: &Value) -> Result<Value> {
@@ -1568,7 +1633,8 @@ const OPERATOR_FIELDS: [&str; 35] = [
     "depositSweeps",
 ];
 /// Settings a run supplies. `actionGas` keeps the operator's budgets for pool operations only.
-const DEPLOYMENT_FIELDS: [&str; 14] = [
+const DEPLOYMENT_FIELDS: [&str; 15] = [
+    "marginSponsor",
     "pool",
     "batchSettlement",
     "positions",
@@ -1816,7 +1882,7 @@ fn set_policy_at(
     Ok((after, changes))
 }
 
-fn selected_config(config: Config, deployment: &Value, pins: &Value) -> Result<Config> {
+fn selected_config(mut config: Config, deployment: &Value, pins: &Value) -> Result<Config> {
     ensure!(
         deployment["chainId"] == config.chain_id,
         StartupFailure(
@@ -1827,7 +1893,15 @@ fn selected_config(config: Config, deployment: &Value, pins: &Value) -> Result<C
     let pool: Address = serde_json::from_value(seal["pool"].clone())?;
     let positions: Vec<config::PoolPosition> = serde_json::from_value(seal["positions"].clone())
         .context("Selected deployment has no position inventory")?;
-    let hashes: BTreeMap<Address, String> = serde_json::from_value(pins["codeHashes"].clone())?;
+    let mut hashes: BTreeMap<Address, String> = serde_json::from_value(pins["codeHashes"].clone())?;
+    // Only upgrade a saved pool-only configuration that matches these pins exactly.
+    // Never replace a saved sponsor or a differing set of contract hashes.
+    let pool_only = config.margin_sponsor.is_none() && config.code_hashes == hashes;
+    let sponsor = bind_margin(seal, &mut hashes)?;
+    if pool_only && sponsor.is_some() {
+        config.margin_sponsor = sponsor;
+        config.code_hashes = hashes.clone();
+    }
     ensure!(
         pool == config.pool
             && deployment["version"] == 1
@@ -1835,7 +1909,8 @@ fn selected_config(config: Config, deployment: &Value, pins: &Value) -> Result<C
             && pins["chainId"] == config.chain_id
             && serde_json::from_value::<Address>(pins["pool"].clone())? == pool
             && hashes.contains_key(&pool)
-            && hashes == config.code_hashes,
+            && hashes == config.code_hashes
+            && config.margin_sponsor == sponsor,
         StartupFailure("Selected pool must match the configured pool, positions and runtime pins.")
     );
     // Positions are matched by ID: a token's idle and Aave positions are distinct.
@@ -2620,6 +2695,96 @@ mod tests {
         fs::write(dir.join("mainnet-config.json"), run.deployment.to_string()).unwrap();
         assert!(Run::read(&dir).is_err());
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mainnet_margin_sponsors_are_pinned_on_init_and_on_upgrade() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        for network in ["base", "ethereum"] {
+            let run = Run::read(&root.join("config").join(network)).unwrap();
+            let seal = &run.deployment["sealPool"];
+            let entry = seal["marginAdapters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|e| e["open"] == true)
+                .unwrap();
+            let operator = support::config();
+            let mut raw = config::policy::effective(&default_policy()).unwrap();
+            raw["chainId"] = seal["chainId"].clone();
+            raw["executor"] = json!(operator.executor);
+            raw["submissionKey"] = json!(operator.submission_key);
+            run.bind(&mut raw).unwrap();
+            production_feed_defaults(&mut raw).unwrap();
+            let select = |config| selected_config(config, &run.deployment, &run.pins);
+            let fresh = Config::parse(raw).unwrap();
+            assert_eq!(
+                fresh.margin_sponsor,
+                Some(serde_json::from_value(entry["sponsor"].clone()).unwrap())
+            );
+            for (address, hash) in entry["codeHashes"].as_object().unwrap() {
+                assert_eq!(
+                    fresh.code_hashes[&address.parse::<Address>().unwrap()],
+                    hash.as_str().unwrap()
+                );
+            }
+            select(fresh.clone()).unwrap();
+            let mut old = fresh.clone();
+            old.margin_sponsor = None;
+            old.code_hashes = serde_json::from_value(run.pins["codeHashes"].clone()).unwrap();
+            let upgraded = select(old.clone()).unwrap();
+            assert_eq!(restart::identity(&old), restart::identity(&upgraded));
+            assert_eq!(upgraded.code_hashes, fresh.code_hashes);
+            assert_eq!(upgraded.margin_sponsor, fresh.margin_sponsor);
+            assert_eq!(upgraded.mode, old.mode);
+            old.code_hashes.remove(&old.pool);
+            assert!(select(old).is_err());
+            let mut wrong = fresh.clone();
+            wrong.margin_sponsor = Some(Address::with_last_byte(77));
+            assert!(select(wrong).is_err());
+            let mut changed = fresh;
+            changed.code_hashes.insert(
+                changed.margin_sponsor.unwrap(),
+                format!("{:#x}", B256::repeat_byte(73)),
+            );
+            assert!(select(changed).is_err());
+        }
+    }
+
+    #[test]
+    fn margin_requires_a_single_active_generation_with_its_own_pins() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let run = Run::read(&root.join("config/base")).unwrap();
+        let seal = &run.deployment["sealPool"];
+        let entry = seal["marginAdapters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["open"] == true)
+            .unwrap();
+        let mut closed = entry.clone();
+        closed["open"] = json!(false);
+        let bind = |entries: Value| {
+            bind_margin(
+                &json!({"chainId":8453,"marginAdapters":entries}),
+                &mut serde_json::from_value(run.pins["codeHashes"].clone()).unwrap(),
+            )
+        };
+        assert_eq!(bind(json!([closed])).unwrap(), None);
+        assert!(bind(json!([closed, entry])).unwrap().is_some());
+        assert!(bind(json!([entry, entry])).is_err());
+        let mut bad = entry.clone();
+        bad["walletAdapter"] = entry["sponsor"].clone();
+        assert!(bind(json!([bad])).is_err());
+        let mut bad = entry.clone();
+        bad["codeHashes"]
+            .as_object_mut()
+            .unwrap()
+            .remove(entry["sponsor"].as_str().unwrap());
+        assert!(bind(json!([bad])).is_err());
+        let mut bad = entry.clone();
+        bad["codeHashes"][seal["pool"].as_str().unwrap()] = json!(B256::repeat_byte(2));
+        assert!(bind(json!([bad])).is_err());
     }
 
     /// Exercise the files a VPS picks up from Git, including a second restart after the move.
