@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { FeeData, Interface, JsonRpcProvider, ZeroAddress } from "ethers";
+import { Interface, JsonRpcProvider, ZeroAddress, toQuantity } from "ethers";
 import { isBatchTier } from "@seal-pool/sdk/stark";
 import { assets, nativeUsd } from "../../../config/relay-oracles.ethereum.json";
 import receipts from "../../../config/measured-gas.json";
@@ -10,7 +10,7 @@ import {
   feeCeilingWei,
   feeTokenCeiling,
 } from "./relay-fee-ceiling";
-import { accountRpc, latestBlock } from "./rpc";
+import { accountRpc, latestBlock, type MinedBlock } from "./rpc";
 import type { Config } from "./types";
 
 vi.mock("./rpc", () => ({
@@ -31,6 +31,60 @@ const config = {
   },
 } as unknown as Config;
 
+const feeHistory = (tip = 1n) => ({
+  reward: Array.from({ length: 10 }, () => [toQuantity(tip)]),
+  gasUsedRatio: Array(10).fill(0.5),
+});
+
+it("checks a sponsored USDC deposit against paid Ethereum tips when the node suggests ten wei", async () => {
+  // Ethereum block 26,751,152. The quote used the paid median of 0.1 gwei.
+  const block = {
+    number: 26_751_152,
+    timestamp: 100_000,
+    baseFeePerGas: 233_140_144n,
+  } as MinedBlock;
+  const token = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
+  const position = {
+    id: toQuantity(BigInt(token) + (1n << 160n)),
+    mode: "aave" as const,
+    symbol: "USDC",
+    token,
+    decimals: 6,
+  };
+  const usdc = {
+    ...config,
+    sealPool: { ...config.sealPool!, positions: [position] },
+  };
+  const feed = new Interface([
+    "function latestRoundData() view returns(uint80,int256,uint256,uint256,uint80)",
+  ]);
+  const send = vi.fn(async () => feeHistory(100_000_000n));
+  vi.mocked(accountRpc).mockReturnValue({
+    send,
+    getFeeData: async () => ({ maxPriorityFeePerGas: 10n }),
+    call: async ({ to, blockTag }: { to: string; blockTag: number }) => {
+      expect(blockTag).toBe(block.number);
+      const price =
+        to.toLowerCase() === nativeUsd.address.toLowerCase() ? 1625n : 1n;
+      return feed.encodeFunctionResult("latestRoundData", [
+        7n,
+        price * 10n ** 8n,
+        block.timestamp,
+        block.timestamp,
+        7n,
+      ]);
+    },
+  } as never);
+  const quote = { expected: 448_154n, maximum: 753_260n };
+  await checkMainnetFee(usdc, "deposit", position.id, quote, false, block);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledWith("eth_feeHistory", [
+    "0xa",
+    toQuantity(block.number),
+    [50],
+  ]);
+});
+
 it("keeps the conversion ceiling at six million gas plus the wallet markup", () => {
   expect(feeCeilingWei("convert", 10n)).toBe(78_000_000n);
   expect(
@@ -40,7 +94,7 @@ it("keeps the conversion ceiling at six million gas plus the wallet markup", () 
 
 it("enforces an exact native ceiling for a background claim, independent of its payment value", async () => {
   vi.mocked(accountRpc).mockReturnValue({
-    getFeeData: async () => ({ maxPriorityFeePerGas: 1n }),
+    send: async () => feeHistory(),
   } as never);
   const cap = feeCeilingWei("transfer", 10n) + 1n;
   await checkMainnetFee(config, "transfer", id, cap);
@@ -66,7 +120,7 @@ it("converts Aave fee notes at the pinned block and checks payout fees in underl
   });
   vi.mocked(accountRpc).mockReturnValue({
     call,
-    getFeeData: async () => ({ maxPriorityFeePerGas: 1n }),
+    send: async () => feeHistory(),
   } as never);
   const aaveId = "0x" + (1n << 160n).toString(16).padStart(64, "0");
   const aave = {
@@ -110,8 +164,8 @@ it("converts Aave fee notes at the pinned block and checks payout fees in underl
 });
 
 it("checks the sponsored deposit quote and the signed cap independently with one gas read", async () => {
-  const gas = vi.fn(async () => ({ maxPriorityFeePerGas: 1n }));
-  vi.mocked(accountRpc).mockReturnValue({ getFeeData: gas } as never);
+  const gas = vi.fn(async () => feeHistory());
+  vi.mocked(accountRpc).mockReturnValue({ send: gas } as never);
   // At a base fee of 8 the next block costs at most 9. The service budgets
   // 800,000 gas and can sign at 18 plus the same one-wei tip.
   const expected = (800_000n * 10n * 13n) / 10n;
@@ -154,8 +208,8 @@ it("covers the actual per-position gas quotes from all 28 mixed fork withdrawals
 });
 
 it("bounds each batch tier and wait at its own per-slot cost with one gas read", async () => {
-  const gas = vi.fn(async () => ({ maxPriorityFeePerGas: 1n }));
-  vi.mocked(accountRpc).mockReturnValue({ getFeeData: gas } as never);
+  const gas = vi.fn(async () => feeHistory());
+  vi.mocked(accountRpc).mockReturnValue({ send: gas } as never);
   // The cohort benchmarks are fixed. The commitment receipt changes when a
   // release is remeasured. Compute the exact boundary independently of the app.
   const root = receipts.measurements.find((row) => row.id === "commit-root");
@@ -257,7 +311,7 @@ it("requires a fresh round for both sides of a USDC withdrawal quote", async () 
   };
   vi.mocked(accountRpc).mockReturnValue({
     call,
-    getFeeData: async () => ({ maxPriorityFeePerGas: 1n }),
+    send: async () => feeHistory(),
   } as never);
   await checkMainnetFee(usdc, "withdraw", position.id, 1n);
   ethAge++;
@@ -298,7 +352,7 @@ it("prices a WBTC withdrawal through both feeds at the same block", async () => 
   ]);
   const tip = 1_000_000_000n;
   vi.mocked(accountRpc).mockReturnValue({
-    getFeeData: async () => ({ maxPriorityFeePerGas: tip }),
+    send: async () => feeHistory(tip),
     call: async ({ to, blockTag }: { to: string; blockTag: number }) => {
       expect(blockTag).toBe(33);
       const answer = answers.get(to.toLowerCase());
@@ -326,7 +380,7 @@ it("prices a WBTC withdrawal through both feeds at the same block", async () => 
 
 it("requires a disclosed mainnet maker charge and checks its upper bound", async () => {
   vi.mocked(accountRpc).mockReturnValue({
-    getFeeData: async () => ({ maxPriorityFeePerGas: 1n }),
+    send: async () => feeHistory(),
   } as never);
   await expect(checkMainnetRfqFee(config, id)).rejects.toThrow(/disclose/);
   await checkMainnetRfqFee(config, id, "0");
@@ -366,8 +420,8 @@ it.each(["direct", "batch"] as const)(
           mode: "idle",
         })
       : feeCeilingWei("transfer", 10n, true) + 1n;
-    const gas = vi.fn(async () => ({ maxPriorityFeePerGas: 1n }));
-    vi.mocked(accountRpc).mockReturnValue({ getFeeData: gas } as never);
+    const gas = vi.fn(async () => feeHistory());
+    vi.mocked(accountRpc).mockReturnValue({ send: gas } as never);
     let refreshed = cap;
     let replacementDeadline: number | undefined;
     // Only the HTTP responses are fixtures. Use the SDK's actual quote and
@@ -478,9 +532,9 @@ it("requires a priority fee and a configured feed before approving a token charg
   onTestFinished(() => rpc.destroy());
   vi.mocked(accountRpc).mockReturnValue(rpc);
   const read = vi
-    .spyOn(rpc, "getFeeData")
-    .mockResolvedValueOnce(new FeeData(null, null, null))
-    .mockResolvedValue(new FeeData(null, null, 1n));
+    .spyOn(rpc, "send")
+    .mockResolvedValueOnce({ reward: [["0x1"]], gasUsedRatio: [] })
+    .mockResolvedValue(feeHistory());
   await expect(checkMainnetFee(config, "withdraw", id, 1n)).rejects.toThrow(
     /verify the Ethereum gas price/,
   );

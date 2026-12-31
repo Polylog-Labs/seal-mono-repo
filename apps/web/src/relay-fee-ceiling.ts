@@ -150,8 +150,8 @@ const GAS_PRICE_ORACLE = [
 /**
  * The tip a relayer charges, as intent-service-rs reads it (domain/quote.rs `median_tip`): the
  * median of the ten blocks' median rewards up to `block`, the upper one of an even count, empty
- * blocks left out; the node's suggestion when none paid one. On Base the node suggests a floor
- * that paid tips sit above. Undefined when the history doesn't hold together.
+ * blocks left out. Only use the node's suggestion if no block paid a tip. On both Ethereum
+ * and Base the suggestion can be far below what transactions paid.
  */
 async function paidTip(rpc: ReturnType<typeof accountRpc>, block: number) {
   const history = (await rpc.send("eth_feeHistory", [
@@ -271,17 +271,9 @@ export async function checkMainnetFee(
   const position = pool?.positions.find((p) => BigInt(p.id) === BigInt(id));
   if (!pool || !position) throw new Error("Invalid fee position.");
   const rpc = accountRpc(config);
-  const [block, fees] = await Promise.all([
-    atBlock ?? latestBlock(rpc),
-    // Base's suggested tip is a floor: the relayer charges the tip recent blocks paid.
-    chain.oracle ? undefined : rpc.getFeeData(),
-  ]);
+  const block = atBlock ?? (await latestBlock(rpc));
   const tip =
-    block.baseFeePerGas == null
-      ? undefined
-      : chain.oracle
-        ? await paidTip(rpc, block.number)
-        : fees?.maxPriorityFeePerGas;
+    block.baseFeePerGas == null ? undefined : await paidTip(rpc, block.number);
   if (block.baseFeePerGas == null || tip == null) {
     if (chain.oracle)
       throw new Error("The wallet could not verify the Base gas price.");

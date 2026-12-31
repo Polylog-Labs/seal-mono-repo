@@ -1,6 +1,5 @@
 import { expect, it, onTestFinished, vi } from "vitest";
 import {
-  FeeData,
   Interface,
   JsonRpcProvider,
   Wallet,
@@ -114,9 +113,10 @@ function openWallet() {
     vi.unstubAllGlobals();
   });
   vi.mocked(accountRpc).mockReturnValue(provider);
-  vi.spyOn(provider, "getFeeData").mockResolvedValue(
-    new FeeData(null, null, 1n),
-  );
+  vi.spyOn(provider, "send").mockImplementation(async (method) => {
+    expect(method).toBe("eth_feeHistory");
+    return { reward: [["0x1"]], gasUsedRatio: [0.5] };
+  });
   const funding = owner.connect(provider);
   const approve = vi.spyOn(funding, "signTypedData");
   const sdk = new PositionWallet({
