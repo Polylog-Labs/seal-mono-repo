@@ -23,21 +23,6 @@ const PAIR: StartupFailure = StartupFailure(
     "Set distinct SEAL_MAINNET_EXECUTOR_PRIVATE_KEY and SEAL_MAINNET_SOLVER_PRIVATE_KEY in the private .env, or supply both roles per chain.",
 );
 
-/// PublicNode's anonymous Ethereum endpoint requires a token for the pool's
-/// historical logs. Use the reviewed catalog's archive fallback for a fresh
-/// worker only. Never redirect a custom RPC, a rehearsal or a saved setting.
-fn ethereum_archive(catalog: &Value, previous: &Settings) -> Option<&'static str> {
-    const ARCHIVE: &str = "https://mainnet.gateway.tenderly.co";
-    (!previous.contains_key("SEAL_RPC_URL")
-        && catalog["local"] != true
-        && catalog["rpcUrl"] == "https://ethereum-rpc.publicnode.com"
-        && catalog["rpcFallbacks"]
-            .as_array()?
-            .iter()
-            .any(|url| url == ARCHIVE))
-    .then_some(ARCHIVE)
-}
-
 pub(super) struct Profile {
     pub source: PathBuf,
     pub destination: PathBuf,
@@ -251,7 +236,9 @@ pub(super) async fn profile(
         && !previous.contains_key("SEAL_SOLVER_PRIVATE_RPC_URL")
     {
         let catalog: Value = serde_json::from_slice(&fs::read(run.join("mainnet-config.json"))?)?;
-        if let Some(archive) = ethereum_archive(&catalog, &previous) {
+        if !previous.contains_key("SEAL_RPC_URL")
+            && let Some(archive) = super::ethereum_archive(&catalog, &generated["SEAL_RPC_URL"])
+        {
             settings.push(("SEAL_RPC_URL", archive.into()));
         }
         let url = if catalog["local"] == true {
@@ -286,32 +273,4 @@ pub(super) async fn profile(
         staging: Some(staging),
         check,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_new_ethereum_worker_can_select_the_catalog_archive() {
-        let fresh = Settings::new();
-        let mut catalog = json!({
-            "rpcUrl": "https://ethereum-rpc.publicnode.com",
-            "rpcFallbacks": ["https://mainnet.gateway.tenderly.co"]
-        });
-        assert_eq!(
-            ethereum_archive(&catalog, &fresh),
-            Some("https://mainnet.gateway.tenderly.co")
-        );
-        let saved = Settings::from([("SEAL_RPC_URL".into(), "https://my-node.example".into())]);
-        assert!(ethereum_archive(&catalog, &saved).is_none());
-        catalog["local"] = json!(true);
-        assert!(ethereum_archive(&catalog, &fresh).is_none());
-        catalog["local"] = json!(false);
-        catalog["rpcFallbacks"] = json!(["https://other.example"]);
-        assert!(ethereum_archive(&catalog, &fresh).is_none());
-        catalog["rpcFallbacks"] = json!(["https://mainnet.gateway.tenderly.co"]);
-        catalog["rpcUrl"] = json!("https://my-node.example");
-        assert!(ethereum_archive(&catalog, &fresh).is_none());
-    }
 }

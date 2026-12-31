@@ -223,11 +223,17 @@ pub async fn run(mut options: RunOptions, env_file: &Path) -> Result<()> {
     ))?;
     // One client for the whole service: the engine, admission, solver and treasury share its
     // rate limit, with signing and submission ahead of background reads.
-    let rpc = Rpc::new().context(StartupFailure("Invalid or missing SEAL_RPC_URL."))?;
-    super::diagnostics::configure(&config, rpc.url());
+    let mut rpc = Rpc::new().context(StartupFailure("Invalid or missing SEAL_RPC_URL."))?;
     if matches!(config.chain_id, 1 | 8453) {
         let run = Run::selected(&env::current_dir()?)?;
         run.require_rehearsal_rpc(rpc.url())?;
+        if production
+            && let Some(archive) = super::networks::ethereum_archive(&run.deployment, rpc.url())
+        {
+            // An existing operator can upgrade without rewriting a signer file.
+            rpc = Rpc::at(archive.into())?;
+            eprintln!("Using the Ethereum archive fallback for the default public RPC.");
+        }
         if !production
             && config.chain_id == 1
             && let Ok(endpoint) = env::var("SEAL_SOLVER_PRIVATE_RPC_URL")
@@ -246,6 +252,7 @@ pub async fn run(mut options: RunOptions, env_file: &Path) -> Result<()> {
         }
         run.check_fork(&rpc).await?;
     }
+    super::diagnostics::configure(&config, rpc.url());
     let head = rpc.head(&config).await.context(StartupFailure(
         "Cannot read the blockchain head. Check RPC availability, chain ID and head freshness.",
     ))?;
