@@ -28,6 +28,7 @@ import { chainWallet } from "./fixtures/chain-wallet";
 import {
   closeReceipt,
   confirmAndFinish,
+  confirmReview,
   dock,
   walletDeposit,
   watchProblems,
@@ -402,11 +403,13 @@ test("an unacknowledged withdrawal stays pending until the proof expires", async
     await withdraw.getByRole("button", { name: /^To / }).click();
     await withdraw.getByRole("option", { name: /Test wallet/ }).click();
     await withdraw.getByRole("button", { name: "Review unshielding" }).click();
-    await confirmAndFinish(
-      page,
-      "Review unshielding",
-      "Confirm unshielding",
-      /proof expires at/,
+    // A missing acknowledgement deliberately opens Request status. The
+    // success helper treats that dialog as an unexpected refusal.
+    await confirmReview(page, "Review unshielding", "Confirm unshielding");
+    const status = dock(page).getByRole("dialog", { name: "Request status" });
+    await expect(status).toContainText(
+      /funds stay pending until it settles or the proof expires at \d/,
+      { timeout: 120_000 },
     );
     await expect(dock(page).getByText("admission_unavailable")).toHaveCount(0);
     await expect(
