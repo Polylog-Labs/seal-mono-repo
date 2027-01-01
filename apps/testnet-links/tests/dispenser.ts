@@ -217,7 +217,10 @@ async function run() {
       .waitFor({ timeout: 120_000 });
     await page.reload();
     const claim = page.getByRole("link", { name: "Open in SEAL" });
-    assert.equal(await claim.getAttribute("href"), "/#claim=" + code);
+    assert.equal(
+      await claim.getAttribute("href"),
+      "/?network=sepolia#claim=" + code,
+    );
     assert.equal(proofs, 1);
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth),

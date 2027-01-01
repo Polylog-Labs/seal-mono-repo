@@ -236,11 +236,6 @@ pub(super) async fn profile(
         && !previous.contains_key("SEAL_SOLVER_PRIVATE_RPC_URL")
     {
         let catalog: Value = serde_json::from_slice(&fs::read(run.join("mainnet-config.json"))?)?;
-        if !previous.contains_key("SEAL_RPC_URL")
-            && let Some(archive) = super::worker_rpc_fallback(&catalog, &generated["SEAL_RPC_URL"])
-        {
-            settings.push(("SEAL_RPC_URL", archive.into()));
-        }
         let url = if catalog["local"] == true {
             generated["SEAL_RPC_URL"].clone()
         } else {

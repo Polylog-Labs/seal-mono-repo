@@ -787,9 +787,10 @@ async function run() {
     });
     assert.equal(memo.byteLength, MEMO_BYTES);
   }
-  // The feed lists only memos a finalized event backs: finality on Anvil trails the head by 64
-  // blocks.
-  await rpc.send("anvil_mine", ["0x50"]);
+  // Finality on Anvil trails the head by 64 blocks. Advance height only.
+  // Anvil's default interval puts the next fee quote up to 80 seconds in
+  // the future, beyond the relayer's 30-second clock tolerance.
+  await rpc.send("anvil_mine", ["0x50", "0x0"]);
   const feed = await until("the memo feed", async () => {
     const body = await get("memos/feed?after=0&limit=100");
     const listed = new Set(

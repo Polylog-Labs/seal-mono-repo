@@ -65,13 +65,21 @@ has separate keys and starts in simulation mode. The service listens on loopback
 ports 8787, 8788 and 8789 respectively. Configure your own HTTPS proxy and public
 origin to serve other users. Fund gas separately on each production chain.
 
-For the standard Ethereum and Base deployments, `make run-all` uses the Tenderly
-gateway when the saved RPC is the anonymous PublicNode default. The default can
-refuse historical logs on Ethereum or receipt checks for unmined transactions
-on Base. Existing workers pick up the change on restart, including installations
-whose catalogs predate `rpcFallbacks`. A custom `SEAL_RPC_URL` or an explicit
-fallback list that excludes the gateway takes precedence. The private solver
-endpoint, signers and saved files stay unchanged.
+For the standard Ethereum and Base deployments, `make run-all` keeps the
+configured RPC for chain heads, fees, simulations and public submissions.
+If the stock PublicNode endpoint refuses an Ethereum log range or a Base
+transaction or receipt lookup, the worker can retry that read on the same
+chain. Each backup sees only the public log filter or transaction hash.
+The worker checks the backup's chain ID first and keeps the original deadline.
+Private solver submissions stay on their configured route.
+
+For Ethereum the allowed backups are `https://rpc.flashbots.net` and
+`https://mainnet.gateway.tenderly.co`. For Base they are `https://mainnet.base.org`
+and `https://base.gateway.tenderly.co`. Older deployments without `rpcFallbacks`
+use these defaults in the order shown. When the deployment specifies
+`rpcFallbacks`, the worker uses only the allowed entries in the supplied order.
+An empty list disables backups. A custom `SEAL_RPC_URL` uses only that endpoint.
+Restarting picks up the change without rewriting an existing worker's settings.
 
 An installed host uses `/var/lib/seal/networks`. A regular user without that directory
 gets `$HOME/.local/share/seal/networks`. Set `INTENT_NETWORKS_DIR` to choose another

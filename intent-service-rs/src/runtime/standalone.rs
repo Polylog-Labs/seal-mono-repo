@@ -227,15 +227,11 @@ pub async fn run(mut options: RunOptions, env_file: &Path) -> Result<()> {
     if matches!(config.chain_id, 1 | 8453) {
         let run = Run::selected(&env::current_dir()?)?;
         run.require_rehearsal_rpc(rpc.url())?;
-        if production
-            && let Some(fallback) = super::networks::worker_rpc_fallback(&run.deployment, rpc.url())
-        {
-            // An existing operator can upgrade without rewriting a signer file.
-            rpc = Rpc::at(fallback.into())?;
-            eprintln!(
-                "Chain {} uses the deployment fallback for the default public RPC.",
-                config.chain_id
-            );
+        if production {
+            let backups = super::networks::history_fallbacks(&run.deployment, rpc.url());
+            if !backups.is_empty() {
+                rpc = rpc.with_history_fallbacks(config.chain_id, backups)?;
+            }
         }
         if !production
             && config.chain_id == 1

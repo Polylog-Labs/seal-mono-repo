@@ -34,37 +34,46 @@ const USAGE: StartupFailure = StartupFailure(
     "Use check-all DIRECTORY, simplify-env DIRECTORY or run-all DIRECTORY [--testnet|--testnet-if-supported] [--subsidize]. Supply ethereum.env, base.env and sepolia.env in DIRECTORY.",
 );
 
-/// PublicNode can refuse historical Ethereum logs and return HTTP 403 for an
-/// unmined Base receipt. Recovery checks every saved hash before broadcasting.
-/// Only switch the stock public endpoint to a fallback the deployment allows.
-pub(super) fn worker_rpc_fallback(
-    catalog: &serde_json::Value,
-    selected: &str,
-) -> Option<&'static str> {
-    let (default, fallback) = match catalog["chainId"].as_u64()? {
-        1 => (
+/// Only the stock public RPC may use these backups for refused history reads.
+/// A custom operator endpoint or an explicit empty list opts out.
+pub(super) fn history_fallbacks(catalog: &serde_json::Value, selected: &str) -> Vec<&'static str> {
+    let (default, candidates): (&str, &[&str]) = match catalog["chainId"].as_u64() {
+        Some(1) => (
             "https://ethereum-rpc.publicnode.com",
-            "https://mainnet.gateway.tenderly.co",
+            &[
+                "https://rpc.flashbots.net",
+                "https://mainnet.gateway.tenderly.co",
+            ],
         ),
-        8453 => (
+        Some(8453) => (
             "https://base-rpc.publicnode.com",
-            "https://base.gateway.tenderly.co",
+            &[
+                "https://mainnet.base.org",
+                "https://base.gateway.tenderly.co",
+            ],
         ),
-        _ => return None,
+        _ => return vec![],
     };
-    let allowed = match catalog.get("rpcFallbacks") {
-        // Existing Ethereum and Base installations can predate rpcFallbacks.
-        // An explicit list, including an empty one, always takes precedence.
-        None => true,
-        Some(urls) => urls
-            .as_array()
-            .is_some_and(|urls| urls.iter().any(|url| url == fallback)),
+    if catalog["local"] != false
+        || catalog["rpcUrl"] != default
+        || selected.strip_suffix('/').unwrap_or(selected) != default
+    {
+        return vec![];
+    }
+    // Older installations predate rpcFallbacks. Otherwise preserve the
+    // operator's order, allowing only known destinations and no duplicates.
+    let Some(urls) = catalog.get("rpcFallbacks") else {
+        return candidates.to_vec();
     };
-    (catalog["local"] == false
-        && catalog["rpcUrl"] == default
-        && selected.strip_suffix('/').unwrap_or(selected) == default
-        && allowed)
-        .then_some(fallback)
+    let mut allowed = Vec::new();
+    for url in urls.as_array().into_iter().flatten() {
+        if let Some(&known) = candidates.iter().find(|&&candidate| url == candidate)
+            && !allowed.contains(&known)
+        {
+            allowed.push(known);
+        }
+    }
+    allowed
 }
 
 /// Only local resource identities cross the socket. No RPC endpoint, key or connection string
@@ -590,24 +599,30 @@ mod tests {
     use alloy::primitives::Address;
 
     #[test]
-    fn both_original_and_current_ethereum_catalogs_can_upgrade_the_stock_public_rpc() {
+    fn only_stock_ethereum_catalogs_can_use_the_archive_for_history() {
         let public = "https://ethereum-rpc.publicnode.com";
         let archive = "https://mainnet.gateway.tenderly.co";
         let mut catalog = serde_json::json!({"chainId":1,"local":false,"rpcUrl":public});
-        assert_eq!(worker_rpc_fallback(&catalog, public), Some(archive));
+        let flashbots = "https://rpc.flashbots.net";
+        assert_eq!(history_fallbacks(&catalog, public), [flashbots, archive]);
         catalog["rpcFallbacks"] = serde_json::json!([archive]);
         assert_eq!(
-            worker_rpc_fallback(&catalog, &format!("{public}/")),
-            Some(archive)
+            history_fallbacks(&catalog, &format!("{public}/")),
+            [archive]
         );
+        catalog["rpcFallbacks"] = serde_json::json!([flashbots]);
+        assert_eq!(history_fallbacks(&catalog, public), [flashbots]);
+        catalog["rpcFallbacks"] = serde_json::json!([archive, flashbots, archive]);
+        assert_eq!(history_fallbacks(&catalog, public), [archive, flashbots]);
         for selected in [
             "https://my-node.example",
             "https://ethereum-rpc.publicnode.com/project",
             "https://ethereum-rpc.publicnode.com?token=example",
             "http://127.0.0.1:8545",
             archive,
+            flashbots,
         ] {
-            assert!(worker_rpc_fallback(&catalog, selected).is_none());
+            assert!(history_fallbacks(&catalog, selected).is_empty());
         }
         for (field, value) in [
             ("local", serde_json::json!(true)),
@@ -619,7 +634,7 @@ mod tests {
         ] {
             let mut custom = catalog.clone();
             custom[field] = value;
-            assert!(worker_rpc_fallback(&custom, public).is_none());
+            assert!(history_fallbacks(&custom, public).is_empty());
         }
     }
 
@@ -628,19 +643,23 @@ mod tests {
         let public = "https://base-rpc.publicnode.com";
         let fallback = "https://base.gateway.tenderly.co";
         let mut catalog = serde_json::json!({"chainId":8453,"local":false,"rpcUrl":public});
-        assert_eq!(worker_rpc_fallback(&catalog, public), Some(fallback));
-        assert!(worker_rpc_fallback(&catalog, "https://my-node.example").is_none());
+        let base = "https://mainnet.base.org";
+        assert_eq!(history_fallbacks(&catalog, public), [base, fallback]);
+        assert!(history_fallbacks(&catalog, "https://my-node.example").is_empty());
         catalog["rpcFallbacks"] = serde_json::json!([fallback]);
         for selected in [public, "https://base-rpc.publicnode.com/"] {
-            assert_eq!(worker_rpc_fallback(&catalog, selected), Some(fallback));
+            assert_eq!(history_fallbacks(&catalog, selected), [fallback]);
         }
+        catalog["rpcFallbacks"] = serde_json::json!([base, "https://other.example"]);
+        assert_eq!(history_fallbacks(&catalog, public), [base]);
         for selected in [
+            base,
             fallback,
             "https://base-rpc.publicnode.com/project",
             "https://base-rpc.publicnode.com?token=example",
             "https://my-node.example",
         ] {
-            assert!(worker_rpc_fallback(&catalog, selected).is_none());
+            assert!(history_fallbacks(&catalog, selected).is_empty());
         }
         for (field, value) in [
             ("local", serde_json::json!(true)),
@@ -653,7 +672,7 @@ mod tests {
         ] {
             let mut custom = catalog.clone();
             custom[field] = value;
-            assert!(worker_rpc_fallback(&custom, public).is_none());
+            assert!(history_fallbacks(&custom, public).is_empty());
         }
     }
 

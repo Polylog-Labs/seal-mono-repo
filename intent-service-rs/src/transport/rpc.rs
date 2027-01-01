@@ -129,7 +129,7 @@ pub fn receipt_fee(chain_id: u64, receipt: &Value) -> Option<U256> {
     };
     gas.checked_mul(price)?.checked_add(l1)
 }
-/// A client of the one configured endpoint. Clones share its connection pool, rate limit, caches
+/// A client of the configured endpoint. Clones share its connection pool, rate limit, caches
 /// and block watch, so every part of the service draws on one budget of requests.
 #[derive(Clone)]
 pub struct Rpc {
@@ -174,9 +174,19 @@ impl<K: Ord, V> AtBlock<K, V> {
     }
 }
 
-struct Shared {
-    client: reqwest::Client,
+struct Endpoint {
+    client: Client,
     url: String,
+}
+
+struct History {
+    chain_id: u64,
+    endpoints: Vec<Endpoint>,
+}
+
+struct Shared {
+    primary: Endpoint,
+    history: Option<History>,
     next: AtomicU64,
     limiter: Limiter,
     /// How long a request and its retries may take.
@@ -430,6 +440,31 @@ enum Failure {
     Revert(&'static str),
 }
 impl Failure {
+    // Some public nodes refuse old logs or lookups of pending transaction
+    // hashes. Never treat a refusal as an empty page or a missing receipt.
+    fn history_refused(&self, method: &str, chain_id: u64) -> bool {
+        let history = match chain_id {
+            1 => method == "eth_getLogs",
+            8453 => matches!(
+                method,
+                "eth_getTransactionReceipt" | "eth_getTransactionByHash"
+            ),
+            _ => false,
+        };
+        history
+            && match self {
+                Self::Http(StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS)
+                | Self::Rpc {
+                    code: 429 | 4444, ..
+                } => true,
+                Self::Rpc {
+                    code: -32005,
+                    message,
+                } => method != "eth_getLogs" || !log_range_refusal(-32005, message),
+                _ => false,
+            }
+    }
+
     fn retryable(&self, method: &str) -> bool {
         match self {
             Self::Http(status) => {
@@ -669,11 +704,14 @@ impl Rpc {
     ) -> Result<Self> {
         Ok(Self {
             shared: Arc::new(Shared {
-                client: Client::builder()
-                    .timeout(deadline)
-                    .redirect(redirects)
-                    .build()?,
-                url,
+                primary: Endpoint {
+                    client: Client::builder()
+                        .timeout(deadline)
+                        .redirect(redirects)
+                        .build()?,
+                    url,
+                },
+                history: None,
                 next: AtomicU64::new(1),
                 limiter,
                 deadline,
@@ -692,7 +730,25 @@ impl Rpc {
         })
     }
     pub fn url(&self) -> &str {
-        &self.shared.url
+        &self.shared.primary.url
+    }
+    /// Configure only the stock worker, before its first clone. Public history
+    /// reads may use the approved gateways, without following redirects.
+    pub(crate) fn with_history_fallbacks(mut self, chain_id: u64, urls: Vec<&str>) -> Result<Self> {
+        let shared =
+            Arc::get_mut(&mut self.shared).ok_or_else(|| anyhow::anyhow!("RPC already in use"))?;
+        let client = Client::builder().redirect(Policy::none()).build()?;
+        shared.history = Some(History {
+            chain_id,
+            endpoints: urls
+                .into_iter()
+                .map(|url| Endpoint {
+                    url: url.into(),
+                    client: client.clone(),
+                })
+                .collect(),
+        });
+        Ok(self)
     }
     /// Ethereum mainnet's gas price now (`reference_gas`): None when no mainnet endpoint gives it.
     pub async fn mainnet_gas(&self) -> Option<reference_gas::Reading> {
@@ -871,11 +927,29 @@ impl Rpc {
         let id = self.shared.next.fetch_add(1, Ordering::Relaxed);
         let body = json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params});
         let mut attempt = 0;
+        let mut history = self.shared.history.as_ref();
         loop {
-            let failure = match self.attempt(method, id, &body, deadline).await {
+            let mut failure = match self
+                .shared
+                .primary
+                .attempt(method, id, &body, deadline)
+                .await
+            {
                 Ok(value) => return Ok(value),
                 Err(failure) => failure,
             };
+            // Try the backup list once, on the first refusal even if an earlier
+            // attempt hit a transient transport or server error.
+            if let Some(history) = history.take_if(|h| failure.history_refused(method, h.chain_id))
+            {
+                failure = match self
+                    .history_read(history, method, id, &body, deadline, failure)
+                    .await
+                {
+                    Ok(value) => return Ok(value),
+                    Err(error) => error,
+                };
+            }
             if let Failure::Revert(reason) = failure {
                 return Err(SimulationRevert(reason).into());
             }
@@ -912,6 +986,68 @@ impl Rpc {
             }
         }
     }
+    /// A refusal is rare. Verify the backup chain before disclosing the
+    /// requested range or hash. All attempts spend the caller's existing
+    /// request budget and deadline. Pass range limits back to logs_each so
+    /// that it can shrink the page and retry from the same block.
+    async fn history_read(
+        &self,
+        history: &History,
+        method: &str,
+        id: u64,
+        body: &Value,
+        deadline: Instant,
+        mut failure: Failure,
+    ) -> Result<Value, Failure> {
+        for (index, endpoint) in history.endpoints.iter().enumerate() {
+            // Reserve time for the next gateway if the first one stalls.
+            let now = Instant::now();
+            let remaining = (history.endpoints.len() - index) as u32;
+            let until = now + deadline.saturating_duration_since(now) / remaining;
+            let take =
+                || tokio::time::timeout_at(until, self.shared.limiter.acquire(self.priority));
+            if take().await.is_err() {
+                continue;
+            }
+            let check_id = self.shared.next.fetch_add(1, Ordering::Relaxed);
+            let check = json!({"jsonrpc":"2.0","id":check_id,"method":"eth_chainId","params":[]});
+            let Ok(chain) = endpoint
+                .attempt("eth_chainId", check_id, &check, until)
+                .await
+            else {
+                continue;
+            };
+            if number(&chain).ok() != Some(history.chain_id) || take().await.is_err() {
+                continue;
+            }
+            METRICS.rpc_retry(method);
+            let value = match endpoint.attempt(method, id, body, until).await {
+                Ok(value) => value,
+                Err(error) => {
+                    if error.kind(method) == "range" {
+                        failure = error;
+                    }
+                    continue;
+                }
+            };
+            let expected = &body["params"][0];
+            let matches = match method {
+                "eth_getLogs" => value.is_array(),
+                "eth_getTransactionReceipt" => {
+                    value.is_null() || value["transactionHash"] == *expected
+                }
+                "eth_getTransactionByHash" => value.is_null() || value["hash"] == *expected,
+                _ => false,
+            };
+            if matches {
+                return Ok(value);
+            }
+        }
+        Err(failure)
+    }
+}
+
+impl Endpoint {
     async fn attempt(
         &self,
         method: &str,
@@ -925,9 +1061,8 @@ impl Rpc {
         }
         let read = async {
             let response = match self
-                .shared
                 .client
-                .post(&self.shared.url)
+                .post(&self.url)
                 .timeout(remaining)
                 .json(body)
                 .send()
@@ -977,6 +1112,8 @@ impl Rpc {
         }
         value.get("result").cloned().ok_or(Failure::Invalid)
     }
+}
+impl Rpc {
     /// Waits up to `seconds` for the receipt of `hash`.
     pub async fn mined(&self, hash: B256, seconds: u64) -> Mined {
         let until = now() + seconds;
@@ -1609,6 +1746,225 @@ mod tests {
             priority: Priority::Foreground,
         }
     }
+
+    #[tokio::test]
+    async fn base_history_checks_the_chain_and_keeps_the_primary_for_normal_traffic() {
+        let primary = Arc::new(Script::default());
+        let other = Arc::new(Script::default());
+        let base = Arc::new(Script::default());
+        let hash = B256::repeat_byte(1);
+        let receipt = json!({"transactionHash":hash,"status":"0x1"});
+        primary.replies.lock().unwrap().extend([
+            Reply::Result(json!("0x2105")),
+            Reply::Status(403),
+            Reply::Result(receipt.clone()),
+            Reply::Status(403),
+            Reply::Status(403),
+            Reply::Result(json!("0x10")),
+        ]);
+        other
+            .replies
+            .lock()
+            .unwrap()
+            .push_back(Reply::Result(json!("0x1")));
+        base.replies
+            .lock()
+            .unwrap()
+            .extend([Reply::Result(json!("0x2105")), Reply::Result(Value::Null)]);
+        let (url, a) = serve(primary.clone()).await;
+        let (wrong, b) = serve(other.clone()).await;
+        let (right, c) = serve(base.clone()).await;
+        let rpc = client(url.clone(), RPC_DEADLINE)
+            .with_history_fallbacks(8453, vec![&wrong, &right])
+            .unwrap();
+        assert_eq!(rpc.url(), url);
+        assert_eq!(
+            rpc.request("eth_chainId", json!([])).await.unwrap(),
+            "0x2105"
+        );
+        let read = "eth_getTransactionReceipt";
+        assert!(
+            rpc.background()
+                .request(read, json!([hash]))
+                .await
+                .unwrap()
+                .is_null()
+        );
+        assert_eq!(rpc.request(read, json!([hash])).await.unwrap(), receipt);
+        for method in ["eth_sendRawTransaction", "eth_call"] {
+            assert!(rpc.request(method, json!(["0x00"])).await.is_err());
+        }
+        assert_eq!(
+            rpc.request("eth_blockNumber", json!([])).await.unwrap(),
+            "0x10"
+        );
+        let wrong = other.seen.lock().unwrap();
+        assert_eq!(wrong.len(), 1);
+        assert_eq!(wrong[0]["method"], "eth_chainId");
+        let verified = base.seen.lock().unwrap();
+        assert_eq!(verified.len(), 2);
+        assert_eq!(verified[0]["method"], "eth_chainId");
+        assert_eq!(verified[1], primary.seen.lock().unwrap()[1]);
+        a.abort();
+        b.abort();
+        c.abort();
+    }
+
+    #[tokio::test]
+    async fn refused_or_mismatched_history_never_becomes_a_missing_transaction() {
+        let primary = Arc::new(Script::default());
+        let backup = Arc::new(Script::default());
+        let hash = B256::repeat_byte(1);
+        primary.replies.lock().unwrap().extend([
+            Reply::Status(403),
+            Reply::Status(403),
+            Reply::Result(json!("0x10")),
+        ]);
+        backup.replies.lock().unwrap().extend([
+            Reply::Status(429),
+            Reply::Result(json!("0x2105")),
+            Reply::Result(json!({"hash":B256::ZERO})),
+        ]);
+        let (url, a) = serve(primary).await;
+        let (fallback, b) = serve(backup.clone()).await;
+        let rpc = client(url, RPC_DEADLINE)
+            .with_history_fallbacks(8453, vec![&fallback])
+            .unwrap();
+        for method in ["eth_getTransactionReceipt", "eth_getTransactionByHash"] {
+            let error = rpc.request(method, json!([hash])).await.unwrap_err();
+            assert_eq!(
+                rpc_cause(&error),
+                Some(("rpc_unavailable".into(), method.into()))
+            );
+        }
+        assert_eq!(
+            rpc.request("eth_blockNumber", json!([])).await.unwrap(),
+            "0x10"
+        );
+        assert_eq!(backup.seen.lock().unwrap().len(), 3);
+        a.abort();
+        b.abort();
+    }
+
+    #[tokio::test]
+    async fn ethereum_archive_reads_the_refused_range_without_skipping_blocks() {
+        let primary = Arc::new(Script::default());
+        let backup = Arc::new(Script::default());
+        let log = json!({"blockNumber":"0x12"});
+        primary.replies.lock().unwrap().extend([
+            Reply::Status(403),
+            Reply::Result(json!([])),
+            Reply::Status(403),
+        ]);
+        backup.replies.lock().unwrap().extend([
+            Reply::Result(json!("0x1")),
+            Reply::Result(json!([log])),
+            Reply::Result(json!("0x1")),
+            Reply::Status(429),
+        ]);
+        let (url, a) = serve(primary.clone()).await;
+        let (fallback, b) = serve(backup.clone()).await;
+        let rpc = client(url, RPC_DEADLINE)
+            .with_history_fallbacks(1, vec![&fallback])
+            .unwrap();
+        let filter = json!({"address":Address::ZERO});
+        assert_eq!(rpc.logs(&filter, 10, 100).await.unwrap(), [log]);
+        assert!(rpc.logs(&filter, 101, 200).await.unwrap().is_empty());
+        assert!(rpc.logs(&filter, 201, 300).await.is_err());
+        let seen = backup.seen.lock().unwrap();
+        assert_eq!(seen.len(), 4);
+        assert_eq!(seen[1], primary.seen.lock().unwrap()[0]);
+        assert_eq!(seen[3], primary.seen.lock().unwrap()[2]);
+        a.abort();
+        b.abort();
+    }
+
+    #[tokio::test]
+    async fn archive_still_works_after_a_transient_error_and_a_rate_limited_backup() {
+        let primary = Arc::new(Script::default());
+        let limited = Arc::new(Script::default());
+        let archive = Arc::new(Script::default());
+        primary.replies.lock().unwrap().extend([
+            Reply::Status(503),
+            Reply::Error(-32005, "rate limit exceeded"),
+        ]);
+        limited
+            .replies
+            .lock()
+            .unwrap()
+            .push_back(Reply::Status(429));
+        archive.replies.lock().unwrap().extend([
+            Reply::Result(json!("0x1")),
+            Reply::Result(json!([{"blockNumber":"0x12"}])),
+        ]);
+        let (url, a) = serve(primary.clone()).await;
+        let (first, b) = serve(limited.clone()).await;
+        let (second, c) = serve(archive.clone()).await;
+        let rpc = client(url, RPC_DEADLINE)
+            .with_history_fallbacks(1, vec![&first, &second])
+            .unwrap();
+        let logs = rpc
+            .logs(&json!({"address":Address::ZERO}), 10, 100)
+            .await
+            .unwrap();
+        assert_eq!(logs, [json!({"blockNumber":"0x12"})]);
+        assert_eq!(limited.seen.lock().unwrap().len(), 1);
+        assert_eq!(
+            archive.seen.lock().unwrap()[1],
+            primary.seen.lock().unwrap()[0]
+        );
+        a.abort();
+        b.abort();
+        c.abort();
+    }
+
+    #[tokio::test]
+    async fn a_stalled_gateway_leaves_time_for_an_archive_with_a_smaller_log_limit() {
+        let primary = Arc::new(Script::default());
+        let stalled = Arc::new(Script::default());
+        let archive = Arc::new(Script::default());
+        primary.replies.lock().unwrap().extend([
+            Reply::Error(4444, "pruned history unavailable"),
+            Reply::Status(403),
+            Reply::Status(403),
+        ]);
+        stalled.replies.lock().unwrap().extend([
+            Reply::Stall,
+            Reply::Status(429),
+            Reply::Status(429),
+        ]);
+        archive.replies.lock().unwrap().extend([
+            Reply::Result(json!("0x1")),
+            Reply::Error(-32005, "up to a 10 block range"),
+            Reply::Result(json!("0x1")),
+            Reply::Result(json!([{"blockNumber":"0x1"}])),
+            Reply::Result(json!("0x1")),
+            Reply::Result(json!([{"blockNumber":"0x14"}])),
+        ]);
+        let (url, a) = serve(primary).await;
+        let (first, b) = serve(stalled.clone()).await;
+        let (second, c) = serve(archive.clone()).await;
+        let rpc = client(url, Duration::from_secs(2))
+            .with_history_fallbacks(1, vec![&first, &second])
+            .unwrap();
+        let logs = rpc
+            .logs(&json!({"address":Address::ZERO}), 1, 20)
+            .await
+            .unwrap();
+        assert_eq!(
+            logs,
+            [json!({"blockNumber":"0x1"}), json!({"blockNumber":"0x14"})]
+        );
+        let seen = archive.seen.lock().unwrap();
+        assert_eq!(seen[3]["params"][0]["fromBlock"], "0x1");
+        assert_eq!(seen[3]["params"][0]["toBlock"], "0xa");
+        assert_eq!(seen[5]["params"][0]["fromBlock"], "0xb");
+        assert_eq!(seen[5]["params"][0]["toBlock"], "0x14");
+        a.abort();
+        b.abort();
+        c.abort();
+    }
+
     fn head() -> Head {
         Head {
             number: 16,
