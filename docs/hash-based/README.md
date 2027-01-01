@@ -24,9 +24,20 @@ note data still matter for exit. See §4.9 and the [direct exit conditions](../.
 
 ## Try it
 
-Run from the monorepo root. The terminal demo defaults to eight wallet proofs in the 16-slot tree.
-It marks padding and verifies the aggregate against the committed key. Proving times and proof
-sizes come from the run. The gas table comes from a separate four-transaction Geth replay.
+From the monorepo root, try a small batch with test parameters.
+
+```sh
+just demo-batch --params test --slots 4 --count 3
+```
+
+`--slots` sets the capacity and `--count` sets the number of wallet proofs. This example starts
+with three proofs (●) and one padding slot (○). Each **Merge** checks two proofs and produces
+one. **Hash** covers all slots in order. **Wrap** prepares the result for **Root**, the final
+proof for the whole batch.
+
+For a full tree, specify `--slots` and omit `--count`. With no flags, `make demo` uses eight
+wallet proofs in the 16-slot tree and checks the committed key. Proving times and proof sizes
+come from the run. The gas table comes from a separate four-transaction Geth replay.
 
 ```sh
 make demo
