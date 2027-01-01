@@ -12,7 +12,6 @@ import {
   type TransactionReceipt,
 } from "ethers";
 import {
-  logPages,
   marginAccount,
   marginAction,
   marginController,
@@ -29,6 +28,11 @@ import {
   type MarginNetwork,
 } from "../../../shared/margin-markets.ts";
 import type { MarginMarket, MarginPosition } from "./quotes.ts";
+import {
+  openingPages,
+  unusedController,
+  type OpeningHistory,
+} from "./openings.ts";
 export { readMarket } from "./market.ts";
 
 const accountAbi = [
@@ -143,6 +147,7 @@ export async function readPositions(
   owner: { wallet: string } | { key: Uint8Array },
   blockTag: number,
   signal?: AbortSignal,
+  history?: OpeningHistory,
 ): Promise<MarginPosition[]> {
   const funding = "wallet" in owner ? "wallet" : "seal";
   const { address, implementation } = await verifyMarginRoute(
@@ -153,17 +158,24 @@ export async function readPositions(
     funding,
     blockTag,
   );
+  signal?.throwIfAborted();
+  if (
+    "wallet" in owner &&
+    (await unusedController(rpc, address, owner.wallet, blockTag))
+  )
+    return [];
   const events = funding === "wallet" ? PUBLIC_MARGIN : POOL_MARGIN;
   const topics = events.encodeFilterTopics(
     "PositionOpened",
     "wallet" in owner ? [null, owner.wallet] : [],
   );
   const found: MarginPosition[] = [];
-  for await (const logs of logPages(
+  for await (const logs of openingPages(
     rpc,
     { address, topics },
     deployment.fromBlock,
     blockTag,
+    { chainId, signal, history },
   )) {
     for (const log of logs) {
       signal?.throwIfAborted();

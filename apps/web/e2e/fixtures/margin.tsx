@@ -25,6 +25,17 @@ const sources: Source[] = Object.entries(market.reserves).flatMap(
       mode: "idle",
     })),
 );
+if (params.has("usdcOnly")) {
+  for (const source of sources)
+    if (source.symbol !== "USDC") source.balance = 0n;
+  sources.push({
+    id: "native",
+    funding: "seal",
+    symbol: "ETH",
+    mode: "idle",
+    balance: 0n,
+  });
+}
 function Fixture() {
   const [positions, setPositions] = useState<Position[]>([]);
   const [waiting, setWaiting] = useState(params.has("wait"));
@@ -45,7 +56,7 @@ function Fixture() {
       sandbox
       canSponsor
       canOpen
-      hidden={false}
+      hidden={params.has("hidden")}
       deposit={() => {}}
       reviewClose={async (position) => ({
         kind: "close",

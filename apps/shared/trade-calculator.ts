@@ -1,4 +1,4 @@
-import { t } from "../shared/i18n/core.ts";
+import { t } from "./i18n/core.ts";
 import {
   LIQUIDATION_THRESHOLDS,
   outcomeAt,
@@ -16,6 +16,13 @@ export interface TradeScenario {
   entryPrice: number;
   expectedPrice: number;
   leverage: number;
+  liquidationThreshold?: number;
+}
+
+interface CalculatorMarket {
+  base: string;
+  quote: string;
+  thresholds: Record<Direction, number>;
 }
 
 export interface TradeEstimate {
@@ -27,7 +34,7 @@ export interface TradeEstimate {
 // A short needs (1 + leverage) × 0.78 > leverage at entry. The last healthy 0.1× step is 3.5×.
 const maxLeverage = { long: 5, short: 3.5 };
 
-/** The margin value is entered in USDC; a long's margin is held in WETH. */
+/** The margin value is entered in quote units. A long holds the base asset. */
 export function estimateTrade(
   scenario: TradeScenario,
 ): TradeEstimate | undefined {
@@ -47,6 +54,7 @@ export function estimateTrade(
     expectedPrice,
     leverage,
     liquidationThreshold:
+      scenario.liquidationThreshold ??
       LIQUIDATION_THRESHOLDS[direction === "long" ? "volatile" : "stable"],
   };
   if (!validInputs(inputs)) return;
@@ -88,13 +96,25 @@ const compact = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumFractionDigits: 1,
 });
-const signedMoney = (value: number) =>
-  `${value > 0 ? "+" : value < 0 ? "−" : ""}${money.format(Math.abs(value))}`;
+const small = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 5 });
+const quantity = (n: number) => (Math.abs(n) < 1 ? small : amount).format(n);
+function tick(n: number) {
+  const label = (Math.abs(n) < 1 ? small : compact).format(n);
+  return label.length > 10 ? n.toExponential(2) : label;
+}
+const input = new Intl.NumberFormat("en-US", {
+  useGrouping: false,
+  maximumSignificantDigits: 12,
+});
+export function expectedPrice(entry: number, direction: Direction) {
+  return input.format(entry * (direction === "long" ? 1.2 : 0.8));
+}
 
 /** Plot the pre-liquidation estimates; the shaded region does not forecast an exit. */
 function drawChart(
   chart: SVGSVGElement,
   { inputs, result, status }: TradeEstimate,
+  quote: string,
 ) {
   chart.querySelector("g")?.remove();
   if (status !== "ready") {
@@ -116,7 +136,12 @@ function drawChart(
   const spread = Math.max(maximum - minimum, result.marginValue * 0.2);
   const yLow = minimum - spread * 0.1;
   const yHigh = maximum + spread * 0.1;
-  const left = 52,
+  const levels = [...new Set([minimum, 0, maximum])].map((value) => ({
+    value,
+    label: `${value < 0 ? "−" : ""}${quote === "USDC" ? "$" : ""}${tick(Math.abs(value))}`,
+  }));
+  // Sub-unit quotes can need several leading zeroes on the P&L axis.
+  const left = Math.max(52, ...levels.map(({ label }) => 8 + label.length * 8)),
     right = 326,
     top = 14,
     bottom = 154;
@@ -160,7 +185,7 @@ function drawChart(
       class: "trade-chart-liquidation",
     });
   }
-  for (const value of new Set([minimum, 0, maximum])) {
+  for (const { value, label } of levels) {
     shape("line", {
       x1: left,
       x2: right,
@@ -176,7 +201,7 @@ function drawChart(
         "text-anchor": "end",
         class: "trade-chart-label",
       },
-      `${value < 0 ? "−" : ""}$${compact.format(Math.abs(value))}`,
+      label,
     );
   }
   shape("line", {
@@ -227,35 +252,40 @@ function drawChart(
         "text-anchor": anchor,
         class: "trade-chart-label",
       },
-      compact.format(price),
+      tick(price),
     );
   }
   const facts = {
     leverage: String(inputs.leverage),
-    entry: amount.format(inputs.currentPrice),
-    expected: amount.format(inputs.expectedPrice),
+    entry: quantity(inputs.currentPrice),
+    expected: quantity(inputs.expectedPrice),
+    quote,
   };
   chart.querySelector("desc")!.textContent = [
     inputs.direction === "long"
       ? t(
-          "Estimated long profit and loss at {leverage} times leverage. Entry price {entry} USDC, expected price {expected} USDC.",
+          "Estimated long profit and loss at {leverage} times leverage. Entry price {entry} {quote}, expected price {expected} {quote}.",
           facts,
         )
       : t(
-          "Estimated short profit and loss at {leverage} times leverage. Entry price {entry} USDC, expected price {expected} USDC.",
+          "Estimated short profit and loss at {leverage} times leverage. Entry price {entry} {quote}, expected price {expected} {quote}.",
           facts,
         ),
     liquidation === undefined
       ? t("No borrowing or liquidation in this example.")
       : t(
-          "Estimated liquidation at {price} USDC. The shaded area is past liquidation, where the forecast does not apply.",
-          { price: amount.format(liquidation) },
+          "Estimated liquidation at {price} {quote}. The shaded area is past liquidation, where the forecast does not apply.",
+          { price: quantity(liquidation), quote },
         ),
   ].join(" ");
 }
 
-export function mountTradeCalculator(container: HTMLElement | null) {
+export function mountTradeCalculator(
+  container: HTMLElement | null,
+  market?: CalculatorMarket,
+) {
   if (!container) return () => {};
+  const quote = market?.quote ?? "USDC";
   const controller = new AbortController();
   const find = <T extends Element>(selector: string) => {
     const node = container.querySelector<T>(selector);
@@ -313,10 +343,17 @@ export function mountTradeCalculator(container: HTMLElement | null) {
           entryPrice: values[1]!,
           expectedPrice: values[2]!,
           leverage: selected,
+          liquidationThreshold: market?.thresholds[side],
         })
       : undefined;
     error.hidden = Boolean(estimate);
     if (!estimate) {
+      error.textContent =
+        market && market.thresholds[side] === 0
+          ? t("Aave gives {symbol} no borrowing power on this market.", {
+              symbol: side === "long" ? market.base : quote,
+            })
+          : t("Enter a positive amount and prices to see your estimate.");
       for (const output of [pnl, returns, notional, liquidation])
         output.textContent = "—";
       forecast.dataset.tone = "neutral";
@@ -327,7 +364,10 @@ export function mountTradeCalculator(container: HTMLElement | null) {
     const { result, status } = estimate;
     const healthy = status === "ready";
     const gain =
-      Math.abs(result.expected.pnl) < 0.005 ? 0 : result.expected.pnl;
+      Math.abs(result.expected.pnl) <
+      (quote === "USDC" ? 0.005 : result.marginValue * 1e-12)
+        ? 0
+        : result.expected.pnl;
     forecast.dataset.tone = healthy
       ? gain > 0
         ? "profit"
@@ -335,7 +375,13 @@ export function mountTradeCalculator(container: HTMLElement | null) {
           ? "loss"
           : "neutral"
       : "risk";
-    pnl.value = healthy ? signedMoney(gain) : "—";
+    const magnitude =
+      quote === "USDC"
+        ? money.format(Math.abs(gain))
+        : `${quantity(Math.abs(gain))} ${quote}`;
+    pnl.value = healthy
+      ? `${gain > 0 ? "+" : gain < 0 ? "−" : ""}${magnitude}`
+      : "—";
     const percent =
       Math.abs(result.expected.returnOnMargin) < 0.0005
         ? 0
@@ -347,11 +393,11 @@ export function mountTradeCalculator(container: HTMLElement | null) {
       returns.textContent = t("{percent} on margin", {
         percent: returns.textContent,
       });
-    notional.textContent = `${amount.format(result.notional)} USDC`;
+    notional.textContent = `${quantity(result.notional)} ${quote}`;
     liquidation.textContent =
       result.liquidationPrice === undefined
         ? t("None · no borrowing")
-        : `${amount.format(result.liquidationPrice)} USDC`;
+        : `${quantity(result.liquidationPrice)} ${quote}`;
     notice.hidden = healthy;
     notice.textContent =
       status === "unhealthy-at-entry"
@@ -361,7 +407,7 @@ export function mountTradeCalculator(container: HTMLElement | null) {
         : t(
             "Liquidation would happen before the expected price. This P&L forecast does not apply.",
           );
-    drawChart(chart, estimate);
+    drawChart(chart, estimate, quote);
   };
 
   form.addEventListener("submit", (event) => event.preventDefault(), {
@@ -378,11 +424,7 @@ export function mountTradeCalculator(container: HTMLElement | null) {
       ) {
         const price = parsePositive(entry.value);
         if (price !== undefined)
-          target.value = String(
-            Number(
-              (price * (direction() === "long" ? 1.2 : 0.8)).toPrecision(12),
-            ),
-          );
+          target.value = expectedPrice(price, direction());
       }
       update();
     },

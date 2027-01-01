@@ -8,95 +8,18 @@ import {
 } from "../../../shared/margin-markets";
 import { TokenSelect } from "../components/TokenSelect";
 import { formatBookNumber } from "../components/trade/order-book";
-import { normalizeAmountInput } from "../math";
-import { pct, priceText, Row, healthText, amount, title } from "./Details";
+import TradeCalculator from "./TradeCalculator";
+import { pct, priceText, Row, healthText, amount } from "./Details";
 import { PriceChart } from "./PriceChart";
 import {
   collateralTerms,
   openProblem,
   RAY,
   risk,
-  unit,
   type Exposure,
   type MarginMarket,
 } from "./quotes";
 import "./terminal.css";
-
-function Scenario({
-  market,
-  exposure,
-}: {
-  market: MarginMarket;
-  exposure?: Exposure;
-}) {
-  const [target, setTarget] = useState("");
-  const { base, quote } = market.instrument;
-  const price =
-    Number(market.reserves[base].price) / Number(market.reserves[quote].price);
-  const next = Number(target);
-  const short = exposure?.side === "short";
-  const size = exposure
-    ? Number(short ? exposure.debt : exposure.collateral) /
-      Number(unit(market, base))
-    : 0;
-  const pnl =
-    next > 0 && size ? size * (next - price) * (short ? -1 : 1) : undefined;
-  const liq =
-    exposure &&
-    risk(market, exposure.side, exposure.collateral, exposure.debt).liquidation;
-  const atRisk = next > 0 && liq && (short ? next >= liq : next <= liq);
-  return (
-    <div className="mt-calc">
-      <div>
-        <label htmlFor="mt-target">
-          {t("Target price")} ({quote})
-        </label>
-        <input
-          id="mt-target"
-          inputMode="decimal"
-          autoComplete="off"
-          placeholder={formatBookNumber(price)}
-          value={target}
-          onChange={(e) => setTarget(normalizeAmountInput(e.target.value))}
-        />
-        <div className="mt-presets">
-          {[-10, -5, 5, 10].map((move) => (
-            <button
-              key={move}
-              onClick={() =>
-                setTarget(
-                  String(Number((price * (1 + move / 100)).toPrecision(8))),
-                )
-              }
-            >
-              {move > 0 ? "+" : ""}
-              {move}%
-            </button>
-          ))}
-        </div>
-      </div>
-      <dl>
-        <Row label={t("Position size")}>
-          {size ? formatBookNumber(size) + " " + base : "—"}
-        </Row>
-        <Row label={t("Price P&L")}>
-          <span
-            className={pnl === undefined ? "" : pnl >= 0 ? "mt-up" : "mt-down"}
-          >
-            {pnl === undefined || atRisk ? "—" : priceText(quote, pnl)}
-          </span>
-        </Row>
-        <p>
-          {atRisk
-            ? t("The target price crosses the estimated liquidation price.")
-            : t(
-                "Uses the ticket size and current oracle price. Excludes fees, interest and slippage.",
-              )}
-        </p>
-      </dl>
-    </div>
-  );
-}
 
 export function TradeDetails({
   market,
@@ -150,7 +73,6 @@ export function Terminal({
   ticket,
   positions,
   count,
-  exposure,
   sandbox,
   refresh,
   loading,
@@ -160,13 +82,13 @@ export function Terminal({
   change: (instrument: Instrument) => void;
   ticket: ReactNode;
   positions: ReactNode;
-  count: number;
-  exposure?: Exposure;
+  count: number | "…" | "—";
   sandbox?: boolean;
   refresh?: () => void;
   loading?: boolean;
 }) {
-  const [calc, setCalc] = useState(false);
+  // Mount on first use, then preserve the example while checking positions.
+  const [calc, setCalc] = useState<boolean>();
   const pair = marginPair(market.network, side, market.instrument);
   const { base, quote } = market.instrument;
   const c = market.reserves[pair.collateral],
@@ -280,23 +202,24 @@ export function Terminal({
       </div>
       <div className="mt-bottom">
         <div className="mt-tabs">
-          <button aria-pressed={!calc} onClick={() => setCalc(false)}>
+          <button aria-pressed={!calc} onClick={() => calc && setCalc(false)}>
             {t("Open positions")} <span>{count}</span>
           </button>
-          <button aria-pressed={calc} onClick={() => setCalc(true)}>
+          <button aria-pressed={!!calc} onClick={() => setCalc(true)}>
             <Calculator size={15} />
             {t("Calculator")}
           </button>
-          <small>{calc ? title(side, base) + " / " + quote : "Aave V3"}</small>
+          <small>{calc ? base + " / " + quote : "Aave V3"}</small>
         </div>
-        {calc ? (
-          <Scenario
-            key={base + ":" + quote}
-            market={market}
-            exposure={exposure}
-          />
-        ) : (
-          positions
+        {!calc && positions}
+        {calc !== undefined && (
+          <div hidden={!calc}>
+            <TradeCalculator
+              key={base + ":" + quote}
+              market={market}
+              short={side === "short"}
+            />
+          </div>
         )}
       </div>
     </div>

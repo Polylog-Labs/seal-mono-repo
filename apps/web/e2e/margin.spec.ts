@@ -92,6 +92,146 @@ for (const query of ["loop", ""])
       },
     );
 
+test("a USDC balance cannot back a WETH long and the ticket explains how to fund it", async ({
+  page,
+}) => {
+  await open(page, "usdcOnly");
+  const hint = page.locator("#margin-collateral-hint");
+  await expect(hint).toHaveText(
+    "You need WETH as collateral to go long. You can wrap ETH or swap USDC for WETH.",
+  );
+  await expect(page.locator("#margin-amount")).toHaveAccessibleDescription(
+    /WETH as collateral/,
+  );
+  await page.locator("#margin-amount").fill("1");
+  await expect(button(page, "Review long · WETH")).toBeDisabled();
+  await button(page, "SEAL balance").click();
+  await expect(hint).toContainText(
+    "You need ETH or WETH as collateral to go long.",
+  );
+  await expect(hint).toContainText("You borrow USDC");
+  await button(page, "Short WETH").click();
+  await expect(hint).toHaveCount(0);
+  await button(page, "Wallet").click();
+  await expect(hint).toHaveCount(0);
+  await button(page, "Swap base and quote assets").click();
+  await expect(hint).toContainText("WETH as collateral to go short.");
+  await open(page, "usdcOnly&hidden");
+  await expect(hint).toHaveCount(0);
+});
+
+test("the margin calculator works without a ticket and keeps the example separate", async ({
+  page,
+}) => {
+  await open(page);
+  const ticket = page.locator("#margin-amount");
+  await expect(ticket).toHaveValue("");
+  await button(page, "Calculator").click();
+  const calculator = page.locator("[data-trade-calculator]");
+  const field = (name: string) =>
+    calculator.getByRole("textbox", { name: name + " USDC", exact: true });
+  const pnl = calculator.locator("[data-trade-pnl]");
+  const liquidation = calculator.locator("[data-trade-liquidation]");
+  const chart = calculator.getByRole("img");
+  await expect(field("Entry price")).toHaveValue("2000");
+  await expect(field("Expected price")).toHaveValue("2400");
+  await expect(pnl).toHaveText("+$400.00");
+  await field("Entry price").fill("3000");
+  await expect(field("Expected price")).toHaveValue("3600");
+  await expect(calculator.locator("[data-trade-return]")).toHaveText(
+    "+40.0% on margin",
+  );
+  await expect(calculator.locator("[data-trade-notional]")).toHaveText(
+    "2,000 USDC",
+  );
+  // The fixture uses 84% rather than the landing page's example threshold.
+  await expect(liquidation).toHaveText("1,785.71 USDC");
+  await expect(chart).toBeVisible();
+  await field("Expected price").fill("1500");
+  await expect(calculator.locator("[data-trade-notice]")).toContainText(
+    "Liquidation would happen",
+  );
+  await expect(pnl).toHaveText("—");
+  await expect(chart).toBeHidden();
+  await button(page, "1×").click();
+  await expect(liquidation).toHaveText("None · no borrowing");
+  await expect(pnl).toHaveText("−$500.00");
+  await field("Expected price").fill("");
+  await expect(calculator.locator(".trade-error")).toBeVisible();
+  await field("Expected price").fill("2400");
+  await button(page, "5×").click();
+  await calculator.getByText("Short ↘").click();
+  await expect(calculator.getByRole("slider")).toHaveValue("3.5");
+  await expect(pnl).toHaveText("+$700.00");
+  await button(page, "2×").click();
+  await expect(liquidation).toHaveText("3,780 USDC");
+  await expect(pnl).toHaveText("+$400.00");
+  await field("Margin value").fill("500");
+  await expect(pnl).toHaveText("+$200.00");
+  await expect(ticket).toHaveValue("");
+  await expect(button(page, "Long WETH")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await button(page, "Open positions 0").click();
+  await expect(calculator).toBeHidden();
+  await ticket.fill("0.1");
+  await button(page, "Calculator").click();
+  await expect(pnl).toHaveText("+$200.00");
+  await expect(ticket).toHaveValue("0.1");
+});
+
+test("the mobile calculator reseeds prices and units when the pair changes", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await open(page, "base");
+  await button(page, "Short WETH").click();
+  await button(page, "Calculator").click();
+  const calculator = page.locator("[data-trade-calculator]");
+  await expect(calculator.locator('[name="target"]')).toHaveValue("1600");
+  await button(page, "Swap base and quote assets").click();
+  await expect(
+    calculator.getByRole("textbox", { name: "Entry price WETH" }),
+  ).toHaveValue("0.0005");
+  await expect(calculator.locator('[name="target"]')).toHaveValue("0.0004");
+  await expect(calculator.getByRole("img")).toHaveAccessibleName(
+    "Profit and loss by USDC price",
+  );
+  await expect(calculator.getByRole("img")).toHaveAccessibleDescription(
+    /Entry price 0.0005 WETH/,
+  );
+  await expect(calculator.locator("[data-trade-liquidation]")).toHaveText(
+    "0.00063 WETH",
+  );
+  await calculator.locator('[name="margin"]').fill("0.001");
+  await expect(calculator.locator("[data-trade-pnl]")).toHaveText(
+    "+0.0004 WETH",
+  );
+  await expect(calculator.locator(".trade-chart-legend")).toContainText(
+    "USDC price (WETH)",
+  );
+  const chartBounds = await calculator.getByRole("img").evaluate((chart) => {
+    const box = chart.getBoundingClientRect();
+    return [...chart.querySelectorAll("text")].every((label) => {
+      const { left, right } = label.getBoundingClientRect();
+      return left >= box.left && right <= box.right;
+    });
+  });
+  expect(chartBounds).toBe(true);
+  await page.setViewportSize({ width: 320, height: 812 });
+  await calculator.locator('[name="entry"]').fill("0.00062173423");
+  await calculator.locator('[name="entry"]').blur();
+  for (const field of await calculator.getByRole("textbox").all()) {
+    expect(await field.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
+  }
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth),
+  ).toBeLessThanOrEqual(320);
+});
+
 test("margin identifies both legs, flips the base, and keeps review in the ticket", async ({
   page,
 }) => {

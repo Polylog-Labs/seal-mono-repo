@@ -4,7 +4,7 @@ import { inject } from "@vercel/analytics";
 import { sanitizeAnalyticsEvent } from "../shared/analytics";
 import { mountWalletComparison } from "./wallet-comparison";
 import { mountHeroBackground } from "./hero-background";
-import { mountTradeCalculator } from "./trade-calculator";
+import { mountTradeCalculator } from "../shared/trade-calculator";
 import { mountLandingMotion } from "./motion";
 import { mountCardHighlight } from "./card-highlight";
 import { mountHeroCipher } from "./hero-cipher";
