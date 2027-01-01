@@ -317,7 +317,7 @@ export function PositionEditor({
         busy={locked}
         close={() => setReview(undefined)}
       >
-        <div className="margin-dialog-content">
+        <div className="margin-dialog-content margin-editor">
           <dl>
             <Row
               label={

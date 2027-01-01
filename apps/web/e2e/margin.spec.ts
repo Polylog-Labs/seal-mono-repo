@@ -337,6 +337,22 @@ for (const [width, funding] of [
         await expect(panel).toContainText("Equity");
         await expect(panel).toContainText(action);
         await expect(panel).toContainText(funding);
+        if (action === "Reduce leverage") {
+          // A wrapped decimal can leave a misleading "1 WETH" on its own line.
+          const payout = panel
+            .locator(".margin-line")
+            .filter({ hasText: "You receive at least" })
+            .locator("dd");
+          expect(
+            await payout.evaluate((dd) => {
+              const range = document.createRange();
+              range.selectNodeContents(dd);
+              return new Set(
+                Array.from(range.getClientRects(), (rect) => rect.top),
+              ).size;
+            }),
+          ).toBe(1);
+        }
         expect(
           await page.evaluate(() => document.documentElement.scrollWidth),
         ).toBeLessThanOrEqual(width);
