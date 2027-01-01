@@ -75,9 +75,18 @@ export async function readDesk(
     })),
   );
   if (view === "overview") {
-    const accounts = await Promise.all(groups.map((g) => g.openings));
+    // One match is enough to start pricing. Keep the total pending until all
+    // other adapters and funding sources have also reported.
+    const found = await Promise.any(
+      groups.map(async ({ openings }) => {
+        if (!(await openings)?.found.length)
+          throw new Error("No matching opening.");
+        return true;
+      }),
+    ).catch(() => false);
     signal.throwIfAborted();
-    if (!accounts.some((a) => a?.found.length)) {
+    if (!found) {
+      const accounts = await Promise.all(groups.map((g) => g.openings));
       if (accounts.some((a) => !a))
         throw new Error("Could not check margin positions.");
       return;
@@ -89,7 +98,32 @@ export async function readDesk(
         rate: closingRate(rpc, active, funding, block).catch(() => undefined),
       }))
     : [];
-  const market = await deskMarket(config, block);
+  const ready = deskMarket(config, block);
+  const network = marketFor(config)!;
+  const scans = groups.map(({ deployment, openings }) =>
+    openings
+      .then(async (accounts) => {
+        if (!accounts) return;
+        let incomplete = false;
+        const positions = await readPositions(
+          rpc,
+          chainId,
+          config.pool,
+          { network, ready },
+          deployment,
+          accounts,
+          block,
+          signal,
+          history,
+          () => {
+            incomplete = true;
+          },
+        );
+        return { positions, incomplete };
+      })
+      .catch(() => undefined),
+  );
+  const market = await ready;
   signal.throwIfAborted();
   const listed = config.walletDeployment!.positions.filter((p) => {
     if (p.symbol === "ETH")
@@ -181,56 +215,41 @@ export async function readDesk(
       ),
     );
 
-  const scans = groups.map(async ({ deployment, openings }) => {
-    const accounts = await openings;
-    if (!accounts) throw new Error("Could not check margin positions.");
-    return readPositions(
-      rpc,
-      chainId,
-      config.pool,
-      market,
-      deployment,
-      accounts,
-      block,
-      signal,
-      history,
-      () => update({}, true),
-    );
-  });
   let pending = scans.length;
   for (const scan of scans)
     tasks.push(
-      scan.then(
-        async (found) => {
-          const positions = [...snapshot.positions, ...found];
-          positions.sort((a, b) => a.account.localeCompare(b.account));
-          update({ positions, checkingPositions: --pending > 0 }, false);
-          // Show current equity and controls before any historical RPC calls.
-          for (const p of found) {
-            signal.throwIfAborted();
-            if (!p.opening) continue;
-            const usd = await netFundingUsd(
-              rpc,
-              chainId,
-              market,
-              p,
-              block,
-              history,
-              signal,
-            ).catch(() => undefined);
-            if (usd !== undefined)
-              update(
-                {
-                  positions: snapshot.positions.map((row) =>
-                    row === p ? { ...p, netFundingUsd: usd } : row,
-                  ),
-                },
-                false,
-              );
-          }
-        },
-        () => update({ checkingPositions: --pending > 0 }, true),
-      ),
+      scan.then(async (result) => {
+        const found = result?.positions ?? [];
+        const positions = [...snapshot.positions, ...found];
+        positions.sort((a, b) => a.account.localeCompare(b.account));
+        update(
+          { positions, checkingPositions: --pending > 0 },
+          !result || result.incomplete,
+        );
+        // Show current equity and controls before any historical RPC calls.
+        for (const p of found) {
+          signal.throwIfAborted();
+          if (!p.opening) continue;
+          const usd = await netFundingUsd(
+            rpc,
+            chainId,
+            market,
+            p,
+            block,
+            history,
+            signal,
+          ).catch(() => undefined);
+          if (usd !== undefined)
+            update(
+              {
+                positions: snapshot.positions.map((row) =>
+                  row === p ? { ...p, netFundingUsd: usd } : row,
+                ),
+              },
+              false,
+            );
+        }
+      }),
     );
   await Promise.all(tasks);
   signal.throwIfAborted();

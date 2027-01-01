@@ -50,7 +50,7 @@ export default function LiveMargin({
   deposit,
   hidden,
 }: LiveProps) {
-  const { data, failed, loading, refresh } = useMarginBook(
+  const { data, failed, loading, refresh, afterTrade } = useMarginBook(
     { config, wallet, marginKey, address },
     history,
     "desk",
@@ -165,7 +165,7 @@ export default function LiveMargin({
         result = { hash: sent.transactionHash };
       }
     }, funding === "seal");
-    refresh();
+    afterTrade();
     return result;
   }
 

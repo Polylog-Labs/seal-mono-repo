@@ -82,11 +82,12 @@ export async function verifyMarginRoute(
     if (!hash || keccak256(await rpc.getCode(target, blockTag)) !== hash)
       throw new Error("The margin contract does not match this deployment.");
   };
-  await Promise.all([pinned(address), pinned(deployment.fees)]);
   const [owner, fees, implementation] = await Promise.all([
     contract.POOL(at),
     contract.FEES(at),
     contract.IMPLEMENTATION(at),
+    pinned(address),
+    pinned(deployment.fees),
   ]);
   if (!same(pool, owner) || !same(fees, deployment.fees))
     throw new Error("The margin adapter belongs to another pool.");
@@ -176,7 +177,13 @@ export async function ownedOpenings(
     { address, topics },
     deployment.fromBlock,
     blockTag,
-    { chainId, signal, history },
+    {
+      chainId,
+      signal,
+      history,
+      poolAdapterHash:
+        funding === "seal" ? deployment.codeHashes[address] : undefined,
+    },
   )) {
     for (const log of logs) {
       signal?.throwIfAborted();
@@ -200,7 +207,9 @@ export async function readPositions(
   rpc: Provider,
   chainId: bigint,
   pool: string,
-  market: MarginMarket,
+  market:
+    | MarginMarket
+    | { network: MarginNetwork; ready: Promise<MarginMarket> },
   deployment: MarginDeployment,
   owner: MarginOwner | Openings,
   blockTag: number,
@@ -222,14 +231,12 @@ export async function readPositions(
         );
   if (!openings.length) return [];
   signal?.throwIfAborted();
-  const { address, implementation } = await verifyMarginRoute(
-    rpc,
-    market.network,
-    pool,
-    deployment,
-    funding,
-    blockTag,
-  );
+  // The adapter and implementation checks use the configured network. They
+  // can run while Aave prices load at the same block.
+  const [{ address, implementation }, { reserves }] = await Promise.all([
+    verifyMarginRoute(rpc, market.network, pool, deployment, funding, blockTag),
+    "ready" in market ? market.ready : market,
+  ]);
   const found: MarginPosition[] = [];
   for (const { account, controller, salt, log } of openings) {
     signal?.throwIfAborted();
@@ -248,9 +255,9 @@ export async function readPositions(
       clone.poolFee(at),
       clone.nonce(at),
     ]);
-    const symbols = Object.keys(market.reserves);
-    const c = symbols.find((s) => same(market.reserves[s].address, collateral));
-    const d = symbols.find((s) => same(market.reserves[s].address, debt));
+    const symbols = Object.keys(reserves);
+    const c = symbols.find((s) => same(reserves[s].address, collateral));
+    const d = symbols.find((s) => same(reserves[s].address, debt));
     if (!c || !d || c === d) {
       unavailable?.();
       continue;
@@ -287,7 +294,7 @@ export async function readPositions(
       rpc,
     );
     const [amount, borrowed, health, eModeCategory] = await Promise.all([
-      tokenBalance(rpc, market.reserves[c].aToken, account, blockTag),
+      tokenBalance(rpc, reserves[c].aToken, account, blockTag),
       clone.debtBalance(at),
       clone.healthFactor(at),
       aave

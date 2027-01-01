@@ -59,6 +59,7 @@ type Props = {
   trading: { margin: boolean; leverage: boolean };
   navigate: (page: Destination, position: MarginTarget) => void;
   refresh: () => void;
+  refreshing?: boolean;
   disabled?: boolean;
 };
 
@@ -68,6 +69,7 @@ export function MarginOverview({
   trading,
   navigate,
   refresh,
+  refreshing,
   disabled,
 }: Props) {
   const { rows, checking, incomplete, bridged } = book;
@@ -76,16 +78,20 @@ export function MarginOverview({
     <section
       className="panel overview-margin"
       aria-label={t("Margin positions")}
+      aria-busy={refreshing}
     >
       <header>
         <h2>{t("Margin positions")}</h2>
         <button
           className="icon-button"
-          disabled={disabled || checking}
+          disabled={disabled || checking || refreshing}
           aria-label={t("Refresh markets")}
           onClick={refresh}
         >
-          <RefreshCw size={16} />
+          <RefreshCw
+            size={16}
+            className={refreshing ? "refresh-spinning" : undefined}
+          />
         </button>
       </header>
       {(checking || incomplete) && (

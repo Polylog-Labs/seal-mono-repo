@@ -1,5 +1,12 @@
 import { expect, it, vi } from "vitest";
-import { toBeHex, ZeroAddress, type Log, type Provider } from "ethers";
+import {
+  keccak256,
+  toBeHex,
+  ZeroAddress,
+  type Log,
+  type Provider,
+} from "ethers";
+import { POOL_MARGIN } from "@seal-pool/sdk/stark";
 import {
   openingPages,
   unusedController,
@@ -27,6 +34,9 @@ it("skips wallet history only for an explicit zero revision at the requested blo
   expect(await check()).toBe(false);
 });
 
+const code = "0x6000";
+const poolTopic = POOL_MARGIN.getEvent("PositionOpened")!.topicHash;
+
 function provider(chainId = 1n) {
   const history: OpeningHistory = new Map();
   const getBlock = vi.fn(async (height: number) => ({
@@ -36,11 +46,19 @@ function provider(chainId = 1n) {
     async ({ fromBlock }: { fromBlock: number; toBlock: number }) =>
       [{ blockNumber: fromBlock }] as Log[],
   );
-  const rpc = { getBlock, getLogs } as unknown as Provider;
+  const getCode = vi.fn(async () => code);
+  const getTransactionCount = vi.fn(async () => 2);
+  const rpc = {
+    getBlock,
+    getLogs,
+    getCode,
+    getTransactionCount,
+  } as unknown as Provider;
   async function scan(
     end: number,
     signal?: AbortSignal,
     topics: string[] = [],
+    poolAdapterHash?: string,
   ) {
     const blocks: number[] = [];
     for await (const logs of openingPages(
@@ -48,13 +66,125 @@ function provider(chainId = 1n) {
       { address: ZeroAddress, topics },
       10,
       end,
-      { chainId, signal, history },
+      { chainId, signal, history, poolAdapterHash },
     ))
       for (const log of logs) blocks.push(log.blockNumber);
     return blocks;
   }
-  return { scan, history, getBlock, getLogs };
+  const pool = (end: number) =>
+    scan(end, undefined, [poolTopic], keccak256(code));
+  return {
+    scan,
+    pool,
+    history,
+    getBlock,
+    getLogs,
+    getCode,
+    getTransactionCount,
+  };
 }
+
+function opening(blockNumber: number) {
+  return {
+    blockNumber,
+    topics: [poolTopic, toBeHex(blockNumber, 32)],
+  } as unknown as Log;
+}
+
+it("confirms an unused pool at the requested block and scans the next suffix for new positions", async () => {
+  const { pool, getTransactionCount, getCode, getLogs } = provider();
+  expect(await pool(30_000)).toEqual([]);
+  expect(getCode).toHaveBeenCalledWith(ZeroAddress, 30_000);
+  expect(getTransactionCount).toHaveBeenCalledWith(ZeroAddress, 30_000);
+  expect(getLogs).not.toHaveBeenCalled();
+  getLogs.mockResolvedValueOnce([opening(30_001)]);
+  expect(await pool(30_002)).toEqual([30_001]);
+  expect(getLogs).toHaveBeenCalledWith(
+    expect.objectContaining({ fromBlock: 30_001, toBlock: 30_002 }),
+  );
+  expect(getTransactionCount).toHaveBeenCalledOnce();
+});
+
+it("finds all public Base openings in the latest page and reuses them on refresh", async () => {
+  const { pool, getTransactionCount, getLogs } = provider(8453n);
+  getTransactionCount.mockResolvedValue(4);
+  getLogs.mockResolvedValueOnce([opening(950_001), opening(1_000_000)]);
+  expect(await pool(1_000_000)).toEqual([950_001, 1_000_000]);
+  expect(await pool(1_000_000)).toEqual([950_001, 1_000_000]);
+  expect(getLogs).toHaveBeenCalledOnce();
+  expect(getLogs).toHaveBeenCalledWith(
+    expect.objectContaining({ fromBlock: 950_001, toBlock: 1_000_000 }),
+  );
+});
+
+it("continues back to the first block across empty and reduced pages when more openings exist", async () => {
+  const { pool, getTransactionCount, getLogs } = provider(8453n);
+  getTransactionCount.mockResolvedValue(4);
+  getLogs.mockImplementation(async ({ fromBlock, toBlock }) => {
+    if (toBlock - fromBlock >= 10_000)
+      throw new Error("block range limit: maximum of 10000 blocks");
+    return [10, 52_000]
+      .filter((n) => n >= fromBlock && n <= toBlock)
+      .map(opening);
+  });
+  expect(await pool(52_000)).toEqual([52_000, 10]);
+  expect(getLogs.mock.calls[1][0]).toMatchObject({
+    fromBlock: 42_001,
+    toBlock: 52_000,
+  });
+});
+
+it("falls back to complete forward history without a trusted opening count or header", async () => {
+  for (const reason of [
+    "wrong bytecode",
+    "unsupported",
+    "missing header",
+    "invalid nonce",
+    "filtered",
+  ]) {
+    const { scan, pool, getCode, getTransactionCount, getBlock } = provider();
+    if (reason === "wrong bytecode") getCode.mockResolvedValue("0x00");
+    if (reason === "unsupported")
+      getTransactionCount.mockRejectedValue(new Error("unsupported"));
+    if (reason === "invalid nonce") getTransactionCount.mockResolvedValue(1);
+    if (reason === "missing header")
+      getBlock.mockRejectedValue(new Error("offline"));
+    const blocks =
+      reason === "filtered"
+        ? await scan(
+            4000,
+            undefined,
+            [poolTopic, "controller"],
+            keccak256(code),
+          )
+        : await pool(4000);
+    expect(blocks, reason).toEqual([10, 1510, 3010]);
+  }
+});
+
+it("rejects missing or duplicate pool openings and never checkpoints them", async () => {
+  const { pool, getTransactionCount, getLogs, history } = provider();
+  getTransactionCount.mockResolvedValue(4);
+  getLogs.mockResolvedValue([]).mockResolvedValueOnce([opening(4000)]);
+  await expect(pool(4000)).rejects.toThrow("Incomplete margin opening history");
+  expect(history.size).toBe(0);
+  getLogs.mockResolvedValueOnce([opening(4000), opening(4000)]);
+  await expect(pool(4000)).rejects.toThrow(
+    "Inconsistent margin opening history",
+  );
+  expect(history.size).toBe(0);
+});
+
+it("requires the same canonical head even when there were no openings to fetch", async () => {
+  const { pool, getBlock, history } = provider();
+  getBlock.mockResolvedValueOnce({ hash: "old" });
+  await expect(pool(4000)).rejects.toThrow("Margin history changed");
+  getBlock
+    .mockResolvedValueOnce({ hash: "canonical" })
+    .mockRejectedValueOnce(new Error("offline"));
+  await expect(pool(4000)).rejects.toThrow("Margin history changed");
+  expect(history.size).toBe(0);
+});
 
 it("replays public openings and queries only the next inclusive range for the same filter", async () => {
   const { scan, getLogs } = provider();
