@@ -519,7 +519,7 @@ fn write_batch(
     Ok((write_calldata(out, b, &calldata)?, tr))
 }
 
-fn statement_digest_bytes(batch: &Batch) -> Vec<u8> {
+pub(crate) fn statement_digest_bytes(batch: &Batch) -> Vec<u8> {
     batch
         .digest
         .iter()

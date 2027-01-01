@@ -1,5 +1,5 @@
-//! `seal-stark demo-batch [--count 8] [--slots 16] [--seed N] [--out DIR] [--key FILE] [--params p100|test]`: the
-//! batch path in the terminal (docs/SPEC.md §B), all local and synthetic, no chain:
+//! `seal-stark demo-batch` shows the batch path in the terminal (docs/hash-based/SPEC.md §A).
+//! Use `--explain` for the proof statements and hash functions. All inputs are synthetic and local.
 //!
 //! 1. Wallets: synthetic ETH deposits in one tree; one `TransactAir<2, 3>` client proof per slot,
 //!    as a wallet proves it (`seal-stark batch-prove`'s witness and prover): a mix of private
@@ -20,11 +20,13 @@ use std::time::Instant;
 use anyhow::{Result, anyhow, bail};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
-use seal_agg::batch::{Aggregator, BatchParams, Layer, P100_BATCH, ProvedBatch, Stats};
+use seal_agg::batch::{
+    Aggregator, BatchParams, DIGEST_LIMBS, Layer, NODE_DIGEST, P100_BATCH, ProvedBatch, Stats,
+};
 use seal_agg::cfg::FriP;
 use seal_agg::child::{Child, Transact};
 use seal_agg::evm::RootKey;
-use seal_client::codec::{digest_hex, keccak};
+use seal_client::codec::{digest_hex, hex, keccak};
 use seal_client::memo::MEMO_BYTES;
 use seal_client::notes::Position;
 use seal_core::domains::BATCH_ACTION_HASH;
@@ -35,11 +37,15 @@ use seal_core::tree::Tree;
 
 use crate::args::Args;
 use crate::batch::{
-    DEFAULT_EXPIRY, KeyedNote, Slot, batch_json, configure_threads, params, root_calldata, witness,
-    write_calldata, write_packed_slots, write_slot,
+    DEFAULT_EXPIRY, KeyedNote, Slot, batch_json, configure_threads, params, root_calldata,
+    statement_digest_bytes, witness, write_calldata, write_packed_slots, write_slot,
 };
 use crate::codec::write;
-use crate::progress::{Machine, Peaks, ProcessMonitor, TreeView, layer_label, thousands};
+use crate::progress::{Machine, Peaks, ProcessMonitor, TreeMode, TreeView, thousands};
+
+const USAGE: &str = "[--explain] [--slots N] [--count 1..N] [--seed N]
+                      [--params p100|test] [--threads N] [--scratch DIR|off]
+                      [--out DIR] [--key FILE]";
 
 /// Chain id and pool address bound into every slot's ctx (Anvil's chain id; no chain is used).
 const DEMO_CHAIN_ID: u64 = 31337;
@@ -220,6 +226,7 @@ fn aggregation_secs(s: &Stats) -> f64 {
 struct Demo {
     real: usize,
     slots: usize,
+    mode: TreeMode,
     seed: Option<u64>,
     params: BatchParams,
     out: PathBuf,
@@ -248,19 +255,33 @@ fn batch_size(a: &Args) -> Result<(usize, usize)> {
 
 /// `seal-stark demo-batch`.
 pub fn demo_batch(a: &Args) -> Result<()> {
+    if a.has("--help") || a.has("-h") {
+        println!("seal-stark demo-batch {USAGE}");
+        println!("  --explain  Show proof statements, hash functions and the batch digest.");
+        println!("  --slots    Set capacity to a power of two, at least 2 (default 16).");
+        println!("  --count    Set the wallet count (default 8, or all slots with --slots).");
+        println!("\nTry a small batch with test parameters.");
+        println!("  just demo-batch --params test --slots 4 --count 3 --explain");
+        return Ok(());
+    }
     configure_threads(a)?;
     let (slots, real) = batch_size(a)?;
     let _scratch = crate::scratch::for_batch(a)?;
     let d = Demo {
         real,
         slots,
+        mode: if a.has("--explain") {
+            TreeMode::Explain
+        } else {
+            TreeMode::Compact
+        },
         seed: a.get("--seed").map(str::parse).transpose()?,
         params: params(a, slots)?,
         out: PathBuf::from(a.get("--out").unwrap_or(OUT_DIR)),
         key: a.get("--key").map(str::to_owned),
     };
     let start = Instant::now();
-    let view = Arc::new(TreeView::new(slots));
+    let view = Arc::new(TreeView::new(slots, d.mode));
     let shown = Arc::clone(&view);
     let monitor = ProcessMonitor::start(move |p| shown.update_peaks(&p));
     let times = run(&d, &view)?;
@@ -308,10 +329,36 @@ fn header(d: &Demo) {
         Transact::SLOT_PV
     );
     println!(
-        "  Layers   {depth} merge {rounds}, Hash and Wrap (Poseidon, {})",
+        "  Layers   {depth} merge {rounds}, {} and Wrap (Poseidon, {})",
+        d.mode.label(Layer::Digest),
         f(&d.params.outer)
     );
     println!("           Root (Keccak, {})", f(&d.params.root));
+    if d.mode == TreeMode::Explain {
+        println!("\nSTARK hashing");
+        println!("  Merkle trees (including FRI) and the Fiat-Shamir transcript use");
+        println!("  Poseidon1 through Wrap for efficient verification inside circuits.");
+        println!("  Root switches both to Keccak-256. The EVM can check Merkle paths");
+        println!("  and derive challenges with its native KECCAK256 opcode.");
+    }
+}
+
+/// The ordered statement is independent of which hash the proof system uses.
+fn tree_key(slots: usize) -> String {
+    let pv = Transact::SLOT_PV;
+    let bytes = slots * pv * 4;
+    format!(
+        "  Field    KoalaBear with a degree-5 extension
+  PV       {pv} public field elements per slot
+  H        Poseidon1-16 returns {NODE_DIGEST} field elements. ‖ means concatenation.
+  Merge    Verify both child proofs. L and R are their ordered digests.
+  B        All slots in order, including padding. {slots} × {pv} × 4 = {bytes} bytes.
+           Each value is a little-endian 32-bit Montgomery word.
+  Digest   Verify the last merge and recompute its root from the same PVs.
+           D = Keccak256(B) becomes the public statement.
+  Wrap     Verify Digest and its wide Keccak-f table. Root gets a narrow proof.
+  Root     Verify Wrap and expose the same D as {DIGEST_LIMBS} little-endian 16-bit limbs."
+    )
 }
 
 /// The client side and the aggregation; returns the times.
@@ -361,6 +408,9 @@ fn run(d: &Demo, view: &TreeView) -> Result<Times> {
 
     // 2. Aggregation.
     println!("\nAggregation");
+    if d.mode == TreeMode::Explain {
+        println!("{}", tree_key(d.slots));
+    }
     view.show_tree(d.real, client);
     let ProvedBatch {
         batch: b,
@@ -403,6 +453,9 @@ fn run(d: &Demo, view: &TreeView) -> Result<Times> {
     )?;
     let size = postcard::to_allocvec(&b.proof)?.len() as u64;
     println!("\nRoot proof");
+    if d.mode == TreeMode::Explain {
+        println!("  D = {}", hex(&statement_digest_bytes(&b)));
+    }
     println!("  Prove        {aggregation:.2} s  (first merge through root, setup excluded)");
     println!(
         "  Size         {} bytes (postcard); root calldata {} bytes",
@@ -433,7 +486,7 @@ fn summary(d: &Demo, t: &Times, total: f64, peaks: &Peaks) {
         .levels_s
         .iter()
         .enumerate()
-        .map(|(k, x)| format!("{} {x:.2} s", layer_label(Layer::Level(k + 1))))
+        .map(|(k, x)| format!("{} {x:.2} s", d.mode.label(Layer::Level(k + 1))))
         .collect();
     let aggregation = aggregation_secs(s);
     println!("\nWall time");
@@ -448,8 +501,11 @@ fn summary(d: &Demo, t: &Times, total: f64, peaks: &Peaks) {
     println!("  Aggregation  {aggregation:>7.2} s");
     println!("    {}", levels.join(" · "));
     println!(
-        "    Hash {:.2} s · Wrap {:.2} s · Root {:.2} s",
-        s.digest_s, s.wrap_s, s.root_s
+        "    {} {:.2} s · Wrap {:.2} s · Root {:.2} s",
+        d.mode.label(Layer::Digest),
+        s.digest_s,
+        s.wrap_s,
+        s.root_s
     );
     println!(
         "  Verify       {:>7.2} s  (native and flat EVM verifier)",
@@ -482,6 +538,14 @@ fn summary(d: &Demo, t: &Times, total: f64, peaks: &Peaks) {
 mod tests {
     use super::*;
     use seal_agg::batch::TEST_BATCH;
+
+    #[test]
+    fn tree_key_counts_all_slots_in_the_statement() {
+        let key = tree_key(16);
+        assert!(key.contains("16 × 76 × 4 = 4864 bytes"));
+        assert!(tree_key(4).contains("4 × 76 × 4 = 1216 bytes"));
+        assert!(key.lines().all(|line| line.chars().count() < 80));
+    }
 
     #[test]
     fn count_defaults_and_errors_use_the_selected_capacity() {
@@ -531,12 +595,13 @@ mod tests {
         let d = Demo {
             real: 3,
             slots: 4,
+            mode: TreeMode::Explain,
             seed: Some(2),
             params: TEST_BATCH,
             out: out.clone(),
             key: None,
         };
-        let view = TreeView::new(4);
+        let view = TreeView::new(d.slots, d.mode);
         let t = run(&d, &view).unwrap();
         assert_eq!(t.client.len(), 3);
         assert_eq!(t.stats.aggregations, 3);

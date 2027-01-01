@@ -1,30 +1,35 @@
 #!/usr/bin/env bash
-# The batch path in the terminal (`seal-stark demo-batch`, docs/SPEC.md §B), all local and synthetic
+# The batch path in the terminal (`seal-stark demo-batch`, docs/hash-based/SPEC.md §A), all local and synthetic
 # (no chain):
-#   1. 2–16 wallets each prove a TransactAir<2, 3> client proof (transfers, relayed withdrawals,
+#   1. each wallet generates a TransactAir<2, 3> client proof (transfers, relayed withdrawals,
 #      relayed transfers with a private fee note), OS randomness for masks and salts;
 #   2. the aggregator builds its layer circuits and aggregates the active and padded slots into one root proof,
-#      shown live per layer (L1..L3, K, W, R);
-#   3. the root proof is verified natively and by the flat EVM verifier, and its key is checked
-#      against the committed verifier key for the selected capacity.
-# Arguments go to `seal-stark demo-batch` (--count N, --slots N, --seed N, --out DIR; default work/demo-batch).
+#      shown live per layer (--explain adds the proof statements and hash functions);
+#   3. the root proof is verified natively and by the flat EVM verifier. At 8 and 16 slots,
+#      P100 also checks the key against the committed verifier key for that capacity.
+# Run with --help for the available options. Outputs default to .local/hash-based/demo-batch.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/.local/hash-based/demo-batch"
 slots=16
 params=p100
+help=0
 flags=("$@")
 for ((i=0; i < ${#flags[@]}; i++)); do
   case "${flags[i]}" in
     --slots) slots=${flags[i+1]:-} ;;
     --params) params=${flags[i+1]:-} ;;
+    --help|-h) help=1 ;;
   esac
 done
 
 echo "== building seal-stark (release)"
 (cd "$ROOT/crates" && cargo build --release --locked -q -p seal-stark-cli) # crates/rust-toolchain.toml applies from crates/
 CLI="${CARGO_TARGET_DIR:-$ROOT/crates/target}/release/seal-stark"
+if ((help)); then
+  exec "$CLI" demo-batch --help
+fi
 mkdir -p "$OUT"
 echo "== seal-stark demo-batch"
 echo

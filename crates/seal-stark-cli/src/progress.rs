@@ -14,6 +14,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use seal_agg::batch::{Event, Layer};
+use seal_agg::child::{Child, Transact};
 
 /// Interval between two process samples.
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
@@ -261,13 +262,23 @@ impl Node {
     }
 }
 
-/// Use the same names during setup, in the proof tree and in the timing summary.
-pub fn layer_label(layer: Layer) -> String {
-    match layer {
-        Layer::Level(k) => format!("Merge {k}"),
-        Layer::Digest => "Hash".into(),
-        Layer::Wrap => "Wrap".into(),
-        Layer::Root => "Root".into(),
+/// The compact view shows coverage. `--explain` shows each proof's public statement.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TreeMode {
+    Compact,
+    Explain,
+}
+
+impl TreeMode {
+    /// Keep setup, the tree and timing summaries consistent.
+    pub fn label(self, layer: Layer) -> String {
+        match layer {
+            Layer::Level(k) => format!("Merge {k}"),
+            Layer::Digest if self == Self::Explain => "Digest".into(),
+            Layer::Digest => "Hash".into(),
+            Layer::Wrap => "Wrap".into(),
+            Layer::Root => "Root".into(),
+        }
     }
 }
 
@@ -284,7 +295,7 @@ struct Row {
 
 /// The rows of a tree over `slots` slots: the slots (already proved by the clients), levels
 /// L1..L(log2 slots), then K, W and R.
-fn rows(slots: usize, real: usize, client_secs: f64) -> Vec<Row> {
+fn rows(slots: usize, real: usize, client_secs: f64, mode: TreeMode) -> Vec<Row> {
     let depth = slots.trailing_zeros() as usize;
     let mut rows = vec![Row {
         label: "Inputs".into(),
@@ -292,7 +303,9 @@ fn rows(slots: usize, real: usize, client_secs: f64) -> Vec<Row> {
             .map(|i| if i < real { Node::Done } else { Node::Padding })
             .collect(),
         secs: client_secs,
-        note: if real == slots {
+        note: if mode == TreeMode::Explain {
+            format!("ZK-STARK · {} PVs", Transact::SLOT_PV)
+        } else if real == slots {
             format!("{real} wallet proofs")
         } else {
             let wallets = if real == 1 { "wallet" } else { "wallets" };
@@ -301,24 +314,32 @@ fn rows(slots: usize, real: usize, client_secs: f64) -> Vec<Row> {
         color: "\x1b[36m",
     }];
     for k in 1..=depth {
+        let span = 1 << k;
         rows.push(Row {
-            label: layer_label(Layer::Level(k)),
+            label: mode.label(Layer::Level(k)),
             nodes: vec![Node::Waiting; slots >> k],
             secs: 0.0,
-            note: format!("{} slots per proof", 1 << k),
+            note: match mode {
+                TreeMode::Compact => format!("{span} slots per proof"),
+                TreeMode::Explain if k == 1 => "H(H(PV_L) ‖ H(PV_R))".into(),
+                TreeMode::Explain => format!("H(L ‖ R) · {span} slots"),
+            },
             color: if k == 1 { "\x1b[33m" } else { "\x1b[35m" },
         });
     }
-    for (layer, note) in [
-        (Layer::Digest, "All slots in order"),
-        (Layer::Wrap, "Prepare for the root"),
-        (Layer::Root, "Final batch proof"),
+    for (layer, compact, explain) in [
+        (Layer::Digest, "All slots in order", "D = Keccak256(B)"),
+        (Layer::Wrap, "Prepare for the root", "Poseidon1 STARK · D"),
+        (Layer::Root, "Final batch proof", "Keccak-256 STARK · D"),
     ] {
         rows.push(Row {
-            label: layer_label(layer),
+            label: mode.label(layer),
             nodes: vec![Node::Waiting],
             secs: 0.0,
-            note: note.into(),
+            note: match mode {
+                TreeMode::Compact => compact.into(),
+                TreeMode::Explain => explain.into(),
+            },
             color: "\x1b[32m",
         });
     }
@@ -410,21 +431,23 @@ struct ViewState {
 /// the tree, a status line and the peak line.
 pub struct TreeView {
     slots: usize,
+    mode: TreeMode,
     state: Mutex<ViewState>,
     interactive: bool,
     color: bool,
 }
 
 impl TreeView {
-    pub fn new(slots: usize) -> Self {
+    pub fn new(slots: usize, mode: TreeMode) -> Self {
         let terminal = io::stdout().is_terminal() && env::var("TERM").as_deref() != Ok("dumb");
         let color = terminal && env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
-        Self::with(slots, terminal, color)
+        Self::with(slots, mode, terminal, color)
     }
 
-    fn with(slots: usize, interactive: bool, color: bool) -> Self {
+    fn with(slots: usize, mode: TreeMode, interactive: bool, color: bool) -> Self {
         Self {
             slots,
+            mode,
             state: Mutex::new(ViewState {
                 rows: None,
                 status: String::new(),
@@ -462,9 +485,9 @@ impl TreeView {
     /// Report circuit preparation separately from proving each row.
     pub fn setup_event(&self, e: Event) {
         match e {
-            Event::Start(layer, _) => self.status(&format!("Preparing {}", layer_label(layer))),
+            Event::Start(layer, _) => self.status(&format!("Preparing {}", self.mode.label(layer))),
             Event::Done(layer, _, secs) => {
-                let label = layer_label(layer);
+                let label = self.mode.label(layer);
                 self.log(&format!(
                     "  {label:<LABEL_WIDTH$} circuit ready {secs:>6.2} s"
                 ));
@@ -482,7 +505,7 @@ impl TreeView {
             s.drawn = 0;
         }
         println!("\nProof tree   · waiting   ◇ proving   ● proved   ○ padding");
-        s.rows = Some(rows(self.slots, real, client_secs));
+        s.rows = Some(rows(self.slots, real, client_secs, self.mode));
         s.start = Instant::now();
         if self.interactive {
             let lines = self.live(&s);
@@ -587,7 +610,7 @@ mod tests {
 
     #[test]
     fn eight_slots_render_as_a_tree_with_the_chain_below() {
-        let mut r = rows(8, 8, 10.0);
+        let mut r = rows(8, 8, 10.0, TreeMode::Compact);
         r[1].nodes = vec![Node::Done, Node::Done, Node::Proving, Node::Waiting];
         r[1].secs = 12.5;
         let lines: Vec<String> = render(&r, false)
@@ -616,19 +639,47 @@ mod tests {
 
     #[test]
     fn sixteen_slots_fit_an_eighty_column_terminal() {
-        for real in 1..=16 {
-            let lines = render(&rows(16, real, 1.0), false);
-            assert!(lines.iter().all(|line| line.chars().count() < 80));
-            assert_eq!(lines[0].matches('○').count(), 16 - real);
-            assert_eq!(lines[0].matches('●').count(), real);
+        for mode in [TreeMode::Compact, TreeMode::Explain] {
+            for real in 1..=16 {
+                let lines = render(&rows(16, real, 1.0, mode), false);
+                assert!(lines.iter().all(|line| line.chars().count() < 80));
+                assert_eq!(lines[0].matches('○').count(), 16 - real);
+                assert_eq!(lines[0].matches('●').count(), real);
+            }
         }
-        assert_eq!(rows(16, 1, 1.0)[0].note, "1 wallet, 15 padded");
-        assert_eq!(rows(16, 8, 1.0)[0].note, "8 wallets, 8 padded");
+        assert_eq!(
+            rows(16, 1, 1.0, TreeMode::Compact)[0].note,
+            "1 wallet, 15 padded"
+        );
+        assert_eq!(
+            rows(16, 8, 1.0, TreeMode::Compact)[0].note,
+            "8 wallets, 8 padded"
+        );
+    }
+
+    #[test]
+    fn explain_shows_the_statement_of_each_proof() {
+        let r = rows(4, 3, 1.0, TreeMode::Explain);
+        let stages: Vec<_> = r
+            .iter()
+            .map(|row| (row.label.as_str(), row.note.as_str()))
+            .collect();
+        assert_eq!(
+            stages,
+            [
+                ("Inputs", "ZK-STARK · 76 PVs"),
+                ("Merge 1", "H(H(PV_L) ‖ H(PV_R))"),
+                ("Merge 2", "H(L ‖ R) · 4 slots"),
+                ("Digest", "D = Keccak256(B)"),
+                ("Wrap", "Poseidon1 STARK · D"),
+                ("Root", "Keccak-256 STARK · D"),
+            ]
+        );
     }
 
     #[test]
     fn events_fill_the_rows() {
-        let v = TreeView::with(4, false, false);
+        let v = TreeView::with(4, TreeMode::Compact, false, false);
         v.show_tree(2, 1.0);
         for e in [
             Event::Start(Layer::Level(1), 0),
