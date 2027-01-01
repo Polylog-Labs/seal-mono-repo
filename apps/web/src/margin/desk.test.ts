@@ -163,18 +163,56 @@ it("does not mistake an unavailable Overview scan for an empty account", async (
   ).rejects.toThrow("Could not check margin positions.");
 });
 
-it("shows equity as soon as the current balances arrive even when historical prices fail", async () => {
-  vi.mocked(ownedOpenings).mockResolvedValueOnce({
-    funding: "wallet",
-    found: [
-      {
-        account: "position",
-        controller: "wallet",
-        salt: "salt",
-        log: { blockNumber: 100, blockHash: "hash", transactionHash: "tx" },
-      },
-    ],
+const match = {
+  funding: "wallet" as const,
+  found: [
+    {
+      account: "position",
+      controller: "wallet",
+      salt: "salt",
+      log: { blockNumber: 100, blockHash: "hash", transactionHash: "tx" },
+    },
+  ],
+};
+
+it("starts checking a match alongside pricing while another Overview scan is pending", async () => {
+  const remaining = deferred<Awaited<ReturnType<typeof ownedOpenings>>>();
+  const prices = deferred<typeof market>();
+  vi.mocked(ownedOpenings)
+    .mockResolvedValueOnce(match)
+    .mockReturnValueOnce(remaining.promise);
+  vi.mocked(readMarket).mockReturnValueOnce(prices.promise);
+  const position = { account: "position" } as MarginPosition;
+  vi.mocked(readPositions).mockResolvedValueOnce([position]);
+  const updates: Snapshot[] = [];
+  const done = readDesk(
+    { config, address: "owner", marginKey: new Uint8Array(32) },
+    new AbortController().signal,
+    new Map(),
+    (s) => updates.push(s),
+    "overview",
+  );
+  await vi.waitFor(() => expect(readPositions).toHaveBeenCalledOnce());
+  expect(readMarket).toHaveBeenCalledOnce();
+  expect(vi.mocked(readPositions).mock.calls[0][6]).toBe(101);
+  expect(updates).toHaveLength(0);
+  prices.resolve(market);
+  await vi.waitFor(() =>
+    expect(updates.at(-1)).toMatchObject({
+      positions: [position],
+      checkingPositions: true,
+    }),
+  );
+  remaining.resolve({ funding: "seal", found: [] });
+  await expect(done).resolves.toMatchObject({
+    positions: [position],
+    checkingPositions: false,
+    incomplete: false,
   });
+});
+
+it("shows equity as soon as the current balances arrive even when historical prices fail", async () => {
+  vi.mocked(ownedOpenings).mockResolvedValueOnce(match);
   const position = {
     account: "position",
     nonce: 1n,

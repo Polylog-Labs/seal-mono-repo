@@ -10380,6 +10380,7 @@ export function PositionApp({
                     navigate={marginLink.view}
                     disabled={busy}
                     refresh={marginBook.refresh}
+                    refreshing={marginBook.loading}
                   />
                 )
               }

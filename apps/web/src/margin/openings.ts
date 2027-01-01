@@ -1,5 +1,11 @@
-import { Contract, type EventFilter, type Log, type Provider } from "ethers";
-import { logRanges } from "@seal-pool/sdk/stark";
+import {
+  Contract,
+  keccak256,
+  type EventFilter,
+  type Log,
+  type Provider,
+} from "ethers";
+import { LOG_SPAN, logRanges, POOL_MARGIN } from "@seal-pool/sdk/stark";
 
 /** Every opening on the wallet adapter increments the controller's revision.
  * A SEAL position has its own controller, so this shortcut is wallet-only. */
@@ -29,6 +35,44 @@ export type OpeningHistory = Map<
   { through: number; hash: string; logs: Log[] }
 >;
 
+const cacheLimit = 4096;
+// Larger Ethereum queries trigger failover before the gateway reports its limit.
+const pageLimit = (chainId: bigint) => (chainId === 1n ? 1_500 : LOG_SPAN);
+
+/** SealPoolMarginAdapter starts at nonce 1 (EIP-161), creates its implementation
+ * in the constructor, then creates exactly one clone per PositionOpened. This
+ * counts the entire public adapter, never a particular controller or wallet. */
+async function poolOpeningCount(
+  rpc: Provider,
+  filter: EventFilter,
+  codeHash: string,
+  block: number,
+) {
+  const { address: adapter, topics } = filter;
+  if (
+    typeof adapter !== "string" ||
+    topics?.length !== 1 ||
+    topics[0] !== POOL_MARGIN.getEvent("PositionOpened")!.topicHash
+  )
+    return;
+  try {
+    const [code, nonce] = await Promise.all([
+      rpc.getCode(adapter, block),
+      rpc.getTransactionCount(adapter, block),
+    ]);
+    if (
+      Number.isSafeInteger(nonce) &&
+      nonce >= 2 &&
+      nonce - 2 <= cacheLimit &&
+      code !== "0x" &&
+      keccak256(code) === codeHash
+    )
+      return nonce - 2;
+  } catch {
+    // Providers without contract nonces can still serve the entire log range.
+  }
+}
+
 // Learn the provider's page limit once before issuing concurrent requests.
 // Leave space in the RPC queue for balances, pricing and the other adapter.
 async function* openingLogs(
@@ -37,18 +81,25 @@ async function* openingLogs(
   from: number,
   through: number,
   chainId: bigint,
+  count: number | undefined,
   signal?: AbortSignal,
 ) {
-  // The Ethereum gateway rejects larger requests, triggering failover and
-  // another round of chain checks before it reports its 1,500-block limit.
-  const end = chainId === 1n ? Math.min(through, from + 1_500 - 1) : through;
+  if (count === 0) return;
+  const newestFirst = count !== undefined;
+  const limit = pageLimit(chainId);
   // The Ethereum archive throttles batches of eth_getLogs. Base can read
   // several 50k-block pages together without occupying all eight RPC slots.
   const concurrency = chainId === 8453n ? 3 : 1;
-  const first = await logRanges(rpc, filter, from, end).next();
+  const first = await logRanges(
+    rpc,
+    filter,
+    newestFirst ? Math.max(from, through - limit + 1) : from,
+    newestFirst ? through : Math.min(through, from + limit - 1),
+    newestFirst ? "backward" : "forward",
+  ).next();
   if (first.done) return;
   yield first.value.logs;
-  let span = first.value.through - from + 1;
+  let span = first.value.through - first.value.from + 1;
   async function read(start: number, end: number) {
     const logs: Log[] = [];
     for await (const page of logRanges(rpc, filter, start, end)) {
@@ -59,14 +110,17 @@ async function* openingLogs(
     }
     return logs;
   }
-  let start = first.value.through + 1;
-  while (start <= through) {
+  if (newestFirst) through = first.value.from - 1;
+  else from = first.value.through + 1;
+  while (from <= through) {
     signal?.throwIfAborted();
     const batch = [];
-    while (batch.length < concurrency && start <= through) {
-      const end = Math.min(start + span - 1, through);
+    while (batch.length < concurrency && from <= through) {
+      const start = newestFirst ? Math.max(from, through - span + 1) : from;
+      const end = newestFirst ? through : Math.min(from + span - 1, through);
       batch.push(read(start, end));
-      start = end + 1;
+      if (newestFirst) through = start - 1;
+      else from = end + 1;
     }
     yield* await Promise.all(batch);
   }
@@ -81,10 +135,13 @@ export async function* openingPages(
     chainId,
     signal,
     history,
+    poolAdapterHash,
   }: {
     chainId: bigint;
     signal?: AbortSignal;
     history?: OpeningHistory;
+    /** Only for unfiltered SealPoolMarginAdapter PositionOpened events. */
+    poolAdapterHash?: string;
   },
 ) {
   signal?.throwIfAborted();
@@ -97,9 +154,12 @@ export async function* openingPages(
   const saved = history?.get(key);
   const hashAt = async (block: number) =>
     (await rpc.getBlock(block).catch(() => null))?.hash;
-  const [head, previous] = await Promise.all([
+  const [head, previous, count] = await Promise.all([
     history ? hashAt(through) : undefined,
     saved && saved.through <= through ? hashAt(saved.through) : undefined,
+    history && !saved && poolAdapterHash && through - from >= pageLimit(chainId)
+      ? poolOpeningCount(rpc, filter, poolAdapterHash, through)
+      : undefined,
   ]);
   signal?.throwIfAborted();
   // A reorg, rollback or missing header invalidates the entire prefix.
@@ -108,25 +168,41 @@ export async function* openingPages(
   const start = valid ? saved.through + 1 : from;
   if (valid) yield saved.logs;
   signal?.throwIfAborted();
+  // Only a cold, complete pool scan may stop early. Wallet filters and P&L
+  // histories always retain their chronological order and full coverage.
+  const expected = head ? count : undefined;
+  const accounts = expected !== undefined ? new Set<string>() : undefined;
   for await (const page of openingLogs(
     rpc,
     filter,
     start,
     through,
     chainId,
+    expected,
     signal,
   )) {
     signal?.throwIfAborted();
     // Bound the in-memory copy, never the number of openings inspected.
-    if (logs && logs.length + page.length > 4096) logs = undefined;
-    if (logs) for (const log of page) logs.push(log);
+    if (logs && logs.length + page.length > cacheLimit) logs = undefined;
+    for (const log of page) {
+      if (accounts) {
+        const account = log.topics[1]?.toLowerCase();
+        if (!account || accounts.has(account) || accounts.size === expected)
+          throw new Error("Inconsistent margin opening history.");
+        accounts.add(account);
+      }
+      logs?.push(log);
+    }
     yield page;
     signal?.throwIfAborted();
+    if (accounts && accounts.size === expected) break;
   }
+  if (accounts && accounts.size !== expected)
+    throw new Error("Incomplete margin opening history.");
   if (history && head && start <= through) {
     const confirmed = await hashAt(through);
     signal?.throwIfAborted();
-    if (confirmed && head !== confirmed)
+    if ((confirmed || accounts) && head !== confirmed)
       throw new Error("Margin history changed during refresh.");
     if (confirmed && logs) history.set(key, { through, hash: head, logs });
   }
