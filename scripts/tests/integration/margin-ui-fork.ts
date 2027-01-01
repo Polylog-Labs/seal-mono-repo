@@ -35,6 +35,7 @@ import {
   readMarket,
   readPositions,
 } from "../../../apps/web/src/margin/chain.ts";
+import type { OpeningHistory } from "../../../apps/web/src/margin/openings.ts";
 import {
   checkSponsor,
   estimateOpening,
@@ -348,6 +349,8 @@ try {
     "Short eligibility",
     openProblem(await market(), "short") ?? "available",
   );
+  // Keep the same public history across opens and closes, as the live desk does.
+  const history: OpeningHistory = new Map();
   for (const trade of ["long", "short", "loop", "eurc"] as const) {
     const fx = trade === "eurc";
     const side = trade === "eurc" ? "long" : trade;
@@ -455,6 +458,8 @@ try {
           { ...deployment, open: false },
           funding === "seal" ? { key } : { wallet: owner },
           await rpc.getBlockNumber(),
+          undefined,
+          history,
         );
       const positions = await inspect();
       assert.equal(positions.length, 1);

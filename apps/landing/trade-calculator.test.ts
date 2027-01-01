@@ -1,5 +1,5 @@
 import { assert, test } from "vitest";
-import { estimateTrade } from "./trade-calculator.ts";
+import { estimateTrade } from "../shared/trade-calculator.ts";
 
 const example = {
   direction: "long" as const,

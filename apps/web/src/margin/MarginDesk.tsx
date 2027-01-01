@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   ArrowUpRight,
+  Info,
   ArrowDownRight,
   LockKeyhole,
   Shield,
@@ -69,6 +70,7 @@ type Props = {
   busy?: boolean;
   progress?: string;
   loading?: boolean;
+  checkingPositions?: boolean;
   failed?: boolean;
   incomplete?: boolean;
   sandbox?: boolean;
@@ -87,6 +89,40 @@ type Props = {
 
 const sourceKey = (s: Source) =>
   assetKey(s.symbol as TokenSymbol, s.mode === "aave");
+
+function collateralHint(
+  pair: ReturnType<typeof marginPair>,
+  source: Source,
+  choices: Source[],
+  sources: Source[],
+) {
+  const asset =
+    pair.input === "WETH" &&
+    choices.some((s) => s.symbol === "ETH") &&
+    choices.some((s) => s.symbol === "WETH")
+      ? t("ETH or WETH")
+      : source.symbol;
+  const requirement =
+    pair.side === "long"
+      ? t("You need {asset} as collateral to go long.", { asset })
+      : t("You need {asset} as collateral to go short.", { asset });
+  const holdsDebtToken = sources.some(
+    (s) =>
+      s.funding === source.funding && s.symbol === pair.debt && s.balance > 0n,
+  );
+  let detail = "";
+  if (choices.some((s) => s.balance > 0n))
+    detail = t("Select a funded SEAL position.");
+  else if (source.funding === "wallet" && source.symbol === "WETH")
+    detail = holdsDebtToken
+      ? t("You can wrap ETH or swap {asset} for WETH.", { asset: pair.debt })
+      : t("You can wrap ETH to get WETH.");
+  else if (holdsDebtToken)
+    detail = t("You borrow {asset} when you open this position.", {
+      asset: pair.debt,
+    });
+  return [requirement, detail].filter(Boolean).join(" ");
+}
 
 type Estimate = {
   market: MarginMarket;
@@ -180,6 +216,7 @@ export default function MarginDesk({
   refresh,
   hidden,
   loading,
+  checkingPositions,
   failed,
   incomplete,
   sandbox,
@@ -236,6 +273,10 @@ export default function MarginDesk({
   }
   const problem = openProblem(market, side);
   const insufficient = !!source && value > source.balance;
+  const hint =
+    !loop && !hidden && !problem && canOpen && source?.balance === 0n
+      ? collateralHint(pair, source, choices, sources)
+      : undefined;
   const quoteable = canOpen && value > 0n && !problem;
   const estimate = useQuote(
     market,
@@ -259,6 +300,11 @@ export default function MarginDesk({
     );
   });
   const needAccount = seal && needsSeal;
+  const positionCount = checkingPositions
+    ? "…"
+    : (failed || incomplete) && !held.length
+      ? "—"
+      : held.length;
   const limits = estimate.exposure && openingLimits(market, estimate.exposure);
   const healthWarning = t(
     "This exceeds Aave’s borrowing limit. Lower leverage.",
@@ -511,6 +557,7 @@ export default function MarginDesk({
         <div className="margin-between">
           <input
             id="margin-amount"
+            aria-describedby={hint ? "margin-collateral-hint" : undefined}
             autoComplete="off"
             placeholder="0"
             inputMode="decimal"
@@ -591,6 +638,16 @@ export default function MarginDesk({
             {t("Max")}
           </button>
         </div>
+        {hint && (
+          <p
+            id="margin-collateral-hint"
+            className="margin-collateral-hint"
+            role="status"
+          >
+            <Info size={15} aria-hidden="true" />
+            <span>{hint}</span>
+          </p>
+        )}
       </div>
       <Leverage
         scale={leverageScale(market, side)}
@@ -667,7 +724,7 @@ export default function MarginDesk({
       {loop && (
         <h3>
           {t("Open positions")}{" "}
-          <span className="margin-chip">{held.length}</span>
+          <span className="margin-chip">{positionCount}</span>
         </h3>
       )}
       {error && (
@@ -759,13 +816,19 @@ export default function MarginDesk({
           </div>
         );
       })}
-      {!held.length && !needsWallet && !needsSeal && !failed && !incomplete && (
-        <p>
-          {loading
-            ? t("Checking positions…")
-            : t("No open positions in this market.")}
-        </p>
-      )}
+      {checkingPositions && <p role="status">{t("Checking positions…")}</p>}
+      {!checkingPositions &&
+        !held.length &&
+        !needsWallet &&
+        !needsSeal &&
+        !failed &&
+        !incomplete && (
+          <p>
+            {loading
+              ? t("Checking positions…")
+              : t("No open positions in this market.")}
+          </p>
+        )}
       {(needsWallet || needsSeal) && (
         <div className="margin-inline margin-access">
           <LockKeyhole size={15} />
@@ -810,8 +873,7 @@ export default function MarginDesk({
           {...{ market, side, sandbox, refresh, loading }}
           ticket={confirmation || ticket}
           positions={positionList}
-          count={held.length}
-          exposure={estimate.exposure}
+          count={positionCount}
           change={(next) => {
             if (
               waiting ||

@@ -174,8 +174,7 @@
   margin-left: auto;
 }
 .mt-toolbar button,
-.mt-tabs button,
-.mt-presets button {
+.mt-tabs button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -193,8 +192,7 @@
   white-space: nowrap;
 }
 .mt-toolbar button:hover,
-.mt-tabs button:hover,
-.mt-presets button:hover {
+.mt-tabs button:hover {
   color: var(--text);
 }
 .mt-toolbar button[aria-pressed="true"] {
@@ -391,6 +389,20 @@
   gap: 4px;
   justify-content: end;
 }
+.mt-layout .margin-collateral-hint {
+  display: flex;
+  gap: 7px;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  color: var(--text);
+  font-size: 12px;
+}
+.margin-collateral-hint svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--blue-strong);
+}
 .mt-layout .margin-balance span:first-child {
   margin-right: auto;
 }
@@ -461,44 +473,50 @@
   text-align: center;
   padding: 21px 0;
 }
-.mt-calc {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 32px;
-  padding: 20px;
+.mt-bottom .trade-calculator {
+  --leverage-calc-border: var(--border);
+  --line: var(--border);
+  --ink: var(--text);
+  --surface: var(--input);
+  --panel: var(--input);
+  --trade-profit: var(--rise);
+  --trade-loss: var(--fall);
+  --blue: var(--blue-strong);
+  --action-hover: var(--blue-soft);
+  padding: clamp(14px, 2cqw, 24px);
+}
+.mt-bottom .trade-calculator-note {
+  margin: 16px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
   color: var(--muted);
-}
-.mt-calc > div,
-.mt-calc dl {
-  display: grid;
-  gap: 10px;
-  margin: 0;
-}
-.mt-calc p {
-  margin: 0;
   font-size: 12px;
-  line-height: 1.5;
 }
-.mt-calc dd {
-  color: var(--text);
+.mt-bottom .trade-chart {
+  max-width: 410px;
+  margin-inline: auto;
 }
-.mt-presets {
-  display: flex;
-  gap: 6px;
+.mt-bottom .trade-form {
+  container-type: inline-size;
 }
-.mt-presets button {
-  background: var(--blue-soft);
-  color: var(--blue-strong);
-  flex: 1;
+@container (max-width: 370px) {
+  .mt-bottom .leverage-calc-prices {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
-#mt-target {
-  font: inherit;
-  background: var(--input);
-  color: var(--text);
-  border-radius: 8px;
-  padding: 10px;
-  width: 100%;
-  border: 1px solid var(--border);
+@container (max-width: 700px) {
+  .mt-bottom .leverage-calc-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mt-bottom .leverage-calc-results {
+    padding: 20px 0 0;
+    border-inline-start: 0;
+    border-block-start: 1px solid var(--border);
+  }
+  .mt-bottom .trade-leverage input,
+  .mt-bottom .trade-leverage-ticks button {
+    min-height: 44px;
+  }
 }
 @container (max-width:600px) {
   .mt-legend span:first-of-type:not(:last-child) {
@@ -529,10 +547,6 @@
   }
   .mt-plot {
     margin-bottom: 92px;
-  }
-  .mt-calc {
-    grid-template-columns: 1fr;
-    gap: 18px;
   }
 }
 @container (max-width:550px) {
@@ -591,10 +605,6 @@
   .mt-price b {
     right: -69px;
     width: 68px;
-  }
-  .mt-calc > div,
-  .mt-calc dl {
-    min-width: 0;
   }
 }
 .mt-review {

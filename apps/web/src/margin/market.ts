@@ -51,6 +51,7 @@ async function batch(
     calls.map(([address, data]) => [address, true, data]),
     { blockTag },
   );
+  if (rows.length !== calls.length) throw new Error("Incomplete reserve data.");
   return rows.map(([success, data]) =>
     success && data !== "0x" ? data : undefined,
   );
@@ -96,52 +97,58 @@ async function reservesAt(
 ) {
   const reserves: Record<string, Reserve> = Object.create(null);
   const symbolCall = reserveAbi.encodeFunctionData("symbol");
+  // Keep the per-call limit, but let independent pages at this block share
+  // one RPC round trip. Decode in reserve order, including duplicate symbols.
+  const pages = [];
   for (let offset = 0; offset < addresses.length; offset += 16) {
     const part = addresses.slice(offset, offset + 16);
-    const rows = await batch(
-      rpc,
-      block,
-      part.flatMap((a): [string, string][] => [
-        [a, symbolCall],
-        [network.aave, reserveAbi.encodeFunctionData("getReserveData", [a])],
-        [oracle, reserveAbi.encodeFunctionData("getAssetPrice", [a])],
-      ]),
+    pages.push(
+      batch(
+        rpc,
+        block,
+        part.flatMap((a): [string, string][] => [
+          [a, symbolCall],
+          [network.aave, reserveAbi.encodeFunctionData("getReserveData", [a])],
+          [oracle, reserveAbi.encodeFunctionData("getAssetPrice", [a])],
+        ]),
+      ),
     );
-    part.forEach((address, i) => {
-      const [name, record, oraclePrice] = rows.slice(i * 3, i * 3 + 3);
-      if (!name || !record || oraclePrice?.length !== 66) return;
-      let symbol: string;
-      try {
-        symbol = decodeSymbol(name);
-      } catch {
-        return;
-      }
-      if (!isMarginSymbol(symbol) || reserves[symbol]) return;
-      const data = reserveAbi.decodeFunctionResult("getReserveData", record);
-      const bits: bigint = data[0];
-      const flag = (index: bigint) => Boolean(bits & (1n << index));
-      const decimals = Number((bits >> 48n) & 255n);
-      const price = BigInt(oraclePrice);
-      if (decimals > 36 || !price || data[8] === ZeroAddress) return;
-      reserves[symbol] = {
-        address: getAddress(address),
-        decimals,
-        price,
-        id: Number(data[7]),
-        isolated: ((bits >> 212n) & ((1n << 40n) - 1n)) > 0n,
-        isolationBorrow: flag(61n),
-        ltv: bits & 65535n,
-        threshold: (bits >> 16n) & 65535n,
-        active: flag(56n) && !flag(60n),
-        frozen: flag(57n),
-        borrow: flag(58n) && data[10] !== ZeroAddress,
-        flash: flag(63n),
-        supplyRate: data[2],
-        borrowRate: data[4],
-        aToken: data[8],
-      };
-    });
   }
+  const rows = (await Promise.all(pages)).flat();
+  addresses.forEach((address, i) => {
+    const [name, record, oraclePrice] = rows.slice(i * 3, i * 3 + 3);
+    if (!name || !record || oraclePrice?.length !== 66) return;
+    let symbol: string;
+    try {
+      symbol = decodeSymbol(name);
+    } catch {
+      return;
+    }
+    if (!isMarginSymbol(symbol) || reserves[symbol]) return;
+    const data = reserveAbi.decodeFunctionResult("getReserveData", record);
+    const bits: bigint = data[0];
+    const flag = (index: bigint) => Boolean(bits & (1n << index));
+    const decimals = Number((bits >> 48n) & 255n);
+    const price = BigInt(oraclePrice);
+    if (decimals > 36 || !price || data[8] === ZeroAddress) return;
+    reserves[symbol] = {
+      address: getAddress(address),
+      decimals,
+      price,
+      id: Number(data[7]),
+      isolated: ((bits >> 212n) & ((1n << 40n) - 1n)) > 0n,
+      isolationBorrow: flag(61n),
+      ltv: bits & 65535n,
+      threshold: (bits >> 16n) & 65535n,
+      active: flag(56n) && !flag(60n),
+      frozen: flag(57n),
+      borrow: flag(58n) && data[10] !== ZeroAddress,
+      flash: flag(63n),
+      supplyRate: data[2],
+      borrowRate: data[4],
+      aToken: data[8],
+    };
+  });
   for (const symbol of core) {
     const reserve = reserves[symbol];
     if (

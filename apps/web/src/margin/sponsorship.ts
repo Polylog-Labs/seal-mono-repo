@@ -20,7 +20,7 @@ import {
   type MarginGasQuote,
   type MarginSponsor,
 } from "@seal-pool/sdk/stark";
-import { readRelayQuote } from "../errors.ts";
+import { readRelayQuote } from "../relayer-read.ts";
 import { signedRelayerQuote } from "../relayer-quote.ts";
 import type { MarginMarket } from "./quotes.ts";
 import type {
