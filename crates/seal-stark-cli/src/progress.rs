@@ -19,8 +19,9 @@ use seal_agg::batch::{Event, Layer};
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(500);
 /// Columns between two leaf glyphs.
 const SPACING: usize = 2;
-/// Width of a row's label and count (`"L1     4/4  "`).
-const PREFIX: usize = 13;
+/// Leave room for "Merge 1" and the progress count before the tree.
+const LABEL_WIDTH: usize = 7;
+const PREFIX: usize = LABEL_WIDTH + 8;
 /// Peak line before the first sample.
 const NO_PEAKS: &str = "Peak RSS - · Peak CPU -";
 
@@ -260,7 +261,17 @@ impl Node {
     }
 }
 
-/// One row of the view: the slots, a pairwise level, or one of K, W, R.
+/// Use the same names during setup, in the proof tree and in the timing summary.
+pub fn layer_label(layer: Layer) -> String {
+    match layer {
+        Layer::Level(k) => format!("Merge {k}"),
+        Layer::Digest => "Hash".into(),
+        Layer::Wrap => "Wrap".into(),
+        Layer::Root => "Root".into(),
+    }
+}
+
+/// One row of the view: the inputs, a merge round or a final stage.
 struct Row {
     label: String,
     nodes: Vec<Node>,
@@ -276,34 +287,35 @@ struct Row {
 fn rows(slots: usize, real: usize, client_secs: f64) -> Vec<Row> {
     let depth = slots.trailing_zeros() as usize;
     let mut rows = vec![Row {
-        label: "Slots".into(),
+        label: "Inputs".into(),
         nodes: (0..slots)
             .map(|i| if i < real { Node::Done } else { Node::Padding })
             .collect(),
         secs: client_secs,
         note: if real == slots {
-            "client proofs (wallets)".into()
+            format!("{real} wallet proofs")
         } else {
-            format!("{real} wallet proofs + {} padding", slots - real)
+            let wallets = if real == 1 { "wallet" } else { "wallets" };
+            format!("{real} {wallets}, {} padded", slots - real)
         },
         color: "\x1b[36m",
     }];
     for k in 1..=depth {
         rows.push(Row {
-            label: format!("L{k}"),
+            label: layer_label(Layer::Level(k)),
             nodes: vec![Node::Waiting; slots >> k],
             secs: 0.0,
             note: format!("{} slots per proof", 1 << k),
             color: if k == 1 { "\x1b[33m" } else { "\x1b[35m" },
         });
     }
-    for (label, note) in [
-        ("K", "keccak-256 digest of the slot values"),
-        ("W", "Poseidon wrap"),
-        ("R", "root proof, keccak config (EVM)"),
+    for (layer, note) in [
+        (Layer::Digest, "All slots in order"),
+        (Layer::Wrap, "Prepare for the root"),
+        (Layer::Root, "Final batch proof"),
     ] {
         rows.push(Row {
-            label: label.into(),
+            label: layer_label(layer),
             nodes: vec![Node::Waiting],
             secs: 0.0,
             note: note.into(),
@@ -359,7 +371,7 @@ fn render(rows: &[Row], color: bool) -> Vec<String> {
             format!("{:>9}", "")
         };
         let text = format!(
-            "{:<5} {:>2}/{:<2}  {}  {secs}  {}",
+            "{:<LABEL_WIDTH$} {:>2}/{:<2}  {}  {secs}  {}",
             row.label,
             done,
             row.nodes.len(),
@@ -426,7 +438,7 @@ impl TreeView {
     }
 
     /// Prints `line` above the live region.
-    pub fn log(&self, line: &str) {
+    fn log(&self, line: &str) {
         let mut s = self.state.lock().unwrap();
         if self.interactive {
             let mut lines = vec![line.to_owned()];
@@ -438,12 +450,26 @@ impl TreeView {
     }
 
     /// Sets the status line (live only).
-    pub fn status(&self, msg: &str) {
+    fn status(&self, msg: &str) {
         let mut s = self.state.lock().unwrap();
         s.status = msg.to_owned();
         if self.interactive {
             let lines = self.live(&s);
             self.draw(&mut s, lines, 0);
+        }
+    }
+
+    /// Report circuit preparation separately from proving each row.
+    pub fn setup_event(&self, e: Event) {
+        match e {
+            Event::Start(layer, _) => self.status(&format!("Preparing {}", layer_label(layer))),
+            Event::Done(layer, _, secs) => {
+                let label = layer_label(layer);
+                self.log(&format!(
+                    "  {label:<LABEL_WIDTH$} circuit ready {secs:>6.2} s"
+                ));
+            }
+            Event::Padding(..) => {}
         }
     }
 
@@ -468,10 +494,10 @@ impl TreeView {
     pub fn event(&self, e: Event) {
         let mut s = self.state.lock().unwrap();
         let depth = self.slots.trailing_zeros() as usize;
-        let (layer, index, node) = match e {
-            Event::Start(l, i) => (l, i, Node::Proving),
-            Event::Done(l, i, _) => (l, i, Node::Done),
-            Event::Padding(l, i) => (l, i, Node::Padding),
+        let (layer, index, node, verb) = match e {
+            Event::Start(l, i) => (l, i, Node::Proving, "Proving"),
+            Event::Done(l, i, _) => (l, i, Node::Done, "Proved"),
+            Event::Padding(l, i) => (l, i, Node::Padding, "Reusing padding for"),
         };
         let r = row_of(layer, depth);
         let Some(rows) = s.rows.as_mut() else { return };
@@ -481,11 +507,6 @@ impl TreeView {
             row.secs += secs;
         }
         let complete = row.nodes.iter().all(|n| n.finished());
-        let verb = if node == Node::Proving {
-            "Proving"
-        } else {
-            "Proved "
-        };
         let status = format!("{verb}  {}  {}/{}", row.label, index + 1, row.nodes.len());
         let line = (complete && node != Node::Proving).then(|| {
             // Row r is line 2r of the render (a connector before every row but the first).
@@ -576,21 +597,33 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "Slots  8/8   ● ● ● ● ● ● ● ●    10.00 s  client proofs (wallets)",
-                "             └┬┘ └┬┘ └┬┘ └┬┘",
-                "L1     2/4    ●   ●   ◇   ·     12.50 s  2 slots per proof",
-                "              └─┬─┘   └─┬─┘",
-                "L2     0/2      ·       ·                4 slots per proof",
-                "                └───┬───┘",
-                "L3     0/1          ·                    8 slots per proof",
-                "                    │",
-                "K      0/1          ·                    keccak-256 digest of the slot values",
-                "                    │",
-                "W      0/1          ·                    Poseidon wrap",
-                "                    │",
-                "R      0/1          ·                    root proof, keccak config (EVM)",
+                "Inputs   8/8   ● ● ● ● ● ● ● ●    10.00 s  8 wallet proofs",
+                "               └┬┘ └┬┘ └┬┘ └┬┘",
+                "Merge 1  2/4    ●   ●   ◇   ·     12.50 s  2 slots per proof",
+                "                └─┬─┘   └─┬─┘",
+                "Merge 2  0/2      ·       ·                4 slots per proof",
+                "                  └───┬───┘",
+                "Merge 3  0/1          ·                    8 slots per proof",
+                "                      │",
+                "Hash     0/1          ·                    All slots in order",
+                "                      │",
+                "Wrap     0/1          ·                    Prepare for the root",
+                "                      │",
+                "Root     0/1          ·                    Final batch proof",
             ]
         );
+    }
+
+    #[test]
+    fn sixteen_slots_fit_an_eighty_column_terminal() {
+        for real in 1..=16 {
+            let lines = render(&rows(16, real, 1.0), false);
+            assert!(lines.iter().all(|line| line.chars().count() < 80));
+            assert_eq!(lines[0].matches('○').count(), 16 - real);
+            assert_eq!(lines[0].matches('●').count(), real);
+        }
+        assert_eq!(rows(16, 1, 1.0)[0].note, "1 wallet, 15 padded");
+        assert_eq!(rows(16, 8, 1.0)[0].note, "8 wallets, 8 padded");
     }
 
     #[test]

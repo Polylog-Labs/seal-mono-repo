@@ -20,7 +20,7 @@ use std::time::Instant;
 use anyhow::{Result, anyhow, bail};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
-use seal_agg::batch::{Aggregator, BatchParams, Event, Layer, P100_BATCH, ProvedBatch, Stats};
+use seal_agg::batch::{Aggregator, BatchParams, Layer, P100_BATCH, ProvedBatch, Stats};
 use seal_agg::cfg::FriP;
 use seal_agg::child::{Child, Transact};
 use seal_agg::evm::RootKey;
@@ -39,7 +39,7 @@ use crate::batch::{
     write_calldata, write_packed_slots, write_slot,
 };
 use crate::codec::write;
-use crate::progress::{Machine, Peaks, ProcessMonitor, TreeView, thousands};
+use crate::progress::{Machine, Peaks, ProcessMonitor, TreeView, layer_label, thousands};
 
 /// Chain id and pool address bound into every slot's ctx (Anvil's chain id; no chain is used).
 const DEMO_CHAIN_ID: u64 = 31337;
@@ -226,18 +226,30 @@ struct Demo {
     key: Option<String>,
 }
 
-/// `seal-stark demo-batch`.
-pub fn demo_batch(a: &Args) -> Result<()> {
-    configure_threads(a)?;
+/// An explicit capacity defaults to a full tree. The default demo also shows padding.
+fn batch_size(a: &Args) -> Result<(usize, usize)> {
     let slots: usize = a.num("--slots", Some("16"))?;
     if slots < 2 || !slots.is_power_of_two() {
         bail!("--slots must be a power of two, at least 2");
     }
-    let default_count = if a.has("--slots") { slots } else { 8 };
-    let real: usize = a.num("--count", Some(&default_count.to_string()))?;
-    if !(1..=slots).contains(&real) {
-        bail!("--count must be between 1 and the slot capacity");
+    if !a.has("--count") {
+        return Ok((slots, if a.has("--slots") { slots } else { 8 }));
     }
+    let Ok(real @ 1..) = a.num::<usize>("--count", None) else {
+        bail!("--count needs a number from 1 to {slots}. Try --count {slots}.");
+    };
+    if real > slots {
+        bail!(
+            "--count {real} exceeds --slots {slots}. Choose 1 to {slots} wallets or increase --slots."
+        );
+    }
+    Ok((slots, real))
+}
+
+/// `seal-stark demo-batch`.
+pub fn demo_batch(a: &Args) -> Result<()> {
+    configure_threads(a)?;
+    let (slots, real) = batch_size(a)?;
     let _scratch = crate::scratch::for_batch(a)?;
     let d = Demo {
         real,
@@ -260,6 +272,7 @@ pub fn demo_batch(a: &Args) -> Result<()> {
 fn header(d: &Demo) {
     let air = TransactAir::<2, 3>::new();
     let depth = d.slots.trailing_zeros();
+    let rounds = if depth == 1 { "round" } else { "rounds" };
     let p100 = d.params.inner.num_queries == P100_BATCH.inner.num_queries;
     println!(
         "seal-stark demo-batch: {} wallet proofs aggregated into one root proof",
@@ -295,10 +308,10 @@ fn header(d: &Demo) {
         Transact::SLOT_PV
     );
     println!(
-        "  Layers   L1..L{depth} pairwise and K, W (Poseidon; {})",
+        "  Layers   {depth} merge {rounds}, Hash and Wrap (Poseidon, {})",
         f(&d.params.outer)
     );
-    println!("           R root (keccak; {})", f(&d.params.root));
+    println!("           Root (Keccak, {})", f(&d.params.root));
 }
 
 /// The client side and the aggregation; returns the times.
@@ -358,7 +371,7 @@ fn run(d: &Demo, view: &TreeView) -> Result<Times> {
         d.slots,
         Transact::padding_proof(&p),
         &proofs,
-        &mut |e| setup_event(view, e),
+        &mut |e| view.setup_event(e),
         &mut |e| view.event(e),
     )
     .map_err(|e| anyhow!("aggregate: {e:?}"))?;
@@ -390,7 +403,7 @@ fn run(d: &Demo, view: &TreeView) -> Result<Times> {
     )?;
     let size = postcard::to_allocvec(&b.proof)?.len() as u64;
     println!("\nRoot proof");
-    println!("  Prove        {aggregation:.2} s  (L1..R, setup excluded)");
+    println!("  Prove        {aggregation:.2} s  (first merge through root, setup excluded)");
     println!(
         "  Size         {} bytes (postcard); root calldata {} bytes",
         thousands(size),
@@ -411,23 +424,6 @@ fn run(d: &Demo, view: &TreeView) -> Result<Times> {
     Ok(times)
 }
 
-/// Setup progress: a line per layer ready.
-fn setup_event(view: &TreeView, e: Event) {
-    let name = |l: Layer| match l {
-        Layer::Level(k) => format!("L{k}"),
-        Layer::Digest => "K".into(),
-        Layer::Wrap => "W".into(),
-        Layer::Root => "R".into(),
-    };
-    match e {
-        Event::Start(l, _) => view.status(&format!("Preparing circuits: building {}", name(l))),
-        Event::Done(l, _, secs) => {
-            view.log(&format!("  {:<3} circuit ready {secs:>6.2} s", name(l)));
-        }
-        Event::Padding(..) => {}
-    }
-}
-
 /// The closing blocks: wall time, average time per proof, the on-chain reference and the process
 /// peaks.
 fn summary(d: &Demo, t: &Times, total: f64, peaks: &Peaks) {
@@ -437,7 +433,7 @@ fn summary(d: &Demo, t: &Times, total: f64, peaks: &Peaks) {
         .levels_s
         .iter()
         .enumerate()
-        .map(|(k, x)| format!("L{} {x:.2}", k + 1))
+        .map(|(k, x)| format!("{} {x:.2} s", layer_label(Layer::Level(k + 1))))
         .collect();
     let aggregation = aggregation_secs(s);
     println!("\nWall time");
@@ -449,12 +445,11 @@ fn summary(d: &Demo, t: &Times, total: f64, peaks: &Peaks) {
         "  Client       {client:>7.2} s  ({} proofs, one after another)",
         t.client.len()
     );
+    println!("  Aggregation  {aggregation:>7.2} s");
+    println!("    {}", levels.join(" · "));
     println!(
-        "  Aggregation  {aggregation:>7.2} s  ({} · K {:.2} · W {:.2} · R {:.2})",
-        levels.join(" · "),
-        s.digest_s,
-        s.wrap_s,
-        s.root_s
+        "    Hash {:.2} s · Wrap {:.2} s · Root {:.2} s",
+        s.digest_s, s.wrap_s, s.root_s
     );
     println!(
         "  Verify       {:>7.2} s  (native and flat EVM verifier)",
@@ -469,7 +464,7 @@ fn summary(d: &Demo, t: &Times, total: f64, peaks: &Peaks) {
         t.client.len()
     );
     println!(
-        "  Aggregation  {:>7.2} s  ({agg_proofs} proofs: {} pairwise, K, W, R)",
+        "  Aggregation  {:>7.2} s  ({agg_proofs} proofs, {} from merging pairs)",
         aggregation / agg_proofs as f64,
         s.aggregations
     );
@@ -487,6 +482,23 @@ fn summary(d: &Demo, t: &Times, total: f64, peaks: &Peaks) {
 mod tests {
     use super::*;
     use seal_agg::batch::TEST_BATCH;
+
+    #[test]
+    fn count_defaults_and_errors_use_the_selected_capacity() {
+        let size = |args: &str| {
+            batch_size(&Args::new(
+                args.split_whitespace().map(str::to_owned).collect(),
+            ))
+        };
+        assert_eq!(size("").unwrap(), (16, 8));
+        assert_eq!(size("--slots 4").unwrap(), (4, 4));
+        assert_eq!(size("--slots 4 --count 3").unwrap(), (4, 3));
+        // The shell wrapper appends --out even if the user left --count without a value.
+        for args in ["--count", "--count --out dir", "--count 0", "--count 8"] {
+            let err = size(&format!("--slots 4 {args}")).unwrap_err().to_string();
+            assert!(err.contains("1 to 4") && !err.contains("--out"), "{err}");
+        }
+    }
 
     /// Every kind of slot proves and verifies (client side, small parameters).
     #[test]
