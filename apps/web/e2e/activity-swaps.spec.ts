@@ -1,10 +1,15 @@
-import { SEAL_POOL } from "@seal-pool/sdk/stark";
+import { INTENT_ADAPTER, SEAL_POOL } from "@seal-pool/sdk/stark";
 import { expect, test, type Page } from "./fixtures/test";
 import { mkdir } from "node:fs/promises";
-import { id, toBeHex, ZeroHash } from "ethers";
+import { id, toBeHex, ZeroAddress, ZeroHash } from "ethers";
 import mock from "../test-support/fork-deployment.ts";
 import { unlockAccount } from "./fixtures/account-setup";
-import { emptySealPool, installPool, rpcUrl } from "./fixtures/seal-pool";
+import {
+  emptySealPool,
+  installPool,
+  layerPoolRpc,
+  rpcUrl,
+} from "./fixtures/seal-pool";
 
 /**
  * Swaps on the Activity page, in the app, from the account's own records: each swap is one row
@@ -113,6 +118,15 @@ for (const [name, viewport] of [
       ZeroHash,
       ZeroHash,
     ]);
+    const adapter = mock.sealPool.intentAdapter!;
+    const payout = SEAL_POOL.encodeEventLog("Payout", [
+      dai.id,
+      filled.sellShares,
+      filled.sold.amount,
+      adapter,
+      ZeroAddress,
+      0n,
+    ]);
     const credit = SEAL_POOL.encodeEventLog("Deposit", [
       usdc.id,
       commitment,
@@ -125,8 +139,38 @@ for (const [name, viewport] of [
       page,
       mock,
       undefined,
-      [spend, credit].map((event) => ({ ...event, transactionHash: FILL_TX })),
+      [spend, payout, credit].map((event) => ({
+        ...event,
+        transactionHash: FILL_TX,
+      })),
     );
+    const receipt = {
+      ...INTENT_ADAPTER.encodeEventLog("IntentFilled", [
+        filled.id,
+        ZeroAddress,
+        dai.id,
+        usdc.id,
+        filled.sold.amount,
+        creditAmount,
+        0n,
+        creditAmount,
+        commitment,
+      ]),
+      address: adapter,
+      blockNumber: toBeHex(pool.fromBlock + 1),
+      blockHash: id("SealPool head"),
+      transactionHash: FILL_TX,
+      transactionIndex: "0x0",
+      logIndex: "0x3",
+      removed: false,
+    };
+    layerPoolRpc(page, (call) => {
+      if (
+        call.method === "eth_getLogs" &&
+        call.params[0].address === adapter.toLowerCase()
+      )
+        return { jsonrpc: "2.0", id: call.id, result: [receipt] };
+    });
     await page.reload();
     await unlockAccount(page, FIXTURE_PASSWORD);
     const rows = page.locator(".account-activity-list .activity-row");
@@ -229,4 +273,18 @@ for (const [name, viewport] of [
       `https://sepolia.etherscan.io/tx/${FILL_TX}`,
     );
     await shot(page, "swap-detail");
+    // The public feed reuses the wallet's logs and verifies the adapter's
+    // event. The open auction has no public fill. Only the exact proof opens.
+    await page
+      .getByRole("button", { name: "Pool activity", exact: true })
+      .click();
+    await expect(rows).toHaveCount(1);
+    await expect(done).toContainText("Yours");
+    await expect(sold).toHaveText("3,000 DAI");
+    await expect(bought).toHaveText("2,998.71 USDC");
+    await expect(done).not.toContainText("Filled");
+    await expect(done).toHaveAttribute("aria-expanded", "false");
+    await done.click();
+    await expect(panel).toBeVisible();
+    await expect(value("Received").locator("dd")).toHaveText("2,998.71 USDC");
   });

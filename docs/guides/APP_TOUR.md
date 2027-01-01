@@ -30,11 +30,13 @@ Send privately to another SEAL account, reclaimable or direct, or pay by link. R
 
 ## Activity
 
-Activity has two tabs. **My activity** lists your own actions and orders, with dates. It comes from your account data, saved in this browser and in your account file, and makes no network request. **Pool activity** lists the latest 32 transactions of the pool: deposits, private actions and withdrawals, each linked to the network's explorer. Without an open account, Activity opens on Pool activity.
+**My activity** lists the actions and orders saved in your account. **Fill unverified** means the order's inputs were spent but your account has no matching swap credit. An order in this list can expire or be cancelled without a public fill.
 
-With an account open, pool activity reuses what the account sync already read. Otherwise the app reads it through your own RPC: backwards from the latest block in ranges under 2,000 blocks, stopping at 32 transactions, then one small read a minute. **Show older activity** lists earlier rows below a line; blocks that old need an RPC that still keeps them. The pool's totals come from its current state, so they need no old blocks. It reads only while Shield or Activity is open. To use your own RPC, set it in **Settings → RPC connection**.
+**Pool activity** opens by default when your account is locked. It lists deposits, private actions and withdrawals, with a link to each transaction. One transaction can include several actions. The app checks public swap fills against the pool's swap adapter before showing the tokens sold and received. A private quote can show two actions, one for each side. Transfer and private quote amounts stay hidden.
 
-Select one of your own rows, on either tab, to see what it was (a swap, limit order, private quote, send, payment link, withdrawal, deposit or conversion) with its amounts, status and transaction links. A row counts as yours only by an exact match with your account's records; anyone else's private action stays **Private action** and opens nothing.
+The app reuses the public logs from account sync when available. Otherwise it reads recent blocks through your RPC. **Show older activity** searches back through quiet periods for up to 32 more entries matching your filter. The counts cover the blocks read so far until you see **Since the pool opened**. If a read fails, **Try again** resumes where it stopped. To use an RPC with more history, open **Settings → RPC connection**.
+
+Select one of your own rows on either tab to see its details. The app matches ownership locally using your account records. Other people's rows link to the public explorer without opening account details.
 
 ## Pool
 

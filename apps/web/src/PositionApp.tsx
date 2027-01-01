@@ -311,6 +311,7 @@ import { bookFromOrders } from "./components/trade/order-book";
 import { mergeOrders, orderHistoryRows, orderState } from "./order-history";
 import { useIntentBook } from "./use-intent-book";
 import { POOL_ACTIVITY_LIMIT, usePoolHistory } from "./use-pool-history";
+import { publicActionRow, usePublicActions } from "./public-pool-actions";
 import { useNoteArrivals } from "./note-arrivals";
 import { formatAssetUnits } from "./assets";
 import type { PoolEvent } from "./shield-guidance";
@@ -987,13 +988,13 @@ export function PositionApp({
   const [appWalletPanel, setAppWalletPanel] = useState(false);
   const connectionNow = useRef(connection);
   connectionNow.current = connection;
-  // Public pool activity for Shield and Activity, independent of an open account.
-  // This account's own deposits and actions, known locally: SealEth deposits and ETH exits name
-  // the application in pool logs, not the user.
-  // Nothing in the hash-based pool's logs names an account: its own rows come from its state.
+  // The account sync already read the complete public log for this deployment.
   const poolHistory = usePoolHistory(
     config,
-    connection?.address,
+    wallet?.options.chainId === BigInt(config.chainId) &&
+      wallet.options.pool.toLowerCase() === config.pool.toLowerCase()
+      ? wallet.view
+      : undefined,
     page === "shield" || page === "activity",
   );
   // The overview's side card: rare release news, and the account's privacy
@@ -1517,6 +1518,21 @@ export function PositionApp({
     () => poolHistory.keys ?? new Map<string, PoolEventKeys>(),
     [poolHistory.keys],
   );
+  const scope = activityScope ?? (access.session ? "mine" : "pool");
+  const poolMatches = useMemo(
+    () =>
+      page === "activity" && scope === "pool"
+        ? poolHistory.all.filter(
+            (event) => poolFilter === "all" || event.kind === poolFilter,
+          )
+        : [],
+    [page, scope, poolHistory.all, poolFilter],
+  );
+  const visiblePool = useMemo(
+    () => poolMatches.slice(0, poolShown),
+    [poolMatches, poolShown],
+  );
+  const publicActions = usePublicActions(config, visiblePool, poolKeys);
   /** Where the open review was started. One from the swap page waits there. */
   const [panelPage, setPanelPage] = useState<Page>();
   /** The Shield card chose the amount already: review once it has rendered. */
@@ -8652,7 +8668,6 @@ export function PositionApp({
       testnet={![1, 8453].includes(config.fork?.chainId ?? config.chainId)}
     />
   );
-  const scope = activityScope ?? (access.session ? "mine" : "pool");
   /** This account's orders as its Activity reads them: an open one past its expiry is expired. */
   const ownIntentList: OwnRecords["intents"] = intentRows.map((row) => ({
     ...row,
@@ -8924,19 +8939,22 @@ export function PositionApp({
           ),
         }
       : row;
-  const poolMatches = poolHistory.all.filter(
-    (event) => poolFilter === "all" || event.kind === poolFilter,
-  );
-  const poolRows = poolMatches.slice(0, poolShown).map((event) => {
+  const poolRows = visiblePool.map((event) => {
     const minutes = Math.max(1, Math.round((Date.now() - event.time) / 60_000));
     // Only an exact match makes a row this account's; anyone else's stays unknown.
-    const own = ownKeys && ownership(event, poolKeys.get(event.id), ownKeys);
+    const proof = poolKeys.get(event.id);
+    const own = ownKeys && ownership(event, proof, ownKeys);
     const key = `pool:${event.id}`;
-    const title = {
-      deposit: t("Deposit", undefined, "activity"),
-      withdraw: t("Withdrawal"),
-      action: t("Private action"),
-    }[event.kind];
+    const action =
+      event.kind === "action" && config.sealPool && proof
+        ? publicActionRow(config.sealPool, proof, publicActions.get(proof))
+        : undefined;
+    const title =
+      event.kind === "deposit"
+        ? t("Deposit", undefined, "activity")
+        : event.kind === "withdraw"
+          ? t("Withdrawal")
+          : (action?.title ?? t("Private action"));
     const ago =
       minutes < 60
         ? plural(minutes, "# min ago", "# min ago")
@@ -8948,6 +8966,7 @@ export function PositionApp({
       title,
       // Public anyway: its transaction on the explorer, beside the row.
       link: transactionLink(config.chainId, event.transaction, title),
+      swap: action?.swap,
       detail:
         own === "made"
           ? t("{time} · Yours", { time: ago })
@@ -9026,7 +9045,11 @@ export function PositionApp({
             poolHistory.status === "ready" ? poolHistory.totals : undefined,
           )}
           selected={poolFilter}
-          onSelect={setPoolFilter}
+          onSelect={(value) => {
+            setActivityOpen(undefined);
+            setPoolShown(POOL_ACTIVITY_LIMIT);
+            setPoolFilter(value);
+          }}
           caption={
             poolHistory.status !== "ready"
               ? undefined
@@ -9053,9 +9076,12 @@ export function PositionApp({
             rows={poolRows.slice(0, POOL_ACTIVITY_LIMIT)}
             empty={
               <p className="activity-pool-empty" role="status">
-                {poolHistory.status === "waiting"
-                  ? t("Reading recent pool activity…")
-                  : t("No pool activity in the last few days.")}
+                {poolHistory.older.refused
+                  ? null
+                  : poolHistory.status === "waiting" ||
+                      poolHistory.older.loading
+                    ? t("Reading recent pool activity…")
+                    : t("No matching activity in the blocks checked.")}
               </p>
             }
           />
@@ -9068,32 +9094,55 @@ export function PositionApp({
               />
             </>
           )}
-          {poolHistory.status === "ready" &&
-            (poolMatches.length > poolShown || poolHistory.older.more) && (
-              <button
-                type="button"
-                className="text-button activity-older-more"
-                disabled={poolHistory.older.loading}
-                onClick={() => {
-                  if (poolMatches.length <= poolShown) poolHistory.older.load();
-                  else setPoolShown((shown) => shown + POOL_ACTIVITY_LIMIT);
-                }}
-              >
-                {poolHistory.older.loading
-                  ? t("Reading older blocks…")
+          {(poolMatches.length > poolShown ||
+            poolHistory.older.more ||
+            poolHistory.older.refused) && (
+            <button
+              type="button"
+              className="text-button activity-older-more"
+              disabled={poolHistory.older.loading}
+              onClick={() => {
+                if (poolMatches.length <= poolShown)
+                  poolHistory.older.load(
+                    poolHistory.status === "ready" ? poolFilter : undefined,
+                  );
+                setPoolShown(
+                  Math.min(poolShown, poolMatches.length) + POOL_ACTIVITY_LIMIT,
+                );
+              }}
+            >
+              {poolHistory.older.loading
+                ? t("Reading older blocks…")
+                : poolHistory.older.refused && poolMatches.length <= poolShown
+                  ? t("Try again")
                   : t("Show older activity")}
-              </button>
+            </button>
+          )}
+          {poolHistory.older.loading &&
+            poolHistory.older.through !== undefined && (
+              <p className="activity-pool-note" role="status">
+                {t("Checked back to {date}", {
+                  date: activityDate(poolHistory.older.through),
+                })}
+              </p>
             )}
           {poolHistory.older.refused && (
             <p className="activity-pool-note" role="status">
               {t(
-                "Couldn’t read blocks that old. Your RPC may not keep them: you can add one with the full event history under Settings, RPC connection.",
+                "Couldn’t load more activity. Try again or choose an RPC with full history in Settings.",
               )}
             </p>
           )}
+          {poolHistory.complete &&
+            poolShown > POOL_ACTIVITY_LIMIT &&
+            poolMatches.length <= poolShown && (
+              <p className="activity-pool-note" role="status">
+                {t("You’ve reached the start of the pool’s history.")}
+              </p>
+            )}
           <p className="activity-pool-note">
             {t(
-              "The latest {count} first, read through your own RPC. Deposits and withdrawals are public; every other action shows only that it happened.",
+              "Up to {count} entries at a time. Deposits, withdrawals and verified public swaps show amounts. Transfer and private quote amounts stay hidden.",
               { count: POOL_ACTIVITY_LIMIT },
             )}
           </p>

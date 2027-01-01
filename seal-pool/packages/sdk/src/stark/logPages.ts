@@ -95,29 +95,33 @@ export interface LogRange {
  * The same filter on successive inclusive ranges, each with the blocks it covers. On a size error,
  * take the limit the server states, or halve the page it saw, including a short final page. On a
  * timeout, a 5xx or a 413, halve the page too, at most `LOG_SHRINKS` times in a row. Later pages
- * keep the smaller size.
+ * keep the smaller size. Backward reads start at the newest end of the range, including
+ * after a split, so a caller can stop as soon as it has enough recent activity.
  */
 export async function* logRanges(
   provider: Provider,
   filter: EventFilter,
   from: number,
   through: number,
+  direction: "forward" | "backward" = "forward",
 ): AsyncGenerator<LogRange> {
   let span = LOG_SPAN;
   let shrinks = 0;
+  const backward = direction === "backward";
   while (from <= through) {
-    const end = Math.min(through, from + span - 1);
+    const start = backward ? Math.max(from, through - span + 1) : from;
+    const end = backward ? through : Math.min(through, from + span - 1);
     let logs: Log[];
     try {
       logs = await provider.getLogs({
         ...filter,
-        fromBlock: from,
+        fromBlock: start,
         toBlock: end,
       });
     } catch (error) {
-      const asked = end - from + 1;
+      const asked = end - start + 1;
       const limit = rangeLimited(error);
-      if (limit && from !== end) {
+      if (limit && start !== end) {
         span =
           limit.blocks && limit.blocks < asked
             ? limit.blocks
@@ -126,7 +130,7 @@ export async function* logRanges(
       }
       if (
         !limit &&
-        from !== end &&
+        start !== end &&
         shrinks < LOG_SHRINKS &&
         maybeTooLarge(error)
       ) {
@@ -137,8 +141,9 @@ export async function* logRanges(
       throw error;
     }
     shrinks = 0;
-    yield { from, through: end, logs };
-    from = end + 1;
+    yield { from: start, through: end, logs };
+    if (backward) through = start - 1;
+    else from = end + 1;
   }
 }
 

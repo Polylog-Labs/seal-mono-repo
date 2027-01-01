@@ -320,6 +320,36 @@ describe("what an operation was", () => {
     });
   });
 
+  it("only opens the exact filled order's proof in a batch without recovery hints", () => {
+    const hash = tx(800);
+    const intent = {
+      ...order({ recoveryHash: undefined }, "filled"),
+      nullifiers: [tx(301)],
+      fill: { transactionHash: hash, credit: 30_000000000000000n },
+    };
+    const rows = feed(
+      [
+        ...action(hash, 301n, 310n, [], ZeroHash),
+        ...deposited(hash, INTENTS, WETH, intent.fill.credit, 311n, ZeroHash),
+        ...action(hash, 302n, 312n, [], ZeroHash),
+        ...deposited(hash, INTENTS, WETH, intent.fill.credit, 313n, ZeroHash),
+      ],
+      [
+        { id: "first", kind: "action" },
+        { id: "second", kind: "action" },
+      ],
+    );
+    const index = ownIndex({ ...empty, intents: [intent] });
+    expect(ownership(rows[0].event, rows[0].keys, index)).toBe("made");
+    expect(ownership(rows[1].event, rows[1].keys, index)).toBeUndefined();
+    expect(
+      detailOf({ intents: [intent] }, rows[0], keyMap(rows)),
+    ).toMatchObject({
+      title: "Limit order",
+      status: { label: "Filled" },
+    });
+  });
+
   it("a limit order, open, with what it sells and its floor", () => {
     const detail = detailOf({ intents: [order()] }, { intent: order() });
     expect(detail).toMatchObject({
