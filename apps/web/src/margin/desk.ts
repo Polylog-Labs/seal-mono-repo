@@ -6,9 +6,10 @@ import type { SealAccountWallet } from "../seal-account";
 import { accountRpc } from "../rpc";
 import { isLocalConfig } from "../config";
 import { marketFor } from "./config";
-import { closingRate, readPositions } from "./chain";
+import { closingRate, ownedOpenings, readPositions } from "./chain";
 import { readMarket, walletBalances } from "./market";
 import type { OpeningHistory } from "./openings";
+import { netFundingUsd } from "./funding-history";
 import type { MarginMarket, MarginPosition } from "./quotes";
 import type { Source } from "./orders";
 
@@ -45,12 +46,43 @@ export async function readDesk(
   signal: AbortSignal,
   history: OpeningHistory,
   publish: (snapshot: Snapshot) => void,
-): Promise<Snapshot> {
+  view: "desk" | "overview" = "desk",
+): Promise<Snapshot | undefined> {
   const rpc = accountRpc(config);
   const deployments = config.sealPool!.marginAdapters!;
-  const active = deployments.find((d) => d.open);
+  const active = view === "desk" ? deployments.find((d) => d.open) : undefined;
   const block = await rpc.getBlockNumber();
   signal.throwIfAborted();
+  const chainId = BigInt(config.chainId);
+  const owners = [
+    ...(address ? [{ wallet: address }] : []),
+    ...(marginKey ? [{ key: marginKey }] : []),
+  ];
+  // Resolve public discovery alongside the desk's market request. On Overview
+  // an account without any openings needs no Aave, fee or balance reads.
+  const groups = deployments.flatMap((deployment) =>
+    owners.map((owner) => ({
+      deployment,
+      openings: ownedOpenings(
+        rpc,
+        chainId,
+        deployment,
+        owner,
+        block,
+        signal,
+        history,
+      ).catch(() => undefined),
+    })),
+  );
+  if (view === "overview") {
+    const accounts = await Promise.all(groups.map((g) => g.openings));
+    signal.throwIfAborted();
+    if (!accounts.some((a) => a?.found.length)) {
+      if (accounts.some((a) => !a))
+        throw new Error("Could not check margin positions.");
+      return;
+    }
+  }
   const rates = active
     ? (["wallet", "seal"] as const).map((funding) => ({
         funding,
@@ -80,7 +112,7 @@ export async function readDesk(
     fees: {},
     positions: [],
     incomplete: false,
-    checkingPositions: !!(address || marginKey),
+    checkingPositions: groups.length > 0,
   };
   publish(snapshot);
   function update(patch: Partial<Snapshot>, incomplete: boolean) {
@@ -149,31 +181,53 @@ export async function readDesk(
       ),
     );
 
-  const scans: Promise<MarginPosition[]>[] = [];
-  for (const deployment of deployments) {
-    const scan = (owner: { wallet: string } | { key: Uint8Array }) =>
-      readPositions(
-        rpc,
-        BigInt(config.chainId),
-        config.pool,
-        market,
-        deployment,
-        owner,
-        block,
-        signal,
-        history,
-      );
-    if (address) scans.push(scan({ wallet: address }));
-    if (marginKey) scans.push(scan({ key: marginKey }));
-  }
+  const scans = groups.map(async ({ deployment, openings }) => {
+    const accounts = await openings;
+    if (!accounts) throw new Error("Could not check margin positions.");
+    return readPositions(
+      rpc,
+      chainId,
+      config.pool,
+      market,
+      deployment,
+      accounts,
+      block,
+      signal,
+      history,
+      () => update({}, true),
+    );
+  });
   let pending = scans.length;
   for (const scan of scans)
     tasks.push(
       scan.then(
-        (found) => {
+        async (found) => {
           const positions = [...snapshot.positions, ...found];
           positions.sort((a, b) => a.account.localeCompare(b.account));
           update({ positions, checkingPositions: --pending > 0 }, false);
+          // Show current equity and controls before any historical RPC calls.
+          for (const p of found) {
+            signal.throwIfAborted();
+            if (!p.opening) continue;
+            const usd = await netFundingUsd(
+              rpc,
+              chainId,
+              market,
+              p,
+              block,
+              history,
+              signal,
+            ).catch(() => undefined);
+            if (usd !== undefined)
+              update(
+                {
+                  positions: snapshot.positions.map((row) =>
+                    row === p ? { ...p, netFundingUsd: usd } : row,
+                  ),
+                },
+                false,
+              );
+          }
         },
         () => update({ checkingPositions: --pending > 0 }, true),
       ),

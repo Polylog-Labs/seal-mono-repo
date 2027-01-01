@@ -19,11 +19,13 @@ export default function Leverage({
   short,
   scale,
   change,
+  disabled,
 }: {
   value: number;
   short: boolean;
   scale: number;
   change: (value: number) => void;
+  disabled?: boolean;
 }) {
   const [draft, setDraft] = useState<string>();
   const min = short ? 100 : 110;
@@ -42,6 +44,7 @@ export default function Leverage({
         <div className="margin-multiple" data-high={value > 300 || undefined}>
           <input
             id="margin-multiplier"
+            disabled={disabled}
             aria-label={t("Leverage multiplier")}
             inputMode="decimal"
             autoComplete="off"
@@ -66,6 +69,7 @@ export default function Leverage({
       </div>
       <input
         id="margin-leverage"
+        disabled={disabled}
         type="range"
         min={min}
         max={end}
@@ -79,6 +83,7 @@ export default function Leverage({
         {stops(min, end).map((stop) => (
           <button
             key={stop}
+            disabled={disabled}
             type="button"
             style={{ left: progress(stop) }}
             onClick={() => set(stop)}

@@ -1,6 +1,8 @@
 import {
   AbiCoder,
+  Contract,
   Interface,
+  MaxUint256,
   TypedDataEncoder,
   Wallet,
   ZeroAddress,
@@ -11,6 +13,7 @@ import {
   keccak256,
   concat,
   id,
+  type Provider,
   type TypedDataField,
 } from "ethers";
 
@@ -129,6 +132,7 @@ const common = [
 export const POOL_MARGIN = new Interface([
   ...common,
   "event PositionOpened(address indexed account,address indexed controller,bytes32 indexed salt)",
+  "event Executed(address indexed account,uint8 operation,uint256 nonce,bytes32 commitment)",
   `function fund(${tuple} action,bytes signature,(bytes proof,uint256[76] pv,bytes32 memoHash,bytes32 hint) spend) returns (bytes32)`,
   `function settle(${tuple} action,bytes signature) returns (bytes32)`,
   `function disableCollateral(${disableCollateralTuple} request,bytes signature)`,
@@ -145,11 +149,13 @@ export const PUBLIC_MARGIN = new Interface([
 ]);
 
 /** One isolated pair per account. All amounts are in the token's smallest unit. */
-interface MarginTrade {
+interface MarginPair {
   collateral: string;
   debt: string;
   poolFee: number;
   deadline: number;
+}
+interface MarginTrade extends MarginPair {
   maxDebt: bigint;
   maxSwapInput: bigint;
   maxFlashFee: bigint;
@@ -175,13 +181,76 @@ export interface MarginOpen extends MarginTrade {
   /** Optional Aave efficiency mode for the new isolated account. */
   eModeCategory?: number;
 }
-export interface MarginClose extends MarginTrade {
-  /** CLOSE or UNLOOP. Repay the entire debt and withdraw all collateral. */
-  operation: 4 | 8;
+interface ExistingMargin {
   account: string;
   nonce: bigint;
   salt: string;
+}
+
+/** Reuse the account's original controller, salt, market and Aave category. */
+export interface MarginIncrease extends MarginOpen, ExistingMargin {
+  eModeCategory?: 0;
+}
+
+export interface MarginTopUp extends MarginPair, ExistingMargin {
+  /** ADD_COLLATERAL supplies collateral. REPAY uses the debt asset. */
+  operation: 1 | 2;
+  margin: bigint;
+}
+
+export interface MarginClose extends MarginTrade, ExistingMargin {
+  /** CLOSE or UNLOOP. Repay the entire debt and withdraw all collateral. */
+  operation: 4 | 8;
   maxProtocolFee: bigint;
+}
+
+export interface MarginReduce extends MarginTrade, ExistingMargin {
+  /** REDUCE or partial UNLOOP. Neither amount may use the full-exit sentinel. */
+  operation: 3 | 8;
+  flashAmount: bigint;
+  withdrawAmount: bigint;
+  minHealthFactor: bigint;
+  maxProtocolFee: bigint;
+}
+
+export type MarginFund = MarginOpen | MarginIncrease | MarginTopUp;
+export type MarginOrder = MarginFund | MarginClose | MarginReduce;
+
+/** Mirror MarginTypes.input for funding and any unused funding refund. */
+export function marginInput(order: MarginFund) {
+  return order.operation === 2 || order.operation === 7
+    ? order.debt
+    : order.collateral;
+}
+
+/** Recheck the reviewed market before an approval or a SEAL proof. The
+ * adapters and clone enforce the signed nonce at execution as well. */
+export async function checkMarginEdit(rpc: Provider, order: MarginOrder) {
+  if (
+    !("account" in order) ||
+    !("margin" in order || "withdrawAmount" in order)
+  )
+    return;
+  const clone = new Contract(
+    order.account,
+    [
+      "function nonce() view returns(uint256)",
+      "function collateral() view returns(address)",
+      "function debt() view returns(address)",
+    ],
+    rpc,
+  );
+  const [nonce, collateral, debt] = await Promise.all([
+    clone.nonce(),
+    clone.collateral(),
+    clone.debt(),
+  ]);
+  if (
+    order.nonce !== nonce ||
+    getAddress(order.collateral) !== collateral ||
+    getAddress(order.debt) !== debt
+  )
+    throw new Error("The position changed. Review it again.");
 }
 
 interface Credit {
@@ -190,19 +259,36 @@ interface Credit {
   hint: string;
 }
 
-/** Construct only full opens and exits. No relayer fees, delegated payees or pending funds. */
+/** No relayer fees, delegated payees or pending funds. Only new accounts can be sponsored. */
 export function marginAction(
-  order: MarginOpen | MarginClose,
+  order: MarginOrder,
   controller: string,
   account: string,
   salt: string,
   credit?: Credit,
   sponsor?: string,
 ) {
-  const opening = "margin" in order;
-  if (opening) {
+  const funded = "margin" in order;
+  const existing = "account" in order;
+  const partial = "withdrawAmount" in order;
+  if (
+    (funded && partial) ||
+    (!existing && ("nonce" in order || "salt" in order))
+  )
+    throw new Error("Invalid margin operation.");
+  if (
+    existing &&
+    (getAddress(order.account) !== getAddress(account) ||
+      order.salt !== salt ||
+      typeof order.nonce !== "bigint" ||
+      order.nonce <= 0n ||
+      sponsor)
+  )
+    throw new Error("Invalid existing margin account.");
+  if (funded && "flashAmount" in order) {
     if (
       (order.operation !== 0 && order.operation !== 7) ||
+      (existing && order.eModeCategory) ||
       order.margin <= 0n ||
       order.flashAmount <= 0n ||
       order.maxDebt <= 0n ||
@@ -215,13 +301,37 @@ export function marginAction(
         : order.minAssetsOut <= 0n)
     )
       throw new Error("Invalid margin opening limits.");
-  } else if (
-    (order.operation !== 4 && order.operation !== 8) ||
-    order.minAssetsOut <= 0n ||
-    getAddress(order.account) !== getAddress(account) ||
-    order.salt !== salt
-  )
-    throw new Error("Invalid margin closing terms.");
+  } else if (funded) {
+    if (
+      !existing ||
+      (order.operation !== 1 && order.operation !== 2) ||
+      order.margin <= 0n
+    )
+      throw new Error("Invalid margin funding terms.");
+  } else {
+    if (!existing || order.minAssetsOut <= 0n || order.maxProtocolFee < 0n)
+      throw new Error("Invalid margin closing terms.");
+    if (partial) {
+      if (
+        (order.operation !== 3 && order.operation !== 8) ||
+        typeof order.flashAmount !== "bigint" ||
+        order.flashAmount <= 0n ||
+        order.flashAmount >= order.maxDebt ||
+        typeof order.withdrawAmount !== "bigint" ||
+        order.withdrawAmount <= 0n ||
+        order.withdrawAmount === MaxUint256 ||
+        order.maxSwapInput <= 0n ||
+        order.withdrawAmount <
+          order.maxSwapInput + order.maxProtocolFee + order.minAssetsOut ||
+        order.minHealthFactor <= 10n ** 18n
+      )
+        throw new Error("Invalid partial margin exit.");
+    } else if (
+      (order.operation !== 4 && order.operation !== 8) ||
+      "flashAmount" in order
+    )
+      throw new Error("Invalid margin closing terms.");
+  }
   if (credit && (!BigInt(credit.precommitment) || !BigInt(credit.hint)))
     throw new Error("Missing SEAL deposit information.");
   return {
@@ -232,28 +342,28 @@ export function marginAction(
     debt: getAddress(order.debt),
     salt,
     poolFee: order.poolFee,
-    nonce: opening ? 0n : order.nonce,
+    nonce: existing ? order.nonce : 0n,
     deadline: order.deadline,
-    margin: opening ? order.margin : 0n,
-    flashAmount: opening ? order.flashAmount : 0n,
-    maxDebt: order.maxDebt,
-    withdrawAmount: 0n,
-    maxProtocolFee: opening ? 0n : order.maxProtocolFee,
-    maxSwapInput: order.maxSwapInput,
-    maxFlashFee: order.maxFlashFee,
+    margin: funded ? order.margin : 0n,
+    flashAmount: "flashAmount" in order ? order.flashAmount : 0n,
+    maxDebt: "maxDebt" in order ? order.maxDebt : 0n,
+    withdrawAmount: partial ? order.withdrawAmount : 0n,
+    maxProtocolFee: funded ? 0n : order.maxProtocolFee,
+    maxSwapInput: "maxSwapInput" in order ? order.maxSwapInput : 0n,
+    maxFlashFee: "maxFlashFee" in order ? order.maxFlashFee : 0n,
     sqrtPriceLimitX96: 0n,
-    outputPrecommitment: !opening && credit ? BigInt(credit.precommitment) : 0n,
-    refundPrecommitment: opening && credit ? BigInt(credit.precommitment) : 0n,
-    minAssetsOut: order.minAssetsOut,
-    minSharesOut: !opening && credit ? order.minAssetsOut : 0n,
+    outputPrecommitment: !funded && credit ? BigInt(credit.precommitment) : 0n,
+    refundPrecommitment: funded && credit ? BigInt(credit.precommitment) : 0n,
+    minAssetsOut: "minAssetsOut" in order ? order.minAssetsOut : 0n,
+    minSharesOut: !funded && credit ? order.minAssetsOut : 0n,
     minRefundShares: 0n,
-    relayer: opening && sponsor ? getAddress(sponsor) : ZeroAddress,
+    relayer: sponsor ? getAddress(sponsor) : ZeroAddress,
     relayerFee: 0n,
     recoveryHash: credit?.hint ?? ZeroHash,
     payoutRecipient: ZeroAddress,
     pendingShield: false,
-    minHealthFactor: opening ? order.minHealthFactor : 0n,
-    eModeCategory: opening ? (order.eModeCategory ?? 0) : 0,
+    minHealthFactor: "minHealthFactor" in order ? order.minHealthFactor : 0n,
+    eModeCategory: !existing ? (order.eModeCategory ?? 0) : 0,
     settlementPosition: credit?.token ?? ZeroAddress,
   };
 }

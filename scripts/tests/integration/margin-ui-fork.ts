@@ -36,6 +36,8 @@ import {
   readPositions,
 } from "../../../apps/web/src/margin/chain.ts";
 import type { OpeningHistory } from "../../../apps/web/src/margin/openings.ts";
+import { netFundingUsd } from "../../../apps/web/src/margin/funding-history.ts";
+import { positionValue } from "../../../apps/web/src/margin/valuation.ts";
 import {
   checkSponsor,
   estimateOpening,
@@ -46,6 +48,7 @@ import {
 } from "../../../apps/web/src/margin/sponsorship.ts";
 import {
   openProblem,
+  quoteAdjustment,
   quoteClose,
   quoteOpen,
 } from "../../../apps/web/src/margin/quotes.ts";
@@ -463,7 +466,7 @@ try {
         );
       const positions = await inspect();
       assert.equal(positions.length, 1);
-      const [position] = positions;
+      let [position] = positions;
       assert.equal(position.account, result.account);
       assert.equal(position.side, side);
       const aave = new Contract(
@@ -477,8 +480,87 @@ try {
       );
       assert.ok(position.health >= open.order.minHealthFactor);
       assert.ok(position.debt > 0n && position.debt <= open.order.maxDebt);
+      const readFunding = async () => {
+        const net = await netFundingUsd(
+          rpc,
+          chainId,
+          after,
+          position,
+          await rpc.getBlockNumber(),
+          history,
+        );
+        assert.ok(net !== undefined && net > 0n);
+        const value = positionValue(after, { ...position, netFundingUsd: net });
+        assert.equal(value.pnl, value.equity - net);
+        return net;
+      };
+      let net = await readFunding();
+      if (trade === "long") {
+        for (const kind of ["add", "repay", "increase", "reduce"] as const) {
+          const previous = position;
+          const amount =
+            kind === "repay"
+              ? 5_000000n
+              : kind === "reduce"
+                ? position.debt / 3n
+                : parseEther("0.01");
+          const editor = restore();
+          const input =
+            kind === "repay" ? positionId(network.USDC, "idle") : source;
+          if (funding === "seal" && kind !== "reduce")
+            await editor.deposit(signer, input, amount, amount);
+          const { order } = await quoteAdjustment(
+            await market(),
+            position,
+            kind,
+            amount,
+            await closingRate(
+              rpc,
+              deployment,
+              funding,
+              await rpc.getBlockNumber(),
+            ),
+            200,
+          );
+          if (funding === "wallet")
+            await executeWalletMargin(
+              rpc,
+              async () => signer,
+              owner,
+              network,
+              pool,
+              deployment,
+              order,
+            );
+          else if ("margin" in order)
+            await editor.fundMargin(signer, input, amount, order);
+          else
+            await editor.closeMargin(
+              signer,
+              deployment.poolAdapter,
+              order,
+              order.collateral,
+            );
+          const updated = await inspect();
+          assert.equal(updated.length, 1);
+          [position] = updated;
+          assert.equal(position.account, previous.account);
+          assert.equal(position.nonce, previous.nonce + 1n);
+          assert.equal(position.eModeCategory, previous.eModeCategory);
+          const previousNet = net;
+          net = await readFunding();
+          assert.ok(kind === "reduce" ? net < previousNet : net > previousNet);
+          if (kind === "repay" || kind === "reduce")
+            assert.ok(position.debt < previous.debt);
+          if (kind === "add" || kind === "increase")
+            assert.ok(position.collateral > previous.collateral);
+          if (kind === "increase") assert.ok(position.health < previous.health);
+          else assert.ok(position.health > previous.health);
+          console.log("Adjusted", funding, kind, position.nonce);
+        }
+      }
       const close = await quoteClose(
-        after,
+        await market(),
         position,
         await closingRate(rpc, deployment, funding, await rpc.getBlockNumber()),
       );

@@ -9,12 +9,14 @@ export function MobileBalanceSummary({
   hidden,
   demo,
   testnet,
+  privateOnly,
 }: {
   rate?: string;
   daily: number;
   hidden: boolean;
   demo: boolean;
   testnet: boolean;
+  privateOnly?: boolean;
 }) {
   return (
     <p className="balance-summary">
@@ -27,9 +29,11 @@ export function MobileBalanceSummary({
         <>
           <span>
             <TrendingUp size={15} aria-hidden="true" />
-            {testnet
-              ? t("{rate} testnet APY", { rate })
-              : t("{rate} APY", { rate })}
+            {privateOnly
+              ? t("{rate} private balance APY", { rate })
+              : testnet
+                ? t("{rate} testnet APY", { rate })
+                : t("{rate} APY", { rate })}
           </span>
           {(hidden || daily > 0) && (
             <span>

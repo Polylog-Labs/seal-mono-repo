@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { MarginTarget } from "./MarginOverview";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -24,7 +25,9 @@ import { TokenBadge } from "../components/TokenBadge";
 import { TokenSelect } from "../components/TokenSelect";
 import { assetKey } from "../swap-asset";
 import { formatTokenAmount } from "../token-amount";
-import Leverage from "./Leverage";
+import Leverage, { leverageLabel } from "./Leverage";
+import { PositionEditor } from "./PositionEditor";
+import { marginDollars, positionValue } from "./valuation";
 import {
   leverageScale,
   openProblem,
@@ -39,6 +42,7 @@ import type { ConfirmGas } from "./sponsorship";
 import type {
   DepositProceeds,
   Execution,
+  MarginReview,
   Position,
   Review,
   Source,
@@ -58,6 +62,7 @@ import "./margin.css";
 
 type Props = {
   loop: boolean;
+  target?: MarginTarget;
   market: MarginMarket;
   positions: Position[];
   sources: Source[];
@@ -81,7 +86,7 @@ type Props = {
   reviewClose: (position: Position) => Promise<Review>;
   canSponsor?: boolean;
   submit: (
-    review: Review,
+    review: MarginReview,
     confirmGas?: ConfirmGas,
   ) => Promise<Execution | undefined>;
   deposit: DepositProceeds;
@@ -203,6 +208,7 @@ function useQuote(
 
 export default function MarginDesk({
   loop,
+  target,
   market: snapshot,
   sources,
   positions,
@@ -228,8 +234,17 @@ export default function MarginDesk({
   progress,
   canSponsor,
 }: Props) {
-  const [side, setSide] = useState<MarginSide>(loop ? "loop" : "long");
-  const [instrument, setInstrument] = useState<Instrument>(snapshot.instrument);
+  const [side, setSide] = useState<MarginSide>(
+    loop ? "loop" : target?.side === "short" ? "short" : "long",
+  );
+  const [instrument, setInstrument] = useState<Instrument>(
+    target?.instrument ?? snapshot.instrument,
+  );
+  const focusPosition = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return;
+    element.focus({ preventScroll: true });
+    element.scrollIntoView({ block: "center" });
+  }, []);
   const market = useMemo(
     () =>
       snapshot.reserves[instrument.base] && snapshot.reserves[instrument.quote]
@@ -237,11 +252,14 @@ export default function MarginDesk({
         : snapshot,
     [snapshot, instrument],
   );
-  const [funding, setFunding] = useState<MarginFunding>("wallet");
+  const [funding, setFunding] = useState<MarginFunding>(
+    target?.funding ?? "wallet",
+  );
   const [selection, setSelection] = useState("");
   const [input, setInput] = useState("");
   const [leverage, setLeverage] = useState(200);
   const [review, setReview] = useState<Review>();
+  const [editing, setEditing] = useState<string>();
   const [expired, setExpired] = useState(false);
   const [complete, setComplete] = useState<{
     review: Review;
@@ -363,6 +381,7 @@ export default function MarginDesk({
   function resetReview() {
     intent.current++;
     setRequesting(false);
+    setEditing(undefined);
     setReview(undefined);
   }
   useEffect(() => {
@@ -404,6 +423,8 @@ export default function MarginDesk({
   }
   async function close(position: Position) {
     if (pending.current) return;
+    resetReview();
+    setComplete(undefined);
     pending.current = true;
     setError("");
     setWorking(true);
@@ -441,7 +462,29 @@ export default function MarginDesk({
       pending.current = false;
     }
   }
-  const confirmation = review ? (
+  const selectedPosition = held.find((p) => p.account === editing);
+  const confirmation = selectedPosition ? (
+    <PositionEditor
+      key={selectedPosition.account}
+      position={selectedPosition}
+      fee={fees[selectedPosition.funding]}
+      {...{ market, sources, hidden, chainId, progress, sandbox }}
+      busy={waiting}
+      unavailable={!!failed}
+      close={() => setEditing(undefined)}
+      submit={async (trade) => {
+        if (pending.current) return;
+        pending.current = true;
+        setWorking(true);
+        try {
+          return await submit(trade);
+        } finally {
+          pending.current = false;
+          setWorking(false);
+        }
+      }}
+    />
+  ) : review ? (
     <ReviewDialog
       {...{ review, market, owner, sandbox, expired }}
       progress={progress}
@@ -742,6 +785,7 @@ export default function MarginDesk({
       )}
       {held.map((p) => {
         const tokens = marginPair(market.network, p.side, p.instrument);
+        const { equity, pnl, leverage } = positionValue(market, p);
         const { price } = risk(
           market,
           p.side,
@@ -758,7 +802,12 @@ export default function MarginDesk({
             : undefined;
         const href = chainId && addressExplorerUrl(chainId, p.account);
         return (
-          <div className="margin-position" key={p.account}>
+          <div
+            className="margin-position"
+            key={p.account}
+            tabIndex={-1}
+            ref={p.account === target?.account ? focusPosition : undefined}
+          >
             <div>
               <b
                 className={loop ? "" : p.side === "long" ? "mt-up" : "mt-down"}
@@ -768,6 +817,9 @@ export default function MarginDesk({
               </b>
               <small>
                 {sourceName(p.funding)}
+                {leverage !== undefined && (
+                  <span>{leverageLabel(leverage)}</span>
+                )}
                 {href && (
                   <a
                     className="margin-text"
@@ -795,6 +847,32 @@ export default function MarginDesk({
               </b>
             </div>
             <div>
+              <small>{t("Equity")}</small>
+              <b>{hidden ? "••••" : marginDollars(equity)}</b>
+              <small
+                title={
+                  pnl === undefined
+                    ? t("Historical prices or transactions are unavailable.")
+                    : t(
+                        "Equity minus net funding at historical prices. Excludes gas and future exit costs.",
+                      )
+                }
+              >
+                {t("P&L")}{" "}
+                <b
+                  className={
+                    !hidden && pnl
+                      ? pnl > 0n
+                        ? "margin-positive"
+                        : "margin-negative"
+                      : ""
+                  }
+                >
+                  {hidden ? "••••" : marginDollars(pnl, true)}
+                </b>
+              </small>
+            </div>
+            <div>
               <small>{t("Health factor")}</small>
               <b
                 className={p.health < 12n * 10n ** 17n ? "margin-negative" : ""}
@@ -806,13 +884,34 @@ export default function MarginDesk({
               <small>{t("Est. liquidation price")}</small>
               <b>{liquidation ? priceText(tokens.quote, liquidation) : "—"}</b>
             </div>
-            <button
-              className="button secondary"
-              disabled={waiting || requesting}
-              onClick={needsWallet ? connect : () => void close(p)}
-            >
-              {needsWallet ? t("Connect wallet") : t("Close position")}
-            </button>
+            <div className="margin-position-actions">
+              {!needsWallet && canOpen && (sandbox || p.deployment?.open) && (
+                <button
+                  type="button"
+                  className="button secondary"
+                  disabled={waiting || requesting}
+                  onClick={() => {
+                    resetReview();
+                    setComplete(undefined);
+                    setError("");
+                    setInput("");
+                    setSelection("");
+                    setInstrument(p.instrument);
+                    setSide(!loop && p.side === "loop" ? "long" : p.side);
+                    setEditing(p.account);
+                  }}
+                >
+                  {t("Manage")}
+                </button>
+              )}
+              <button
+                className="button secondary"
+                disabled={waiting || requesting}
+                onClick={needsWallet ? connect : () => void close(p)}
+              >
+                {needsWallet ? t("Connect wallet") : t("Close position")}
+              </button>
+            </div>
           </div>
         );
       })}

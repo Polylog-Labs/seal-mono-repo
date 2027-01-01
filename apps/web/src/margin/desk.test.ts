@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { testMarket } from "../../e2e/fixtures/margin-market";
-import { closingRate, readPositions } from "./chain";
+import { closingRate, ownedOpenings, readPositions } from "./chain";
 import { readMarket, walletBalances } from "./market";
 import { readDesk, type Snapshot } from "./desk";
 import type { Config } from "../types";
@@ -11,7 +11,11 @@ vi.mock("../rpc", () => ({
   accountRpc: () => ({ getBlockNumber: async () => 101 }),
 }));
 vi.mock("../config", () => ({ isLocalConfig: () => false }));
-vi.mock("./chain", () => ({ closingRate: vi.fn(), readPositions: vi.fn() }));
+vi.mock("./chain", () => ({
+  closingRate: vi.fn(),
+  ownedOpenings: vi.fn(),
+  readPositions: vi.fn(),
+}));
 vi.mock("./market", () => ({ readMarket: vi.fn(), walletBalances: vi.fn() }));
 const preview = vi.hoisted(() => vi.fn());
 vi.mock("@seal-pool/sdk/stark", () => ({ readPayoutPreview: preview }));
@@ -46,6 +50,7 @@ beforeEach(() => {
     { symbol: "WETH", balance: 7n },
   ]);
   vi.mocked(closingRate).mockResolvedValue(2n);
+  vi.mocked(ownedOpenings).mockResolvedValue({ funding: "wallet", found: [] });
   vi.mocked(readPositions).mockResolvedValue([]);
 });
 
@@ -108,7 +113,7 @@ it("preserves successful results when one adapter fails and checks every listed 
     positions: [position],
   });
   expect(preview.mock.calls.map(([, id]) => id)).toEqual(["1", "2"]);
-  expect(done.sources.map(({ balance }) => balance)).toEqual([9n, 0n, 7n]);
+  expect(done?.sources.map(({ balance }) => balance)).toEqual([9n, 0n, 7n]);
 });
 
 it("does not publish abandoned account results", async () => {
@@ -128,4 +133,71 @@ it("does not publish abandoned account results", async () => {
   pending.resolve([]);
   await expect(done).rejects.toMatchObject({ name: "AbortError" });
   expect(publish).toHaveBeenCalledTimes(count);
+});
+
+it("skips the Aave market and all balance and fee reads on Overview without an opening", async () => {
+  const update = vi.fn();
+  const result = await readDesk(
+    { config, address: "owner", marginKey: new Uint8Array(32) },
+    new AbortController().signal,
+    new Map(),
+    update,
+    "overview",
+  );
+  expect(result).toBeUndefined();
+  expect(ownedOpenings).toHaveBeenCalledTimes(2);
+  for (const fn of [readMarket, walletBalances, closingRate, preview, update])
+    expect(fn).not.toHaveBeenCalled();
+});
+
+it("does not mistake an unavailable Overview scan for an empty account", async () => {
+  vi.mocked(ownedOpenings).mockRejectedValueOnce(new Error("offline"));
+  await expect(
+    readDesk(
+      { config, address: "owner" },
+      new AbortController().signal,
+      new Map(),
+      vi.fn(),
+      "overview",
+    ),
+  ).rejects.toThrow("Could not check margin positions.");
+});
+
+it("shows equity as soon as the current balances arrive even when historical prices fail", async () => {
+  vi.mocked(ownedOpenings).mockResolvedValueOnce({
+    funding: "wallet",
+    found: [
+      {
+        account: "position",
+        controller: "wallet",
+        salt: "salt",
+        log: { blockNumber: 100, blockHash: "hash", transactionHash: "tx" },
+      },
+    ],
+  });
+  const position = {
+    account: "position",
+    nonce: 1n,
+    opening: { blockNumber: 100, blockHash: "hash", transactionHash: "tx" },
+  } as MarginPosition;
+  vi.mocked(readPositions).mockResolvedValueOnce([position]);
+  const updates: Snapshot[] = [];
+  const result = await readDesk(
+    { config, address: "owner" },
+    new AbortController().signal,
+    new Map(),
+    (s) => updates.push(s),
+    "overview",
+  );
+  expect(result).toMatchObject({
+    positions: [position],
+    checkingPositions: false,
+    incomplete: false,
+  });
+  expect(result?.positions[0].netFundingUsd).toBeUndefined();
+  expect(updates.some((s) => s.positions.length && !s.checkingPositions)).toBe(
+    true,
+  );
+  for (const fn of [walletBalances, closingRate, preview])
+    expect(fn).not.toHaveBeenCalled();
 });

@@ -1,16 +1,15 @@
 import { useEffect, useState } from "react";
-import { FetchRequest, JsonRpcProvider, getAddress } from "ethers";
+import type { JsonRpcProvider } from "ethers";
 import {
   ethereumMarketFallback,
   marginNetwork,
 } from "../../../shared/margin-markets";
-import { readMarket } from "../margin/market";
 import type { MarginMarket } from "../margin/quotes";
 import type { Config } from "../types";
 import { normalizeRpcUrl, rpcPreferenceKey } from "../rpc-preferences";
 
 /** The sandbox reads only public chain data. It never connects a signer. */
-export function useTradingMarket(config: Config) {
+export function useTradingMarket(config: Config, enabled: boolean) {
   const [market, setMarket] = useState<MarginMarket>();
   const [revision, setRevision] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -18,7 +17,11 @@ export function useTradingMarket(config: Config) {
   const refresh = () => setRevision((i) => i + 1);
   useEffect(() => {
     const network = marginNetwork(config.chainId);
-    if (!network || !config.preview) return;
+    if (!enabled || !network || !config.preview) {
+      setMarket(undefined);
+      setFailed(false);
+      return;
+    }
     let custom: string | null = null;
     try {
       custom = localStorage.getItem(rpcPreferenceKey(config));
@@ -35,22 +38,7 @@ export function useTradingMarket(config: Config) {
               : ethereumMarketFallback,
           ]),
         ];
-    const providers = urls.flatMap((url) => {
-      try {
-        const req = Object.assign(
-          new FetchRequest(normalizeRpcUrl(url, config)),
-          { timeout: 8_000 },
-        );
-        return [
-          new JsonRpcProvider(req, config.chainId, {
-            staticNetwork: true,
-            batchMaxCount: 1,
-          }),
-        ];
-      } catch {
-        return [];
-      }
-    });
+    let providers: JsonRpcProvider[] | undefined;
     let active = true;
     let reading = false;
     const assets = config.tokens.filter((t) => t.symbol !== "ETH");
@@ -59,6 +47,26 @@ export function useTradingMarket(config: Config) {
       reading = true;
       setLoading(true);
       try {
+        // Preserve the lightweight preview entry when no position is open.
+        const [{ FetchRequest, JsonRpcProvider, getAddress }, { readMarket }] =
+          await Promise.all([import("ethers"), import("../margin/market")]);
+        if (!active) return;
+        providers ??= urls.flatMap((url) => {
+          try {
+            const req = Object.assign(
+              new FetchRequest(normalizeRpcUrl(url, config)),
+              { timeout: 8_000 },
+            );
+            return [
+              new JsonRpcProvider(req, config.chainId, {
+                staticNetwork: true,
+                batchMaxCount: 1,
+              }),
+            ];
+          } catch {
+            return [];
+          }
+        });
         for (const rpc of providers) {
           try {
             const [chain, head] = await Promise.all([
@@ -89,6 +97,8 @@ export function useTradingMarket(config: Config) {
           }
         }
         setFailed(true);
+      } catch {
+        if (active) setFailed(true);
       } finally {
         reading = false;
         if (active) setLoading(false);
@@ -101,8 +111,8 @@ export function useTradingMarket(config: Config) {
       active = false;
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", update);
-      for (const rpc of providers) rpc.destroy();
+      for (const rpc of providers ?? []) rpc.destroy();
     };
-  }, [config, revision]);
+  }, [config, revision, enabled]);
   return { market, failed, loading, refresh };
 }

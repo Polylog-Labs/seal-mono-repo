@@ -9,6 +9,8 @@ import "../../src/compact-modals.css";
 import { MarketSkeleton } from "../../src/margin/MarketSkeleton";
 import MarginDesk from "../../src/margin/MarginDesk";
 import { quoteClose, risk } from "../../src/margin/quotes";
+import { tokenUsd } from "../../src/margin/valuation";
+import { marginPair } from "../../../shared/margin-markets";
 import type { Position, Source } from "../../src/margin/orders";
 import { testMarket } from "./margin-market";
 
@@ -65,6 +67,33 @@ function Fixture() {
         order: await quoteClose(market, position, 2n),
       })}
       submit={async (review, confirmGas) => {
+        if (review.kind === "edit") {
+          const { position: p, collateral, debt, order } = review;
+          const { health } = risk(
+            market,
+            p.side,
+            collateral,
+            debt,
+            p.instrument,
+            p.eModeCategory,
+          );
+          const pair = marginPair(market.network, p.side, p.instrument);
+          const flow =
+            "margin" in order
+              ? tokenUsd(order.margin, market.reserves[review.source!.symbol])
+              : -tokenUsd(order.minAssetsOut, market.reserves[pair.collateral]);
+          setPositions([
+            {
+              ...p,
+              collateral,
+              debt,
+              nonce: p.nonce + 1n,
+              health: health ?? 2n ** 256n - 1n,
+              netFundingUsd: p.netFundingUsd! + flow,
+            },
+          ]);
+          return {};
+        }
         if (review.kind === "close") {
           setPositions([]);
           return {
@@ -95,6 +124,11 @@ function Fixture() {
           {
             ...q,
             health: health!,
+            netFundingUsd: tokenUsd(
+              q.margin,
+              market.reserves[review.source.symbol],
+            ),
+            eModeCategory: q.order.eModeCategory,
             poolFee: q.order.poolFee,
             account: "test",
             funding: review.source.funding,

@@ -332,6 +332,7 @@ export function AccountOverview({
   actions,
   quickActions,
   orders,
+  margin,
   insights,
   growth,
   assets,
@@ -344,6 +345,7 @@ export function AccountOverview({
   quickActions?: ReactNode;
   /** Open orders and positions, directly under the balance. */
   orders?: ReactNode;
+  margin?: ReactNode;
   insights?: ReactNode;
   growth: ReactNode;
   /** Given the growth toggle to place in its heading; nothing hides the row. */
@@ -376,6 +378,7 @@ export function AccountOverview({
         </div>
       )}
       {orders && <div className="overview-orders">{orders}</div>}
+      {margin}
       {insights}
       {assetsPanel && (
         <div className="overview-middle overview-assets">{assetsPanel}</div>

@@ -1,6 +1,13 @@
 import { expect, it } from "vitest";
 import { testMarket } from "../../e2e/fixtures/margin-market";
-import { quoteOpen, quoteClose } from "../margin/quotes";
+import {
+  debtLimit,
+  quoteAdjustment,
+  quoteOpen,
+  quoteClose,
+  WAD,
+} from "../margin/quotes";
+import { positionValue, tokenUsd } from "../margin/valuation";
 import { newDemoAccount, parseDemoAccount } from "./account-cache";
 import {
   applyDemoMargin,
@@ -78,3 +85,101 @@ it("keeps wallet-only Aave reserves outside SEAL through a reload and close", as
     ),
   ).toBeUndefined();
 });
+
+it.each(["wallet", "seal"] as const)(
+  "accounts for %s contributions, proceeds and a full repayment after a reload",
+  async (funding) => {
+    const market = testMarket();
+    const snapshot = newDemoAccount(["USDC", "WETH"]);
+    const initial = snapshot.account;
+    initial.balances.WETH = WAD;
+    const from = (symbol: string) => ({
+      id: symbol,
+      symbol,
+      funding,
+      mode: "aave" as const,
+      balance: WAD,
+    });
+    const quote = await quoteOpen(market, "long", WAD / 4n, 200);
+    let current = applyDemoMargin(
+      market,
+      initial,
+      { kind: "open", source: from("WETH"), quote, closingBps: 2n },
+      0n,
+      crypto.randomUUID(),
+      Date.now(),
+    );
+    const reload = () =>
+      parseDemoAccount(encode({ ...snapshot, account: current }), [
+        "USDC",
+        "WETH",
+      ])!.account;
+    const loaded = () => demoMarginPositions(market, reload())[0];
+    const balance = funding === "seal" ? "balances" : "wallet";
+    const untouched = funding === "seal" ? "wallet" : "balances";
+    const initialPnl = positionValue(market, loaded()).pnl;
+    for (const adjustment of ["add", "increase", "reduce", "repay"] as const) {
+      const position = loaded();
+      const amount =
+        adjustment === "repay"
+          ? debtLimit(position.debt)
+          : adjustment === "reduce"
+            ? position.debt / 4n
+            : WAD / 10n;
+      const updated = await quoteAdjustment(
+        market,
+        position,
+        adjustment,
+        amount,
+        2n,
+        250,
+      );
+      const symbol = adjustment === "repay" ? "USDC" : "WETH";
+      const trade = {
+        ...updated,
+        position,
+        kind: "edit" as const,
+        adjustment,
+        source: adjustment === "reduce" ? undefined : from(symbol),
+      };
+      const before = current[balance][symbol];
+      const net =
+        adjustment === "repay"
+          ? position.debt
+          : adjustment === "reduce"
+            ? -updated.proceeds!
+            : amount;
+      current = applyDemoMargin(
+        market,
+        current,
+        trade,
+        updated.proceeds ?? 0n,
+        crypto.randomUUID(),
+        Date.now(),
+      );
+      expect(current[balance][symbol]).toBe(before - net);
+      expect(current[untouched]).toEqual(initial[untouched]);
+      const next = loaded();
+      expect(next.account).toBe(position.account);
+      expect(next.netFundingUsd).toBe(
+        position.netFundingUsd! + tokenUsd(net, market.reserves[symbol]),
+      );
+      if (adjustment === "add")
+        expect(positionValue(market, next).pnl).toBe(initialPnl);
+      if (adjustment === "reduce" && funding === "seal")
+        expect(current.idleBalances?.WETH).toBe(updated.proceeds);
+      expect(() =>
+        applyDemoMargin(
+          market,
+          current,
+          trade,
+          updated.proceeds ?? 0n,
+          crypto.randomUUID(),
+          Date.now(),
+        ),
+      ).toThrow("Review the position again.");
+    }
+    expect(loaded().debt).toBe(0n);
+    expect(current.activity[0].kind).toBe("margin-fund");
+  },
+);

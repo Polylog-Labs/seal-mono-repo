@@ -15,6 +15,12 @@ export interface DemoAccountSnapshot {
 export const demoAccountKey = (scope: string) =>
   `seal:demo-account:v3:${scope}`;
 const SEND_KINDS = ["refundable", "direct", "link"];
+const MARGIN_EVENTS = [
+  "margin-open",
+  "margin-close",
+  "margin-fund",
+  "margin-reduce",
+];
 const sealAddress = (value: unknown) =>
   typeof value === "string" &&
   value.length < 4000 &&
@@ -153,12 +159,16 @@ export function parseDemoAccount(
           !amount(position.collateral) ||
           !amount(position.debt) ||
           position.collateral === "0" ||
-          position.debt === "0"
+          (position.netFundingUsd !== undefined &&
+            (typeof position.netFundingUsd !== "string" ||
+              !/^-?\d{1,100}$/.test(position.netFundingUsd)))
         )
           return;
         ids.add(position.account);
         position.collateral = BigInt(position.collateral);
         position.debt = BigInt(position.debt);
+        if (position.netFundingUsd !== undefined)
+          position.netFundingUsd = BigInt(position.netFundingUsd);
       }
     }
     if (Array.isArray(state.activity))
@@ -169,8 +179,7 @@ export function parseDemoAccount(
       if (
         (!symbols.includes(entry.token) &&
           !(
-            (entry.kind === "margin-open" || entry.kind === "margin-close") &&
-            isMarginSymbol(entry.token)
+            MARGIN_EVENTS.includes(entry.kind) && isMarginSymbol(entry.token)
           )) ||
         !amount(entry.amount) ||
         typeof entry.id !== "string" ||
@@ -220,15 +229,14 @@ export function parseDemoAccount(
           "receive",
           "reclaim",
           "swap",
-          "margin-open",
-          "margin-close",
+          ...MARGIN_EVENTS,
         ].includes(entry.kind) ||
         !Number.isSafeInteger(entry.time) ||
         (entry.method !== undefined && !SEND_KINDS.includes(entry.method)) ||
         (entry.address !== undefined && !sealAddress(entry.address))
       )
         return;
-      if (entry.kind === "margin-open" || entry.kind === "margin-close") {
+      if (MARGIN_EVENTS.includes(entry.kind)) {
         entry.decimals ??= ASSETS[entry.token as DemoTokenSymbol]?.decimals;
         if (
           !Number.isInteger(entry.decimals) ||

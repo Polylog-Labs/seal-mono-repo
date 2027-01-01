@@ -21,6 +21,13 @@ import { ASSETS } from "../assets";
 import { preferredSwapToken } from "../swap-asset";
 import { bookFromOrders, exampleBook } from "../components/trade/order-book";
 import { demoOrderStatus } from "./limit-orders";
+import { useTradingMarket } from "./use-trading-market";
+import { demoMarginPositions } from "./margin";
+import {
+  MarginOverview,
+  overviewPositions,
+  useMarginTarget,
+} from "../margin/MarginOverview";
 import {
   ShieldPage,
   useShieldDepositFocus,
@@ -226,6 +233,28 @@ export default function PreviewApp({
     () => readDemoAccount(accrualScope, symbols) ?? newDemoAccount(symbols),
   );
   const { account, startedAt: demoStartedAt } = snapshot;
+  const marginLink = useMarginTarget(page, navigate);
+  const showMargin =
+    trading.available &&
+    page === "overview" &&
+    !!account.leveragedPositions?.length;
+  const tradingPrices = useTradingMarket(
+    config,
+    showMargin || ((page === "margin" || page === "leverage") && trading[page]),
+  );
+  const marginPositions =
+    tradingPrices.market && showMargin
+      ? demoMarginPositions(tradingPrices.market, account)
+      : [];
+  const marginSummary = overviewPositions(
+    tradingPrices.market,
+    marginPositions,
+    !tradingPrices.market && showMargin,
+    showMargin &&
+      (tradingPrices.failed ||
+        (!!tradingPrices.market &&
+          marginPositions.length !== account.leveragedPositions?.length)),
+  );
   const snapshotRef = useRef(snapshot);
   function setAccount(next: typeof account) {
     const latest = readDemoAccount(accrualScope, symbols);
@@ -702,6 +731,7 @@ export default function PreviewApp({
       : apr;
   const accountBalanceCard = (
     <BalanceCard
+      marginEquityUsd={marginSummary.equity}
       balance={
         demoSync.syncing && demoSync.seenAt
           ? accountSimulation.value(demoSync.seenAt)
@@ -873,6 +903,8 @@ export default function PreviewApp({
         {(page === "margin" || page === "leverage") && trading[page] && (
           <DemoMargin
             key={page}
+            prices={tradingPrices}
+            target={marginLink.target}
             loop={page === "leverage"}
             config={config}
             account={account}
@@ -966,6 +998,17 @@ export default function PreviewApp({
         {page === "overview" && !detailToken && (
           <AccountOverview
             balance={accountBalanceCard}
+            margin={
+              showMargin && (
+                <MarginOverview
+                  book={marginSummary}
+                  {...{ trading, hidden }}
+                  navigate={marginLink.view}
+                  disabled={proving.running}
+                  refresh={tradingPrices.refresh}
+                />
+              )
+            }
             quickActions={
               <QuickActions
                 disabled={proving.running}

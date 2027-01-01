@@ -15,6 +15,8 @@ import { OdometerText, odometerGlyphs } from "./balance-odometer";
 import { en, say, t } from "../../shared/i18n/core";
 
 type AnimatedBalanceProps = BalanceQuote & {
+  /** Mark-to-market equity does not earn the private balance's APY. */
+  equity?: number;
   enabled: boolean;
   hidden: boolean;
   /** A sync is confirming the balance: a figure that would hold still creeps, then rolls to the
@@ -48,6 +50,7 @@ function onScreen(element: Element) {
  */
 export const AnimatedBalance = memo(function AnimatedBalance({
   balance,
+  equity = 0,
   apr,
   fetchedAt,
   holdingsKey,
@@ -60,7 +63,7 @@ export const AnimatedBalance = memo(function AnimatedBalance({
   testId = "private-balance",
 }: AnimatedBalanceProps) {
   // Render known principal even before effects run.
-  const digits = balanceDigits(balance);
+  const digits = balanceDigits(balance + equity);
   const model = useRef<Pick<BalanceDisplay, "value"> | null>(null);
   /** What the figure shows over time; the loop paints it. */
   const motion = useRef<BalanceMotion | null>(null);
@@ -139,11 +142,15 @@ export const AnimatedBalance = memo(function AnimatedBalance({
         model.current.update(quote, at.wall);
       }
     }
+    const principal = model.current;
     motion.current = moveFigure(
       motion.current,
       {
-        balance,
-        live: model.current,
+        balance: balance + equity,
+        live:
+          principal && equity
+            ? { value: (now) => principal.value(now) + equity }
+            : principal,
         apr,
         syncing,
         reduced,
@@ -156,6 +163,7 @@ export const AnimatedBalance = memo(function AnimatedBalance({
     wake.current();
   }, [
     balance,
+    equity,
     apr,
     caption,
     fetchedAt,

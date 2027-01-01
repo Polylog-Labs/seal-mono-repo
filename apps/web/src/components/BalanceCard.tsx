@@ -19,7 +19,7 @@ import {
   RotateCcw,
 } from "lucide-react";
 import { AnimatedBalance, LiveBalance } from "../LiveBalance";
-import { apyFromApr } from "../math";
+import { apyFromApr, money } from "../math";
 import type { SimulatedBalanceDisplay } from "../balance-display";
 import { FlowingBackground } from "./FlowingBackground";
 import { useCardHighlight } from "../use-card-highlight";
@@ -43,6 +43,8 @@ function SyncBadge() {
 
 export interface BalanceCardProps {
   balance: number;
+  /** Include confirmed open positions in the display only. */
+  marginEquityUsd?: number;
   apr?: number;
   fetchedAt: number;
   holdingsKey: string;
@@ -100,6 +102,7 @@ export interface BalanceCardProps {
 export function BalanceCard(props: BalanceCardProps) {
   const {
     balance,
+    marginEquityUsd,
     apr,
     fetchedAt,
     holdingsKey,
@@ -133,6 +136,13 @@ export function BalanceCard(props: BalanceCardProps) {
     account,
     sync,
   } = props;
+  const combined =
+    marginEquityUsd !== undefined &&
+    !locked &&
+    !unavailable &&
+    !loading &&
+    valuationComplete;
+  const value = balance + (marginEquityUsd ?? 0);
   const syncing = sync === "syncing" && !locked;
   const live = sync ? sync === "synced" : fresh;
   const animate =
@@ -218,9 +228,14 @@ export function BalanceCard(props: BalanceCardProps) {
       </div>
     ) : !valuationComplete && !hidden ? (
       skeleton
+    ) : combined && value < 0 && !hidden ? (
+      <div className="live-balance" data-testid="private-balance">
+        {money(value)}
+      </div>
     ) : (
       <AnimatedBalance
         balance={balance}
+        equity={combined ? marginEquityUsd : undefined}
         apr={displayApr ?? apr ?? 0}
         fetchedAt={fetchedAt}
         holdingsKey={holdingsKey}
@@ -232,13 +247,15 @@ export function BalanceCard(props: BalanceCardProps) {
         // solely with its measured rate or a new balance.
         syncing={syncing && !pool && !paused}
         label={
-          pool
-            ? demo
-              ? t("Example pool value")
-              : t("Total pool balance")
-            : demo
-              ? t("Your example balance")
-              : undefined
+          combined
+            ? t("Account value")
+            : pool
+              ? demo
+                ? t("Example pool value")
+                : t("Total pool balance")
+              : demo
+                ? t("Your example balance")
+                : undefined
         }
         testId={pool ? "pool-balance" : "private-balance"}
       />
@@ -299,31 +316,37 @@ export function BalanceCard(props: BalanceCardProps) {
         )}
       </div>
       <div className="balance-label">
-        {(balanceLabel !== undefined ? say(balanceLabel) : undefined) ??
-          (pool
-            ? demo
-              ? t("Example total value locked")
-              : t("Total value locked · USD")
-            : demo
-              ? t("Your example balance")
-              : partial
-                ? t("Confirmed funds · USD · account scan pending")
-                : totalUsd
-                  ? t("Your total balance · USD")
-                  : stablecoinOnly
-                    ? t("Your USD stablecoin balance")
-                    : t("Your available balance"))}{" "}
+        {combined
+          ? t("Account value · USD")
+          : ((balanceLabel !== undefined ? say(balanceLabel) : undefined) ??
+            (pool
+              ? demo
+                ? t("Example total value locked")
+                : t("Total value locked · USD")
+              : demo
+                ? t("Your example balance")
+                : partial
+                  ? t("Confirmed funds · USD · account scan pending")
+                  : totalUsd
+                    ? t("Your total balance · USD")
+                    : stablecoinOnly
+                      ? t("Your USD stablecoin balance")
+                      : t("Your available balance")))}{" "}
         <span
           title={
-            demo
-              ? t("Example assets in an interactive demo. No real funds.")
-              : appShell || mobile
-                ? t(
-                    "Your balance is calculated on this device. Deposits and withdrawals are public.",
-                  )
-                : t(
-                    "Your balance is calculated privately in your browser. Deposits and withdrawals are public. Extra decimals show estimated interest.",
-                  )
+            combined
+              ? t(
+                  "Private balance plus public margin collateral minus debt. Yield estimates apply only to the private balance.",
+                )
+              : demo
+                ? t("Example assets in an interactive demo. No real funds.")
+                : appShell || mobile
+                  ? t(
+                      "Your balance is calculated on this device. Deposits and withdrawals are public.",
+                    )
+                  : t(
+                      "Your balance is calculated privately in your browser. Deposits and withdrawals are public. Extra decimals show estimated interest.",
+                    )
           }
         >
           <Info size={14} />
@@ -337,8 +360,19 @@ export function BalanceCard(props: BalanceCardProps) {
       ) : (
         figure
       )}
+      {combined && !hidden && (
+        <div className="balance-composition">
+          <span>
+            {t("Private balance")} <b>{money(balance)}</b>
+          </span>
+          <span>
+            {t("Margin equity")} <b>{money(marginEquityUsd)}</b>
+          </span>
+        </div>
+      )}
       {compact && (!demo || balance > 0) && (
         <MobileBalanceSummary
+          privateOnly={combined}
           rate={loading || ratesLoading ? undefined : rate}
           daily={daily}
           hidden={hidden}
@@ -370,7 +404,7 @@ export function BalanceCard(props: BalanceCardProps) {
             {(pool || !syncing) && (
               <span className={`status-dot ${!live ? "idle" : ""}`} />
             )}
-            {say(status)}
+            {combined ? t("Includes public margin positions") : say(status)}
             {!demo && !unavailable && !locked && balance > 0 && (
               <span className="estimated-label">{t("estimated balance")}</span>
             )}
