@@ -10,7 +10,7 @@ import {
 } from "./fixtures/app";
 import { config, token } from "./fixtures/environment";
 
-test("review and pay for a margin trade and a SEAL loop in wallet USDC", async ({
+test("open, edit and close a wallet trade and a SEAL loop with live equity on Overview", async ({
   page,
   context,
 }) => {
@@ -19,7 +19,7 @@ test("review and pay for a margin trade and a SEAL loop in wallet USDC", async (
     "Use the --margin app fork",
   );
   const { wallet, chain, problems } = await openFundedAccount(page, context, {
-    tokens: { WETH: "3", USDC: "200" },
+    tokens: { WETH: "3", USDC: "2000" },
     eth: "10",
   });
   const nav = (name: string) =>
@@ -78,6 +78,85 @@ test("review and pay for a margin trade and a SEAL loop in wallet USDC", async (
     expect(await balance()).toBe(before - fee);
     expect(chain.typedData.at(-1).primaryType).toBe("ReceiveWithAuthorization");
     await button("Done").click();
+    const position = page.locator(".margin-position");
+    await expect(position).toContainText(/P&L\s*[+−]?<?\$/, {
+      timeout: 90_000,
+    });
+    const edits = loop
+      ? ["Increase leverage", "Reduce leverage"]
+      : [
+          "Add collateral",
+          "Repay debt",
+          "Increase leverage",
+          "Reduce leverage",
+        ];
+    for (const edit of edits) {
+      await button("Manage").click({ timeout: 90_000 });
+      await ticket.getByRole("button", { name: edit, exact: true }).click();
+      if (edit === "Reduce leverage")
+        await ticket.getByRole("button", { name: "25%", exact: true }).click();
+      else
+        await ticket
+          .locator("#margin-amount")
+          .fill(edit === "Repay debt" ? "5" : "0.02");
+      await button("Review changes").click();
+      await expect(ticket).toContainText("Confirm changes");
+      await button("Confirm changes").click();
+      await expect(ticket).toContainText("Position updated", {
+        timeout: 120_000,
+      });
+      await button("Done").click();
+      await expect(position).toHaveCount(1);
+    }
+    await nav("Overview");
+    const overview = page.locator(".overview-margin-row");
+    await expect(overview).toHaveCount(1, { timeout: 90_000 });
+    await expect(overview.locator(".token-pair")).toBeVisible();
+    await expect(overview).toContainText(/P&L\s*[+−]?<?\$/, {
+      timeout: 90_000,
+    });
+    const split = page.locator(".balance-composition");
+    await expect(split).toContainText("Margin equity");
+    const [privateUsd, marginUsd] = (
+      await split.locator("b").allTextContents()
+    ).map((s) => Number(s.replace(/[$,]/g, "")));
+    expect(marginUsd).toBeGreaterThan(0);
+    await expect
+      .poll(async () => {
+        const value = await page
+          .getByTestId("private-balance")
+          .getAttribute("aria-label");
+        return Math.abs(
+          Number(value?.split("$").pop()?.replaceAll(",", "")) -
+            privateUsd -
+            marginUsd,
+        );
+      })
+      .toBeLessThan(0.03);
+    await button("Hide balance").click();
+    await expect(overview).not.toContainText("$");
+    await expect(split).toHaveCount(0);
+    await button("Show balance").click();
+    await button("View position").click();
+    await expect(position).toBeFocused({ timeout: 90_000 });
+    if (!loop) {
+      // Max covers interest between review and execution. Repaying the debt
+      // must leave the supplied assets visible and available to close.
+      await button("Manage").click();
+      await button("Repay debt").click();
+      await ticket.getByRole("button", { name: "Max", exact: true }).click();
+      await button("Review changes").click();
+      await expect(ticket).toContainText("Any excess is returned to you.");
+      await button("Confirm changes").click();
+      await expect(ticket).toContainText("Position updated", {
+        timeout: 90_000,
+      });
+      await button("Done").click();
+      await expect(position).toContainText("∞", { timeout: 90_000 });
+      await expect(position).toContainText(/P&L\s*[+−]?<?\$/, {
+        timeout: 90_000,
+      });
+    }
     const beforeClose = await weth.balanceOf(wallet.address);
     await button("Close position").click({ timeout: 90000 });
     const dialog = page.locator(".margin-dialog-content");

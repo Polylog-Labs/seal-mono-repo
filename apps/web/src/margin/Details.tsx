@@ -298,7 +298,7 @@ export function Outlook({
 }
 
 /** Inline for trading so the chart and selected pair keep their geometry. */
-function TicketPanel({
+export function TicketPanel({
   heading,
   subtitle,
   busy,

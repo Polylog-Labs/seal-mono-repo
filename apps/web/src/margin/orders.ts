@@ -5,7 +5,12 @@ import type {
   MarginFunding,
   MarginToken,
 } from "../../../shared/margin-markets";
-import type { OpenQuote, PositionDetails } from "./quotes";
+import type {
+  Adjustment,
+  AdjustmentQuote,
+  OpenQuote,
+  PositionDetails,
+} from "./quotes";
 
 export interface Source {
   id: string;
@@ -31,6 +36,15 @@ export type Review =
       order: MarginClose;
       closingBps: bigint;
     };
+
+export type EditReview = AdjustmentQuote & {
+  kind: "edit";
+  adjustment: Adjustment;
+  position: Position;
+  source?: Source;
+  shares?: bigint;
+};
+export type MarginReview = Review | EditReview;
 
 export interface Execution {
   hash?: string;

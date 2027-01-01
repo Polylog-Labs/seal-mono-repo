@@ -1,13 +1,14 @@
 import { t } from "../../../shared/i18n/core";
 import type { Config } from "../types";
-import { useTradingMarket } from "./use-trading-market";
+import type { useTradingMarket } from "./use-trading-market";
 import { MarketSkeleton } from "../margin/MarketSkeleton";
 import MarginDesk from "../margin/MarginDesk";
+import type { MarginTarget } from "../margin/MarginOverview";
 import { readPublicMarket } from "../market/read-public-market";
 import { parsePublicGas } from "../public-gas";
 import { sponsoredCost, type ConfirmGas } from "../margin/sponsorship";
 import { quoteClose } from "../margin/quotes";
-import type { DepositProceeds, Review } from "../margin/orders";
+import type { DepositProceeds, MarginReview } from "../margin/orders";
 import type { DemoState } from "./demo";
 import type { DemoPosition } from "./demo-notes";
 import {
@@ -20,6 +21,8 @@ import {
 
 export default function DemoMargin({
   config,
+  prices,
+  target,
   loop,
   account,
   positions,
@@ -28,6 +31,8 @@ export default function DemoMargin({
   commit,
 }: {
   config: Config;
+  prices: ReturnType<typeof useTradingMarket>;
+  target?: MarginTarget;
   loop: boolean;
   account: DemoState;
   positions: DemoPosition[];
@@ -35,7 +40,7 @@ export default function DemoMargin({
   deposit: DepositProceeds;
   commit: (update: (current: DemoState) => DemoState) => Promise<void>;
 }) {
-  const { market, failed, loading, refresh } = useTradingMarket(config);
+  const { market, failed, loading, refresh } = prices;
   if (!market && (!failed || loading)) return <MarketSkeleton loop={loop} />;
   if (!market)
     return (
@@ -55,6 +60,7 @@ export default function DemoMargin({
   return (
     <MarginDesk
       loop={loop}
+      target={target}
       market={market}
       hidden={hidden}
       canOpen={!failed}
@@ -72,7 +78,7 @@ export default function DemoMargin({
         closingBps: DEMO_CLOSING_BPS,
         order: await quoteClose(market, position, DEMO_CLOSING_BPS),
       })}
-      submit={async (review: Review, confirmGas?: ConfirmGas) => {
+      submit={async (review: MarginReview, confirmGas?: ConfirmGas) => {
         let gasUsdc = 0n;
         if (review.kind === "open" && confirmGas) {
           const data = await readPublicMarket(
@@ -105,7 +111,9 @@ export default function DemoMargin({
         const proceeds =
           review.kind === "close"
             ? await demoProceeds(market, review.position, review.order.poolFee)
-            : 0n;
+            : review.kind === "edit"
+              ? (review.proceeds ?? 0n)
+              : 0n;
         await commit((current) =>
           applyDemoMargin(
             market,
@@ -119,7 +127,9 @@ export default function DemoMargin({
         );
         return {
           proceeds:
-            review.kind === "close" && review.position.funding === "wallet"
+            review.kind !== "open" &&
+            review.position.funding === "wallet" &&
+            proceeds > 0n
               ? proceeds
               : undefined,
         };

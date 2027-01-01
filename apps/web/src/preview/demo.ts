@@ -26,6 +26,8 @@ export type DemoKind =
   | "receive"
   | "reclaim"
   | "margin-open"
+  | "margin-fund"
+  | "margin-reduce"
   | "margin-close"
   | "swap";
 /**
@@ -33,7 +35,11 @@ export type DemoKind =
  * claims it, the sender can take it back after 7 days), direct (final on arrival) or a link.
  */
 export type DemoSendKind = "refundable" | "direct" | "link";
-type MarginEvent = "margin-open" | "margin-close";
+type MarginEvent =
+  | "margin-open"
+  | "margin-close"
+  | "margin-fund"
+  | "margin-reduce";
 export type DemoActivity = (
   | { kind: MarginEvent; token: string; decimals: number }
   | {

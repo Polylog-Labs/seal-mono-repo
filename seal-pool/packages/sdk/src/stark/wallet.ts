@@ -61,7 +61,11 @@ import {
   marginAccount,
   marginAction,
   signPoolMargin,
-  type MarginOpen,
+  marginInput,
+  checkMarginEdit,
+  type MarginFund,
+  type MarginOrder,
+  type MarginReduce,
   type MarginSponsor,
   type MarginClose,
 } from "./margin.js";
@@ -2604,13 +2608,13 @@ export class PositionWallet {
     });
   }
 
-  /** Open one isolated margin account. The new controller is recovered from the
-   * first nullifier in PositionOpened. Do not reveal it to the RPC before proving. */
+  /** Fund an isolated account. Only a new controller derives its salt from
+   * the first nullifier. Never reveal that salt to the RPC before proving. */
   async fundMargin(
     signer: Signer,
     source: string,
     shares: bigint,
-    order: MarginOpen,
+    order: MarginFund,
     sponsor?: MarginSponsor,
   ) {
     return this.exclusive(async () => {
@@ -2619,14 +2623,15 @@ export class PositionWallet {
         throw new Error("This deployment has no SEAL margin adapter.");
       if (
         sponsor &&
-        getAddress(sponsor.address) !== this.options.adapters?.marginSponsor
+        ("account" in order ||
+          getAddress(sponsor.address) !== this.options.adapters?.marginSponsor)
       )
         throw new Error("Unknown margin sponsor.");
       const view = await this.sync();
       if (shares <= 0n || order.deadline <= view.time)
         throw new Error("Review the margin amount and deadline again.");
       const sourceToken = positionOf(source).token;
-      const input = order.operation === 7 ? order.debt : order.collateral;
+      const input = marginInput(order);
       if (
         getAddress(input) !==
         (sourceToken === ZeroAddress
@@ -2645,7 +2650,7 @@ export class PositionWallet {
         shares,
       );
       if (!inputs) throw new NeedsConsolidationError(source);
-      const salt = inputs[0].nf;
+      const salt = "account" in order ? order.salt : inputs[0].nf;
       const { action, actionHash, signature } = await this.authorizeMargin(
         adapter,
         salt,
@@ -2689,11 +2694,11 @@ export class PositionWallet {
     });
   }
 
-  /** Repay the loan and deposit the proceeds to a fresh, recoverable idle note. */
+  /** Settle a partial or full exit into a fresh, recoverable idle note. */
   async closeMargin(
     signer: Signer,
     adapter: string,
-    order: MarginClose,
+    order: MarginClose | MarginReduce,
     token: string,
   ) {
     return this.exclusive(async () => {
@@ -2703,6 +2708,14 @@ export class PositionWallet {
       ];
       if (!listed.some((a) => a && getAddress(a) === getAddress(adapter)))
         throw new Error("Unknown SEAL margin adapter.");
+      if (
+        "withdrawAmount" in order &&
+        (!this.options.adapters?.margin ||
+          getAddress(adapter) !== getAddress(this.options.adapters.margin))
+      )
+        throw new Error(
+          "This adapter is only available for closing positions.",
+        );
       if (
         getAddress(order.collateral) !==
         (token === ZeroAddress
@@ -2737,7 +2750,7 @@ export class PositionWallet {
   private async authorizeMargin(
     adapter: string,
     salt: string,
-    order: MarginOpen | MarginClose,
+    order: MarginOrder,
     token: string,
     sponsor?: string,
   ) {
@@ -2770,6 +2783,7 @@ export class PositionWallet {
         },
         sponsor,
       );
+      await checkMarginEdit(this.options.rpc, order);
       return await signPoolMargin(this.chainId, adapter, controller, action);
     } finally {
       seed.fill(0);

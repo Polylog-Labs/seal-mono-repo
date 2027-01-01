@@ -10,6 +10,8 @@ const labels = {
   deposit: en("Deposit", "noun"),
   swap: en("Private swap"),
   "margin-open": en("Position opened"),
+  "margin-fund": en("Position funded"),
+  "margin-reduce": en("Position reduced"),
   "margin-close": en("Position closed"),
   send: en("Private transfer"),
   receive: en("Payment received"),
@@ -55,6 +57,7 @@ export function ActivityView({
           "receive",
           "reclaim",
           "margin-close",
+          "margin-reduce",
         ].includes(item.kind);
         return {
           id: item.id,

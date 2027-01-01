@@ -1,4 +1,10 @@
 import { syncBalances } from "./balance-sync";
+import { useMarginBook, useMarginHistory } from "./margin/use-margin-book";
+import {
+  MarginOverview,
+  overviewPositions,
+  useMarginTarget,
+} from "./margin/MarginOverview";
 import { CloseLabel } from "./components/CloseLabel";
 import {
   DepositFromExchange,
@@ -8242,6 +8248,25 @@ export function PositionApp({
     open: !!session,
     shown: balancesShown,
   });
+  const showMargin = page === "overview" && trading.available && !!session;
+  const marginLink = useMarginTarget(page, navigate);
+  const marginOwner = {
+    config,
+    marginKey: session?.vault.keys.marginKey,
+    address: connection?.address,
+  };
+  const marginHistory = useMarginHistory(marginOwner);
+  const marginBook = useMarginBook(
+    marginOwner,
+    marginHistory,
+    showMargin ? "overview" : undefined,
+  );
+  const marginSummary = overviewPositions(
+    marginBook.data?.market,
+    marginBook.data?.positions ?? [],
+    marginBook.data?.checkingPositions ?? marginBook.loading,
+    marginBook.failed || !!marginBook.data?.incomplete,
+  );
   /** A USD total is on hand: live, or the last known balance. False only for an account never
    * valued, until its first price. */
   const valued = accountFigures.valuationComplete;
@@ -8356,19 +8381,32 @@ export function PositionApp({
       : "";
   // Refresh also retries a failed first sync when the account client
   // could not finish opening. The phone's pull gesture uses the same action.
-  const refreshOverview =
+  const refreshPrivate =
     status.kind === "retry"
       ? retryBalanceSync
       : session
         ? refreshQuietly
         : undefined;
+  const refreshOverview =
+    refreshPrivate &&
+    (() => {
+      if (showMargin) marginBook.refresh();
+      return refreshPrivate();
+    });
   const accountBalance = (
     <BalanceCard
       balance={accountFigures.balance}
+      marginEquityUsd={balancesShown ? marginSummary.equity : undefined}
       totalUsd
       testnet={![1, 8453].includes(config.fork?.chainId ?? config.chainId)}
       fetchedAt={accountSyncedAt}
-      holdingsKey={session?.address ?? "locked"}
+      holdingsKey={
+        session
+          ? [config.deploymentId, session.address, connection?.address].join(
+              "/",
+            )
+          : "locked"
+      }
       hidden={hidden}
       onToggle={session ? toggleBalance : undefined}
       // USD only once balances show: live, or the last known balance (syncing). An account never
@@ -8413,7 +8451,11 @@ export function PositionApp({
             }
           : undefined
       }
-      balanceLabel={t("Your total balance · Reference USD")}
+      balanceLabel={
+        marginSummary.incomplete || marginSummary.checking
+          ? t("Private balance")
+          : t("Your total balance · Reference USD")
+      }
       apr={accountFigures.apr}
       netApy={accountFigures.netApy}
       dailyYieldUsd={accountFigures.dailyYieldUsd}
@@ -10330,6 +10372,17 @@ export function PositionApp({
           <>
             <AccountOverview
               balance={accountBalance}
+              margin={
+                showMargin && (
+                  <MarginOverview
+                    book={marginSummary}
+                    {...{ trading, hidden }}
+                    navigate={marginLink.view}
+                    disabled={busy}
+                    refresh={marginBook.refresh}
+                  />
+                )
+              }
               quickActions={
                 (access.session || (firstVisit && !desktopSetup)) && (
                   <QuickActions
@@ -10506,12 +10559,12 @@ export function PositionApp({
         {(page === "margin" || page === "leverage") && trading[page] && (
           <LiveMargin
             key={`${config.deploymentId}:${page}:${session?.storageKey}:${connection?.address}`}
-            config={config}
+            {...marginOwner}
+            history={marginHistory}
+            target={marginLink.target}
             loop={page === "leverage"}
             hidden={hidden}
             wallet={wallet}
-            marginKey={session?.vault.keys.marginKey}
-            address={connection?.address}
             signer={signer}
             // Position review owns the progress and the USDC confirmation.
             // A second dock panel would cover the fee prompt on small screens.

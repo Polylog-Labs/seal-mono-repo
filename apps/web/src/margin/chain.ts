@@ -15,11 +15,12 @@ import {
   marginAccount,
   marginAction,
   marginController,
+  marginInput,
+  checkMarginEdit,
   POOL_MARGIN,
   PUBLIC_MARGIN,
   marginSigningData,
-  type MarginOpen,
-  type MarginClose,
+  type MarginOrder,
   type MarginSponsor,
 } from "@seal-pool/sdk/stark";
 import {
@@ -136,40 +137,40 @@ export async function tokenBalance(
   return new Contract(token, tokenAbi, rpc).balanceOf(owner, { blockTag });
 }
 
-/** Scan the public opening events, including on older adapters. For SEAL
- * funding, compare derived controllers locally. No key goes into a filter. */
-export async function readPositions(
+type MarginOwner = { wallet: string } | { key: Uint8Array };
+type Opening = {
+  account: string;
+  controller: string;
+  salt: string;
+  log: NonNullable<MarginPosition["opening"]>;
+};
+type Openings = { funding: MarginFunding; found: Opening[] };
+
+/** Look for owned accounts before loading the Aave market on Overview.
+ * Compare SEAL controllers locally. No key goes into a filter. */
+export async function ownedOpenings(
   rpc: Provider,
   chainId: bigint,
-  pool: string,
-  market: MarginMarket,
   deployment: MarginDeployment,
-  owner: { wallet: string } | { key: Uint8Array },
+  owner: MarginOwner,
   blockTag: number,
   signal?: AbortSignal,
   history?: OpeningHistory,
-): Promise<MarginPosition[]> {
+): Promise<Openings> {
   const funding = "wallet" in owner ? "wallet" : "seal";
-  const { address, implementation } = await verifyMarginRoute(
-    rpc,
-    market.network,
-    pool,
-    deployment,
-    funding,
-    blockTag,
-  );
-  signal?.throwIfAborted();
+  const address =
+    funding === "wallet" ? deployment.walletAdapter : deployment.poolAdapter;
   if (
     "wallet" in owner &&
     (await unusedController(rpc, address, owner.wallet, blockTag))
   )
-    return [];
+    return { funding, found: [] };
   const events = funding === "wallet" ? PUBLIC_MARGIN : POOL_MARGIN;
   const topics = events.encodeFilterTopics(
     "PositionOpened",
     "wallet" in owner ? [null, owner.wallet] : [],
   );
-  const found: MarginPosition[] = [];
+  const found: Opening[] = [];
   for await (const logs of openingPages(
     rpc,
     { address, topics },
@@ -188,69 +189,132 @@ export async function readPositions(
         "wallet" in owner
           ? owner.wallet
           : marginController(owner.key, chainId, address, salt).address;
-      if (
-        !same(expected, controller) ||
-        !same(account, marginAccount(address, implementation, controller, salt))
-      )
-        continue;
-      const at = { blockTag };
-      const clone = new Contract(account, accountAbi, rpc);
-      const [collateral, debt, purpose, fee, nonce] = await Promise.all([
-        clone.collateral(at),
-        clone.debt(at),
-        clone.purpose(at),
-        clone.poolFee(at),
-        clone.nonce(at),
-      ]);
-      const symbols = Object.keys(market.reserves);
-      const c = symbols.find((s) =>
-        same(market.reserves[s].address, collateral),
-      );
-      const d = symbols.find((s) => same(market.reserves[s].address, debt));
-      if (!c || !d || c === d) continue;
-      // Aave stores collateral and debt. The equivalent long and short are
-      // the same position. Prefer a stablecoin or WETH as the quote on restore.
-      const rank = [
-        "USDC",
-        "USDT",
-        "DAI",
-        "EURC",
-        "PYUSD",
-        "GHO",
-        "USDS",
-        "WETH",
-      ];
-      const short =
-        rank.includes(c) &&
-        (!rank.includes(d) || rank.indexOf(c) < rank.indexOf(d));
-      const loop =
-        c === "wstETH" &&
-        d === "WETH" &&
-        purpose === (market.network.stake ? 2n : 1n);
-      if (!loop && purpose !== 1n) continue;
-      const instrument =
-        !loop && short ? { base: d, quote: c } : { base: c, quote: d };
-      const side = loop ? "loop" : short ? "short" : "long";
-      const [amount, borrowed, health] = await Promise.all([
-        tokenBalance(rpc, market.reserves[c].aToken, account, blockTag),
-        clone.debtBalance(at),
-        clone.healthFactor(at),
-      ]);
-      if (amount || borrowed)
-        found.push({
-          funding,
-          deployment,
-          side,
-          instrument,
-          account,
-          salt,
-          nonce,
-          collateral: amount,
-          debt: borrowed,
-          health,
-          poolFee: Number(fee),
-        });
+      if (same(expected, controller))
+        found.push({ account, controller, salt, log });
     }
+  }
+  return { funding, found };
+}
+
+export async function readPositions(
+  rpc: Provider,
+  chainId: bigint,
+  pool: string,
+  market: MarginMarket,
+  deployment: MarginDeployment,
+  owner: MarginOwner | Openings,
+  blockTag: number,
+  signal?: AbortSignal,
+  history?: OpeningHistory,
+  unavailable?: () => void,
+): Promise<MarginPosition[]> {
+  const { funding, found: openings } =
+    "found" in owner
+      ? owner
+      : await ownedOpenings(
+          rpc,
+          chainId,
+          deployment,
+          owner,
+          blockTag,
+          signal,
+          history,
+        );
+  if (!openings.length) return [];
+  signal?.throwIfAborted();
+  const { address, implementation } = await verifyMarginRoute(
+    rpc,
+    market.network,
+    pool,
+    deployment,
+    funding,
+    blockTag,
+  );
+  const found: MarginPosition[] = [];
+  for (const { account, controller, salt, log } of openings) {
+    signal?.throwIfAborted();
+    if (
+      !same(account, marginAccount(address, implementation, controller, salt))
+    ) {
+      unavailable?.();
+      continue;
+    }
+    const at = { blockTag };
+    const clone = new Contract(account, accountAbi, rpc);
+    const [collateral, debt, purpose, fee, nonce] = await Promise.all([
+      clone.collateral(at),
+      clone.debt(at),
+      clone.purpose(at),
+      clone.poolFee(at),
+      clone.nonce(at),
+    ]);
+    const symbols = Object.keys(market.reserves);
+    const c = symbols.find((s) => same(market.reserves[s].address, collateral));
+    const d = symbols.find((s) => same(market.reserves[s].address, debt));
+    if (!c || !d || c === d) {
+      unavailable?.();
+      continue;
+    }
+    // Aave stores collateral and debt. The equivalent long and short are
+    // the same position. Prefer a stablecoin or WETH as the quote on restore.
+    const rank = [
+      "USDC",
+      "USDT",
+      "DAI",
+      "EURC",
+      "PYUSD",
+      "GHO",
+      "USDS",
+      "WETH",
+    ];
+    const short =
+      rank.includes(c) &&
+      (!rank.includes(d) || rank.indexOf(c) < rank.indexOf(d));
+    const loop =
+      c === "wstETH" &&
+      d === "WETH" &&
+      purpose === (market.network.stake ? 2n : 1n);
+    if (!loop && purpose !== 1n) {
+      unavailable?.();
+      continue;
+    }
+    const instrument =
+      !loop && short ? { base: d, quote: c } : { base: c, quote: d };
+    const side = loop ? "loop" : short ? "short" : "long";
+    const aave = new Contract(
+      market.network.aave,
+      ["function getUserEMode(address) view returns(uint256)"],
+      rpc,
+    );
+    const [amount, borrowed, health, eModeCategory] = await Promise.all([
+      tokenBalance(rpc, market.reserves[c].aToken, account, blockTag),
+      clone.debtBalance(at),
+      clone.healthFactor(at),
+      aave
+        .getUserEMode(account, at)
+        .then(Number)
+        .catch(() => undefined),
+    ]);
+    if (amount || borrowed)
+      found.push({
+        funding,
+        deployment,
+        opening: {
+          blockNumber: log.blockNumber,
+          blockHash: log.blockHash,
+          transactionHash: log.transactionHash,
+        },
+        side,
+        instrument,
+        account,
+        salt,
+        nonce,
+        collateral: amount,
+        debt: borrowed,
+        health,
+        eModeCategory,
+        poolFee: Number(fee),
+      });
   }
   return found;
 }
@@ -285,11 +349,12 @@ export async function executeWalletMargin(
   network: MarginNetwork,
   pool: string,
   deployment: MarginDeployment,
-  order: MarginOpen | MarginClose,
+  order: MarginOrder,
   sponsor?: MarginSponsor,
 ) {
-  const opening = "margin" in order;
-  if (opening && !deployment.open)
+  const opening = !("account" in order);
+  const funded = "margin" in order;
+  if ((funded || "withdrawAmount" in order) && !deployment.open)
     throw new Error("This adapter is only available for closing positions.");
   const blockTag = await rpc.getBlockNumber();
   const { address, implementation } = await verifyMarginRoute(
@@ -316,13 +381,16 @@ export async function executeWalletMargin(
     const signer = await getSigner();
     if (!same(await signer.getAddress(), owner))
       throw new Error("Reconnect the wallet used for the review.");
-    const block = await rpc.getBlock("latest");
+    const [block] = await Promise.all([
+      rpc.getBlock("latest"),
+      checkMarginEdit(rpc, order),
+    ]);
     if (!block || block.timestamp >= order.deadline)
       throw new Error("This quote expired. Review the position again.");
     return signer;
   }
-  if (opening) {
-    const input = order.operation === 7 ? order.debt : order.collateral;
+  if (funded) {
+    const input = marginInput(order);
     const token = new Contract(input, tokenAbi, rpc);
     if ((await token.allowance(owner, address)) < order.margin) {
       const tx = await (
@@ -378,7 +446,7 @@ export async function executeWalletMargin(
   return {
     hash: receipt.hash,
     account,
-    proceeds: opening
+    proceeds: funded
       ? 0n
       : walletProceeds(receipt, order.collateral, address, owner),
   };

@@ -294,3 +294,66 @@ for (const query of ["", "loop", "loop&base"])
       await expect(page.locator(".margin-position")).toHaveCount(0);
     },
   );
+
+for (const [width, funding] of [
+  [1440, "Wallet"],
+  [375, "SEAL balance"],
+] as const) {
+  test(
+    "edits an open position and shows equity and P&L with " + funding,
+    async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      await open(page);
+      await button(page, funding).click();
+      await page.locator("#margin-amount").fill("1");
+      await button(page, "Review long · WETH").click();
+      await button(page, "Open position").click();
+      await button(page, "Done").click();
+      const row = page.locator(".margin-position");
+      await expect(row).toContainText("$1,999.00");
+      await expect(row).toContainText("−$1.00");
+      for (const [action, input] of [
+        ["Add collateral", "0.1"],
+        ["Repay debt", "100"],
+        ["Increase leverage", "0.05"],
+        ["Reduce leverage", "500"],
+      ]) {
+        await button(page, "Manage").click();
+        await button(page, action).click();
+        const field = page.locator("#margin-amount");
+        await field.fill(input);
+        if (action === "Increase leverage") {
+          await page.locator("#margin-multiplier").fill("2.5");
+          await field.focus();
+        }
+        if (action === "Reduce leverage") {
+          await field.fill("999999");
+          await expect(button(page, "Review changes")).toBeDisabled();
+          await field.fill(input);
+        }
+        await button(page, "Review changes").click();
+        const panel = page.locator(".margin-ticket");
+        await expect(panel).toContainText("Health factor");
+        await expect(panel).toContainText("Equity");
+        await expect(panel).toContainText(action);
+        await expect(panel).toContainText(funding);
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(width);
+        await button(page, "Confirm changes").click();
+        await expect(panel).toContainText("Position updated");
+        await button(page, "Done").click();
+        await expect(row).toHaveCount(1);
+        if (action === "Add collateral" || action === "Repay debt")
+          await expect(row).toContainText("−$1.00");
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth),
+        ).toBeLessThanOrEqual(width);
+      }
+      await button(page, "Close position").click();
+      await button(page, "Confirm close").click();
+      await button(page, "Done").click();
+      await expect(row).toHaveCount(0);
+    },
+  );
+}

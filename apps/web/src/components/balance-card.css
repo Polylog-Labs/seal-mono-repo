@@ -342,3 +342,16 @@
     animation: none;
   }
 }
+/* The background stays dark in both themes. */
+.balance-composition {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 20px;
+  font-size: 13px;
+  color: #b6cce5;
+  font-variant-numeric: tabular-nums;
+}
+.balance-composition b {
+  margin-inline-start: 4px;
+  color: #fff;
+}

@@ -1,4 +1,10 @@
-import type { MarginClose, MarginOpen } from "@seal-pool/sdk/stark";
+import type {
+  MarginClose,
+  MarginOpen,
+  MarginReduce,
+  MarginIncrease,
+  MarginTopUp,
+} from "@seal-pool/sdk/stark";
 import {
   type Instrument,
   marginPair,
@@ -91,10 +97,15 @@ export interface PositionDetails {
   debt: bigint;
   health: bigint;
   poolFee: number;
+  /** The existing account keeps this Aave category on every adjustment. */
+  eModeCategory?: number;
+  /** Net funding less payouts, valued at the time of each action in USD (8 decimals). */
+  netFundingUsd?: bigint;
 }
 
 export interface MarginPosition extends PositionDetails {
   deployment: MarginDeployment;
+  opening?: { blockNumber: number; blockHash: string; transactionHash: string };
 }
 
 export const BPS = 10_000n;
@@ -154,8 +165,12 @@ export function collateralTerms(
 
 /** An indicative slider scale. Typed values aren't clipped to this estimate.
  * LTV = borrowed / (margin + borrowed). Short sizes exclude the margin. */
-export function leverageScale(market: MarginMarket, side: MarginSide) {
-  const { ltv } = collateralTerms(market, side);
+export function leverageScale(
+  market: MarginMarket,
+  side: MarginSide,
+  category?: number,
+) {
+  const { ltv } = collateralTerms(market, side, market.instrument, category);
   if (!ltv || ltv >= BPS) return 300;
   const { stake } = marginPair(market.network, side, market.instrument);
   // Account for the same buffers as openingLimits. This only sets the scale,
@@ -350,12 +365,23 @@ async function bestSwap(
 /** The ticket and the exact quote must agree on the worst-case limits.
  * Checking the projection during a drag keeps warnings from blinking off
  * while the next network quote is pending. */
-export function openingLimits(market: MarginMarket, exposure: Exposure) {
+export function openingLimits(
+  market: MarginMarket,
+  exposure: Exposure,
+  existing?: PositionDetails,
+) {
   const { side, collateral, debt, instrument } = exposure;
   const { stake } = marginPair(market.network, side, instrument);
   const minimum = stake ? (collateral * (BPS - SLIPPAGE)) / BPS : collateral;
   const maxDebt = stake ? debt + 2n : up(debt, SLIPPAGE);
-  const worst = risk(market, side, minimum, maxDebt, instrument);
+  const worst = risk(
+    market,
+    side,
+    minimum + (existing?.collateral ?? 0n),
+    maxDebt + (existing ? debtLimit(existing.debt) : 0n),
+    instrument,
+    existing?.eModeCategory,
+  );
   // Keep the usual protection at 1.20. If the user deliberately chooses
   // higher leverage, bind the order to the reviewed worst case instead.
   const minHealthFactor =
@@ -372,7 +398,6 @@ export async function quoteOpen(
   margin: bigint,
   hundredths: number,
 ): Promise<OpenQuote> {
-  const pair = marginPair(market.network, side, market.instrument);
   if (openProblem(market, side))
     throw new Error("This Aave market cannot open new positions.");
   if (
@@ -382,6 +407,18 @@ export async function quoteOpen(
   )
     throw new Error("Check the margin and leverage.");
   const flashAmount = leverageAmount(side, margin, hundredths);
+  return quoteBorrow(market, side, margin, hundredths, flashAmount);
+}
+
+async function quoteBorrow(
+  market: MarginMarket,
+  side: MarginSide,
+  margin: bigint,
+  hundredths: number,
+  flashAmount: bigint,
+  existing?: PositionDetails,
+): Promise<OpenQuote> {
+  const pair = marginPair(market.network, side, market.instrument);
   if (!flashAmount) throw new Error("Increase the margin amount.");
   const total = margin + flashAmount;
   const maxFlashFee = pair.stake ? 0n : ceil(flashAmount * market.premium, BPS);
@@ -409,6 +446,7 @@ export async function quoteOpen(
   const { minimum, maxDebt, allowed, minHealthFactor } = openingLimits(
     market,
     exposure,
+    existing,
   );
   if (!allowed)
     throw new Error("This exceeds Aave’s borrowing limit. Lower leverage.");
@@ -427,11 +465,13 @@ export async function quoteOpen(
       maxSwapInput: pair.stake ? 0n : maxDebt,
       minAssetsOut: pair.stake ? minimum : 0n,
       minHealthFactor,
-      eModeCategory: collateralTerms(market, side).id,
+      eModeCategory: existing ? 0 : collateralTerms(market, side).id,
       deadline: market.time + 300,
     },
   };
 }
+
+export const debtLimit = (debt: bigint) => (debt ? up(debt, 1n) + 2n : 0n);
 
 export async function quoteClose(
   market: MarginMarket,
@@ -441,7 +481,7 @@ export async function quoteClose(
   const pair = marginPair(market.network, position.side, position.instrument);
   // Debt accrues between review and mining. CLOSE also flash-borrows two
   // extra units to cover Aave's debt rounding. UNLOOP uses a flash swap.
-  const maxDebt = position.debt ? up(position.debt, 1n) + 2n : 0n;
+  const maxDebt = debtLimit(position.debt);
   const maxFlashFee =
     maxDebt && !pair.stake ? ceil((maxDebt + 2n) * market.premium, BPS) : 0n;
   const route = maxDebt
@@ -473,5 +513,182 @@ export async function quoteClose(
     maxProtocolFee,
     minAssetsOut,
     deadline: market.time + 300,
+  };
+}
+
+export type Adjustment = "add" | "repay" | "increase" | "reduce";
+export type AdjustmentOrder = MarginTopUp | MarginIncrease | MarginReduce;
+export type AdjustmentQuote = {
+  order: AdjustmentOrder;
+  collateral: bigint;
+  debt: bigint;
+  /** Estimated net collateral returned after a partial exit at the quoted price. */
+  proceeds?: bigint;
+};
+
+/** The amount field for a reduction is debt to retire using collateral. */
+export function adjustmentAsset(
+  market: MarginMarket,
+  p: PositionDetails,
+  kind: Adjustment,
+) {
+  const pair = marginPair(market.network, p.side, p.instrument);
+  if (kind === "increase") return pair.input;
+  return kind === "add" ? pair.collateral : pair.debt;
+}
+
+/** A target is for the combined position, not just for the new contribution.
+ * A short's displayed notional is the debt. Longs include the initial equity. */
+export async function quoteAdjustment(
+  snapshot: MarginMarket,
+  position: PositionDetails,
+  kind: Adjustment,
+  amount: bigint,
+  closingBps: bigint,
+  leverage?: number,
+): Promise<AdjustmentQuote> {
+  const {
+    account,
+    salt,
+    nonce,
+    side,
+    instrument,
+    collateral,
+    debt,
+    eModeCategory,
+  } = position;
+  const market = { ...snapshot, instrument };
+  const pair = marginPair(market.network, side, instrument);
+  const c = market.reserves[pair.collateral],
+    d = market.reserves[pair.debt];
+  const base = {
+    account,
+    nonce,
+    salt,
+    collateral: c.address,
+    debt: d.address,
+    deadline: market.time + 300,
+    poolFee: position.poolFee,
+  };
+  if (
+    amount <= 0n ||
+    !c.price ||
+    !d.price ||
+    !collateral ||
+    !c.active ||
+    !d.active
+  )
+    throw new Error("Check the amount and market.");
+  if (kind === "add" || kind === "repay") {
+    const add = kind === "add";
+    if (add ? c.frozen : amount > debtLimit(debt))
+      throw new Error("Check the amount and market.");
+    return {
+      order: { ...base, operation: add ? 1 : 2, margin: amount },
+      collateral: add ? collateral + amount : collateral,
+      debt: add ? debt : amount >= debt ? 0n : debt - amount,
+    };
+  }
+  // An existing clone cannot silently adopt a more favorable category.
+  if (
+    eModeCategory === undefined ||
+    collateralTerms(market, side, instrument, eModeCategory).id !==
+      eModeCategory
+  )
+    throw new Error("Could not verify the position’s Aave settings.");
+  if (kind === "increase") {
+    if (
+      openProblem(market, side) ||
+      !leverage ||
+      !Number.isSafeInteger(leverage) ||
+      leverage <= (side === "short" ? 0 : 100)
+    )
+      throw new Error("Check the margin and leverage.");
+    // Stake loops borrow in the same units as their WETH input. Other
+    // positions flash-borrow collateral and swap new debt to cover it.
+    const owed = pair.stake
+      ? debt
+      : convert(market, debt, pair.debt, pair.collateral);
+    const supplied = pair.stake
+      ? convert(market, collateral, pair.collateral, pair.debt)
+      : collateral;
+    const equity = supplied + amount - owed;
+    const extra = leverageAmount(side, equity, leverage) - owed;
+    if (equity <= 0n || extra <= 0n || extra * supplied <= amount * owed)
+      throw new Error("Choose a higher target leverage.");
+    const q = await quoteBorrow(
+      market,
+      side,
+      amount,
+      leverage,
+      extra,
+      position,
+    );
+    if (q.debt * collateral <= q.collateral * debt)
+      throw new Error("Choose a higher target leverage.");
+    return {
+      order: { ...q.order, account, salt, nonce, eModeCategory: 0 },
+      collateral: collateral + q.collateral,
+      debt: debt + q.debt,
+    };
+  }
+  if (
+    kind !== "reduce" ||
+    amount >= debt ||
+    (!pair.stake && !d.flash) ||
+    closingBps < 0n ||
+    closingBps >= BPS
+  )
+    throw new Error("Check the amount and market.");
+  const maxDebt = debtLimit(debt);
+  const maxFlashFee = pair.stake ? 0n : ceil(amount * market.premium, BPS);
+  const route = await bestSwap(
+    market,
+    pair.collateral,
+    pair.debt,
+    amount + maxFlashFee,
+    position.poolFee,
+  );
+  const maxSwapInput = up(route.input, SLIPPAGE);
+  // Withdraw only enough to cover the capped swap, the fee on the gross
+  // withdrawal, and a positive settlement for either adapter.
+  const withdrawAmount = ceil((maxSwapInput + 1n) * BPS, BPS - closingBps);
+  const maxProtocolFee = ceil(withdrawAmount * closingBps, BPS);
+  const minAssetsOut = withdrawAmount - maxProtocolFee - maxSwapInput;
+  const remaining = collateral - withdrawAmount;
+  const worst = risk(
+    market,
+    side,
+    remaining,
+    maxDebt - amount,
+    instrument,
+    eModeCategory,
+  );
+  if (
+    remaining <= 0n ||
+    !worst.health ||
+    worst.health <= WAD ||
+    remaining * debt <= (debt - amount) * collateral
+  )
+    throw new Error("This amount would not safely reduce leverage.");
+  return {
+    order: {
+      ...base,
+      operation: pair.stake ? 8 : 3,
+      poolFee: route.fee,
+      flashAmount: amount,
+      withdrawAmount,
+      maxDebt,
+      maxFlashFee,
+      maxSwapInput,
+      maxProtocolFee,
+      minAssetsOut,
+      minHealthFactor:
+        worst.health > HEALTH_TARGET ? HEALTH_TARGET : worst.health,
+    },
+    collateral: remaining,
+    debt: debt - amount,
+    proceeds:
+      withdrawAmount - route.input - (withdrawAmount * closingBps) / BPS,
   };
 }

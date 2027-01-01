@@ -74,6 +74,7 @@ export function DesktopBalanceSummary({
   referenceConfig,
   pool = false,
   totalUsd,
+  marginEquityUsd,
   loading,
   ratesLoading,
   unavailable,
@@ -105,9 +106,11 @@ export function DesktopBalanceSummary({
                   ? t("Testnet net APY")
                   : pool
                     ? t("Weighted net APY")
-                    : totalUsd
-                      ? t("Total portfolio APY")
-                      : t("Current net APY")}
+                    : marginEquityUsd !== undefined
+                      ? t("Private balance APY")
+                      : totalUsd
+                        ? t("Total portfolio APY")
+                        : t("Current net APY")}
             </span>
             <strong>
               {loading || (ratesLoading && !unavailable && !disconnected) ? (
@@ -162,11 +165,19 @@ export function DesktopBalanceSummary({
           </div>
           {!pool && (
             <div>
-              <span>{t("Privacy")}</span>
-              <strong className="card-private">
-                <LockKeyhole size={15} />
-                {demo ? t("Demo") : t("Shielded")}
-              </strong>
+              <span>
+                {marginEquityUsd !== undefined
+                  ? t("Margin positions")
+                  : t("Privacy")}
+              </span>
+              {marginEquityUsd !== undefined ? (
+                <strong>{demo ? t("Demo") : t("Public")}</strong>
+              ) : (
+                <strong className="card-private">
+                  <LockKeyhole size={15} />
+                  {demo ? t("Demo") : t("Shielded")}
+                </strong>
+              )}
             </div>
           )}
         </div>
