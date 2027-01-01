@@ -14,8 +14,8 @@ import type { Activity } from "./types";
 /**
  * What one of this account's own actions was, for the Activity page's detail.
  *
- * On chain a private action shows only that it happened. This account's app
- * knows more about its own: the vault keeps its activity, orders, RFQ legs,
+ * Public fills show the swap, but only the account can identify its owner.
+ * The vault keeps its activity, orders, RFQ legs,
  * in-flight records, payments and transfer records. A row is this account's
  * only on an exact match (a transaction hash, a commitment, a nullifier or a
  * hint it holds), never by guessing from time or amount; everyone else's
@@ -36,6 +36,10 @@ export const activityAmount = (
 export interface PoolEventKeys {
   /** Its transaction, lowercase. */
   tx: string;
+  block?: number;
+  proof?: "Transact" | "Consolidate";
+  /** The payment output of Transact, also used to recognize an RFQ leg. */
+  payment?: string;
   /** The transaction carries several proved actions (a relayer's batch): its hash alone doesn't say whose this one is. */
   batched: boolean;
   /** Leaves it inserted, its checkpoint and credited notes included, in decimal. */
@@ -45,6 +49,7 @@ export interface PoolEventKeys {
   /** Hints (recovery hashes) of its checkpoint, credits and conversion, lowercase. */
   hints: string[];
   deposits: {
+    commitment?: string;
     depositor?: string;
     asset: string;
     assets: bigint;
@@ -72,6 +77,8 @@ export type OwnIntentStatus =
 export interface OwnIntent {
   id: string;
   status: OwnIntentStatus;
+  /** The exact inputs of a hash-based order, in hex. */
+  nullifiers?: readonly string[];
   terms: {
     sellPosition: string;
     sellShares: bigint;
@@ -238,8 +245,12 @@ export function ownIndex(records: OwnRecords): OwnIndex {
       if (t.settlement?.kind === "claimed") tx(t.settlement.txHash);
     }
   }
-  for (const i of records.intents)
+  for (const i of records.intents) {
     if (i.terms.recoveryHash) index.hints.add(lower(i.terms.recoveryHash));
+    if (i.fill)
+      for (const n of i.nullifiers ?? [])
+        index.nullifiers.add(BigInt(n).toString());
+  }
   for (const hint of records.credits) index.hints.add(lower(hint));
   return index;
 }
@@ -399,8 +410,13 @@ function gather(source: DetailSource, context: DetailContext) {
   if (!intent && keys)
     intent = records.intents.find(
       (item) =>
-        item.terms.recoveryHash &&
-        keys!.hints.includes(lower(item.terms.recoveryHash)),
+        (item.fill &&
+          lower(item.fill.transactionHash) === keys!.tx &&
+          item.nullifiers?.some((n) =>
+            keys!.nullifiers.includes(BigInt(n).toString()),
+          )) ||
+        (item.terms.recoveryHash &&
+          keys!.hints.includes(lower(item.terms.recoveryHash))),
     );
   /** The swap's own record, when the order is a market swap that saved one. */
   const record = intent

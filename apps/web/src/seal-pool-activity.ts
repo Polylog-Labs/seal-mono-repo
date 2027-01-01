@@ -23,7 +23,9 @@ export function sealPoolActivity(
   deployment: SealPoolDeployment,
   timeOf: (block: number) => number,
 ) {
-  const decoded = [...logs]
+  const pool = deployment.pool.toLowerCase();
+  const decoded = logs
+    .filter((log) => log.address.toLowerCase() === pool)
     .sort((a, b) => a.blockNumber - b.blockNumber || a.index - b.index)
     .flatMap((log) => decodePoolLog(log) ?? []);
   return decodedPoolActivity(decoded, deployment, timeOf);
@@ -51,7 +53,9 @@ export function decodedPoolActivity(
   const keys = new Map<string, PoolEventKeys>();
   const byTransaction = new Map<string, PoolEventKeys[]>();
   let transact: PoolEvent | undefined;
-  let credit: PoolEvent | undefined;
+  // IntentAdapter opens every sale before crediting the buys in the same order.
+  // A single pending credit would drop all but the last sale of a multi-fill.
+  const credits: PoolEvent[] = [];
   const add = (
     tx: string,
     index: number,
@@ -83,12 +87,16 @@ export function decodedPoolActivity(
   for (const [i, log] of logs.entries()) {
     const { tx, index, block } = log;
     if (transact?.transaction !== tx) transact = undefined;
-    if (credit?.transaction !== tx) credit = undefined;
+    if (credits[0]?.transaction !== tx) credits.length = 0;
     switch (log.event) {
       case "Transact":
       case "Consolidate": {
         const event = add(tx, index, timeOf(block), "action");
         const match = keys.get(event.id)!;
+        match.block = block;
+        match.proof = log.event;
+        if (log.event === "Transact" && log.cm[0] !== ZeroHash)
+          match.payment = log.cm[0];
         match.commitments = [log.cm]
           .flat()
           .filter((cm) => cm !== ZeroHash)
@@ -98,7 +106,6 @@ export function decodedPoolActivity(
           .map((nf) => BigInt(nf).toString());
         if (log.hint !== ZeroHash) match.hints.push(log.hint);
         transact = log.event === "Transact" ? event : undefined;
-        credit = undefined;
         break;
       }
       case "Payout": {
@@ -121,7 +128,9 @@ export function decodedPoolActivity(
           ...(payoutDeferred(log, logs[i + 1]) ? { deferred: true } : {}),
         });
         if (adapter) {
-          credit = event;
+          if (log.recipient === deployment.intentAdapter?.toLowerCase())
+            credits.push(event);
+          else credits.unshift(event);
         } else {
           event.kind = "withdraw";
           const position = positions.get(log.positionId);
@@ -133,8 +142,8 @@ export function decodedPoolActivity(
         break;
       }
       case "Deposit": {
-        const event = credit ?? add(tx, index, timeOf(block), "deposit");
-        credit = undefined;
+        const event =
+          credits.shift() ?? add(tx, index, timeOf(block), "deposit");
         const position = positions.get(log.positionId);
         if (position) {
           event.symbol = position.symbol as TokenSymbol;
@@ -155,6 +164,7 @@ export function decodedPoolActivity(
             destination: log.positionId,
           };
         match.deposits.push({
+          commitment: log.cm,
           asset: log.positionId,
           assets: BigInt(log.amount),
           hint: log.hint,

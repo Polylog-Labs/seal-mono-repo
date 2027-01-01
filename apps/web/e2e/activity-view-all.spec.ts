@@ -1,6 +1,6 @@
 import { expect, test } from "./fixtures/test";
 import mock from "../test-support/fork-deployment.ts";
-import { installPool, rpcUrl } from "./fixtures/seal-pool";
+import { installPool, layerPoolRpc, rpcUrl } from "./fixtures/seal-pool";
 import { fundedSealPool } from "./fixtures/funded-pool";
 import { openPage, unlockAccount } from "./fixtures/account-setup";
 
@@ -27,6 +27,15 @@ test("the Overview's View all opens your own activity, even after Pool activity 
   await page.reload();
   await unlockAccount(page, FIXTURE_PASSWORD);
   await expect(page.getByTestId("private-balance")).toBeVisible();
+  let historyRequests = 0;
+  layerPoolRpc(page, ({ method, params }) => {
+    if (
+      method === "eth_getLogs" &&
+      params[0].address === mock.pool.toLowerCase() &&
+      Array.isArray(params[0].topics?.[0])
+    )
+      historyRequests++;
+  });
   await openPage(page, "Activity");
   await page
     .getByRole("button", { name: "Pool activity", exact: true })
@@ -34,6 +43,12 @@ test("the Overview's View all opens your own activity, even after Pool activity 
   await expect(
     page.getByRole("button", { name: "Pool activity", exact: true }),
   ).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByText("Since the pool opened")).toBeVisible();
+  await expect(page.locator(".activity-row")).toHaveCount(1);
+  await expect(
+    page.getByRole("button", { name: "Show older activity" }),
+  ).toHaveCount(0);
+  expect(historyRequests).toBe(0);
   await openPage(page, "Overview");
   await page.getByRole("button", { name: /^View all/ }).click();
   await expect(

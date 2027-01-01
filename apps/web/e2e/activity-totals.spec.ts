@@ -1,4 +1,7 @@
 import { SEAL_POOL_ABI } from "@seal-pool/sdk";
+import { INTENT_ADAPTER } from "@seal-pool/sdk/stark";
+import { layerPoolRpc, servePool } from "./fixtures/seal-pool";
+import { openPage } from "./fixtures/account-setup";
 import { ZeroAddress, ZeroHash } from "ethers";
 import { expect, test } from "./fixtures/test";
 import { Interface, zeroPadValue, toBeHex } from "ethers";
@@ -165,3 +168,128 @@ for (const [name, viewport] of [
     // The scope toggle sits in the heading row, not below it.
     if (name === "desktop") expect(scope!.y - panel!.y).toBeLessThan(40);
   });
+
+test("older private actions cross a sparse history and resume at the failed range", async ({
+  page,
+}) => {
+  const tip = config.sealPool.deploymentBlock + 420_000;
+  const block = tip - 315_760;
+  const adapter = config.sealPool.intentAdapter!;
+  const tx = toBeHex(700, 32);
+  const cm = toBeHex(701, 32);
+  const proof = (height: number, i: number) =>
+    log(height, "Transact", [
+      toBeHex(800 + i, 32),
+      ZeroHash,
+      toBeHex(900 + i, 32),
+      ZeroHash,
+      ZeroHash,
+      i,
+      ZeroHash,
+      ZeroHash,
+    ]);
+  const events = [
+    ...Array.from({ length: 32 }, (_, i) => proof(tip - i, i)),
+    ...[
+      proof(block, 33),
+      log(block, "Payout", [usdc.id, 1n, 4_000_000n, adapter, ZeroAddress, 0n]),
+      log(block, "Deposit", [usdt.id, cm, 34, 3_990_000n, 1n, ZeroHash]),
+    ].map((event) => ({ ...event, transactionHash: tx })),
+  ];
+  const fill = {
+    ...events.at(-1)!,
+    ...INTENT_ADAPTER.encodeEventLog("IntentFilled", [
+      toBeHex(702, 32),
+      ZeroAddress,
+      usdc.id,
+      usdt.id,
+      4_000_000n,
+      3_990_000n,
+      0n,
+      1n,
+      cm,
+    ]),
+    address: adapter,
+    logIndex: toBeHex(n + 1),
+  };
+  await servePool(page, config);
+  let refuse = true;
+  const reads: number[] = [];
+  const adapterReads: unknown[] = [];
+  layerPoolRpc(page, ({ method, params, id }) => {
+    const reply = (result: unknown) => ({ id, jsonrpc: "2.0", result });
+    if (method === "eth_blockNumber") return reply(toBeHex(tip));
+    if (method === "eth_getBlockByNumber" && params[0] === "latest")
+      return reply({
+        number: toBeHex(tip),
+        hash: toBeHex(tip, 32),
+        parentHash: toBeHex(tip - 1, 32),
+        timestamp: toBeHex(Math.floor(Date.now() / 1000)),
+        nonce: "0x0000000000000000",
+        difficulty: "0x0",
+        gasLimit: "0x1c9c380",
+        gasUsed: "0x0",
+        miner: ZeroAddress,
+        extraData: "0x",
+        transactions: [],
+        baseFeePerGas: "0x1",
+      });
+    if (method !== "eth_getLogs") return;
+    const filter = params[0];
+    if (filter.address.toLowerCase() === adapter.toLowerCase()) {
+      adapterReads.push(filter);
+      return reply([fill]);
+    }
+    if (filter.address.toLowerCase() !== pool.toLowerCase()) return;
+    const through = Number(filter.toBlock);
+    reads.push(through);
+    if (refuse && through <= tip - 100_000)
+      return {
+        id,
+        jsonrpc: "2.0",
+        error: { code: -32602, message: "history temporarily unavailable" },
+      };
+    return reply(
+      events.filter(
+        (event) =>
+          Number(event.blockNumber) >= Number(filter.fromBlock) &&
+          Number(event.blockNumber) <= through,
+      ),
+    );
+  });
+  await page.goto("/?page=status");
+  await openPage(page, "Activity");
+  const panel = page.locator(".account-activity-panel");
+  const rows = panel.locator(".activity-row");
+  await expect(rows).toHaveCount(32);
+  await panel.getByRole("button", { name: /Private actions/ }).click();
+  await panel.getByRole("button", { name: "Show older activity" }).click();
+  await expect(panel.getByText(/Couldn’t load more activity/)).toBeVisible();
+  await expect(rows).toHaveCount(32);
+  const failed = reads.at(-1);
+  const count = reads.length;
+  refuse = false;
+  await panel.getByRole("button", { name: "Try again" }).click();
+  await expect(panel.getByText("Since the pool opened")).toBeVisible();
+  await expect(
+    panel.getByText("You’ve reached the start of the pool’s history."),
+  ).toBeVisible();
+  expect(reads[count]).toBe(failed);
+  await expect(rows).toHaveCount(33);
+  await expect(rows.first()).toContainText("Hidden");
+  await expect(rows.last()).toContainText("Swap");
+  await expect(rows.last()).toContainText("4 USDC");
+  await expect(rows.last()).toContainText("3.99 USDT");
+  await expect(rows.last()).not.toHaveAttribute("aria-expanded");
+  expect(adapterReads).toEqual([
+    {
+      address: adapter.toLowerCase(),
+      fromBlock: toBeHex(block),
+      toBlock: toBeHex(block),
+      topics: [INTENT_ADAPTER.getEvent("IntentFilled")!.topicHash],
+    },
+  ]);
+  await expect(
+    panel.getByRole("button", { name: /Show older activity|Try again/ }),
+  ).toHaveCount(0);
+});

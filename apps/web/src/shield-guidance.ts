@@ -3,16 +3,15 @@ import type { TokenSymbol } from "./assets";
 import type { Arrival } from "./note-arrivals";
 
 /**
- * A public pool event. Deposits and withdrawals show their asset and amount.
- * Every other private action (swap, transfer, fill, conversion) shows
- * neither, but it still adds notes to the same tree.
+ * A public pool event. Deposits and withdrawals carry a single amount.
+ * The activity feed verifies a public swap's two amounts separately.
  */
 export interface PoolEvent {
   id: string;
   kind: "deposit" | "action" | "withdraw";
   /**
    * Deposits and withdrawals; also a private action whose new note's asset is
-   * public (an intent fill credits a visible asset). Shown only for the first two.
+   * public (an intent fill credits a visible asset).
    */
   symbol?: TokenSymbol;
   /** Deposits and withdrawals only. */
@@ -26,7 +25,7 @@ export interface PoolEvent {
 
 /**
  * A withdrawal shows its asset, so it could have come from any deposit of that
- * asset or from any private action, whose asset nobody outside can see.
+ * asset or from an action whose output asset is the same or unknown.
  */
 export function addsCover(event: PoolEvent, symbol: TokenSymbol) {
   if (event.kind === "action") return !event.symbol || event.symbol === symbol;

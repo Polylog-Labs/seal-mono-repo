@@ -361,7 +361,7 @@ describe("a swap's row: what it sold and bought", () => {
       text: undefined,
       state: "unknown",
     });
-    // A filled order whose fill isn't on this device yet: "—", and it says so.
+    // The inputs were spent, but a different order might have spent them.
     const filled = order({ status: "filled" });
     const unknown = swapOf({ intents: [filled] }, { intent: filled });
     expect(sides(unknown).bought).toEqual({
@@ -369,7 +369,9 @@ describe("a swap's row: what it sold and bought", () => {
       text: undefined,
       state: "unknown",
     });
-    expect(unknown?.status.summary).toMatch(/isn’t on this device yet/);
+    expect(unknown?.status.label).toBe("Fill unverified");
+    expect(swapRow(unknown!).settled).toBe(false);
+    expect(unknown?.status.summary).toMatch(/no matching swap credit/);
   });
 
   it("never assigns an unidentified activity to a nearby order", () => {

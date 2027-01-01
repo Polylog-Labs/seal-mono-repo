@@ -1,7 +1,7 @@
 import { type Provider, ZeroHash, toBeHex } from "ethers";
 import { describe, expect, it, vi } from "vitest";
 import { PoolHistory, memoryHistoryStore } from "./history.js";
-import { LOG_SHRINKS } from "./logPages.js";
+import { LOG_SHRINKS, logRanges } from "./logPages.js";
 import { chainReads } from "./statement.js";
 
 const start = 100;
@@ -26,6 +26,7 @@ function fixture(blocks: number) {
     store,
   });
   return {
+    provider,
     getLogs,
     store,
     ranges: () =>
@@ -35,6 +36,39 @@ function fixture(blocks: number) {
       chainReads(provider, start).transfersInto(token, pool, end),
   };
 }
+
+it("keeps the newest unread block on a split and pages back to the inclusive floor", async () => {
+  const rpc = fixture(50_005);
+  rpc.getLogs.mockRejectedValueOnce(new Error("maximum 20,000 blocks"));
+  const pages = [];
+  for await (const page of logRanges(
+    rpc.provider,
+    { address: pool },
+    start,
+    50_104,
+    "backward",
+  ))
+    pages.push([page.from, page.through]);
+  expect(pages).toEqual([
+    [30_105, 50_104],
+    [10_105, 30_104],
+    [100, 10_104],
+  ]);
+  expect(rpc.ranges()).toEqual([[105, 50_104], ...pages]);
+});
+
+it("a backward read stops without querying the rest of the history", async () => {
+  const rpc = fixture(10);
+  rpc.getLogs.mockRejectedValueOnce(new Error("response size limit"));
+  for await (const page of logRanges(rpc.provider, {}, 100, 109, "backward")) {
+    expect(page.from).toBe(105);
+    break;
+  }
+  expect(rpc.ranges()).toEqual([
+    [100, 109],
+    [105, 109],
+  ]);
+});
 
 describe.each(["wallet", "statement"] as const)("%s log queries", (reader) => {
   it("halves the actual page and resumes at the first unread block", async () => {

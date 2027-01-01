@@ -291,21 +291,21 @@ export function intentSwap(
     : state === "filled"
       ? { symbol: floor.symbol, state: "unknown" }
       : { ...floor, state: "minimum" };
-  const view = ORDER_STATUS[state];
+  // Spent inputs can also belong to a later action. A fill needs a matching credit.
   return {
     route,
     status:
       state === "open" && route === "market"
         ? SENT
-        : {
-            ...view,
-            summary:
-              state === "filled" && !fill
-                ? en(
-                    "A solver filled it in one private transaction. What it received isn’t on this device yet.",
-                  )
-                : view.summary,
-          },
+        : state === "filled" && !fill
+          ? {
+              label: en("Fill unverified"),
+              tone: "ended",
+              summary: en(
+                "The order’s inputs were spent, but this account has no matching swap credit.",
+              ),
+            }
+          : ORDER_STATUS[state],
     sold,
     bought,
     rate: fill ? swapRate(sold, bought) : undefined,
