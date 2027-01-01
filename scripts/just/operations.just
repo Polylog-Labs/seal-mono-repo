@@ -102,7 +102,7 @@ measure-gas *args: build-sdk build-contracts build-stark-cli
 measure-release-gas binaries *args: build-sdk build-contracts check-stark-prover
     {{node}} scripts/tests/integration/relayer-seal-fork.ts --write-gas --binaries "$@"
 
-# Aggregate 2–16 wallet proofs live and verify the root. Pass --count N.
+# Aggregate wallet proofs live. Pass --count N for the wallet count or --explain for proof details.
 [group('prover')]
 demo-batch *args:
     scripts/hash-based/demo-batch.sh "$@"

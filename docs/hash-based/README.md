@@ -35,6 +35,22 @@ with three proofs (●) and one padding slot (○). Each **Merge** checks two pr
 one. **Hash** covers all slots in order. **Wrap** prepares the result for **Root**, the final
 proof for the whole batch.
 
+Add `--explain` to see the statement each proof exposes and the digest from the run.
+
+```sh
+just demo-batch --params test --slots 16 --explain
+```
+
+In this view, **Digest** checks the final merge's Poseidon1 root against the ordered slot
+values. It computes `D = Keccak256(B)` over the [encoded values](SPEC.md#a5-root-statement-public-values)
+`B`, including padding. **Wrap** and **Root** both expose the same `D`. The printed hex value
+matches `digest` in `batch.json`.
+
+Keccak also has a separate job in **Root**. The [root STARK](SPEC.md#a3-layers) uses
+Keccak-256 for its Merkle commitments (including FRI) and Fiat-Shamir transcript. The EVM
+can check authentication paths and derive challenges with its built-in `KECCAK256` opcode.
+Earlier proofs use Poseidon1 because recursive circuits verify them.
+
 For a full tree, specify `--slots` and omit `--count`. With no flags, `make demo` uses eight
 wallet proofs in the 16-slot tree and checks the committed key. Proving times and proof sizes
 come from the run. The gas table comes from a separate four-transaction Geth replay.
