@@ -27,6 +27,7 @@ import type { SealJournalEntry, SealPosition } from "../lib/seal-deployment.ts";
 import {
   checkCreations,
   checkInitcode,
+  readCreationReceipt,
   type Receipts,
 } from "../release/ethereum-creations.ts";
 import { verifyEthereumVerifierWiring } from "../lib/ethereum-verifiers.ts";
@@ -115,7 +116,7 @@ async function checkReceipts(
         : "Deployment transaction not finalized",
     );
     assert.ok(!creations.has(tx.hash), "Duplicate deployment transaction");
-    const receipt = await rpc.getTransactionReceipt(tx.hash);
+    const receipt = await readCreationReceipt(rpc, tx.hash);
     assert.ok(
       receipt?.status === 1 &&
         receipt.hash === tx.hash &&

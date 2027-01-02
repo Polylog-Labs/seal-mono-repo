@@ -255,18 +255,48 @@ test("verifies receipt inclusion and the finalized and current Ethereum state", 
   await assert.rejects(
     verifyMainnetDeployment(directory, () => ({
       ...rpc,
-      getTransactionReceipt: async () => null,
-    })),
-    /transaction receipt mismatch/,
-  );
-  await assert.rejects(
-    verifyMainnetDeployment(directory, () => ({
-      ...rpc,
       getBlock: async (tag) =>
         tag === poolTx.block ? null : rpc.getBlock(tag),
     })),
     /checkpoint mismatch/,
   );
+});
+
+test("retries missing creation receipts only and bounds the wait", async () => {
+  const first = transactions[0].hash;
+  let reads = 0;
+  await verifyMainnetDeployment(directory, () => ({
+    ...rpc,
+    getTransactionReceipt: async (hash) =>
+      hash === first && ++reads === 1 ? null : rpc.getTransactionReceipt(hash),
+  }));
+  assert.equal(reads, 2);
+
+  reads = 0;
+  await assert.rejects(
+    verifyMainnetDeployment(directory, () => ({
+      ...rpc,
+      getTransactionReceipt: async () => {
+        reads++;
+        return null;
+      },
+    })),
+    /transaction receipt mismatch/,
+  );
+  assert.equal(reads, 4);
+
+  reads = 0;
+  await assert.rejects(
+    verifyMainnetDeployment(directory, () => ({
+      ...rpc,
+      getTransactionReceipt: async (hash) => {
+        const receipt = await rpc.getTransactionReceipt(hash);
+        return receipt && ++reads === 1 ? { ...receipt, status: 0 } : receipt;
+      },
+    })),
+    /transaction receipt mismatch/,
+  );
+  assert.equal(reads, 1);
 });
 
 test("the wallet build rejects a core creation that the release deployer did not sign", async () => {

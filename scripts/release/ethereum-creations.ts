@@ -14,7 +14,7 @@ import ethereum from "../../seal-pool/packages/contracts/deployments/profiles/et
 import type { SealJournalEntry } from "../lib/seal-deployment.ts";
 import { verifyDeploymentRoles } from "../lib/deployment-roles.ts";
 import { ethereumWeth } from "../lib/ethereum-listings.ts";
-import { retry } from "../lib/deploy-chain.ts";
+import { retry, sleep } from "../lib/deploy-chain.ts";
 
 type Creation = {
   step: string;
@@ -181,6 +181,21 @@ type Reader = Pick<
   "getBlock" | "getTransaction" | "getTransactionReceipt"
 >;
 
+// A load-balanced RPC can intermittently return null for a finalized creation.
+// Validate the first receipt it does return, even if it conflicts with the pins.
+export async function readCreationReceipt<T>(
+  rpc: { getTransactionReceipt(hash: string): Promise<T | null> },
+  hash: string,
+) {
+  let receipt = await rpc.getTransactionReceipt(hash);
+  for (const delay of [250, 500, 1000]) {
+    if (receipt !== null) break;
+    await sleep(delay);
+    receipt = await rpc.getTransactionReceipt(hash);
+  }
+  return receipt;
+}
+
 export async function checkCreations(
   rpc: Reader,
   receipts: Receipts,
@@ -235,7 +250,7 @@ export async function checkCreations(
       "Wrong initcode size",
     );
     checkInitcode(signed.data, pins[name], args[name]);
-    const receipt = await retry(() => rpc.getTransactionReceipt(hash));
+    const receipt = await retry(() => readCreationReceipt(rpc, hash));
     assert.ok(
       receipt &&
         receipt.status === 1 &&
