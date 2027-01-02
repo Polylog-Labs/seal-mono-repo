@@ -233,15 +233,34 @@
   color: #092d66;
   border-color: transparent;
 }
-.account-signup .signup-sandbox {
+.signup-explore {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px;
   margin-top: 10px;
+}
+.signup-explore button {
   min-height: 44px;
+  padding: 8px 6px;
   font-size: 14px;
   font-weight: 550;
-  gap: 7px;
+  gap: 5px;
   background: transparent;
   border-color: transparent;
   color: #c4daf7;
+}
+.signup-explore .network-logo {
+  width: 18px;
+  height: 18px;
+}
+@media (min-width: 540px) and (max-width: 620px) and (max-height: 520px) {
+  .signup-explore button {
+    padding-inline: 4px;
+    gap: 4px;
+    font-size: 13px;
+  }
 }
 .account-signup .legal-links {
   justify-content: center;
@@ -266,7 +285,10 @@
     background: #183761;
     border-color: #a5c8f49c;
   }
-  .account-signup .signup-sandbox:hover:enabled,
+  .signup-explore button:hover:enabled {
+    background: #19365f;
+    color: white;
+  }
   .account-signup .legal-links a:hover {
     color: white;
   }

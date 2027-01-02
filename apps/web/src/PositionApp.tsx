@@ -743,6 +743,7 @@ export function PositionApp({
     // Only read here: a render that suspends runs this again before it commits.
     const back = pendingRpcSettingsReturn();
     const requested = new URLSearchParams(location.search).get("page");
+    if (requested === "pool-activity") return "activity";
     if (
       (requested === "margin" || requested === "leverage") &&
       trading[requested]
@@ -1508,7 +1509,9 @@ export function PositionApp({
   >("all");
   const [vaultsOpen, setVaultsOpen] = useState(false);
   /** Unset until chosen: your own activity with an account open, the pool's without. */
-  const [activityScope, setActivityScope] = useState<"mine" | "pool">();
+  const [activityScope, setActivityScope] = useState<
+    "mine" | "pool" | undefined
+  >(() => (page === "activity" ? "pool" : undefined));
   /** Pool activity rows shown: the latest, then more on request. */
   const [poolShown, setPoolShown] = useState(POOL_ACTIVITY_LIMIT);
   const [poolFilter, setPoolFilter] = useState<"all" | PoolEvent["kind"]>(
@@ -10359,6 +10362,12 @@ export function PositionApp({
         {signup && (
           <AccountSignup
             disabled={accountBusy}
+            viewPool={async (id) => {
+              if (deploymentContext && id !== config.deploymentId)
+                return deploymentContext.select(id, "pool-activity");
+              setActivityScope("pool");
+              navigate("activity");
+            }}
             open={(panel) => {
               setSignupStarted(true);
               setAccountPanel(panel);

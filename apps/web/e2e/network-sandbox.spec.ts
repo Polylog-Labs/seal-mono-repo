@@ -65,6 +65,7 @@ test("switches Sepolia and Sandbox repeatedly without reloading or wallet reques
 }) => {
   await page.goto("/");
   await expect(accountSignup(page)).toBeVisible();
+  await expect(page.locator(".signup-explore button")).toHaveCount(1);
   const documentId = await page.evaluate(() => (window as any).__documentId);
   for (let pass = 0; pass < 2; pass++) {
     await trySandbox(page).click();

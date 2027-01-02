@@ -23,7 +23,7 @@ import { Modal } from "./components/Modal";
 import { useMobileLayout, usePhonePage } from "../../shared/use-phone-layout";
 import { en, say, t } from "../../shared/i18n/core";
 
-function NetworkLogo({ chainId }: { chainId: number }) {
+export function NetworkLogo({ chainId }: { chainId: number }) {
   if (chainId === 8453 || chainId === 84532)
     return (
       <svg className="network-logo" viewBox="0 0 32 32" aria-hidden="true">

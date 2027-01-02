@@ -137,7 +137,18 @@ export function Bootstrap() {
     };
   }, []);
   const navigate = useCallback(
-    async (next: Config, push = true, wallet?: WalletLink) => {
+    async (
+      next: Config,
+      {
+        push = true,
+        wallet,
+        page,
+      }: {
+        push?: boolean;
+        wallet?: WalletLink;
+        page?: "pool-activity";
+      } = {},
+    ) => {
       if (canLeave.current && !canLeave.current()) {
         if (push) throw new NetworkSwitchBusy();
         // A browser history traversal already changed the address. Keep the
@@ -166,9 +177,6 @@ export function Bootstrap() {
           /* Optional preference; the URL also preserves selection. */
         }
       }
-      const path = demo
-        ? sandboxPathForChain(1)
-        : `/?deployment=${encodeURIComponent(next.deploymentId)}`;
       if (push) {
         // Back to "/" must restore this entry, even after the user's saved
         // preference changes. Never copy a payment or draft to another chain.
@@ -177,7 +185,13 @@ export function Bootstrap() {
             { ...history.state, sealDeployment: config.deploymentId },
             "",
           );
-        history.pushState(null, "", path);
+        const search = new URLSearchParams({ deployment: next.deploymentId });
+        if (page) search.set("page", page);
+        history.pushState(
+          null,
+          "",
+          demo ? sandboxPathForChain(1) : "/?" + search,
+        );
       }
       setInitialWallet(demo ? undefined : wallet);
       setSandbox(demo);
@@ -352,7 +366,7 @@ export function Bootstrap() {
           next.deploymentId !== config?.deploymentId ||
           Boolean(next.preview) !== sandbox
         )
-          void navigate(next, false).catch(() =>
+          void navigate(next, { push: false }).catch(() =>
             setError(en("Couldn’t switch networks. Try again.")),
           );
       } catch (failure) {
@@ -393,14 +407,14 @@ export function Bootstrap() {
                 catalog,
                 beforeSandbox,
                 guardSwitch,
-                select: async (id) => {
+                select: async (id, page) => {
                   const next = selectDeployment(catalog, id);
                   if (
                     next.deploymentId === config?.deploymentId &&
                     Boolean(next.preview) === sandbox
                   )
                     return;
-                  await navigate(next);
+                  await navigate(next, { page });
                 },
               }
             : null
@@ -423,7 +437,7 @@ export function Bootstrap() {
                     setSandbox(false);
                     setConfig(next);
                     history.pushState(null, "", "/");
-                  } else void navigate(next, true, wallet);
+                  } else void navigate(next, { wallet });
                 }}
               />
             ) : config.preview ? (
