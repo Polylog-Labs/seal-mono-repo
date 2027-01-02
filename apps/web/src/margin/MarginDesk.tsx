@@ -576,7 +576,7 @@ export default function MarginDesk({
         </p>
       )}
       <div className="margin-toggle" role="group" aria-label={t("Funding")}>
-        {(["wallet", "seal"] as const).map((route) => (
+        {(["seal", "wallet"] as const).map((route) => (
           <button
             key={route}
             type="button"

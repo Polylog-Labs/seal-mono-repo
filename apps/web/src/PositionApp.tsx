@@ -531,7 +531,7 @@ import type { UnfinishedCombine } from "./combine-notes";
 import { PositionConversionEntry } from "./components/PositionConversionEntry";
 import { ClearAccountData } from "./components/account/ClearAccountData";
 import { downloadAccountFile } from "./components/account/account-actions";
-import { isWalletNotice } from "./wallet-errors";
+import { isWalletNotice, PaymentCancelledError } from "./wallet-errors";
 import {
   OfflineError,
   RpcsUnavailableError,
@@ -1963,10 +1963,12 @@ export function PositionApp({
     {
       needsNotes = true,
       navigable = false,
+      quietWalletRejection = false,
     }: {
       needsNotes?: boolean;
       /** True for a job that moves nothing (opening or syncing the account): navigation isn't held. */
       navigable?: boolean;
+      quietWalletRejection?: boolean;
     } = {},
   ) {
     if (working.current) {
@@ -2018,8 +2020,15 @@ export function PositionApp({
         await refresh();
       }
     } catch (failure) {
-      if (mount.current && !proofControl.current?.control.signal.aborted)
-        setError(errorText(failure));
+      if (mount.current && !proofControl.current?.control.signal.aborted) {
+        const reason = errorText(failure);
+        if (
+          quietWalletRejection &&
+          (isWalletNotice(reason) || failure instanceof PaymentCancelledError)
+        )
+          return;
+        setError(reason);
+      }
     } finally {
       working.current = false;
       busyNavigableRef.current = false;
@@ -10569,7 +10578,12 @@ export function PositionApp({
             signer={signer}
             // Position review owns the progress and the USDC confirmation.
             // A second dock panel would cover the fee prompt on small screens.
-            run={(action, sync) => run(action, sync, "", { needsNotes: sync })}
+            run={(action, sync) =>
+              run(action, sync, "", {
+                needsNotes: sync,
+                quietWalletRejection: true,
+              })
+            }
             progress={busy && message ? say(message) : undefined}
             busy={busy || walletConnecting || accountOpening}
             connect={() => connectWallet()}

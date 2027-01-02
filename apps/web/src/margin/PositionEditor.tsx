@@ -240,22 +240,19 @@ export function PositionEditor({
     setPending(true);
     try {
       const done = await submit(trade);
-      if (done) {
-        setResult(done);
-        return;
-      }
+      // The app handles wallet cancellations and reports submission errors.
+      if (done) setResult(done);
     } catch {
-      /* A rejected wallet prompt also returns to a fresh review. */
+      setError(
+        t(
+          "The position changed or the transaction failed. Refresh and review again.",
+        ),
+      );
     } finally {
+      setReview(undefined);
       sending.current = false;
       setPending(false);
     }
-    setReview(undefined);
-    setError(
-      t(
-        "The position changed or the transaction failed. Refresh and review again.",
-      ),
-    );
   }
   if (result) {
     const href = transactionExplorerUrl(chainId, result.hash);

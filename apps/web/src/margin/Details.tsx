@@ -369,7 +369,9 @@ export function ReviewDialog({
   confirm: (request?: ConfirmGas) => void;
   expired: boolean;
 }) {
-  const [usdc, setUsdc] = useState(false);
+  const [usdc, setUsdc] = useState(
+    review.kind === "open" && review.quote.side !== "loop",
+  );
   const [approved, setApproved] = useState(false);
   const [payment, setPayment] = useState<GasPayment>();
   const consent = useRef<((accepted: boolean) => void) | undefined>(undefined);
