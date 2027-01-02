@@ -27,6 +27,19 @@ const sources: Source[] = Object.entries(market.reserves).flatMap(
       mode: "idle",
     })),
 );
+if (params.has("aaveEth")) {
+  for (const source of sources)
+    if (source.funding === "seal" && source.symbol === "WETH")
+      source.balance = 0n;
+  for (const mode of ["aave", "idle"] as const)
+    sources.push({
+      id: mode,
+      funding: "seal",
+      symbol: "ETH",
+      mode,
+      balance: mode === "aave" ? 2n * 10n ** 18n : 10n ** 18n,
+    });
+}
 if (params.has("usdcOnly")) {
   for (const source of sources)
     if (source.symbol !== "USDC") source.balance = 0n;
@@ -58,6 +71,7 @@ function Fixture() {
       sandbox
       canSponsor
       canOpen
+      canConvert={!params.has("noConversion")}
       hidden={params.has("hidden")}
       deposit={() => {}}
       reviewClose={async (position) => ({

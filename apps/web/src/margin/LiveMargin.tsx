@@ -194,6 +194,7 @@ export default function LiveMargin({
       chainId={config.chainId}
       owner={address}
       canOpen={!!active && !failed}
+      canConvert={!!config.sealPool?.convertAdapter}
       needsWallet={!address}
       needsSeal={!wallet || !marginKey}
       connect={connect}

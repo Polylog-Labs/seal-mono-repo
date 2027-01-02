@@ -69,6 +69,7 @@ type Props = {
   fees: Partial<Record<MarginFunding, bigint>>;
   hidden: boolean;
   canOpen: boolean;
+  canConvert: boolean;
   owner?: string;
   needsWallet?: boolean;
   needsSeal?: boolean;
@@ -100,7 +101,29 @@ function collateralHint(
   source: Source,
   choices: Source[],
   sources: Source[],
+  canConvert: boolean,
 ) {
+  if (source.balance > 0n) {
+    if (
+      !canConvert ||
+      source.funding !== "seal" ||
+      source.symbol !== "ETH" ||
+      source.mode !== "aave" ||
+      !choices.some((s) => s.symbol === "ETH" && s.mode === "idle")
+    )
+      return;
+    return (
+      <>
+        {t(
+          "Aave interest can appear as a small separate deposit. We recommend converting to idle ETH first, then selecting it here.",
+        )}
+        <br />
+        <strong>
+          {t("Overview")} → {source.symbol} → {t("Stop earning")}
+        </strong>
+      </>
+    );
+  }
   const asset =
     pair.input === "WETH" &&
     choices.some((s) => s.symbol === "ETH") &&
@@ -215,6 +238,7 @@ export default function MarginDesk({
   fees,
   owner,
   canOpen,
+  canConvert,
   needsWallet,
   needsSeal,
   connect,
@@ -292,8 +316,8 @@ export default function MarginDesk({
   const problem = openProblem(market, side);
   const insufficient = !!source && value > source.balance;
   const hint =
-    !loop && !hidden && !problem && canOpen && source?.balance === 0n
-      ? collateralHint(pair, source, choices, sources)
+    !loop && !hidden && !problem && canOpen && source
+      ? collateralHint(pair, source, choices, sources, canConvert)
       : undefined;
   const quoteable = canOpen && value > 0n && !problem;
   const estimate = useQuote(

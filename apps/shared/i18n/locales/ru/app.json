@@ -5864,6 +5864,7 @@
   "Aave can liquidate the position below 1.00.": "При коэффициенте здоровья ниже 1.00 Aave может ликвидировать позицию.",
   "Aave eMode": "Aave eMode",
   "Aave gives {symbol} no borrowing power on this market.": "На этом рынке Aave не выдаёт займы под залог {symbol}.",
+  "Aave interest can appear as a small separate deposit. We recommend converting to idle ETH first, then selecting it here.": "Проценты на Aave могут отобразиться как отдельный небольшой депозит. Рекомендуем сначала перевести ETH на свободный баланс, а затем выбрать его здесь.",
   "Aave is not accepting new positions in this market.": "На этом рынке Aave сейчас нельзя открыть позицию.",
   "Aave market prices are unavailable.": "Цены рынка Aave недоступны.",
   "Above 3×, losses and liquidation risk increase.": "При плече выше 3× растут убытки и риск ликвидации.",

@@ -5649,6 +5649,7 @@
   "Aave can liquidate the position below 1.00.": "Sağlık faktörü 1.00 altına düşerse Aave pozisyonu likide edebilir.",
   "Aave eMode": "Aave eMode",
   "Aave gives {symbol} no borrowing power on this market.": "Aave bu piyasada {symbol} teminatıyla borç vermiyor.",
+  "Aave interest can appear as a small separate deposit. We recommend converting to idle ETH first, then selecting it here.": "Aave faizi ayrı bir küçük yatırma işlemi olarak görünebilir. Önce ETH’nizi boşta bakiyeye aktarmanızı, ardından burada o bakiyeyi seçmenizi öneririz.",
   "Aave is not accepting new positions in this market.": "Aave bu piyasada yeni pozisyon kabul etmiyor.",
   "Aave market prices are unavailable.": "Aave piyasa fiyatlarına ulaşılamıyor.",
   "Above 3×, losses and liquidation risk increase.": "3× üzerinde kayıplar ve likidasyon riski artar.",
