@@ -135,6 +135,61 @@ test("signup opens public pool activity on the current or another network withou
   );
 });
 
+test("iPhone Margin is opt-in and separates sandbox and live settings @ios", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== "iPhone", "Uses the native iPhone menu.");
+  const margin = page.getByRole("switch", { name: "Margin", exact: true });
+  const liveSettings = async (network: string) => {
+    await page
+      .getByRole("button", { name: "View pool activity on " + network })
+      .click();
+    await openPage(page, "Settings");
+  };
+  await page.route("**/src/preview/use-trading-market.ts", (route) =>
+    route.fulfill({
+      contentType: "text/javascript",
+      body: `
+        import { testMarket } from "/e2e/fixtures/margin-market.ts";
+        const market = testMarket(1);
+        export const useTradingMarket = () => ({ market, refresh() {} });
+      `,
+    }),
+  );
+  await page.goto("/sandbox?network=ethereum#settings");
+  await expect(margin).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByRole("switch", { name: "Looped yield" })).toHaveCount(
+    0,
+  );
+  await margin.click();
+  await openPage(page, "Margin");
+  await expect(page.locator("#margin-multiplier")).toBeVisible();
+  await page.getByRole("button", { name: "SEAL balance" }).click();
+  await page.getByRole("button", { name: "SEAL position" }).click();
+  await page.getByRole("option", { name: /^ETH .*on Aave/ }).click();
+  await expect(page.locator("#margin-collateral-hint")).toContainText(
+    "Overview → ETH → Stop earning",
+  );
+  await choose(page, "Sandbox", "Ethereum");
+  await liveSettings("Ethereum");
+  await expect(margin).toHaveAttribute("aria-checked", "false");
+  await margin.click();
+  await choose(page, "Ethereum", "Base");
+  await liveSettings("Base");
+  await expect(margin).toHaveAttribute("aria-checked", "true");
+  await openPage(page, "Margin");
+  // The offline fixture has no RPC. The desk should offer retry without
+  // connecting a wallet or substituting sandbox balances.
+  await expect(page.getByText("Could not load Aave markets.")).toBeVisible();
+  await page.goto("/?network=sepolia&page=settings");
+  await expect(trigger(page, "Sepolia")).toBeVisible();
+  await expect(page.locator(".settings-page")).toBeVisible();
+  await expect(margin).toHaveCount(0);
+  expect(await page.evaluate(() => Reflect.get(window, "walletCalls"))).toEqual(
+    [],
+  );
+});
+
 test("the three wallet networks switch offline before signup and restore the right history entry", async ({
   page,
 }) => {

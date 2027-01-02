@@ -13,7 +13,7 @@ import "./mobile-navigation.css";
 const primaryPages: readonly Page[] = ["overview", "notes", "activity"];
 // Keep the iPhone order stable across languages and in the sandbox.
 const iPhoneMore: readonly (readonly Page[])[] = [
-  ["swap", "shield", "pool", "aml"],
+  ["swap", "margin", "shield", "pool", "aml"],
   ["relayers", "gas", "status", "settings"],
 ];
 /** Icons that read better at the bar's size than the pages' own. */

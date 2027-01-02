@@ -155,6 +155,8 @@ const SandboxServices = deferred<
 >(() => import("./SandboxServices"), en("Loading…"));
 function morePane(page: Page) {
   switch (page) {
+    case "margin":
+      return DemoMargin;
     case "swap":
       return SwapPage;
     case "settings":
@@ -215,7 +217,7 @@ export default function PreviewApp({
     (token): token is TokenConfig & { symbol: TokenSymbol } =>
       DEMO_SYMBOLS.includes(token.symbol as TokenSymbol),
   );
-  const trading = useTradingSettings(true, !iPhoneApp());
+  const trading = useTradingSettings(true, true);
   const { pages } = trading;
   const [page, setPage] = useState<Page>(() => pageFromHash(pages));
   // Keep More in the previous frame until its destination can paint. A
