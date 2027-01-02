@@ -22,6 +22,7 @@ import {
 } from "@seal-pool/sdk/stark";
 import { readRelayQuote } from "../relayer-read.ts";
 import { signedRelayerQuote } from "../relayer-quote.ts";
+import { PaymentCancelledError } from "../wallet-errors.ts";
 import type { MarginMarket } from "./quotes.ts";
 import type {
   MarginDeployment,
@@ -313,13 +314,12 @@ export async function marginSponsor(
         ceiling,
         now(),
       );
-      if (
-        !(await confirm({
-          ...cost,
-          expiresAt: Math.min(cost.expiresAt, deadline),
-        }))
-      )
-        throw new Error("USDC gas payment cancelled.");
+      const expiresAt = Math.min(cost.expiresAt, deadline);
+      const accepted = await confirm({ ...cost, expiresAt });
+      if (now() >= expiresAt)
+        throw new Error("This quote expired. Review the position again.");
+      if (!accepted)
+        throw new PaymentCancelledError("USDC gas payment cancelled.");
       const authorization = await signGasPayment(
         rpc,
         await signer(),
@@ -331,7 +331,7 @@ export async function marginSponsor(
         deadline,
       );
       return async () => {
-        if (now() >= Math.min(cost.expiresAt, deadline))
+        if (now() >= expiresAt)
           throw new Error("This quote expired. Review the position again.");
         const result = await service.submitMargin({
           quote,

@@ -62,6 +62,11 @@ for (const query of ["loop", ""])
         await page.evaluate(() => document.fonts.ready);
         const initial = await height(page);
         expect(Math.abs(initial - skeleton)).toBeLessThan(40);
+        const funding = page.getByRole("group", { name: "Funding" });
+        await expect(funding.getByRole("button")).toHaveText([
+          "SEAL balance",
+          "Wallet",
+        ]);
         await button(page, "SEAL balance").click();
         expect(await height(page)).toBe(initial);
         const amount = page.locator("#margin-amount");
@@ -260,22 +265,29 @@ test("margin identifies both legs, flips the base, and keeps review in the ticke
   const width = (await chart.boundingBox())!.width;
   await button(page, "Review short · EURC").click();
   await expect(page.locator(".mt-layout .margin-dialog-content")).toBeVisible();
+  await expect(button(page, "Relayer · USDC")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect((await chart.boundingBox())!.width).toBe(width);
   await button(page, "Back").click();
   await expect(page.locator("#margin-amount")).toHaveValue("0.1");
 });
 
-for (const query of ["", "loop", "loop&base"])
+for (const query of ["", "base", "loop", "loop&base"])
   test(
     "reviews exact USDC cost, opens and closes " + (query || "margin"),
     async ({ page }) => {
       await open(page, query);
-      if (query) await expect(page.getByText("2.31%")).toBeVisible();
+      const loop = query.includes("loop");
+      if (loop) await expect(page.getByText("2.31%")).toBeVisible();
       await button(page, "SEAL balance").click();
       await page.locator("#margin-amount").fill("1");
       await page.locator(".margin-ticket > .button").click();
-      await button(page, "Relayer · USDC").click();
+      const relayer = button(page, "Relayer · USDC");
+      await expect(relayer).toHaveAttribute("aria-pressed", String(!loop));
+      if (loop) await relayer.click();
       await button(page, "Review USDC fee").click();
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await expect(page.locator(".margin-gas")).toContainText(
@@ -307,6 +319,11 @@ for (const [width, funding] of [
       await button(page, funding).click();
       await page.locator("#margin-amount").fill("1");
       await button(page, "Review long · WETH").click();
+      await button(page, "Wallet · ETH").click();
+      await expect(button(page, "Wallet · ETH")).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
       await button(page, "Open position").click();
       await button(page, "Done").click();
       const row = page.locator(".margin-position");

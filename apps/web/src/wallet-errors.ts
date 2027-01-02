@@ -1,4 +1,7 @@
-import { en } from "../../shared/i18n/core";
+import { en } from "../../shared/i18n/core.ts";
+
+/** The payer declined in the app before the wallet was asked to sign. */
+export class PaymentCancelledError extends Error {}
 
 const signatureDeclined = en("Signature request rejected");
 const transactionDeclined = en("Transaction request rejected");

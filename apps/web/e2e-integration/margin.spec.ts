@@ -57,12 +57,25 @@ test("open, edit and close a wallet trade and a SEAL loop with live equity on Ov
     );
     const before = await balance();
     const signed = chain.typedData.length;
-    await button("Relayer · USDC").click();
+    if (loop) await button("Relayer · USDC").click();
+    await expect(button("Relayer · USDC")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
     await button("Review USDC fee").click();
     const submit = page.getByRole("button", {
       name: /^Pay [\d.]+ USDC and open$/,
     });
     await expect(submit).toBeEnabled({ timeout: 180000 });
+    if (!loop) {
+      await button("Cancel").click();
+      await expect(ticket.locator("#margin-amount")).toHaveValue("0.25");
+      await expect(page.locator(".position-request-dialog")).toHaveCount(0);
+      expect(await balance()).toBe(before);
+      await ticket.locator(":scope > .button").click({ timeout: 60000 });
+      await button("Review USDC fee").click();
+      await expect(submit).toBeEnabled({ timeout: 180000 });
+    }
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(
       chain.typedData
