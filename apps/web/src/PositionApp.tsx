@@ -736,7 +736,7 @@ export function PositionApp({
       : undefined;
   const trading = useTradingSettings(
     false,
-    !!config.sealPool?.marginAdapters?.length && !iPhoneApp(),
+    !!config.sealPool?.marginAdapters?.length,
   );
   const [page, setPage] = useState<Page>(() => {
     // Saving a custom RPC or relayer reloads the app; it reopens on Settings.

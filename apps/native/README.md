@@ -116,6 +116,11 @@ The release wallet includes Ethereum, Base and Sepolia. Tap the network button o
 
 To browse public pool activity before creating an account, tap **Ethereum** or **Base** beside **Sandbox** on the welcome screen. Tap **Overview** to return to account setup on that network.
 
+On iPhone, choose Ethereum or Base and turn on **Settings → Advanced trading → Margin**.
+Open **More → Margin** to review positions. This option starts off, and the sandbox has
+its own preference. Turning it off hides the trading page and leaves open positions intact.
+Looped yield remains available on Mac.
+
 After the setup below, run these commands in `apps/native` in a clean checkout of the wallet release. They check the mainnet deployments and bundle the three reviewed configurations. They require no signing wallet.
 
 ```sh

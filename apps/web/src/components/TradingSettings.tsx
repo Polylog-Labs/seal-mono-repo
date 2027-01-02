@@ -1,5 +1,6 @@
 import { useId, useMemo, useSyncExternalStore } from "react";
 import { t } from "../../../shared/i18n/core";
+import { iPhoneApp } from "../platform/shell";
 import { navigation } from "./navigation";
 
 type Feature = "margin" | "leverage" | "candles";
@@ -46,7 +47,8 @@ export function useCandlePreference(sandbox: boolean) {
  * and native navigation commands must respect the same list as the sidebar. */
 export function useTradingSettings(sandbox: boolean, available: boolean) {
   const margin = useEnabled(sandbox, "margin") && available;
-  const leverage = useEnabled(sandbox, "leverage") && available;
+  const loopAvailable = available && !iPhoneApp();
+  const leverage = useEnabled(sandbox, "leverage") && loopAvailable;
   const candles = useCandlePreference(sandbox);
   const pages = useMemo(
     () =>
@@ -69,7 +71,7 @@ export function useTradingSettings(sandbox: boolean, available: boolean) {
     }
     window.dispatchEvent(new Event(eventName));
   }
-  return { available, margin, leverage, candles, pages, toggle };
+  return { available, loopAvailable, margin, leverage, candles, pages, toggle };
 }
 
 type TradingPreferences = ReturnType<typeof useTradingSettings>;
@@ -109,11 +111,12 @@ export function TradingSettings({ trading }: { trading: TradingPreferences }) {
         t("Margin"),
         t("Go long or short with assets borrowed on Aave."),
       )}
-      {row(
-        "leverage",
-        t("Looped yield"),
-        t("Borrow WETH against wstETH to increase staking exposure."),
-      )}
+      {trading.loopAvailable &&
+        row(
+          "leverage",
+          t("Looped yield"),
+          t("Borrow WETH against wstETH to increase staking exposure."),
+        )}
       {(trading.margin || trading.leverage) &&
         row(
           "candles",

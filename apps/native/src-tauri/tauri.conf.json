@@ -55,7 +55,7 @@
       }
     },
     "iOS": {
-      "bundleVersion": "7",
+      "bundleVersion": "8",
       "minimumSystemVersion": "17.0"
     }
   }
