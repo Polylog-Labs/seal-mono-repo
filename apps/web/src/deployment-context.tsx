@@ -5,7 +5,7 @@ export class NetworkSwitchBusy extends Error {}
 
 export const DeploymentContext = createContext<{
   catalog: DeploymentCatalog;
-  select: (deploymentId: string) => Promise<void>;
+  select: (deploymentId: string, page?: "pool-activity") => Promise<void>;
   beforeSandbox: (disconnect: () => Promise<void>) => () => void;
   guardSwitch: (canLeave: () => boolean) => () => void;
 } | null>(null);

@@ -34,6 +34,7 @@ import { currentLocale, say, t } from "../../../shared/i18n/core";
 import { Rich } from "../../../shared/i18n/Rich";
 import { selectAccountDeployment } from "../config";
 import { networkName } from "../network";
+import { NetworkLogo } from "../NetworkMenu";
 import { useDeployments } from "../deployment-context";
 import { tokenIcons } from "../../../shared/token-icons";
 import "./account-surfaces.css";
@@ -139,9 +140,11 @@ export function RestoreAccountButton({
 export function AccountSignup({
   disabled,
   open,
+  viewPool,
 }: {
   disabled: boolean;
   open: (panel: "create" | "restore") => void;
+  viewPool: (deploymentId: string) => Promise<void>;
 }) {
   return (
     <section className="account-signup" aria-labelledby="signup-title">
@@ -179,7 +182,11 @@ export function AccountSignup({
             onClick={() => open("restore")}
           />
         </div>
-        <SandboxSwitch placement="signup" disabled={disabled} />
+        <SandboxSwitch
+          placement="signup"
+          disabled={disabled}
+          viewPool={viewPool}
+        />
         <LegalLinks />
       </div>
     </section>
@@ -190,9 +197,11 @@ export function AccountSignup({
 function SandboxSwitch({
   disabled,
   placement,
+  viewPool,
 }: {
   disabled: boolean;
   placement: "welcome" | "signup" | "account" | "sandbox";
+  viewPool?: (deploymentId: string) => Promise<void>;
 }) {
   const deployments = useDeployments();
   const [switching, setSwitching] = useState(false);
@@ -205,6 +214,79 @@ function SandboxSwitch({
     : deployments.catalog.deployments.find(
         (entry) => entry.preview && entry.chainId === 1,
       );
+  const action = (select: () => Promise<void>) => ({
+    disabled: disabled || switching,
+    "aria-describedby": description,
+    onClick: async () => {
+      setSwitching(true);
+      setFailed(false);
+      try {
+        await select();
+      } catch {
+        setFailed(true);
+      } finally {
+        setSwitching(false);
+      }
+    },
+  });
+  const failure = failed && (
+    <p role="alert">{t("Couldn’t switch networks. Try again.")}</p>
+  );
+  if (placement === "signup" && viewPool) {
+    const pools = [1, 8453]
+      .map((chainId) =>
+        deployments.catalog.deployments.find(
+          (entry) =>
+            entry.chainId === chainId &&
+            !entry.preview &&
+            !entry.local &&
+            entry.sealPool,
+        ),
+      )
+      .filter((entry) => entry !== undefined);
+    if (!next && !pools.length) return null;
+    return (
+      <>
+        <div className="signup-explore">
+          {next && (
+            <button
+              type="button"
+              className="signup-sandbox"
+              aria-label={t("Try sandbox mode")}
+              {...action(() => deployments.select(next.deploymentId))}
+            >
+              <CirclePlay size={18} aria-hidden="true" />
+              {pools.length ? t("Sandbox") : t("Try sandbox mode")}
+            </button>
+          )}
+          {pools.map((pool) => {
+            const network = say(networkName(pool));
+            return (
+              <button
+                type="button"
+                key={pool.deploymentId}
+                aria-label={t("View pool activity on {network}", { network })}
+                {...action(() => viewPool(pool.deploymentId))}
+              >
+                <NetworkLogo chainId={pool.chainId} />
+                {network}
+              </button>
+            );
+          })}
+        </div>
+        <span className="signup-demo-hint" id={description}>
+          {!next
+            ? t("Pool activity")
+            : pools.length
+              ? t(
+                  "Try demo funds in Sandbox or view public pool activity. No account needed.",
+                )
+              : t("Explore with demo funds. No account needed.")}
+        </span>
+        {failure}
+      </>
+    );
+  }
   if (!next || (leaving && next.preview)) return null;
   const label = leaving
     ? t("Switch to {network}", { network: say(networkName(next)) })
@@ -212,39 +294,15 @@ function SandboxSwitch({
   const detail = leaving
     ? t("Example assets in an interactive demo. No real funds.")
     : t("Try private savings and payments with demo funds. No wallet needed.");
-  const action = {
-    disabled: disabled || switching,
-    "aria-describedby": description,
-    onClick: async () => {
-      setSwitching(true);
-      setFailed(false);
-      try {
-        await deployments.select(next.deploymentId);
-      } catch {
-        setFailed(true);
-      } finally {
-        setSwitching(false);
-      }
-    },
-  };
+  const sandbox = action(() => deployments.select(next.deploymentId));
   return (
     <>
-      {placement === "signup" ? (
-        <>
-          <button type="button" className="signup-sandbox" {...action}>
-            <CirclePlay size={18} aria-hidden="true" />
-            {t("Try sandbox mode")}
-          </button>
-          <span className="signup-demo-hint" id={description}>
-            {t("Explore with demo funds. No account needed.")}
-          </span>
-        </>
-      ) : placement === "welcome" ? (
+      {placement === "welcome" ? (
         <button
           className="try-sandbox"
           type="button"
           aria-label={label}
-          {...action}
+          {...sandbox}
         >
           <CirclePlay aria-hidden="true" size={21} />
           <span>
@@ -259,14 +317,12 @@ function SandboxSwitch({
             <strong>{t("Sandbox")}</strong>
             <p id={description}>{detail}</p>
           </div>
-          <button type="button" className="button secondary" {...action}>
+          <button type="button" className="button secondary" {...sandbox}>
             {label}
           </button>
         </div>
       )}
-      {failed && (
-        <p role="alert">{t("Couldn’t switch networks. Try again.")}</p>
-      )}
+      {failure}
     </>
   );
 }

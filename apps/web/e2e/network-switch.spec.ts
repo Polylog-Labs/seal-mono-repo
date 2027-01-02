@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { walletCatalog } from "../../../scripts/lib/wallet-inputs";
 import { mockAppleBridge } from "./fixtures/apple-bridge";
-import { createAccount, openPage } from "./fixtures/account-setup";
+import {
+  accountSignup,
+  createAccount,
+  openPage,
+} from "./fixtures/account-setup";
 import { accountCatalog } from "./fixtures/seal-pool";
 import { expect, test, type Page } from "./fixtures/test";
 
@@ -66,7 +70,12 @@ test("one PDF check covers Ethereum, Base and Sepolia", async ({
     "The native app has a different backup flow.",
   );
   await page.goto("/?network=ethereum");
-  await createAccount(page);
+  await accountSignup(page).click();
+  await page
+    .getByRole("dialog", { name: "SEAL is in beta" })
+    .getByRole("button", { name: "I understand" })
+    .click();
+  await createAccount(page, { opened: true });
   for (const [from, to] of [
     ["Ethereum", "Base"],
     ["Base", "Sepolia"],
@@ -81,6 +90,49 @@ test("one PDF check covers Ethereum, Base and Sepolia", async ({
     ).toContainText(/Checked .*Your 24 words restore this account anywhere/);
     await openPage(page, "Overview");
   }
+});
+
+test("signup opens public pool activity on the current or another network without a wallet", async ({
+  page,
+}) => {
+  await page.goto("/?network=ethereum");
+  const signup = page.locator(".account-signup");
+  const activity = page.getByRole("button", {
+    name: "Pool activity",
+    exact: true,
+  });
+  const visit = (network: string) =>
+    signup.getByRole("button", { name: "View pool activity on " + network });
+  await expect(
+    signup.getByRole("button", { name: "Try sandbox mode" }),
+  ).toBeVisible();
+  const documentId = await page.evaluate(() =>
+    Reflect.get(window, "documentId"),
+  );
+  for (const network of ["Ethereum", "Base"]) {
+    await visit(network).click();
+    await expect(trigger(page, network)).toBeVisible();
+    await expect(activity).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByRole("group", { name: "Pool activity filter" }),
+    ).toBeVisible();
+    await expect(signup).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await openPage(page, "Overview");
+    await expect(signup).toBeVisible();
+  }
+  await page.goBack();
+  await expect(trigger(page, "Ethereum")).toBeVisible();
+  await expect(signup).toBeVisible();
+  await page.goForward();
+  await expect(trigger(page, "Base")).toBeVisible();
+  await expect(activity).toHaveAttribute("aria-pressed", "true");
+  expect(await page.evaluate(() => Reflect.get(window, "documentId"))).toBe(
+    documentId,
+  );
+  expect(await page.evaluate(() => Reflect.get(window, "walletCalls"))).toEqual(
+    [],
+  );
 });
 
 test("the three wallet networks switch offline before signup and restore the right history entry", async ({
