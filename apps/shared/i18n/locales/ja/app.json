@@ -5542,6 +5542,7 @@
   "Aave can liquidate the position below 1.00.": "健全性係数が 1.00 を下回ると、Aave によりポジションが清算される可能性があります。",
   "Aave eMode": "Aave 高効率モード",
   "Aave gives {symbol} no borrowing power on this market.": "この市場では、Aave で {symbol} を担保に借り入れることはできません。",
+  "Aave interest can appear as a small separate deposit. We recommend converting to idle ETH first, then selecting it here.": "Aaveの利息が少額の入金として別に表示されることがあります。先にETHを未運用残高に移してから、ここで未運用のETHを選択することをおすすめします。",
   "Aave is not accepting new positions in this market.": "この市場では Aave の新規ポジションを開けません。",
   "Aave market prices are unavailable.": "Aave の市場価格を取得できません。",
   "Above 3×, losses and liquidation risk increase.": "3倍を超えると損失と清算リスクが増大します。",

@@ -125,6 +125,48 @@ test("a USDC balance cannot back a WETH long and the ticket explains how to fund
   await expect(hint).toHaveCount(0);
 });
 
+for (const [network, width] of [
+  ["ethereum", 1440],
+  ["base", 375],
+] as const)
+  test(`opening with Aave ETH on ${network} suggests idle ETH without requiring it`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, network + "&aaveEth");
+    const hint = page.locator("#margin-collateral-hint");
+    const amount = page.locator("#margin-amount");
+    await expect(hint).toHaveCount(0);
+    await button(page, "SEAL balance").click();
+    await expect(amount).toHaveAccessibleDescription(/idle ETH first/);
+    await expect(hint).toContainText("Overview → ETH → Stop earning");
+    await amount.fill("0.1");
+    await button(page, "Review long · WETH").click();
+    await expect(page.locator(".margin-dialog-content")).toContainText(
+      "ETH · Aave",
+    );
+    await button(page, "Back").click();
+    await button(page, "SEAL position").click();
+    await page.getByRole("option", { name: /^ETH Ether/ }).click();
+    await expect(hint).toHaveCount(0);
+    await expect(amount).toHaveValue("0.1");
+    await button(page, "SEAL position").click();
+    await page.getByRole("option", { name: /on Aave/ }).click();
+    await expect(hint).toBeVisible();
+    await button(page, "Short WETH").click();
+    await expect(hint).toHaveCount(0);
+  });
+
+test("the idle ETH suggestion respects hidden balances and conversion availability", async ({
+  page,
+}) => {
+  for (const query of ["hidden", "noConversion", "loop"]) {
+    await open(page, "aaveEth&" + query);
+    await button(page, "SEAL balance").click();
+    await expect(page.locator("#margin-collateral-hint")).toHaveCount(0);
+  }
+});
+
 test("the margin calculator works without a ticket and keeps the example separate", async ({
   page,
 }) => {

@@ -5756,6 +5756,7 @@
   "Aave can liquidate the position below 1.00.": "Aave puede liquidar la posición si el factor de salud baja de 1.00.",
   "Aave eMode": "eMode de Aave",
   "Aave gives {symbol} no borrowing power on this market.": "Aave no permite pedir préstamos con {symbol} como garantía en este mercado.",
+  "Aave interest can appear as a small separate deposit. We recommend converting to idle ETH first, then selecting it here.": "Los intereses de Aave pueden aparecer como un pequeño depósito aparte. Te recomendamos pasar primero tus ETH al saldo sin invertir y luego seleccionarlo aquí.",
   "Aave is not accepting new positions in this market.": "Aave no acepta posiciones nuevas en este mercado.",
   "Aave market prices are unavailable.": "Los precios de mercado de Aave no están disponibles.",
   "Above 3×, losses and liquidation risk increase.": "Por encima de 3× aumentan las pérdidas y el riesgo de liquidación.",

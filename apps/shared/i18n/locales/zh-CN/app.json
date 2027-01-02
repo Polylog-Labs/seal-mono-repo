@@ -5542,6 +5542,7 @@
   "Aave can liquidate the position below 1.00.": "健康系数低于 1.00 时，Aave 可清算仓位。",
   "Aave eMode": "Aave 高效模式",
   "Aave gives {symbol} no borrowing power on this market.": "此市场中，Aave 不允许以 {symbol} 作为抵押借款。",
+  "Aave interest can appear as a small separate deposit. We recommend converting to idle ETH first, then selecting it here.": "Aave 利息可能会单独显示为一笔小额存款。建议先将 ETH 转为闲置 ETH，再在这里选择闲置 ETH。",
   "Aave is not accepting new positions in this market.": "Aave 目前不接受此市场的新仓位。",
   "Aave market prices are unavailable.": "无法获取 Aave 市场价格。",
   "Above 3×, losses and liquidation risk increase.": "杠杆超过 3×，亏损和清算风险会增加。",

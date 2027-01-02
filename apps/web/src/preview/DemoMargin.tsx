@@ -64,6 +64,7 @@ export default function DemoMargin({
       market={market}
       hidden={hidden}
       canOpen={!failed}
+      canConvert
       canSponsor
       sandbox
       {...{ loading, failed, refresh }}
