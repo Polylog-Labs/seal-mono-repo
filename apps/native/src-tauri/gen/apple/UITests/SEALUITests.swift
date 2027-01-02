@@ -81,7 +81,22 @@ final class SEALUITests: XCTestCase {
       let (reopened, restored, _) = launchAtWelcome()
       defer { reopened.terminate() }
       capture("Base after relaunch")
-      switchTo("Sepolia", from: "Base", on: restored)
+
+      // Check both the current network and a different network without creating an account.
+      for network in ["Base", "Ethereum"] {
+        let visit = restored.buttons["View pool activity on " + network].firstMatch
+        checkTarget(visit, network)
+        visit.tap()
+        checkTarget(restored.buttons["Network: " + network].firstMatch, network)
+        let activity = restored.switches["Pool activity"].firstMatch
+        XCTAssertTrue(activity.waitForExistence(timeout: 10))
+        XCTAssertEqual(activity.value as? String, "1")
+        let overview = reopened.tabBars.firstMatch.buttons["Overview"].firstMatch
+        XCTAssertTrue(overview.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        overview.tap()
+        XCTAssertTrue(restored.buttons["Create account"].firstMatch.waitForExistence(timeout: 10))
+      }
+      switchTo("Sepolia", from: "Ethereum", on: restored)
     }
   #endif
 

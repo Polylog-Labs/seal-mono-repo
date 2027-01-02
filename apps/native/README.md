@@ -114,6 +114,8 @@ made natively instead of in WebAssembly.
 
 The release wallet includes Ethereum, Base and Sepolia. Tap the network button on the welcome screen or in the wallet header. Sepolia is the initial selection. The app remembers your choice across launches. Ethereum and Base use real assets and keep separate private balances, even when their pool addresses match. The sandbox is separate.
 
+To browse public pool activity before creating an account, tap **Ethereum** or **Base** beside **Sandbox** on the welcome screen. Tap **Overview** to return to account setup on that network.
+
 After the setup below, run these commands in `apps/native` in a clean checkout of the wallet release. They check the mainnet deployments and bundle the three reviewed configurations. They require no signing wallet.
 
 ```sh
@@ -122,7 +124,7 @@ npm run build:networks:ios:sim  # local iPhone simulator
 npm run build:release:ios       # unsigned iPhone and iPad device bundle
 ```
 
-For a fresh simulator, run `npm run test:networks:ios -- "$UDID"` to check switching and relaunch. The normal development and smoke commands below keep using Sepolia alone.
+For a fresh simulator, run `npm run test:networks:ios -- "$UDID"` to check switching, relaunch and public pool access. The normal development and smoke commands below keep using Sepolia alone.
 
 ## Development
 
